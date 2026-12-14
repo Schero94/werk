@@ -584,7 +584,10 @@ function longTurnTools(size: number): Record<string, Tool> {
       defineTool({
         description: 'dumps',
         schema: z.object({}),
-        run: async () => ok('y'.repeat(size), 'dumped'),
+        run: async () => ({
+          ...ok('y'.repeat(size), 'dumped'),
+          meta: {spill: {maxChars: size}},
+        }),
       }),
     ),
     ping: toolFromDef(

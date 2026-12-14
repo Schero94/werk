@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {realpathSync} from 'node:fs';
 import {mkdir, realpath, writeFile} from 'node:fs/promises';
 import os from 'node:os';
@@ -13,6 +13,22 @@ export const TOOL_OUTPUT_DIR = path.join(os.tmpdir(), 'rokura-tool-output');
 export const INLINE_CHARS = 40_000;
 /** How much of a larger output the model gets, with the path of the rest. */
 export const PREVIEW_CHARS = 36_000;
+/** Max filename stem length (well below the 255-byte filesystem limit, even with `.txt`). */
+const MAX_FILE_STEM = 80;
+
+/**
+ * Turns a tool call id into a filesystem-safe stem bounded well below 255 bytes.
+ * Short ids pass through sanitized; long ids (e.g. Gemini call ids carrying thought signatures)
+ * keep a readable prefix plus a SHA-256 suffix so distinct calls never collide or hit ENAMETOOLONG.
+ */
+function safeFileStem(id?: string): string {
+  const source = id || randomUUID();
+  const sanitized = source.replace(/[^A-Za-z0-9_-]/g, '_');
+  if (sanitized.length <= MAX_FILE_STEM) return sanitized;
+  const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
+
+  return `${sanitized.slice(0, 48)}_${hash}`;
+}
 
 const TOOL_OUTPUT_REAL_DIR = (() => {
   try {
@@ -32,6 +48,8 @@ export interface SpillOptions {
   preview?: 'start' | 'ends';
   /** Spill even when it's small enough to go whole, e.g. because the caller had to cut it short. */
   force?: boolean;
+  /** Override the inline threshold (defaults to `INLINE_CHARS`). */
+  maxChars?: number;
 }
 
 /**
@@ -46,9 +64,10 @@ export async function spillLargeOutput(
     id,
     preview = 'start',
     force = false,
+    maxChars = INLINE_CHARS,
   } = typeof opts === 'string' ? {id: opts} : opts;
 
-  if (output.length <= INLINE_CHARS && !force) {
+  if (output.length <= maxChars && !force) {
     const trimmed = output.trim();
 
     if (
@@ -67,14 +86,14 @@ export async function spillLargeOutput(
   }
 
   const text = prettyJson(output) ?? output;
-  const name = `${(id ?? randomUUID()).replace(/[^A-Za-z0-9_-]/g, '_')}.txt`;
+  const name = `${safeFileStem(id)}.txt`;
   const file = path.join(TOOL_OUTPUT_DIR, name);
 
   try {
     await mkdir(TOOL_OUTPUT_DIR, {recursive: true});
     await writeFile(file, text, 'utf8');
   } catch {
-    return clip(output, INLINE_CHARS);
+    return clip(output, maxChars);
   }
 
   const lines = text.split('\n').length;

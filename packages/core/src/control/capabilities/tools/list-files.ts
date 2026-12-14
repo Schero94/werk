@@ -3,7 +3,6 @@ import path from 'node:path';
 import {z} from 'zod';
 
 import type {Sandbox} from '../../../execution/sandbox.ts';
-import {spillLargeOutput} from '../../../execution/tool-output.ts';
 import {toolFromDef, ok} from './define-tool.ts';
 
 const DEFAULT_LIST_LIMIT = 500;
@@ -48,7 +47,7 @@ export const listFiles = toolFromDef({
   paths: ({path: dir}) => (dir ? [dir] : []),
   async run(
     {path: dir = '.', glob, offset = 0, limit = DEFAULT_LIST_LIMIT},
-    {sandbox, signal, callId},
+    {sandbox, signal},
   ) {
     const locations = sandbox.locate(dir);
     const files: string[] = [];
@@ -83,11 +82,7 @@ export const listFiles = toolFromDef({
           ? `\n\n[Showing ${offset + 1}-${end} of ${total} files.]`
           : '';
 
-    const output = await spillLargeOutput(shown.join('\n') + footer, {
-      id: callId,
-    });
-
-    return ok(output, `Listed ${total} files in ${dir}`);
+    return ok(shown.join('\n') + footer, `Listed ${total} files in ${dir}`);
   },
 });
 

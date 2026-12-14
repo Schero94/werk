@@ -18,7 +18,6 @@ import {
   decideMcp,
   fail,
   ok,
-  spillLargeOutput,
   type Tool,
   type ToolImage,
   type ToolResult,
@@ -547,15 +546,16 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
 }
 
 /**
- * Calls one of the connection's tools. Output too large to hand the model whole is saved to a file, and the model
- * gets its start and the file's path; `callId` names the file.
+ * Calls one of the connection's tools and returns the formatted result.
+ * Oversized outputs are spilled to disk at the model boundary (`ToolRunner`) rather than inside the tool,
+ * so programmatic callers such as `run_script` receive the full uncorrupted payload.
  */
 export async function callTool(
   conn: Connection,
   tool: string,
   input: Record<string, unknown>,
   signal: AbortSignal,
-  callId?: string,
+  _callId?: string,
   subagent?: boolean,
   askApproval?: AskApprovalFn,
   approvalScope?: string,
@@ -661,10 +661,9 @@ export async function callTool(
   }
 
   const {text, images} = formatResult(result);
-  const output = await spillLargeOutput(text, callId);
   const base = result.isError
-    ? {ok: false, output, summary: `${label} failed`}
-    : ok(output, label);
+    ? {ok: false, output: text, summary: `${label} failed`}
+    : ok(text, label);
 
   return images.length > 0 ? {...base, images} : base;
 }

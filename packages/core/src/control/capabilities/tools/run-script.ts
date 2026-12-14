@@ -6,12 +6,9 @@ import {Script, createContext} from 'node:vm';
 import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
-import {
-  TOOL_OUTPUT_DIR,
-  isToolOutput,
-  spillLargeOutput,
-} from '../../../execution/tool-output.ts';
+import {TOOL_OUTPUT_DIR, isToolOutput} from '../../../execution/tool-output.ts';
 import {imageType, looksBinaryText} from '../../../shared/file-kind.ts';
+import type {ToolSpillHint} from '../../../shared/tool-result.ts';
 import {
   type RunContext,
   type Tool,
@@ -144,21 +141,10 @@ function scriptErrorLocation(err: unknown): string {
   return ` (at line ${line}:${m[2]})`;
 }
 
-async function formatScriptOutput(
-  payload: unknown,
-  callId?: string,
-): Promise<string> {
-  let serialized = JSON.stringify(payload);
-  if (serialized === undefined) serialized = String(payload);
+function formatScriptOutput(payload: unknown): string {
+  const serialized = JSON.stringify(payload);
 
-  if (serialized.length > MAX_OUTPUT_CHARS) {
-    return spillLargeOutput(serialized, {
-      ...(callId ? {id: callId} : {}),
-      force: true,
-    });
-  }
-
-  return serialized;
+  return serialized === undefined ? String(payload) : serialized;
 }
 
 /**
@@ -1128,14 +1114,15 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const fileEdits: ToolFileEdit[] = [];
       const images: ToolImage[] = [];
       // Pending operations can settle after timeout or a parallel rejection.
-      const metadata = () =>
-        scriptSteps.length || fileEdits.length
+      const metadata = (spill?: ToolSpillHint) =>
+        scriptSteps.length || fileEdits.length || spill
           ? {
               meta: {
                 ...(fileEdits.length ? {fileEdits} : {}),
                 ...(scriptSteps.length
                   ? {scriptSteps: scriptSteps.map(step => ({...step}))}
                   : {}),
+                ...(spill ? {spill} : {}),
               },
             }
           : {};
@@ -1209,13 +1196,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           };
 
           const res = ok(
-            await formatScriptOutput(payload, ctx.callId),
+            formatScriptOutput(payload),
             `${title} (timed out after ${durationMs}ms, ${callCount} calls)`,
           );
 
           return {
             ...res,
-            ...metadata(),
+            ...metadata({maxChars: MAX_OUTPUT_CHARS}),
             ...(images.length ? {images} : {}),
           };
         }
@@ -1226,13 +1213,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             : {result: value, meta: {calls: callCount, durationMs}};
 
         const res = ok(
-          await formatScriptOutput(payload, ctx.callId),
+          formatScriptOutput(payload),
           `${title} (${callCount} calls, ${durationMs}ms)`,
         );
 
         return {
           ...res,
-          ...metadata(),
+          ...metadata({maxChars: MAX_OUTPUT_CHARS}),
           ...(images.length ? {images} : {}),
         };
       } catch (err) {

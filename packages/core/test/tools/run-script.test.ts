@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
@@ -464,7 +464,7 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     assert.equal(tParsed.timedOut, true);
     assert.deepEqual(tParsed.logs, ['step 1 done']);
 
-    // 2. Large output spills to disk
+    // 2. Large output carries the spill hint for ToolRunner to spill at the model boundary
     const bigRes = await tool.run(
       {
         title: 'big output',
@@ -474,7 +474,7 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     );
 
     assert.equal(bigRes.ok, true);
-    assert.match(bigRes.output, /All of it is saved at /);
+    assert.deepEqual(bigRes.meta?.spill, {maxChars: 24_000});
 
     // 3. Background script + bg.wait
     const bgStart = await tool.run(
@@ -999,6 +999,232 @@ test('run_script aborts in-flight sh() calls and stops streaming onOutput after 
     assert.equal(jobs.running().length, 0);
   } finally {
     jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script receives intact large JSON from sh(), catalog/MCP call(), and fs.list() across large seeds, and ToolRunner spills oversized script output even with long Gemini callIds', async () => {
+  const {dir, sandbox} = tempSandbox();
+
+  try {
+    // Prepare a large directory tree (>45KB listing across 500 entries) for fs.list()
+    const manyDir = path.join(dir, 'many-files');
+    mkdirSync(manyDir, {recursive: true});
+    const fileCount = 500;
+    const pad = 'segment_'.repeat(10);
+
+    for (let i = 0; i < fileCount; i++) {
+      writeFileSync(
+        path.join(manyDir, `item_${String(i).padStart(4, '0')}_${pad}.txt`),
+        'ok',
+      );
+    }
+
+    // Catalog/MCP namespace returning large JSON payloads (>150KB)
+    const bigMcpNamespace: ToolNamespace = {
+      name: 'gh_mock',
+      summary: 'Mock MCP returning large JSON payloads',
+      tools: {
+        list_prs: toolFromDef({
+          description: 'Return many PR objects',
+          readOnly: true,
+          schema: z.object({count: z.number().int().positive()}),
+          async run({count}) {
+            const items = Array.from({length: count}, (_, i) => ({
+              number: i + 1,
+              title: `PR #${i + 1}: fix edge case "quote" \\ slash\nline2`,
+              body: 'x'.repeat(240),
+              labels: ['bug', 'priority-high'],
+            }));
+
+            return ok(JSON.stringify(items), `Returned ${count} PRs`);
+          },
+        }),
+      },
+    };
+
+    const scriptTool = runScriptTool({namespaces: [bigMcpNamespace]});
+    const longCallId =
+      'call_gemini_' + 'thoughtSigPayload_'.repeat(45) + 'end_999';
+
+    assert.ok(longCallId.length > 750);
+
+    writeFileSync(
+      path.join(dir, 'emit.mjs'),
+      [
+        'const kind = process.argv[2];',
+        "if (kind === '60k') {",
+        "  const a = Array.from({length: 300}, (_, i) => ({id: i, title: 'item ' + i, body: 'b'.repeat(160)}));",
+        '  process.stdout.write(JSON.stringify(a));',
+        "} else if (kind === '250k') {",
+        '  const a = Array.from({length: 800}, (_, i) => ({id: i, text: "line1\\nline2 \\"q\\" — " + "u".repeat(260)}));',
+        '  process.stdout.write(JSON.stringify(a));',
+        "} else if (kind === '1.2m') {",
+        "  const a = Array.from({length: 4000}, (_, i) => ({id: i, payload: 'p'.repeat(280)}));",
+        '  process.stdout.write(JSON.stringify(a));',
+        '}',
+      ].join('\n'),
+    );
+
+    // Run 4 large-seed scripts through Session + ToolRunner:
+    // 1) sh() with ~60KB JSON (just over INLINE_CHARS=40k)
+    // 2) sh() with ~250KB JSON (escaped newlines, quotes, unicode)
+    // 3) sh() with ~1.2MB JSON (exceeds default sandbox maxOutputBytes)
+    // 4) MCP call() (~150KB JSON) + fs.list() (>60KB listing) + oversized script return (>24k) with long Gemini callId
+    const scriptCalls = [
+      {
+        id: 'seed_60k',
+        name: 'run_script',
+        input: {
+          title: 'seed 60k sh JSON',
+          code: `
+            const r = await sh('node emit.mjs 60k');
+            if (!r.ok) throw new Error('sh failed: ' + r.output);
+            const parsed = JSON.parse(r.output);
+            return {count: parsed.length, rawLen: r.output.length, lastId: parsed.at(-1).id};
+          `,
+        },
+      },
+      {
+        id: 'seed_250k',
+        name: 'run_script',
+        input: {
+          title: 'seed 250k sh JSON with special chars',
+          code: `
+            const r = await sh('node emit.mjs 250k');
+            const parsed = JSON.parse(r.output);
+            return {count: parsed.length, rawLen: r.output.length, mid: parsed[400].id};
+          `,
+        },
+      },
+      {
+        id: 'seed_1_2mb',
+        name: 'run_script',
+        input: {
+          title: 'seed 1.2MB sh JSON',
+          code: `
+            const r = await sh('node emit.mjs 1.2m');
+            const parsed = JSON.parse(r.output);
+            return {count: parsed.length, rawLen: r.output.length, last: parsed[3999].id};
+          `,
+        },
+      },
+      {
+        id: longCallId,
+        name: 'run_script',
+        input: {
+          title: 'seed MCP + fs.list + oversized script return',
+          code: `
+            const [prs, files] = await Promise.all([
+              call('gh_mock', 'list_prs', {count: 500}),
+              fs.list('many-files'),
+            ]);
+            if (!Array.isArray(prs) || prs.length !== 500) {
+              throw new Error('unexpected prs: ' + typeof prs);
+            }
+            if (!Array.isArray(files) || files.length !== ${fileCount}) {
+              throw new Error('unexpected files length: ' + files.length);
+            }
+            return {
+              prCount: prs.length,
+              lastPr: prs[499].number,
+              fileCount: files.length,
+              bigSummary: 'S'.repeat(30_000),
+            };
+          `,
+        },
+      },
+    ];
+
+    let step = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        const call = scriptCalls[step++];
+        if (call) return callsStep([call.name, call.input, call.id]);
+
+        return textStep('all seeds passed');
+      },
+    });
+
+    const events: CoreEvent[] = [];
+    const session = new Session({
+      model,
+      sandbox,
+      policy: 'yolo',
+      watchWorkspace: false,
+      loadTools: async () => ({
+        tools: {run_script: scriptTool},
+        deferred: [bigMcpNamespace],
+      }),
+      onEvent: e => events.push(e),
+    });
+
+    await session.run('run all large seeds');
+
+    const byId = new Map(
+      events
+        .filter(
+          (e): e is Extract<CoreEvent, {type: 'tool.finished'}> =>
+            e.type === 'tool.finished',
+        )
+        .map(e => [e.callId, e]),
+    );
+
+    // Seed 1: 60KB sh() JSON
+    const res60k = byId.get('seed_60k');
+    assert.ok(res60k?.ok, res60k?.output);
+    const parsed60k = JSON.parse(res60k.output!) as {
+      result: {count: number; rawLen: number; lastId: number};
+    };
+
+    assert.equal(parsed60k.result.count, 300);
+    assert.ok(parsed60k.result.rawLen > 55_000);
+    assert.equal(parsed60k.result.lastId, 299);
+
+    // Seed 2: 250KB sh() JSON
+    const res250k = byId.get('seed_250k');
+    assert.ok(res250k?.ok, res250k?.output);
+    const parsed250k = JSON.parse(res250k.output!) as {
+      result: {count: number; rawLen: number; mid: number};
+    };
+
+    assert.equal(parsed250k.result.count, 800);
+    assert.ok(parsed250k.result.rawLen > 220_000);
+    assert.equal(parsed250k.result.mid, 400);
+
+    // Seed 3: 1.2MB sh() JSON
+    const res12m = byId.get('seed_1_2mb');
+    assert.ok(res12m?.ok, res12m?.output);
+    const parsed12m = JSON.parse(res12m.output!) as {
+      result: {count: number; rawLen: number; last: number};
+    };
+
+    assert.equal(parsed12m.result.count, 4000);
+    assert.ok(parsed12m.result.rawLen > 1_100_000);
+    assert.equal(parsed12m.result.last, 3999);
+
+    // Seed 4: MCP + fs.list + oversized script output spilled cleanly with long Gemini callId
+    const resLong = byId.get(longCallId);
+    assert.ok(resLong?.ok, resLong?.output);
+    assert.match(resLong.output!, /All of it is saved at /);
+    const spillFile = /saved at (\S+?): page/.exec(resLong.output!)?.[1];
+    assert.ok(spillFile);
+    assert.ok(path.basename(spillFile).length <= 84);
+    const savedPayload = JSON.parse(readFileSync(spillFile, 'utf8')) as {
+      result: {
+        prCount: number;
+        lastPr: number;
+        fileCount: number;
+        bigSummary: string;
+      };
+    };
+
+    assert.equal(savedPayload.result.prCount, 500);
+    assert.equal(savedPayload.result.lastPr, 500);
+    assert.equal(savedPayload.result.fileCount, fileCount);
+    assert.equal(savedPayload.result.bigSummary.length, 30_000);
+    rmSync(spillFile, {force: true});
+  } finally {
     rmSync(dir, {recursive: true, force: true});
   }
 });

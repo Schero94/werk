@@ -3,10 +3,6 @@ import {z} from 'zod';
 
 import {clock, type Job} from '../../../execution/jobs.ts';
 import {
-  INLINE_CHARS,
-  spillLargeOutput,
-} from '../../../execution/tool-output.ts';
-import {
   decideExec,
   decideOutsideSandbox,
   execRefusal,
@@ -216,11 +212,10 @@ export function runCommandTool({background}: {background: boolean}) {
           return {
             ok: true,
             output: `${why}${followUp}${
-              so.trim()
-                ? `\n\nOutput so far:\n${await shownOutput(so, callId, false)}`
-                : ''
+              so.trim() ? `\n\nOutput so far:\n${so}` : ''
             }`,
             summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → running in the background`,
+            meta: {spill: {preview: 'ends'}},
           };
         }
 
@@ -229,14 +224,16 @@ export function runCommandTool({background}: {background: boolean}) {
           ended === 'aborted' ? 'stopped' : `exit code ${r.exitCode}`;
 
         const whole = r.truncated && job.whole ? job.whole : r.output;
-        const shown = await shownOutput(whole, callId, r.truncated);
         const denied =
           r.sandboxDenied && sandbox.canEscalate ? `\n${DENIED_HINT}` : '';
 
         return {
           ok: ended !== 'aborted',
-          output: `${shown || '(no output)'}\n\n[${status}]${denied}${hint}`,
+          output: `${whole || '(no output)'}\n\n[${status}]${denied}${hint}`,
           summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
+          meta: {
+            spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})},
+          },
         };
       }
 
@@ -265,39 +262,20 @@ export function runCommandTool({background}: {background: boolean}) {
 
       const status = r.timedOut ? 'timed out' : `exit code ${r.exitCode}`;
       const whole = r.truncated && !overflow && full ? full : r.output;
-      const shown =
-        whole.length > INLINE_CHARS || r.truncated
-          ? await spillLargeOutput(whole, {
-              id: callId,
-              preview: 'ends',
-              force: r.truncated,
-            })
-          : whole;
-
       const denied =
         r.sandboxDenied && sandbox.canEscalate ? `\n${DENIED_HINT}` : '';
 
-      const output = `${shown || '(no output)'}\n\n[${status}]${denied}`;
+      const output = `${whole || '(no output)'}\n\n[${status}]${denied}`;
 
       // The call fails only if it couldn't run the command to the end; the command's own exit code is its result.
       return {
         ok: !r.timedOut,
         output,
         summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → ${status}`,
+        meta: {spill: {preview: 'ends', ...(r.truncated ? {force: true} : {})}},
       };
     },
   });
 }
 
 export const runCommand = runCommandTool({background: true});
-
-/** A command's output as the model gets it: whole when it's small, else its ends and the path of the rest. */
-function shownOutput(
-  output: string,
-  callId: string | undefined,
-  force: boolean,
-): Promise<string> | string {
-  return output.length > INLINE_CHARS || force
-    ? spillLargeOutput(output, {id: callId, preview: 'ends', force})
-    : output;
-}

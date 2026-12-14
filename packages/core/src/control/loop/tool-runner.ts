@@ -5,6 +5,7 @@ import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
 import type {ToolResultPart} from 'ai';
 
 import type {Jobs} from '../../execution/jobs.ts';
+import {spillLargeOutput} from '../../execution/tool-output.ts';
 import {
   type ModelInputs,
   toolImageOutput,
@@ -247,24 +248,32 @@ export class ToolRunner {
     const finish = async (
       r: ToolResult,
     ): Promise<{part: ToolResultPart; meta?: ToolResultMeta}> => {
+      const spilled = await spillLargeOutput(r.output, {
+        id: toolCallId,
+        ...r.meta?.spill,
+      });
+
+      const finalResult = spilled === r.output ? r : {...r, output: spilled};
       const output =
-        r.output.length > MAX_EVENT_OUTPUT
-          ? `${r.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
-          : r.output;
+        finalResult.output.length > MAX_EVENT_OUTPUT
+          ? `${finalResult.output.slice(0, MAX_EVENT_OUTPUT)}\n[truncated]`
+          : finalResult.output;
 
       emit({
         type: 'tool.finished',
         callId: toolCallId,
-        ok: r.ok,
-        summary: r.summary,
+        ok: finalResult.ok,
+        summary: finalResult.summary,
         output,
-        ...(r.meta?.fileEdits?.length ? {fileEdits: r.meta.fileEdits} : {}),
-        ...(r.meta?.scriptSteps?.length
-          ? {scriptSteps: r.meta.scriptSteps}
+        ...(finalResult.meta?.fileEdits?.length
+          ? {fileEdits: finalResult.meta.fileEdits}
+          : {}),
+        ...(finalResult.meta?.scriptSteps?.length
+          ? {scriptSteps: finalResult.meta.scriptSteps}
           : {}),
       });
 
-      return reply(await this.toolOutput(r), r.meta);
+      return reply(await this.toolOutput(finalResult), finalResult.meta);
     };
 
     const def = this.tool(toolName);

@@ -4,15 +4,19 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
+import type {CoreEvent} from '@n8n-loop/protocol';
 import {LocalSandbox} from '@n8n-loop/sandbox';
+import {MockLanguageModelV4} from 'ai/test';
 
 import {builtinTools} from '../../src/control/capabilities/tools/registry.ts';
+import {Session} from '../../src/control/loop/session.ts';
 import {
   INLINE_CHARS,
   isToolOutput,
   PREVIEW_CHARS,
   spillLargeOutput,
 } from '../../src/execution/tool-output.ts';
+import {callsStep, textStep} from '../helpers.ts';
 
 test('PREVIEW_CHARS is 36_000 and large spills preserve ~36k chars in both start and ends modes', async () => {
   assert.equal(PREVIEW_CHARS, 36_000);
@@ -45,29 +49,55 @@ test("a command's long output is saved whole, beyond what the sandbox keeps, and
     maxOutputBytes: 10_000,
   });
 
-  const ctx = {
-    sandbox,
-    policy: 'yolo' as const,
-    signal: AbortSignal.timeout(20_000),
-    onOutput: () => {},
-    callId: 'cmd',
-  };
-
   const script = "for (let i = 0; i < 20000; i++) console.log('line ' + i)";
-  const result = await builtinTools.run_command!.run(
-    {command: `node -e "${script}"`},
-    ctx,
-  );
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      step++;
 
-  assert.ok(result.ok);
-  assert.match(result.output, /^line 0\n/);
-  assert.match(result.output, /line 19999\n+\[exit code 0\]$/);
-  assert.match(result.output, /characters omitted/);
-  const file = /saved at (\S+?): page/.exec(result.output)?.[1];
-  assert.ok(file);
-  const saved = readFileSync(file, 'utf8').split('\n');
-  assert.equal(saved.length, 20_001);
-  assert.equal(saved[12_345], 'line 12345');
+      if (step === 1) {
+        return callsStep([
+          'run_command',
+          {command: `node -e "${script}"`},
+          'cmd',
+        ]);
+      }
+
+      return textStep('done');
+    },
+  });
+
+  const events: CoreEvent[] = [];
+  const session = new Session({
+    model,
+    sandbox,
+    policy: 'yolo',
+    watchWorkspace: false,
+    onEvent: e => events.push(e),
+  });
+
+  try {
+    await session.run('run the command');
+    const finished = events.find(
+      (e): e is Extract<CoreEvent, {type: 'tool.finished'}> =>
+        e.type === 'tool.finished' && e.callId === 'cmd',
+    );
+
+    assert.ok(finished?.ok);
+    const out = finished.output ?? '';
+    assert.match(out, /^line 0\n/);
+    assert.match(out, /line 19999\n+\[exit code 0\]$/);
+    assert.match(out, /characters omitted/);
+    const file = /saved at (\S+?): page/.exec(out)?.[1];
+    assert.ok(file);
+    const saved = readFileSync(file, 'utf8').split('\n');
+    assert.equal(saved[0], 'line 0');
+    assert.equal(saved[12_345], 'line 12345');
+    assert.equal(saved[19_999], 'line 19999');
+    rmSync(file, {force: true});
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 });
 
 test('small outputs pass through whole, minifying inline JSON', async () => {
@@ -126,4 +156,59 @@ test('a large output is saved pretty-printed, and the model gets its start and w
     builtinTools.read_file!.run({path: other}, ctx),
     /outside the workspace/,
   );
+});
+
+test('long callIds (e.g. Gemini thought signatures) hash into bounded, collision-free filenames', async () => {
+  const sharedPrefix = 'call_' + 'A'.repeat(600);
+  const idA = sharedPrefix + '_sig_alpha_' + '1'.repeat(180);
+  const idB = sharedPrefix + '_sig_beta_' + '2'.repeat(180);
+  const payloadA = JSON.stringify({
+    seed: 'A',
+    data: 'a'.repeat(INLINE_CHARS + 5_000),
+  });
+  const payloadB = JSON.stringify({
+    seed: 'B',
+    data: 'b'.repeat(INLINE_CHARS + 5_000),
+  });
+
+  const [outA, outB] = await Promise.all([
+    spillLargeOutput(payloadA, {id: idA}),
+    spillLargeOutput(payloadB, {id: idB}),
+  ]);
+
+  const fileA = /saved at (\S+?): page/.exec(outA)?.[1];
+  const fileB = /saved at (\S+?): page/.exec(outB)?.[1];
+  assert.ok(
+    fileA,
+    'expected long callId A to spill to disk without ENAMETOOLONG',
+  );
+  assert.ok(
+    fileB,
+    'expected long callId B to spill to disk without ENAMETOOLONG',
+  );
+  assert.notEqual(fileA, fileB);
+  assert.ok(path.basename(fileA).length <= 84);
+  assert.ok(path.basename(fileB).length <= 84);
+  assert.ok(await isToolOutput(fileA));
+  assert.ok(await isToolOutput(fileB));
+  assert.equal(JSON.parse(readFileSync(fileA, 'utf8')).seed, 'A');
+  assert.equal(JSON.parse(readFileSync(fileB, 'utf8')).seed, 'B');
+
+  rmSync(fileA, {force: true});
+  rmSync(fileB, {force: true});
+});
+
+test('maxChars overrides the inline spilling threshold', async () => {
+  const text = 'z'.repeat(25_000);
+  assert.equal(await spillLargeOutput(text), text);
+
+  const spilled = await spillLargeOutput(text, {
+    id: 'custom-threshold',
+    maxChars: 24_000,
+  });
+
+  const file = /saved at (\S+?): page/.exec(spilled)?.[1];
+  assert.ok(file);
+  assert.equal(readFileSync(file, 'utf8'), text);
+  rmSync(file, {force: true});
 });

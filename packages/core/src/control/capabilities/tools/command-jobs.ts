@@ -9,7 +9,6 @@ import {
   jobEnding,
   QUIET_MS,
 } from '../../../execution/jobs.ts';
-import {spillLargeOutput} from '../../../execution/tool-output.ts';
 import {toolFromDef, type RunContext} from './define-tool.ts';
 import {settleStopped} from './run-command.ts';
 
@@ -72,13 +71,10 @@ function findJob(
   );
 }
 
-async function newOutput(job: Job): Promise<string> {
+function newOutput(job: Job): string {
   const text = job.read();
-  if (!text.trim()) return '(no new output)';
 
-  return text.length > READ_CHARS
-    ? spillLargeOutput(text, {preview: 'ends', force: true})
-    : text;
+  return text.trim() ? text : '(no new output)';
 }
 
 export const commandOutput = toolFromDef({
@@ -121,7 +117,7 @@ export const commandOutput = toolFromDef({
 
     // The agent has now seen how it ended, so it isn't told again at the next step.
     if (!job.running) job.reported = true;
-    const output = await newOutput(job);
+    const output = newOutput(job);
     const state = job.running
       ? `[${job.id} still running, for ${clock(Date.now() - job.startedAt)}]`
       : `[${job.id} ${jobEnding(job)}]`;
@@ -139,6 +135,7 @@ export const commandOutput = toolFromDef({
       summary: job.running
         ? `${name} still running`
         : `${name} ${jobEnding(job)}`,
+      meta: {spill: {preview: 'ends', maxChars: READ_CHARS}},
     };
   },
 });
@@ -157,12 +154,13 @@ export const commandStop = toolFromDef({
     }
 
     job.reported = true;
-    const output = await newOutput(job);
+    const output = newOutput(job);
 
     return {
       ok: true,
       output: `${output}\n\n[${job.id} ${jobEnding(job)}]`,
       summary: `${shortCommand(job.command)} ${jobEnding(job)}`,
+      meta: {spill: {preview: 'ends', maxChars: READ_CHARS}},
     };
   },
 });

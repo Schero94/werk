@@ -2,10 +2,7 @@ import path from 'node:path';
 
 import {z} from 'zod';
 
-import {
-  isToolOutput,
-  spillLargeOutput,
-} from '../../../execution/tool-output.ts';
+import {isToolOutput} from '../../../execution/tool-output.ts';
 import {toolFromDef, fail, ok} from './define-tool.ts';
 
 export const search = toolFromDef({
@@ -61,7 +58,7 @@ export const search = toolFromDef({
       context,
       max_results,
     },
-    {sandbox, signal, callId},
+    {sandbox, signal},
   ) {
     const args = [
       '--no-heading',
@@ -146,8 +143,7 @@ export const search = toolFromDef({
       ? `Found ${count} matching file${count === 1 ? '' : 's'} for ${label}`
       : `Found ${count} match${count === 1 ? '' : 'es'} for ${label}`;
 
-    // Many matches are saved whole rather than cut off, so the model can narrow them down without searching again.
-    return ok(await spillLargeOutput(text + footer, {id: callId}), summary);
+    return ok(text + footer, summary);
   },
 });
 

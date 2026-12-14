@@ -1,5 +1,15 @@
 import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
 
+/** Hint for how the model boundary (`ToolRunner`) should spill an oversized tool output to disk. */
+export interface ToolSpillHint {
+  /** Which part the model sees when spilled: `'start'` (default) or `'ends'` (start + end, e.g. for commands). */
+  preview?: 'start' | 'ends';
+  /** Spill even when small enough to go whole, e.g. because the sandbox truncated it. */
+  force?: boolean;
+  /** Override the default inline threshold before spilling to disk. */
+  maxChars?: number;
+}
+
 /** Structured metadata produced by a tool for harness internals (never sent to the model). */
 export interface ToolResultMeta {
   /** Line range actually returned by `read_file` (1-based, inclusive). */
@@ -7,6 +17,8 @@ export interface ToolResultMeta {
   /** File edits made inside a compound tool such as `run_script`, in order. */
   fileEdits?: ToolFileEdit[];
   scriptSteps?: ScriptStep[];
+  /** Optional spilling hint applied at the model boundary (`ToolRunner`). */
+  spill?: ToolSpillHint;
 }
 
 export interface ToolResult {
