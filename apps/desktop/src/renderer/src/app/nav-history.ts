@@ -53,3 +53,11 @@ export function arrive<L extends Place>(
 
   return {stack: next.slice(-LIMIT), index: Math.min(next.length, LIMIT) - 1};
 }
+
+/** DOM `MouseEvent.button` values for the mouse Back (3) and Forward (4) side buttons. */
+export function mouseNavDirection(button: number): 'back' | 'forward' | null {
+  if (button === 3) return 'back';
+  if (button === 4) return 'forward';
+
+  return null;
+}

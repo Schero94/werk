@@ -7,7 +7,7 @@ import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
 import {BrowserWindow, type IpcMainInvokeEvent, shell} from 'electron';
 
-import {windowKeyPush} from './window-keys';
+import {appCommandNav, windowKeyPush, windowMouseNav} from './window-keys';
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
@@ -163,6 +163,31 @@ export class MainWindow {
         this.push('frameEscape', null);
       this.takeWindowKeys(e, input);
     });
+
+    // Mouse Back and Forward step through Loop's visit history like the title-bar arrows. Attached only to the app's
+    // own page so an embedded browser tab's native WebContentsView keeps its own page navigation; taking it in main
+    // also catches clicks inside preview and PDF frames whose DOM events stay inside their frame.
+    let lastMouseNav = 0;
+    win.webContents.on('before-mouse-event', (e, mouse) => {
+      const direction = windowMouseNav(mouse);
+      if (!direction) return;
+      e.preventDefault();
+      if (mouse.type !== 'mouseUp') return;
+      lastMouseNav = Date.now();
+      if (!win.webContents.isFocused()) this.focusPage();
+      this.push('navHistory', direction);
+    });
+
+    // Windows mice or keyboards that emit WM_APPCOMMAND without XButton mouse events.
+    if (process.platform === 'win32') {
+      win.on('app-command', (_e, command) => {
+        const direction = appCommandNav(command);
+        if (!direction) return;
+        if (!win.webContents.isFocused()) return;
+        if (Date.now() - lastMouseNav < 200) return;
+        this.push('navHistory', direction);
+      });
+    }
 
     if (process.env.ELECTRON_RENDERER_URL)
       void win.loadURL(process.env.ELECTRON_RENDERER_URL);
