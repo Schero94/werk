@@ -63,9 +63,9 @@ const commonFields = (background: boolean) => ({
     .optional()
     .describe(
       background
-        ? 'A few plain words, shown to the user while it runs, on what the command does, e.g. "Preview server on port 8000" ' +
+        ? 'A few plain words, shown to the user while it runs and on approval prompts, on what the command does, e.g. "Preview server on port 8000" ' +
             'or "Running the desktop tests". Give one with background: true.'
-        : 'A few plain words, shown to the user while it runs, on what the command does, e.g. "Running the desktop tests".',
+        : 'A few plain words, shown to the user while it runs and on approval prompts, on what the command does, e.g. "Running the desktop tests".',
     ),
   cwd: z
     .string()
@@ -121,15 +121,18 @@ export function runCommandTool({background}: {background: boolean}) {
       : BASE_DESCRIPTION,
     schema,
     async approval(
-      {command, outside_sandbox, justification},
+      {command, description, outside_sandbox, justification},
       {policy, workspace},
     ) {
+      const summary = description?.trim() || undefined;
+
       if (workspace.canEscalate && (outside_sandbox || policy === 'yolo')) {
         return {
           decision: decideOutsideSandbox(policy),
           action: {
             kind: 'exec',
             command,
+            ...(summary && {summary}),
             outsideSandbox: true,
             ...(justification && {reason: justification}),
           },
@@ -140,7 +143,11 @@ export function runCommandTool({background}: {background: boolean}) {
 
       return {
         decision,
-        action: {kind: 'exec', command},
+        action: {
+          kind: 'exec',
+          command,
+          ...(summary && {summary}),
+        },
         ...(decision === 'deny' && {refusal: execRefusal(command)}),
       };
     },

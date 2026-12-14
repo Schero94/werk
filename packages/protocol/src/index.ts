@@ -26,6 +26,8 @@ export const PendingAction = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('exec'),
     command: z.string(),
+    /** What the command would do, in a few plain words, shown as the card title when present. */
+    summary: z.string().max(300).optional(),
     reason: z.string().optional(),
     /** Run without the sandbox, with the user's full permissions, because the sandbox blocked it. */
     outsideSandbox: z.boolean().optional(),
@@ -258,10 +260,14 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     kind: z.literal('resume'),
     after: z.enum(['context-full', 'stopped', 'failed']).optional(),
   }),
-  /** A bot's routine sent it on its schedule; nobody typed it. */
+  /**
+   * A routine sent it on its schedule, a bot's or a thread's own; nobody typed it. `reminder` marks a thread's one-off
+   * reminder, so clients can say so.
+   */
   z.object({
     kind: z.literal('routine'),
     routineId: z.string().max(200),
+    reminder: z.boolean().optional(),
   }),
   /** One of a bot's triggers sent it when something happened; nobody typed it. `summary` is what happened, in a line. */
   z.object({

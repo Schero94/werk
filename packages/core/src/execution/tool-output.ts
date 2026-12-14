@@ -98,8 +98,8 @@ export async function spillLargeOutput(
 
   const lines = text.split('\n').length;
   const where =
-    `All of it is saved at ${file}: page through it with read_file (offset/limit), or search it with the search ` +
-    'tool or run_command (rg, jq), rather than running it again.';
+    `All of it is saved at ${file}: page through it with read_file (offset/limit) or search it with the search ` +
+    'tool, rather than running it again. If you inspect it with jq or rg via run_command, pass the file path inline without shell variables or redirects.';
 
   if (text.length <= PREVIEW_CHARS) return `${text}\n\n[${where}]`;
 

@@ -89,7 +89,8 @@ export function ApprovalCard({
               'min-w-0 leading-5 font-medium',
               action.kind === 'write'
                 ? 'flex items-baseline gap-1 whitespace-pre'
-                : action.kind === 'mcp' && action.summary
+                : (action.kind === 'mcp' || action.kind === 'exec') &&
+                    action.summary
                   ? 'text-pretty'
                   : 'truncate',
             )}
@@ -100,6 +101,8 @@ export function ApprovalCard({
                 <PathText path={action.path} />
               </>
             ) : action.kind === 'mcp' && action.summary ? (
+              action.summary
+            ) : action.kind === 'exec' && action.summary ? (
               action.summary
             ) : action.kind === 'exec' ? (
               action.outsideSandbox ? (
@@ -147,7 +150,24 @@ export function ApprovalCard({
           !pending && !(item.expired && fix) && 'mb-2',
         )}
       >
-        {action.kind === 'exec' ? (
+        {action.kind === 'exec' && action.summary ? (
+          <details className="group type-caption text-muted-ink">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 px-3 py-2 select-none hover:text-ink [&::-webkit-details-marker]:hidden">
+              <ChevronRightIcon
+                size={12}
+                className="transition-transform group-open:rotate-90"
+              />
+              {action.outsideSandbox
+                ? 'View command (outside sandbox)'
+                : 'View command'}
+            </summary>
+            <CodePre
+              className={cn(code, 'max-h-60 border-t border-hairline-soft')}
+            >
+              {action.command}
+            </CodePre>
+          </details>
+        ) : action.kind === 'exec' ? (
           <CodePre className={code}>{action.command}</CodePre>
         ) : action.kind === 'mcp' && action.summary ? (
           // The sentence says what it would do; the request itself stays a click away for whoever wants to check it.
@@ -328,7 +348,9 @@ function RunItNow({
 function asked(action: PendingAction): string {
   switch (action.kind) {
     case 'exec':
-      return `run \`${action.command.slice(0, 200)}\` again`;
+      return action.summary
+        ? `try again to ${lowerFirst(action.summary.replace(/\?$/, ''))}`
+        : `run \`${action.command.slice(0, 200)}\` again`;
     case 'mcp':
       return action.summary
         ? `try again to ${lowerFirst(action.summary.replace(/\?$/, ''))}`

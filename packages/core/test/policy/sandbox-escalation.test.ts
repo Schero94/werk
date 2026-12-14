@@ -124,3 +124,43 @@ test('plain exec allow rule (without outsideSandbox) stays sandboxed on first at
     undefined,
   );
 });
+
+test('run_command forwards description as summary on exec approval actions', async () => {
+  const tool = builtinTools.run_command!;
+  const ctx = {
+    policy: 'ask' as const,
+    workspace: fakeSandbox(true),
+    signal: new AbortController().signal,
+  };
+
+  const normal = await tool.policy.approval!(
+    {command: 'node script.mjs', description: 'Filter inbox search results'},
+    ctx,
+  );
+
+  assert.ok(normal);
+  assert.equal(normal.decision, 'ask');
+  assert.equal(normal.action.kind, 'exec');
+  assert.equal(
+    normal.action.kind === 'exec' ? normal.action.summary : undefined,
+    'Filter inbox search results',
+  );
+
+  const escalated = await tool.policy.approval!(
+    {
+      command: 'gh pr status',
+      description: 'Check open pull requests',
+      outside_sandbox: true,
+      justification: 'gh needs its auth token',
+    },
+    ctx,
+  );
+
+  assert.ok(escalated);
+  assert.equal(escalated.decision, 'ask');
+  assert.equal(escalated.action.kind, 'exec');
+  assert.equal(
+    escalated.action.kind === 'exec' ? escalated.action.summary : undefined,
+    'Check open pull requests',
+  );
+});

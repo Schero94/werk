@@ -389,7 +389,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
 export function cardAsks(action: PendingAction): string {
   switch (action.kind) {
     case 'exec':
-      return `run \`${action.command.slice(0, 120)}\``;
+      return action.summary ?? `run \`${action.command.slice(0, 120)}\``;
     case 'mcp':
       return action.summary ?? `use ${action.server}: ${action.tool}`;
     case 'write':
