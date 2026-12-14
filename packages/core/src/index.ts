@@ -26,6 +26,7 @@ export type {
 export {norm, pick} from './control/capabilities/app/pick.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
 export type {
+  ScheduleCall,
   ThreadPlan,
   ThreadStarterHost,
 } from './control/capabilities/app/thread-tool.ts';
@@ -127,7 +128,10 @@ export {
   writeQuickReply,
 } from './intelligence/models/quick-reply.ts';
 export {
+  detectTopicShift,
+  extractThreadTopics,
   generateThreadTitle,
+  isTrivialFollowUp,
   minimalReasoning,
   titleModelConfig,
 } from './intelligence/models/thread-title.ts';

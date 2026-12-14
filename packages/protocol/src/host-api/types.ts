@@ -284,6 +284,16 @@ export interface Project {
 
 export type ThreadStatus = 'idle' | 'running' | 'waiting';
 
+/** A topic checkpoint in a thread: where the conversation started or shifted to a new topic. */
+export interface ThreadTopic {
+  id: string;
+  label: string;
+  /** 0-based turn index (in `turn.started` order) where this topic begins. */
+  turnIndex: number;
+  /** When the turn started, in ms since the epoch. */
+  createdAt: number;
+}
+
 export interface ThreadSummary {
   id: string;
   projectId: string;
@@ -330,6 +340,8 @@ export interface ThreadSummary {
   queuedBots?: {botId: string; botName: string}[];
   /** Board stage and gate state when this thread is on its project's board. */
   board?: ThreadBoardState;
+  /** Topic checkpoints when a thread has shifted across topics; absent for single-topic threads. */
+  topics?: ThreadTopic[];
 }
 
 export interface Workspace {

@@ -6,7 +6,7 @@ import type {
 } from '@n8n-loop/protocol';
 import type {ThreadBoardState} from '@n8n-loop/protocol/host-api/board';
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
-import type {Project} from '@n8n-loop/protocol/host-api/types';
+import type {Project, ThreadTopic} from '@n8n-loop/protocol/host-api/types';
 
 import type {StoredSource, StoredWorktree} from '../../sources';
 
@@ -98,6 +98,10 @@ export interface ThreadMeta {
   network?: NetworkAccess;
   /** Board stage and gate state when this thread is on its project's board. */
   board?: ThreadBoardState;
+  /** Topic checkpoints for threads that shifted across topics. */
+  topics?: ThreadTopic[];
+  /** Number of `turn.started` turns already checked for topic shifts (prevents re-running backfill). */
+  topicsCheckedTurns?: number;
 }
 
 /**

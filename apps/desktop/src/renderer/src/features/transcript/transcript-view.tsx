@@ -1,6 +1,9 @@
 import type {MemoryLearned, RecalledEntry} from '@n8n-loop/protocol';
 import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
-import type {ModelPricing} from '@n8n-loop/protocol/host-api/types';
+import type {
+  ModelPricing,
+  ThreadTopic,
+} from '@n8n-loop/protocol/host-api/types';
 import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
 import {
   ArrowDownIcon,
@@ -83,12 +86,15 @@ import {learnedByTurn} from './memory-turns';
 import {parseBoardStageMessage} from './parse-board-stage-message';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
+import {flash} from './reveal';
 import {ReviewMessageCard} from './review-message';
 import {SentAttachment, SentImageChip} from './sent-attachments';
 import {startedThreadIds} from './started-thread-ids';
 import {StartedThreadsWaiting} from './started-waiting';
 import {ThreadMessage} from './thread-message';
 import {ThreadReportCard} from './thread-report-card';
+import {clearTopicJump, peekTopicJump, TOPIC_JUMP_EVENT} from './topic-jump';
+import {TopicRail} from './topic-rail';
 import {TranscriptNotice} from './transcript-notice';
 import {
   type Answer,
@@ -331,6 +337,7 @@ export function TranscriptView({
   footer,
   onEditWorkingWords,
   bot,
+  topics,
   loading = false,
 }: {
   /** The thread shown. Its artifacts' cards come from the ArtifactsContext around it. */
@@ -368,10 +375,18 @@ export function TranscriptView({
   onEditWorkingWords?: () => void;
   /** A bot's conversation: its turns read as messages, with one line saying what it's doing (see `bot-turns.ts`). */
   bot?: BotLook;
+  /** Topic checkpoints for the right-edge scrub rail (absent on single-topic threads and nested transcripts). */
+  topics?: readonly ThreadTopic[];
   /** True while the thread's transcript is still loading from the host. */
   loading?: boolean;
 }) {
   const end = useRef<HTMLDivElement>(null);
+  const [endEl, setEndEl] = useState<HTMLDivElement | null>(null);
+  const setEndRef = useCallback((el: HTMLDivElement | null) => {
+    end.current = el;
+    setEndEl(el);
+  }, []);
+
   // Stable callbacks, so memoized rows don't re-render when the parent passes new closures.
   const showCost = useLatest(onShowCost);
   const answer = useLatest(onAnswer) as Answer;
@@ -487,6 +502,51 @@ export function TranscriptView({
   );
 
   const observeTurn = useTurnObserver(follow, threadId);
+
+  const [pendingTurn, setPendingTurn] = useState<number | null>(null);
+
+  const jumpToTurn = useCallback(
+    (turnIndex: number) => {
+      if (segments.length === 0) return;
+      const clamped = Math.max(0, Math.min(turnIndex, segments.length - 1));
+      const needed = segments.length - clamped + KEEP_PLACE_BUFFER;
+      setShown(n => (n < needed ? needed : n));
+      setPendingTurn(clamped);
+    },
+    [segments.length],
+  );
+
+  // Pick up topic jumps dispatched from the sidebar hover card (same thread or after opening another thread).
+  useEffect(() => {
+    const check = () => {
+      const target = peekTopicJump(threadId);
+      if (target !== null && segments.length > 0) jumpToTurn(target);
+    };
+
+    check();
+    window.addEventListener(TOPIC_JUMP_EVENT, check);
+
+    return () => window.removeEventListener(TOPIC_JUMP_EVENT, check);
+  }, [threadId, segments.length, jumpToTurn]);
+
+  useEffect(() => {
+    if (pendingTurn === null || !threadId) return;
+    let cancelled = false;
+
+    const raf = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const el = turnEl(end.current, pendingTurn);
+      if (!el) return;
+      flash(el);
+      clearTopicJump(threadId, pendingTurn);
+      setPendingTurn(null);
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [pendingTurn, shown, threadId]);
 
   // Bots this one asked that haven't answered: what they're stuck on goes at the foot of the chat.
   const askedOpen = useMemo(
@@ -861,8 +921,14 @@ export function TranscriptView({
                                         </div>
                                       )}
                                       {footer}
-                                      <div ref={end} />
+                                      <div ref={setEndRef} />
                                     </div>
+                                    <TopicRail
+                                      threadId={threadId}
+                                      topics={topics}
+                                      endEl={endEl}
+                                      onJump={jumpToTurn}
+                                    />
                                     {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight. */}
                                     <div className="pointer-events-none sticky bottom-3 z-20 flex h-0 items-end justify-center overflow-visible">
                                       <button
@@ -1545,13 +1611,15 @@ function GroupedItemBody({
         );
       }
 
-      // A bot's routine sent it, not the user: a quiet line saying what it asked, not a bubble from them.
+      // A routine sent it (a bot's, or the thread's own schedule), not the user: a quiet line saying what it asked, not a
+      // bubble from them. A thread's one-off reads as a reminder.
       if (item.intent?.kind === 'routine')
         return (
           <div className="my-1 flex items-center gap-2 type-small text-muted-soft">
             <CalendarClockIcon size={13} className="shrink-0" />
             <span className="min-w-0 truncate" title={item.text}>
-              Routine · {item.text.split('\n')[0]}
+              {item.intent.reminder ? 'Reminder' : 'Routine'} ·{' '}
+              {item.text.split('\n')[0]}
             </span>
             <span className="h-px flex-1 border-t border-hairline" />
           </div>

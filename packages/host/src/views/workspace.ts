@@ -48,14 +48,16 @@ export function workspaceView(
         const queued = ctx.queue.list(t.id);
         const waitingFrom = threadsWaiting(queued);
         const queuedBots = botsQueued(queued);
+        const {topicsCheckedTurns: _checked, topics, ...pub} = t;
 
         return {
-          ...t,
+          ...pub,
           status: ctx.threads.status(t.id),
           archivedAt: t.archivedAt ?? null,
           unread: t.unread ?? false,
           interrupted: t.interrupted ?? false,
           failed: t.failed ?? false,
+          ...(topics && topics.length >= 2 ? {topics} : {}),
           ...(lastTurnStatus && {lastTurnStatus}),
           ...(waitingFrom.length && {waitingFrom}),
           ...(queuedBots.length && {queuedBots}),

@@ -43,6 +43,7 @@ import {
   threadAfterArchive,
 } from '../threads/sidebar-order';
 import {threadOwnSettings} from '../threads/thread-defaults';
+import {createTopicTracker} from '../threads/thread-topics';
 import {
   worktreeService,
   type WorktreeService,
@@ -111,6 +112,7 @@ export function threadHandlers(
   const {settings, store} = ctx;
   /** In-flight `/btw` side questions, at most one per thread. */
   const btwRuns = new Map<string, AbortController>();
+  const topicTracker = createTopicTracker(ctx);
 
   /**
    * Takes ownership of a thread before starting or queueing a turn:
@@ -269,6 +271,7 @@ export function threadHandlers(
       if (!meta) throw new Error('Thread not found.');
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
+      void topicTracker.ensureBackfilled(id);
     },
 
     openOverview(projectId) {
@@ -388,6 +391,10 @@ export function threadHandlers(
 
     async getSession() {
       await ctx.syncFromDisk();
+
+      if (store.activeThreadId) {
+        void topicTracker.ensureBackfilled(store.activeThreadId);
+      }
 
       return ctx.sessionInfo();
     },
@@ -513,6 +520,8 @@ export function threadHandlers(
       else await ctx.startTurn(threadId, message);
 
       if (created && text.trim()) void retitle(threadId, text);
+      else if (!created && text.trim())
+        void topicTracker.onMessageSent(threadId, text, intent);
 
       return true;
     },
@@ -920,6 +929,7 @@ export function threadHandlers(
       const meta = store.thread(threadId);
       if (!title || !meta || meta.title !== before) return;
       store.updateThread(threadId, {title});
+      topicTracker.onRetitled(threadId, title);
       ctx.broadcastWorkspace();
     } catch (err) {
       console.error('Thread title error:', err);

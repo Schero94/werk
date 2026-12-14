@@ -648,6 +648,7 @@ function Transcript({
         <LiveTranscriptView
           store={transcriptStore}
           threadId={session.threadId}
+          topics={thread?.topics}
           loading={opening}
           pricing={session.pricing}
           onShowCost={turnsAfter => {

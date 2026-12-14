@@ -7,7 +7,10 @@ import {
   configFromCatalog,
   configFromCustom,
   DEFAULT_SMALL_MODELS,
+  detectTopicShift,
+  extractThreadTopics,
   generateThreadTitle,
+  isTrivialFollowUp,
   memoryLimits,
   minimalReasoning,
   snapshotCatalog,
@@ -135,4 +138,106 @@ test('minimal reasoning picks the level that thinks least', () => {
   // Without a budget the model doesn't think at all.
   const haiku = configFromCatalog(catalog, 'anthropic', 'claude-haiku-4-5')!;
   assert.equal(minimalReasoning(haiku).reasoning, null);
+});
+
+const mockJsonModel = (payload: unknown) =>
+  new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{type: 'text', text: JSON.stringify(payload)}],
+      finishReason: {unified: 'stop', raw: 'stop'},
+      usage: {
+        inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+        outputTokens: {total: 10, text: 10, reasoning: 0},
+      },
+      warnings: [],
+    }),
+  });
+
+test('isTrivialFollowUp skips short acks and keeps substantive messages', () => {
+  assert.equal(isTrivialFollowUp('looks good!'), true);
+  assert.equal(isTrivialFollowUp('yes do it'), true);
+  assert.equal(
+    isTrivialFollowUp(
+      'Switching gears: check why staging endpoints are returning 429s',
+    ),
+    false,
+  );
+});
+
+test('detectTopicShift returns cleaned title on shift and null on same topic or trivial follow-up', async () => {
+  let called = false;
+  const untouched = new MockLanguageModelV4({
+    doGenerate: async () => {
+      called = true;
+      throw new Error('should not be called');
+    },
+  });
+
+  assert.equal(
+    await detectTopicShift({
+      model: untouched,
+      currentTopic: 'Track Guardrails usage',
+      message: 'looks good',
+    }),
+    null,
+  );
+
+  assert.equal(called, false);
+
+  assert.equal(
+    await detectTopicShift({
+      model: mockJsonModel({shifted: false}),
+      currentTopic: 'Track Guardrails usage',
+      message:
+        'Can you also filter out self-hosted community instances from that funnel?',
+    }),
+    null,
+  );
+
+  assert.equal(
+    await detectTopicShift({
+      model: mockJsonModel({
+        shifted: true,
+        title: '"Q4 eval dashboard latency."',
+      }),
+      currentTopic: 'Track Guardrails usage',
+      message:
+        'Switching gears: check the Q4 eval dashboard p95 latency spikes since Tuesday.',
+    }),
+    'Q4 eval dashboard latency',
+  );
+});
+
+test('extractThreadTopics validates turn indices, fills missing turn 0, and dedupes adjacent labels', async () => {
+  const model = mockJsonModel({
+    topics: [
+      {turnIndex: 99, title: 'Hallucinated turn'},
+      {turnIndex: 3, title: 'Staging endpoint retry backoff'},
+      {turnIndex: 4, title: 'staging endpoint retry backoff'},
+      {turnIndex: 6, title: 'Q4 eval dashboard latency'},
+    ],
+  });
+
+  const result = await extractThreadTopics({
+    model,
+    threadTitle: 'How to track Guardrails usage',
+    turns: [
+      {turnIndex: 0, text: 'How should we track Guardrails usage in PostHog?'},
+      {
+        turnIndex: 3,
+        text: 'Why are staging model endpoints hitting 429 retry backoff?',
+      },
+      {turnIndex: 4, text: 'Can we check the staging rate limit bucket?'},
+      {
+        turnIndex: 6,
+        text: 'Finally check the Q4 eval dashboard p95 latency spikes.',
+      },
+    ],
+  });
+
+  assert.deepEqual(result, [
+    {turnIndex: 0, label: 'How to track Guardrails usage'},
+    {turnIndex: 3, label: 'Staging endpoint retry backoff'},
+    {turnIndex: 6, label: 'Q4 eval dashboard latency'},
+  ]);
 });

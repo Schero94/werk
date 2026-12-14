@@ -29,6 +29,8 @@ export type ThreadPatch = Partial<
     | 'privateTo'
     | 'owner'
     | 'placement'
+    | 'topics'
+    | 'topicsCheckedTurns'
   >
 >;
 
@@ -137,6 +139,12 @@ export class ThreadIndex {
           ...source.imported,
           turns: Math.min(turns, source.imported.turns),
         },
+      }),
+      ...(source.topics?.length && {
+        topics: source.topics.filter(t => t.turnIndex < turns),
+      }),
+      ...(source.topicsCheckedTurns !== undefined && {
+        topicsCheckedTurns: Math.min(source.topicsCheckedTurns, turns),
       }),
       owner: this.owner(now),
     };

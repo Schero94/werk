@@ -28,6 +28,8 @@ import {
 import {hasMark} from './thread-needs';
 import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
+import {ThreadTopicHoverCard} from './thread-topic-card';
+import {useThreadTopicHover} from './use-thread-topic-hover';
 
 /**
  * A thread in a list (the sidebar's Recent, the right panel's Threads): an optional `icon` before its title, then its
@@ -71,6 +73,7 @@ export function ThreadListRow({
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
   const [renaming, setRenaming] = useState(false);
+  const topicHover = useThreadTopicHover(thread, renaming);
 
   // Sub-threads go one level deep, so a sub-thread can't take one of its own; nor can a bot's own threads or archived
   // ones. The host says so for any other it refuses.
@@ -113,12 +116,16 @@ export function ThreadListRow({
       ) : (
         <SidebarRowMain
           className="gap-2 pr-1"
-          title={title}
+          title={topicHover.hasTopics ? undefined : title}
           onClick={open}
-          onMouseEnter={() => {
+          onMouseEnter={e => {
             if (!active) scheduleThreadPrefetch(thread.id);
+            topicHover.onMouseEnter(e.currentTarget.closest('li'));
           }}
-          onMouseLeave={() => cancelThreadPrefetch(thread.id)}
+          onMouseLeave={() => {
+            cancelThreadPrefetch(thread.id);
+            topicHover.onMouseLeave();
+          }}
         >
           {prefix}
           {icon && (
@@ -129,6 +136,12 @@ export function ThreadListRow({
           >
             {thread.title}
           </SidebarLabel>
+          {topicHover.hasTopics && (
+            <span
+              aria-hidden
+              className="h-[5px] w-[5px] shrink-0 rounded-full bg-muted-ink/45"
+            />
+          )}
           {note && (
             <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
               {note}
@@ -197,6 +210,16 @@ export function ThreadListRow({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      {topicHover.open && topicHover.pos && (
+        <ThreadTopicHoverCard
+          thread={thread}
+          active={active}
+          pos={topicHover.pos}
+          onMouseEnter={topicHover.cancelClose}
+          onMouseLeave={topicHover.onMouseLeave}
+          onClose={topicHover.closeNow}
+        />
+      )}
       {children}
     </li>
   );
