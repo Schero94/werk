@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 
-import type {ThreadPlan, ThreadStarterHost} from '@n8n-loop/core';
+import type {ScheduleCall, ThreadPlan, ThreadStarterHost} from '@n8n-loop/core';
 import type {
   AppProposal,
   ProposalChange,
@@ -8,6 +8,11 @@ import type {
 } from '@n8n-loop/protocol';
 import {threadMessageText} from '@n8n-loop/protocol/host-api/bots';
 import {answerSummary, runDigest} from '@n8n-loop/protocol/host-api/run-digest';
+import {
+  describeSchedule,
+  resolveSchedule,
+} from '@n8n-loop/protocol/host-api/schedule';
+import type {ThreadRoutine} from '@n8n-loop/protocol/host-api/thread-routines';
 
 import type {AppContext} from '../app-context';
 import {formatQueuedBotItem} from '../bots/bot-guidance';
@@ -216,6 +221,47 @@ export function threadStarterHost(
         : digest.answer;
 
     return `${head}\n\nWhat it last wrote:\n${answer}`;
+  };
+
+  /** The thread a schedule call is about: this one by default. A bot's conversation keeps its routines in loop_bots. */
+  const scheduleTarget = (threadId?: string) => {
+    const id = threadId?.trim() || parentId;
+    const t = store.thread(id);
+    const self = ctx.bots.ofThread(parentId);
+    if (!t || (t.privateTo && t.privateTo !== self?.id))
+      throw new Error(
+        `There is no thread with id ${id}. List them with action list.`,
+      );
+
+    if (ctx.bots.ofThread(id))
+      throw new Error(
+        id === parentId
+          ? "This is a bot's conversation: its schedules are its routines. Add or change one with loop_bots (action update, routines)."
+          : "That is a bot's conversation: its schedules are its routines, which loop_bots changes.",
+      );
+
+    return t;
+  };
+
+  /** A thread to add a schedule to: not an archived one, whose schedules are paused. */
+  const addTarget = (threadId?: string) => {
+    const t = scheduleTarget(threadId);
+    if (t.archivedAt)
+      throw new Error(
+        'That thread is archived, so its schedules are paused. Ask the user to unarchive it first.',
+      );
+
+    return t;
+  };
+
+  const findRoutine = (threadId: string, id: string): ThreadRoutine => {
+    const r = ctx.threadRoutines.list(threadId).find(x => x.id === id);
+    if (!r)
+      throw new Error(
+        `That thread has no schedule with id ${id}. List them with action schedules.`,
+      );
+
+    return r;
   };
 
   return {
@@ -861,6 +907,100 @@ export function threadStarterHost(
       return `Updated thread "${trimmed || t.title}" (${changed}).`;
     },
 
+    planSchedule(call: ScheduleCall): ThreadPlan | null {
+      const t = call.remove
+        ? scheduleTarget(call.threadId)
+        : addTarget(call.threadId);
+
+      // This thread's own schedules need no card, like reading its own state; another thread's are the user's call.
+      if (t.id === parentId) return null;
+      const had = call.id ? findRoutine(t.id, call.id) : undefined;
+      // A full thread is refused here, not after the user approves a card that can't be saved.
+      if (!call.remove && !had) ctx.threadRoutines.checkRoom(t.id);
+      // Fixed now, so a reminder in N minutes is saved for the time the card shows, however long the user takes.
+      const schedule = call.remove
+        ? undefined
+        : call.schedule
+          ? resolveSchedule(call.schedule, Date.now())
+          : had!.schedule;
+
+      const changes: ProposalChange[] = !schedule
+        ? [{label: 'Remove schedule', after: routineLine(had!)}]
+        : [
+            {
+              label: had ? 'Change schedule' : 'Schedule',
+              ...(had && {before: routineLine(had)}),
+              after: describeSchedule(schedule),
+            },
+            {label: 'Message', after: call.prompt ?? had?.prompt ?? ''},
+          ];
+
+      const place = places().find(
+        p =>
+          p.projectId === t.projectId &&
+          p.worktreeId === (t.worktreeId ?? null) &&
+          p.placement === t.placement,
+      );
+
+      return {
+        threadId: t.id,
+        title: t.title,
+        prompt: call.prompt ?? had?.prompt ?? '',
+        projectId: t.projectId,
+        worktreeId: t.worktreeId ?? null,
+        placement: t.placement,
+        places: place ? [place] : [],
+        changes,
+        ...(schedule && {schedule}),
+      };
+    },
+
+    schedule(call: ScheduleCall) {
+      const t = addTarget(call.threadId);
+      const had = call.id ? findRoutine(t.id, call.id) : undefined;
+      const schedule = call.schedule
+        ? resolveSchedule(call.schedule, Date.now())
+        : had?.schedule;
+
+      const prompt = call.prompt ?? had?.prompt;
+      if (!schedule || !prompt)
+        throw new Error('schedule needs a prompt and a schedule.');
+
+      const saved = ctx.threadRoutines.save(t.id, {
+        ...(had && {id: had.id}),
+        prompt,
+        schedule,
+      });
+
+      const where = t.id === parentId ? 'this thread' : `"${t.title}"`;
+      const when = describeSchedule(saved.schedule);
+
+      return `${had ? 'Changed' : 'Scheduled'} on ${where} (schedule_id ${saved.id}): ${when}${saved.nextRunAt ? `, next at ${new Date(saved.nextRunAt).toLocaleString()}` : ''}. When it's due, its message arrives in that thread as a new turn, even if nobody is watching${saved.schedule.kind === 'once' ? ', and the reminder is then removed' : ''}. The user sees it under the clock in the thread's header. Tell the user in a line.`;
+    },
+
+    schedules(threadId?: string) {
+      const t = scheduleTarget(threadId);
+      const list = ctx.threadRoutines.list(t.id);
+      const where = t.id === parentId ? 'This thread' : `"${t.title}"`;
+      if (!list.length) return `${where} has no schedules.`;
+
+      return [
+        `${where} has ${list.length} schedule${list.length === 1 ? '' : 's'}:`,
+        ...list.map(
+          r =>
+            `- schedule_id ${r.id}: ${describeSchedule(r.schedule)}${r.nextRunAt ? ` (next ${new Date(r.nextRunAt).toLocaleString()})` : ' (off)'}: ${r.prompt.split('\n')[0]}`,
+        ),
+      ].join('\n');
+    },
+
+    unschedule({threadId, id}) {
+      const t = scheduleTarget(threadId);
+      const had = findRoutine(t.id, id);
+      ctx.threadRoutines.remove(t.id, id);
+
+      return `Removed the schedule "${routineLine(had)}" from ${t.id === parentId ? 'this thread' : `"${t.title}"`}.`;
+    },
+
     async check(threadId) {
       if (threadId) {
         const t = store.thread(threadId);
@@ -880,4 +1020,9 @@ export function threadStarterHost(
       );
     },
   };
+}
+
+/** A schedule in one line: when, then what. */
+function routineLine(r: Pick<ThreadRoutine, 'schedule' | 'prompt'>): string {
+  return `${describeSchedule(r.schedule)}: ${r.prompt.split('\n')[0]}`;
 }
