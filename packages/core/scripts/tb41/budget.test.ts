@@ -1,11 +1,5 @@
 import assert from 'node:assert/strict';
-import {
-  existsSync,
-  mkdtempSync,
-  writeFileSync,
-  readFileSync,
-  rmSync,
-} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -36,12 +30,13 @@ test('counts input, both cache durations, hits and output', () => {
   assert.throws(() => charge(stream.replace('output_tokens', 'missing')));
 });
 
-test('reserve before fetch and retain reservation on incomplete stream', async t => {
+test('streams concurrently without a budget lock and records spend', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'tb41-'));
   const path = join(dir, 'budget.json');
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   process.env.TB41_BUDGET_DIR = dir;
   process.env.TB41_LIVE = 'instance-ai-494613';
+
   const send = () =>
     guardedFetch(
       'https://aiplatform.googleapis.com/v1/projects/instance-ai-494613/locations/global/publishers/anthropic/models/claude-opus-5-5:streamRawPredict',
@@ -55,30 +50,20 @@ test('reserve before fetch and retain reservation on incomplete stream', async t
       },
     );
 
-  const read = () => JSON.parse(readFileSync(path, 'utf8'));
-  const mock = t.mock.method(globalThis, 'fetch', async () => {
-    if (!existsSync(join(dir, 'uncapped'))) assert.equal(read().pending, true);
-
-    return new Response(stream);
-  });
-
-  writeFileSync(
-    path,
-    JSON.stringify({spent: 1890000000, calls: 0, pending: false}),
+  const mock = t.mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(stream),
   );
 
-  await send();
-  assert.equal(read().spent, 1890001280);
-  await assert.rejects(send());
-  assert.equal(mock.mock.callCount(), 1);
-  writeFileSync(join(dir, 'uncapped'), '');
-  await (await send()).text();
-  assert.equal(read().spent, 1890002560);
-  rmSync(join(dir, 'uncapped'));
-  writeFileSync(path, JSON.stringify({spent: 0, calls: 0, pending: false}));
-  mock.mock.mockImplementation(async () => new Response('broken'));
-  await assert.rejects(send());
-  await assert.rejects(send());
-  assert.equal(mock.mock.callCount(), 3);
-  assert.equal(read().pending, true);
+  writeFileSync(path, JSON.stringify({spent: 0, calls: 0}));
+
+  // Two overlapping requests succeed without locking.
+  const [r1, r2] = await Promise.all([send(), send()]);
+  await Promise.all([r1.text(), r2.text()]);
+  assert.equal(mock.mock.callCount(), 2);
+
+  const ledger = JSON.parse(readFileSync(path, 'utf8'));
+  assert.equal(ledger.spent, 2560);
+  assert.equal(ledger.calls, 2);
 });

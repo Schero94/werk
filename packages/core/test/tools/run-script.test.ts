@@ -1228,3 +1228,47 @@ test('run_script receives intact large JSON from sh(), catalog/MCP call(), and f
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('run_script does not emit unhandledRejection when an un-awaited fs.list is aborted on script error', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('a.txt', 'hello');
+  const tool = runScriptTool();
+  const rejections: unknown[] = [];
+
+  const onUnhandled = (reason: unknown) => {
+    rejections.push(reason);
+  };
+
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    const res = await tool.run(
+      {
+        title: 'forgot await on fs.list',
+        code: `
+          const files = fs.list('.', '*');
+          for (const f of files) {
+            log(f);
+          }
+        `,
+      },
+      {
+        sandbox,
+        callId: 'c-unawaited',
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    assert.equal(res.ok, false);
+    assert.match(res.output, /files is not iterable/);
+
+    // Allow the aborted child process callback to settle.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.deepEqual(rejections, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    rmSync(dir, {recursive: true, force: true});
+  }
+});

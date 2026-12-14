@@ -1,11 +1,15 @@
-"""Host-side Loop agent for Harbor 0.28.0; only task commands cross into Docker."""
+"""Host-side and in-container Loop agents for Harbor 0.28.0."""
 
 import asyncio
 import json
 import os
 import re
+import shlex
+import shutil
 import signal
 import subprocess
+import tarfile
+import urllib.request
 from contextlib import suppress
 from pathlib import Path
 
@@ -16,6 +20,10 @@ from harbor.models.agent.context import AgentContext
 from harbor.models.trial.paths import TrialPaths
 
 CORE = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[4]
+CLI_BUNDLE = REPO_ROOT / "apps" / "cli" / "dist" / "loop.mjs"
+NODE_VERSION = os.environ.get("LOOP_CLI_NODE_VERSION", "v24.15.0")
+NODE_CACHE_DIR = Path.home() / ".cache" / "n8n-loop" / "tb41"
 OUTPUT_LIMIT = 16_000
 
 
@@ -69,6 +77,52 @@ def _output(result: ExecResult) -> str:
     if len(text) + len(suffix) > OUTPUT_LIMIT:
         suffix = "\n[truncated]" + suffix
     return text[: OUTPUT_LIMIT - len(suffix)] + suffix
+
+
+def _normalize_node_arch(uname_m: str) -> str:
+    arch = uname_m.strip().lower()
+    if arch in ("x86_64", "amd64"):
+        return "x64"
+    if arch in ("aarch64", "arm64"):
+        return "arm64"
+    raise RuntimeError(f"Unsupported container architecture for Node 24: {uname_m!r}")
+
+
+def _ensure_cached_linux_node(arch: str) -> Path:
+    override = os.environ.get("LOOP_CLI_NODE_BIN")
+    if override:
+        path = Path(override)
+        if not path.is_file():
+            raise RuntimeError(f"LOOP_CLI_NODE_BIN not found: {path}")
+        return path
+
+    NODE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"node-{NODE_VERSION}-linux-{arch}"
+    binary = NODE_CACHE_DIR / name / "bin" / "node"
+    if binary.is_file():
+        return binary
+
+    tarball = NODE_CACHE_DIR / f"{name}.tar.xz"
+    url = f"https://nodejs.org/dist/{NODE_VERSION}/{name}.tar.xz"
+    tmp_tar = tarball.with_suffix(".tar.xz.tmp")
+    urllib.request.urlretrieve(url, tmp_tar)
+    tmp_tar.replace(tarball)
+
+    extract_dir = NODE_CACHE_DIR / f".{name}.extract"
+    if extract_dir.exists():
+        shutil.rmtree(extract_dir)
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(tarball, "r:xz") as tf:
+        member = tf.getmember(f"{name}/bin/node")
+        tf.extract(member, extract_dir)
+    extracted_node = extract_dir / name / "bin" / "node"
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    extracted_node.replace(binary)
+    binary.chmod(0o755)
+    shutil.rmtree(extract_dir, ignore_errors=True)
+    with suppress(OSError):
+        tarball.unlink()
+    return binary
 
 
 class LoopAgent(BaseAgent):
@@ -138,3 +192,126 @@ class LoopAgent(BaseAgent):
                 os.killpg(proc.pid, signal.SIGKILL)
             await proc.communicate()
             raise
+
+
+class LoopCliAgent(BaseAgent):
+    """In-container n8n Loop CLI agent talking to a host-side metered Vertex proxy."""
+
+    @staticmethod
+    def name() -> str:
+        return "loop-cli"
+
+    def version(self) -> str:
+        return "1"
+
+    async def setup(self, environment: BaseEnvironment) -> None:
+        if not CLI_BUNDLE.is_file():
+            raise RuntimeError(
+                f"Missing CLI bundle at {CLI_BUNDLE}. Run: pnpm --filter @n8n-loop/cli build"
+            )
+
+        uname = await environment.exec(command="uname -m", timeout_sec=15)
+        if uname.return_code != 0 or not uname.stdout:
+            raise RuntimeError(f"Failed to detect container arch: {uname.stderr}")
+        arch = _normalize_node_arch(uname.stdout)
+        node_bin = await asyncio.to_thread(_ensure_cached_linux_node, arch)
+
+        mkdir = await environment.exec(command="mkdir -p /opt/loop", timeout_sec=15)
+        if mkdir.return_code != 0:
+            raise RuntimeError(f"Failed to create /opt/loop: {mkdir.stderr}")
+
+        await environment.upload_file(source_path=node_bin, target_path="/opt/loop/node")
+        await environment.upload_file(
+            source_path=CLI_BUNDLE, target_path="/opt/loop/loop.mjs"
+        )
+        chmod = await environment.exec(
+            command="chmod +x /opt/loop/node /opt/loop/loop.mjs", timeout_sec=15
+        )
+        if chmod.return_code != 0:
+            raise RuntimeError(f"Failed to chmod /opt/loop binaries: {chmod.stderr}")
+
+    async def run(
+        self, instruction: str, environment: BaseEnvironment, context: AgentContext
+    ) -> None:
+        proxy = await asyncio.create_subprocess_exec(
+            "pnpm",
+            "exec",
+            "tsx",
+            "scripts/tb41/vertex-proxy.ts",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "0",
+            cwd=CORE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+        try:
+            assert proxy.stdout
+            ready_line = await asyncio.wait_for(proxy.stdout.readline(), timeout=30)
+            if not ready_line:
+                err = await proxy.stderr.read() if proxy.stderr else b""
+                raise RuntimeError(
+                    f"Vertex proxy exited before ready: {err.decode(errors='replace')}"
+                )
+            info = json.loads(ready_line)
+            port = int(info["port"])
+            base_url = f"http://host.docker.internal:{port}"
+
+            model = os.environ.get("LOOP_CLI_MODEL", "vertex/claude-opus-5-5")
+            effort = os.environ.get("LOOP_CLI_EFFORT", "max")
+            memory_model = os.environ.get(
+                "LOOP_CLI_MEMORY_MODEL", "vertex/claude-haiku-5-5"
+            )
+
+            script_mode_flag = (
+                "--no-script-mode"
+                if os.environ.get("LOOP_CLI_SCRIPT_MODE", "1").lower() in ("0", "false", "no", "off")
+                else "--script-mode"
+            )
+
+            cmd = " ".join(
+                [
+                    "/opt/loop/node",
+                    "/opt/loop/loop.mjs",
+                    "-p",
+                    shlex.quote(instruction),
+                    "--model",
+                    shlex.quote(model),
+                    "--effort",
+                    shlex.quote(effort),
+                    "--memory-model",
+                    shlex.quote(memory_model),
+                    script_mode_flag,
+                    "--output",
+                    "stream-json",
+                    "--no-session-persistence",
+                    "--base-url",
+                    shlex.quote(base_url),
+                ]
+            )
+
+            result = await environment.exec(command=cmd)
+            self.logs_dir.mkdir(parents=True, exist_ok=True)
+            (self.logs_dir / "loop-cli.jsonl").write_text(
+                result.stdout or "", encoding="utf-8"
+            )
+            if result.stderr:
+                (self.logs_dir / "loop-cli.stderr.log").write_text(
+                    result.stderr, encoding="utf-8"
+                )
+            if result.return_code != 0:
+                detail = (result.stderr or "").strip() or (result.stdout or "")[-500:].strip()
+                raise RuntimeError(
+                    f"loop-cli exited with status {result.return_code}: {detail[:500]}"
+                )
+        finally:
+            with suppress(ProcessLookupError):
+                os.killpg(proxy.pid, signal.SIGTERM)
+            try:
+                await asyncio.wait_for(proxy.wait(), timeout=5)
+            except asyncio.TimeoutError:
+                with suppress(ProcessLookupError):
+                    os.killpg(proxy.pid, signal.SIGKILL)
+                await proxy.communicate()

@@ -23,11 +23,18 @@
       "ignoreDependencies": ["@fontsource-variable/inter"]
     },
     "packages/core": {
-      "entry": ["scripts/*.{mjs,ts}", "scripts/agent-speed-eval/runner.ts"]
+      "entry": [
+        "scripts/*.{mjs,ts}",
+        "scripts/agent-speed-eval/runner.ts",
+        "scripts/tb41/*.ts"
+      ]
     },
     "packages/host": {
       "entry": ["scripts/*.ts", "evals/memory/run-*.ts"],
       "ignoreDependencies": ["@fontsource-variable/inter", "elkjs", "mermaid"]
+    },
+    "apps/cli": {
+      "entry": ["src/index.ts", "scripts/*.mjs"]
     }
   }
 }

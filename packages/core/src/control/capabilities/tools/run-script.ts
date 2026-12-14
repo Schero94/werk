@@ -226,6 +226,21 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const scriptSteps: ScriptStep[] = [];
       let remainingOutput = MAX_TRACE_OUTPUT_CHARS;
 
+      // Attach a no-op rejection handler on every async helper promise returned
+      // to the script so un-awaited calls that later reject (e.g. AbortError
+      // when the script throws or times out) never crash the host process with
+      // unhandledRejection, while callers that do await still receive the error.
+      const guarded = <Args extends unknown[], Result>(
+        fn: (...args: Args) => Promise<Result>,
+      ): ((...args: Args) => Promise<Result>) => {
+        return (...args: Args): Promise<Result> => {
+          const p = fn(...args);
+          p.catch(() => {});
+
+          return p;
+        };
+      };
+
       // Reserve slots before validation/approval so parallel calls retain start order.
       // Only shell commands opt into output capture, never files or catalog payloads.
       const traced = <Args extends unknown[], Result>(
@@ -234,9 +249,9 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         subject: (args: Args) => unknown = args => args[0],
         finish?: (step: ScriptStep, result: Result) => void,
       ) => {
-        if (background) return fn;
+        if (background) return guarded(fn);
 
-        return async (...args: Args): Promise<Result> => {
+        return guarded(async (...args: Args): Promise<Result> => {
           if (scriptSteps.length >= MAX_SCRIPT_STEPS) return fn(...args);
           const label = subject(args);
           const step: ScriptStep = {
@@ -260,7 +275,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             step.status = 'error';
             throw err;
           }
-        };
+        });
       };
 
       const execute = async (
@@ -906,7 +921,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 logFile: s.logFile,
               };
             },
-            wait: async (id: string, waitMs = 60_000) => {
+            wait: guarded(async (id: string, waitMs: number = 60_000) => {
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
 
@@ -937,7 +952,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 ...(s.error ? {error: s.error} : {}),
                 logFile: s.logFile,
               };
-            },
+            }),
             stop: (id: string) => {
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);

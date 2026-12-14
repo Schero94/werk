@@ -138,18 +138,25 @@ export class LocalSandbox implements Sandbox {
     args: readonly string[],
     opts: RunOptions,
   ): Promise<RunResult> {
+    const signal = opts.signal;
+    if (signal?.aborted) return Promise.reject(abortError(signal));
+
     return new Promise((resolve, reject) => {
-      execFile(
+      // Abort is handled here rather than via execFile's `signal` option: when the binary is missing (ENOENT),
+      // Node's abort path kills pid 0 and sends SIGTERM to this process's whole group, ending the turn.
+      const child = execFile(
         file,
         [...args],
         {
           cwd: opts.cwd,
-          signal: opts.signal,
           timeout: opts.timeoutMs,
           maxBuffer: opts.maxBuffer ?? 16 * 1024 * 1024,
           encoding: 'utf8',
         },
         (err, stdout, stderr) => {
+          signal?.removeEventListener('abort', onAbort);
+          if (signal?.aborted)
+            return reject(Object.assign(abortError(signal), {stderr}));
           if (!err) return resolve({exitCode: 0, stdout, stderr});
           const code = (err as {code?: unknown}).code;
           if (typeof code === 'number')
@@ -157,6 +164,12 @@ export class LocalSandbox implements Sandbox {
           reject(Object.assign(err, {stderr}));
         },
       );
+
+      function onAbort() {
+        if (child.pid !== undefined && child.exitCode === null) child.kill();
+      }
+
+      signal?.addEventListener('abort', onAbort, {once: true});
     });
   }
 
@@ -459,4 +472,14 @@ function isRootPath(p: string): boolean {
   const norm = path.normalize(p);
 
   return norm === '.' || norm === './' || norm === '';
+}
+
+function abortError(signal: AbortSignal): Error {
+  return Object.assign(
+    new Error('The operation was aborted', {cause: signal.reason}),
+    {
+      name: 'AbortError',
+      code: 'ABORT_ERR',
+    },
+  );
 }
