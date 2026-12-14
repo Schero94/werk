@@ -249,9 +249,12 @@ export function MainPage(props: Props): ReactNode {
       return (
         <UsagePage
           entries={props.usage.entries}
+          hourlyEntries={props.usage.hourlyEntries}
           error={props.usage.error}
+          hourlyError={props.usage.hourlyError}
           workspace={workspace}
           bots={props.bots?.bots ?? []}
+          onClose={() => nav.uncover('usage')}
           onOpenThread={id => {
             nav.uncover('usage');
             void host.openThread(id);

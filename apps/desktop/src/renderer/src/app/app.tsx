@@ -594,7 +594,7 @@ export function App() {
     placeWorktreeId,
   );
 
-  const usage = useUsage(workspace);
+  const usage = useUsage(workspace, showUsage);
   const memoryProjects = useMemo(
     () => workspace?.projects ?? [],
     [workspace?.projects],
