@@ -106,6 +106,7 @@ test('porcelainV2Summary extracts branch, upstream ahead count, and dirty/unmerg
     unmerged: 1,
     branch: 'feat/fast',
     upstreamAhead: 3,
+    upstreamBehind: 1,
   });
 
   assert.deepEqual(
@@ -115,6 +116,7 @@ test('porcelainV2Summary extracts branch, upstream ahead count, and dirty/unmerg
       unmerged: 0,
       branch: null,
       upstreamAhead: null,
+      upstreamBehind: null,
     },
   );
 });

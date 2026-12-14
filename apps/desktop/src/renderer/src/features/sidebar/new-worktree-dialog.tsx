@@ -215,7 +215,7 @@ export function NewWorktreeDialog({
     if (!r) return;
     onCreate(
       r.kind === 'create'
-        ? {branch: r.name, ...(createFrom && {from: createFrom}), placement}
+        ? {branch: r.name, placement}
         : {existing: r.branch.ref, placement},
     );
 

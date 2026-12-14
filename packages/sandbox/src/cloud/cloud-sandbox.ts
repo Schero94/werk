@@ -715,20 +715,32 @@ export class CloudSandbox implements Sandbox {
         `origin/${wt.branch}`,
       ]);
     } else {
-      const base = wt.baseBranch
+      const baseShort = wt.baseBranch?.startsWith('origin/')
+        ? wt.baseBranch.slice('origin/'.length)
+        : wt.baseBranch;
+
+      const base = baseShort
         ? (
             await run([
               'show-ref',
               '--verify',
               '--quiet',
-              `refs/remotes/origin/${wt.baseBranch}`,
+              `refs/remotes/origin/${baseShort}`,
             ])
           ).exitCode === 0
-          ? `origin/${wt.baseBranch}`
-          : wt.baseBranch
+          ? `origin/${baseShort}`
+          : wt.baseBranch!
         : 'HEAD';
 
-      res = await run(['worktree', 'add', '-b', wt.branch, wt.path, base]);
+      res = await run([
+        'worktree',
+        'add',
+        ...(base.startsWith('origin/') ? ['--no-track'] : []),
+        '-b',
+        wt.branch,
+        wt.path,
+        base,
+      ]);
     }
 
     if (res.exitCode !== 0) {

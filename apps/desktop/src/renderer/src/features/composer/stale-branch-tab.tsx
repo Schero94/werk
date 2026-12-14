@@ -142,6 +142,7 @@ export function StaleBranchTab({
   const onDefault = Boolean(
     branch && defaultBranch && branch === defaultBranch,
   );
+
   const behind = onDefault ? (status?.current.upstreamBehind ?? 0) : 0;
   const age = onDefault ? formatStaleAge(status?.current.headCommitAt) : null;
 
@@ -162,8 +163,16 @@ export function StaleBranchTab({
       const res = await host.pullCurrent(projectId, placement);
       refreshRef.current?.();
 
+      if (res.queued) return;
+
       if (res.conflicts.length > 0) {
         setErrorState({key, message: res.message});
+
+        return;
+      }
+
+      if (res.warnings.length > 0) {
+        setErrorState({key, message: res.warnings[0] ?? res.message});
 
         return;
       }
@@ -239,8 +248,17 @@ export function StaleBranchTab({
                   disabled={pulling}
                   onClick={() => {
                     const next = !autoPull;
-                    void onAutoPull(next);
-                    if (next) void pull();
+                    void onAutoPull(next)
+                      .then(() => {
+                        if (next) void pull();
+                      })
+                      .catch(err => {
+                        setErrorState({
+                          key,
+                          message:
+                            err instanceof Error ? err.message : String(err),
+                        });
+                      });
                   }}
                   className={cn(
                     TAB_ACTION,
