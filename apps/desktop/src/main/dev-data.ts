@@ -95,7 +95,7 @@ export function cloneStableData(stableDir: string, dest: string): void {
 
       if (existsSync(pg)) {
         cloneEntry(pg, join(dbDest, 'pg'));
-        // PGlite leaves postmaster.pid while the stable app runs; clear it so the clone starts cleanly.
+        // Postgres leaves postmaster.pid while the stable app runs; clear it so the clone starts cleanly.
         rmSync(join(dbDest, 'pg', 'postmaster.pid'), {force: true});
       }
 

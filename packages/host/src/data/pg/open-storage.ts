@@ -131,7 +131,7 @@ export async function openStorage(
   try {
     // What the database had is older than the files: they were the data since it was last turned off.
     // Run inside a transaction on `tx`, using a temporary `pgStorage(tx, ...)` so copy writes don't deadlock on
-    // PgliteSql's outer queue.
+    // the outer connection.
     const count = await db.sql.transaction(async tx => {
       await clearDatabase(db, tx);
       const txDb = pgStorage(tx, {

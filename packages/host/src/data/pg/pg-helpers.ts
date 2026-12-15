@@ -52,5 +52,5 @@ export const nextVersion = async (sql: Sql): Promise<number> => {
   return Number(rows[0]!.v);
 };
 
-/** Default tenant id used by local PGlite databases and single-tenant tests. */
+/** Default tenant id used by local Postgres databases and single-tenant tests. */
 export const LOCAL_ACCOUNT_ID = 'local';

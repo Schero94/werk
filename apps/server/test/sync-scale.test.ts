@@ -103,7 +103,7 @@ test(
       const token = await signInLocal(base, `scale-${Date.now()}@n8n.io`);
       const auth = {authorization: `Bearer ${token}`};
 
-      // 1. Seed a heavy local PGlite database: 1,000 threads (including 3 large ~120 KB threads) + 3 blobs (including a 1.5 MB binary).
+      // 1. Seed a heavy local Postgres database: 1,000 threads (including 3 large ~120 KB threads) + 3 blobs (including a 1.5 MB binary).
       const THREAD_COUNT = 1000;
       const localOpen = await openStorage(localDir, true);
       const local = localOpen.storage;
@@ -331,7 +331,7 @@ test(
         assert.equal(noopDiff.threadIds.length, 0);
         assert.equal(noopDiff.blobKeys.length, 0);
 
-        // 4. Incremental download into a fresh local PGlite (simulating sign-out copy-down).
+        // 4. Incremental download into a fresh local Postgres (simulating sign-out copy-down).
         const tDownload = performance.now();
         const restoredOpen = await openStorage(restoredDir, true);
         const restored = restoredOpen.storage;

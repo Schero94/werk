@@ -305,7 +305,7 @@ export async function purgeExpiredArchivedThreads(
 
     await ctx.store.flush();
     ctx.broadcastWorkspace();
-    // Use non-rewriting VACUUM so background GC never monopolizes PGlite's single connection with VACUUM FULL.
+    // Use non-rewriting VACUUM so background GC never locks tables with VACUUM FULL.
     await ctx.storage.compact?.('standard');
   }
 
@@ -619,7 +619,7 @@ export class ArchivePurger {
 
       // Run non-rewriting VACUUM when the one-time upgrade pass or orphan sweep removed DB rows and
       // purgeExpiredArchivedThreads did not already compact. Never run VACUUM FULL automatically in the
-      // background: rewriting every table monopolizes PGlite's single connection for tens of seconds.
+      // background: rewriting every table locks it for tens of seconds.
       const needsExtraCompact =
         (isUpgradeGc || sweep.removedDbThreadLogs > 0) &&
         result.deletedThreads.length === 0;

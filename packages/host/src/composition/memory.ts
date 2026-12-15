@@ -41,7 +41,7 @@ export interface MemoryDeps {
   learnedFor(projectId: string): ReturnType<AppContext['learnedFor']>;
 }
 
-/** Long-term memory store implemented by either `PgMemoryStore` (Postgres/PGlite) or `JsonMemoryStore` (files/memory). */
+/** Long-term memory store implemented by either `PgMemoryStore` (Postgres) or `JsonMemoryStore` (files/memory). */
 type HostMemoryStore = MemoryStore & {
   adopt(
     entries: readonly MemoryEntry[],

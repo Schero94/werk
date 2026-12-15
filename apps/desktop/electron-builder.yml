@@ -11,7 +11,6 @@ files:
   - out/renderer/**
   - '!out/**/*.map'
   - '!**/node_modules/**/*.map'
-  - '!**/node_modules/@electric-sql/pglite/dist/**/*.tar.gz'
   - resources/**
   - package.json
 # The skills shipped with the app (canvas, prototype…), as plain files the agent's shell can read: Resources/skills.
@@ -29,12 +28,11 @@ extraResources:
   - from: node_modules/@fontsource-variable/inter/files
     to: kit
     filter: [inter-latin-wght-normal.woff2]
-# node-pty, embedded-postgres, @vscode/ripgrep, and PGlite (for one-time PGlite -> Postgres 17 upgrade migration) must live outside app.asar.
+# node-pty, embedded-postgres and @vscode/ripgrep must live outside app.asar.
 asarUnpack:
   - '**/node_modules/node-pty/**'
   - '**/node_modules/embedded-postgres/**'
   - '**/node_modules/@embedded-postgres/**'
-  - '**/node_modules/@electric-sql/pglite/**'
   - '**/node_modules/@vscode/ripgrep*/**'
 afterPack: scripts/after-pack.mjs
 npmRebuild: true

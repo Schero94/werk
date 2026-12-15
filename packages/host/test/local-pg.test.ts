@@ -12,7 +12,34 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {clearStalePid, startEmbeddedPostgres} from '../src/data/pg/local-pg.ts';
+import {
+  assertSupportedCluster,
+  clearStalePid,
+  startEmbeddedPostgres,
+} from '../src/data/pg/local-pg.ts';
+
+test('assertSupportedCluster refuses an old PGlite (Postgres 18) folder with upgrade steps', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-old-'));
+
+  try {
+    writeFileSync(join(dir, 'PG_VERSION'), '18\n');
+    assert.throws(() => assertSupportedCluster(dir), /0\.1\.56 to 0\.1\.78/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('assertSupportedCluster accepts a Postgres 17 folder and an empty one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-ok-'));
+
+  try {
+    assertSupportedCluster(dir);
+    writeFileSync(join(dir, 'PG_VERSION'), '17\n');
+    assertSupportedCluster(dir);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
 
 test('clearStalePid removes postmaster.pid for a dead process', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'n8n-loop-pg-dead-'));

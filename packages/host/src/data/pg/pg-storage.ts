@@ -36,7 +36,7 @@ export function pgStorage(
     accountId?: string;
     workspace?: (records: PgRecords) => DataBackend;
     mirror?: {names: readonly string[]; to: DocumentStore};
-    /** Allow `VACUUM FULL` during compaction (true only for single-user local PGlite, never shared Cloud SQL). */
+    /** Allow `VACUUM FULL` during compaction (true only for single-user local Postgres, never shared Cloud SQL). */
     canFullVacuum?: boolean;
     /** True when multiple server instances share this Postgres database (disables single-writer cache assumptions). */
     sharedWriter?: boolean;

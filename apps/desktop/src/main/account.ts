@@ -59,7 +59,7 @@ function isSessionSynced(session: StoredAccountSession | null): boolean {
 /**
  * Manages the optional cloud account on desktop: stores the session token in OS keychain (`safeStorage`), drives
  * loopback PKCE sign-in in the system browser, uploads local storage on sign-in, copies account storage down to local
- * PGlite on sign-out, and keeps the user's `gh auth token` synced to the account.
+ * Postgres on sign-out, and keeps the user's `gh auth token` synced to the account.
  *
  * When signed out (the default for all existing users), nothing here runs except reading the absent file.
  */
@@ -397,7 +397,7 @@ export class AccountManager {
 
   /**
    * Starts a loopback PKCE sign-in in the system browser against `serverUrl`, exchanges the code for a session token,
-   * uploads the user's local PGlite storage into the account (merge mode, never clobbering existing account data),
+   * uploads the user's local storage into the account (merge mode, never clobbering existing account data),
    * syncs `gh auth token`, and calls `onSignedIn` so main can switch the window to the cloud host.
    */
   async signIn(
@@ -539,7 +539,7 @@ export class AccountManager {
   }
 
   /**
-   * Signs out of the cloud account: copies the account's storage snapshot down into the local PGlite database
+   * Signs out of the cloud account: copies the account's storage snapshot down into the local Postgres database
    * (so the user keeps all threads, projects, settings, and keys locally), revokes the session on the server,
    * clears the stored token, and calls `onSignedOut` so main boots the local host again.
    */
@@ -558,7 +558,7 @@ export class AccountManager {
 
     const wasRemote = this.usesRemoteHost;
 
-    // Stop any background upload before copying down cloud state so local PGlite has no concurrent reader.
+    // Stop any background upload before copying down cloud state so local Postgres has no concurrent reader.
     await this.stopBackgroundSync();
     this.clearPendingSync();
 
@@ -855,7 +855,7 @@ export class AccountManager {
   /**
    * Runs a manual download of cloud account data into local storage.
    * When the desktop is still running on the local host (`!isSessionSynced(session)`), pauses the local host around
-   * the write so local PGlite has no concurrent writer, then restarts it.
+   * the write so local Postgres has no concurrent writer, then restarts it.
    */
   private runManualDownload(
     session: StoredAccountSession,

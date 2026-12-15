@@ -2,7 +2,7 @@ import {Pool, type PoolClient, types} from 'pg';
 
 import {param, type Sql, type SqlValue} from './sql';
 
-// Match PGlite's text handling for int8 (OID 20): storage code parses timestamps/numbers explicitly.
+// Keep int8 (OID 20) as text: storage code parses timestamps/numbers explicitly.
 types.setTypeParser(20, v => v);
 
 /** How long one statement may take before Postgres cancels it. */

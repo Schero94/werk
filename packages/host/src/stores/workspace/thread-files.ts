@@ -79,7 +79,7 @@ export class ThreadFiles {
     return new TurnHistory(this.turnsDir(id), id);
   }
 
-  /** Windowed read of a single 1-based turn when backed by Postgres/PGlite. */
+  /** Windowed read of a single 1-based turn when backed by Postgres. */
   async readTurnWindow(
     id: string,
     turn: number,
@@ -89,7 +89,7 @@ export class ThreadFiles {
     return this.log.readTurnWindow(id, turn);
   }
 
-  /** Paged turn summary list when backed by Postgres/PGlite. */
+  /** Paged turn summary list when backed by Postgres. */
   async listTurnSummaries(
     id: string,
     offset?: number,
@@ -377,7 +377,7 @@ export class ThreadFiles {
   async remove(id: string): Promise<void> {
     this.turnHistory(id).remove();
     await this.log.remove(id);
-    // Clean any legacy pre-database JSON files left beside PGlite as well as attachments, subagents, and imports.
+    // Clean any legacy pre-database JSON files left beside the database as well as attachments, subagents, and imports.
     rmSync(join(this.dir, `${id}.json`), {force: true});
     rmSync(join(this.dir, `${id}.journal.jsonl`), {force: true});
     rmSync(this.attachmentsDir(id), {recursive: true, force: true});

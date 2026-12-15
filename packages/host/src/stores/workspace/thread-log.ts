@@ -126,11 +126,11 @@ export interface ThreadLog {
   releaseLease?(id: string, owner: string): Promise<void>;
   /** Current unexpired lease holder for `id`, or `null` when nobody holds an active lease. */
   leaseOwner?(id: string, now?: number): Promise<string | null>;
-  /** Full-text search across saved thread messages (supported by Postgres/PGlite and RemoteStorage). */
+  /** Full-text search across saved thread messages (supported by Postgres and RemoteStorage). */
   search?(options: ThreadSearchOptions): Promise<ThreadSearchHit[]>;
   /** Backfills missing `search_text` values on existing `thread_messages` rows (idempotent). */
   backfillSearchText?(batchSize?: number): Promise<number>;
-  /** Windowed read of a single 1-based user turn without loading the whole thread (Postgres/PGlite). */
+  /** Windowed read of a single 1-based user turn without loading the whole thread (Postgres). */
   readTurnWindow?(
     id: string,
     turn: number,

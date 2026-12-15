@@ -16,7 +16,7 @@ export interface SearchThreadsQuery {
 }
 
 /**
- * Searches past thread transcripts in Postgres/PGlite (`thread_messages.search_tsv`) plus thread titles,
+ * Searches past thread transcripts in Postgres (`thread_messages.search_tsv`) plus thread titles,
  * joining hits with thread metadata (title, project name, updatedAt, turn) from `WorkspaceStore`.
  * Excludes the calling thread so results point to other conversations.
  */
