@@ -151,6 +151,7 @@ export function ModelsTab({
     return (
       <>
         <ProviderPage
+          key={`${credential.id}/${credential.baseURL}/${credential.hasKey}`}
           credential={credential}
           settings={settings}
           onBack={() => setOpen(null)}
@@ -211,13 +212,13 @@ export function ModelsTab({
 
       <SettingsSection
         title="Connected"
-        hint="Open a provider to manage its key and choose its models."
+        hint="Open a provider to manage its key and model settings."
       >
         {settings.credentials.length === 0 ? (
           <SettingsCard>
             <SettingsRow
               title="No providers yet"
-              description="Connect one below to choose which of its models you can chat with."
+              description="Connect a provider to see its models in chat."
             />
           </SettingsCard>
         ) : (
@@ -238,7 +239,7 @@ export function ModelsTab({
                   <ProviderAvatar providerId={c.providerId} name={c.name} />
                 }
                 title={c.name}
-                description={connectedDetail(c, settings)}
+                description={connectedDetail(c)}
               >
                 <CredentialStatusDot credential={c} />
                 <ChevronRightIcon
@@ -264,6 +265,7 @@ export function ModelsTab({
                 description={m.providerName}
               >
                 <ModelControls
+                  removable
                   model={m}
                   credentials={settings.credentials}
                   showCredential
@@ -380,12 +382,12 @@ export function ModelsTab({
   );
 }
 
-function connectedDetail(c: CredentialSummary, settings: AppSettings) {
+function connectedDetail(c: CredentialSummary) {
   const host = c.baseURL ? new URL(c.baseURL).host : null;
-  const count = settings.models.filter(m => m.credentialId === c.id).length;
+  const count = c.modelCount;
 
   return [
-    `${count} ${count === 1 ? 'model' : 'models'} enabled`,
+    `${count} ${count === 1 ? 'model' : 'models'}`,
     c.providerId === CUSTOM || c.providerId === 'bifrost' ? host : null,
   ]
     .filter(Boolean)

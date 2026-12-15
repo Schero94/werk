@@ -83,7 +83,7 @@ export type CustomModelPrice = z.infer<typeof CustomModelPrice>;
 export const ModelKeySource = z.enum(['credential', 'env', 'missing']);
 export type ModelKeySource = z.infer<typeof ModelKeySource>;
 
-/** A model the user has enabled, as clients see it. Never contains a key. */
+/** A model available to clients. Never contains a key. */
 export const ModelSummary = z.object({
   id: z.string(),
   name: z.string(),
@@ -91,6 +91,8 @@ export const ModelSummary = z.object({
   providerName: z.string(),
   modelId: z.string(),
   source: z.enum(['catalog', 'custom']),
+  /** True for a catalog model attached separately to a connection. */
+  removable: z.boolean().optional(),
   adapter: AdapterId,
   baseURL: z.string().optional(),
   /** The most the model accepts, from the catalog or as entered for a custom model. */
@@ -422,7 +424,12 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     credentialId: Id,
     update: CredentialUpdate,
   }),
-  z.object({type: z.literal('settings.removeCredential'), credentialId: Id}),
+  z.object({
+    type: z.literal('settings.removeCredential'),
+    credentialId: Id,
+    /** An incomplete connection can have picked up models that the user saved earlier. */
+    keepModels: z.boolean().optional(),
+  }),
   /** Restyles every window: `n8n`, or a user theme's folder name. A theme that's gone shows as n8n. */
   z.object({type: z.literal('settings.setTheme'), theme: text(200)}),
 ]);

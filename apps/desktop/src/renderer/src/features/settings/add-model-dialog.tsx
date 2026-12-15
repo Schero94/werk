@@ -24,16 +24,19 @@ export function AddModelDialog({
   settings,
   onClose,
   onAdd,
-  initialMode = 'predefined',
   defaultCredentialId,
 }: {
-  initialMode?: Mode;
   defaultCredentialId?: string;
   settings: AppSettings;
   onClose: () => void;
   onAdd: (inputs: AddModelInput[]) => Promise<void>;
 }) {
-  const [mode, setMode] = useState<Mode>(initialMode);
+  const [mode, setMode] = useState<Mode>('custom');
+  // A custom endpoint has no catalog of its own.
+  const customEndpoint = settings.credentials.some(
+    c => c.id === defaultCredentialId && c.providerId === 'custom',
+  );
+
   const [error, setError] = useState<string | null>(null);
 
   const submit = async (inputs: AddModelInput[]) => {
@@ -58,7 +61,9 @@ export function AddModelDialog({
         <DialogHeader>
           <DialogTitle>Add a model</DialogTitle>
           <DialogDescription>
-            Pick from a provider's catalog, or connect any model by hand.
+            {customEndpoint
+              ? "Pick from a provider's catalog, or connect any model by hand."
+              : 'Enter a model ID that your provider does not list.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -69,14 +74,28 @@ export function AddModelDialog({
             setError(null);
           }}
         >
-          <TabsList className="w-full">
-            <TabsTrigger value="predefined">Predefined</TabsTrigger>
-            <TabsTrigger value="custom">Custom</TabsTrigger>
-          </TabsList>
+          {customEndpoint && (
+            <TabsList className="w-full">
+              <TabsTrigger value="predefined">Predefined</TabsTrigger>
+              <TabsTrigger value="custom">Custom</TabsTrigger>
+            </TabsList>
+          )}
           <TabsContent value="predefined" className="pt-3">
             <PredefinedTab
-              enabled={new Set(settings.models.map(m => m.id))}
-              credentials={settings.credentials}
+              enabled={
+                new Set(
+                  settings.models
+                    .filter(
+                      m =>
+                        m.source === 'catalog' &&
+                        m.credentialId === defaultCredentialId,
+                    )
+                    .map(m => `${m.providerId}/${m.modelId}`),
+                )
+              }
+              credentials={settings.credentials.filter(
+                c => c.id === defaultCredentialId,
+              )}
               defaultCredentialId={defaultCredentialId}
               error={alert}
               onCancel={onClose}

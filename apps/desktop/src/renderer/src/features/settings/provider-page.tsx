@@ -23,7 +23,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
-import {Switch} from '@/components/ui/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -37,7 +36,7 @@ import {ModelControls} from './model-controls';
 import type {CredentialActions, ModelActions, Run} from './models-tab';
 import {ProviderAvatar} from './provider-avatar';
 
-/** One connected provider: its key and endpoint, and which of its models show in the model picker. */
+/** The connection and model settings for one provider. */
 export function ProviderPage({
   credential: c,
   settings,
@@ -54,27 +53,23 @@ export function ProviderPage({
   run: Run;
 }) {
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
-  const [discovering, setDiscovering] = useState(false);
+  const isBifrost = c.providerId === 'bifrost';
+  const [discovering, setDiscovering] = useState(
+    isBifrost && c.hasKey && !!c.baseURL,
+  );
+
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<ModelSummary | null>(null);
-  const isBifrost = c.providerId === 'bifrost';
 
   useEffect(() => {
     let cancelled = false;
 
     if (isBifrost) {
-      if (!c.hasKey || !c.baseURL) {
-        setCatalog([]);
-        setDiscoveryError(null);
+      if (!c.hasKey || !c.baseURL) return;
 
-        return;
-      }
-
-      setDiscovering(true);
-      setDiscoveryError(null);
       void host
         .discoverCredentialModels(c.id)
         .then(
@@ -97,7 +92,6 @@ export function ProviderPage({
       };
     }
 
-    setDiscoveryError(null);
     void host.getCatalog().then(all => {
       if (!cancelled)
         setCatalog(all.find(p => p.id === c.providerId)?.models ?? []);
@@ -151,12 +145,9 @@ export function ProviderPage({
             m.adapter === 'openai-compatible')),
     ).length > 1;
 
-  const enabled = (id: string) =>
+  const catalogModel = (id: string) =>
     settings.models.find(
-      m =>
-        m.source === 'catalog' &&
-        m.providerId === c.providerId &&
-        m.modelId === id,
+      m => m.source === 'catalog' && m.id === `${c.providerId}/${id}`,
     );
 
   const catalogIds = new Set(catalog.map(cm => cm.id));
@@ -171,49 +162,25 @@ export function ProviderPage({
     m =>
       m.source === 'catalog' &&
       m.credentialId === c.id &&
-      !(m.providerId === c.providerId && catalogIds.has(m.modelId)),
+      !(m.id === `${c.providerId}/${m.modelId}` && catalogIds.has(m.modelId)),
   );
 
   const q = query.trim().toLowerCase();
   const match = (name: string, id: string) =>
     !q || name.toLowerCase().includes(q) || id.toLowerCase().includes(q);
 
-  // Enabled models first, then the catalog's newest-first order. The order is
-  // fixed when the page opens, so toggling a model doesn't move it under the cursor.
-  const [order, setOrder] = useState<string[]>([]);
-  useEffect(() => {
-    setOrder(
-      [...catalog]
-        .sort((a, b) => Number(!!enabled(b.id)) - Number(!!enabled(a.id)))
-        .map(m => m.id),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot on load only
-  }, [catalog]);
-
-  const rank = (id: string) => {
-    const i = order.indexOf(id);
-
-    return i === -1 ? order.length : i;
-  };
-
   const customRows = custom.filter(m => match(m.name, m.modelId));
   const attachedCatalogRows = attachedCatalog.filter(m =>
     match(m.name, m.modelId),
   );
 
-  const rows = catalog
-    .filter(m => match(m.name, m.id))
-    .sort((a, b) => rank(a.id) - rank(b.id));
-
+  const rows = catalog.filter(m => match(m.name, m.id));
   const total = catalog.length + custom.length + attachedCatalog.length;
-  const on =
-    catalog.filter(m => enabled(m.id)).length +
-    custom.length +
-    attachedCatalog.length;
 
-  const controls = (m: ModelSummary) => (
+  const controls = (m: ModelSummary, removable = false) => (
     <ModelControls
       model={m}
+      removable={removable}
       credentials={settings.credentials}
       showCredential={
         hasCredentialChoice(m) ||
@@ -233,7 +200,6 @@ export function ProviderPage({
             {c.name}
           </span>
         }
-        description={`${on} of ${total} models in the model picker.`}
         onBack={onBack}
       />
 
@@ -340,7 +306,7 @@ export function ProviderPage({
                 c.status === 'untested' &&
                 c.modelCount === 0 &&
                 c.providerId === 'custom'
-                  ? 'Turn on a model to check this key.'
+                  ? 'Add a custom model to check this key.'
                   : credentialStatus(c).label
               }
             >
@@ -377,7 +343,7 @@ export function ProviderPage({
           )}
           <SettingsRow
             title="Disconnect"
-            description="Removes the key. Its models stay, without a provider, until you connect again."
+            description="Remove the key and its saved model settings."
           >
             <Button
               size="sm"
@@ -385,9 +351,8 @@ export function ProviderPage({
               className="text-danger"
               onClick={() => {
                 if (
-                  c.modelCount === 0 ||
                   confirm(
-                    `Disconnect "${c.name}"? ${c.modelCount} model(s) will have no credential until you pick another.`,
+                    `Disconnect "${c.name}" and remove its custom models and model settings?`,
                   )
                 ) {
                   onBack();
@@ -403,7 +368,6 @@ export function ProviderPage({
 
       <SettingsSection
         title="Models"
-        hint="Turned-on models appear in the model picker in the chat window."
         actions={
           <>
             {(catalog.length > 0 || isBifrost) && (
@@ -545,18 +509,11 @@ export function ProviderPage({
                 .filter(Boolean)
                 .join(' · ')}
             >
-              {controls(m)}
-              <Switch
-                checked
-                aria-label={`${m.name} in the model picker`}
-                onCheckedChange={next => {
-                  if (!next) void run(() => onModels.remove(m.id));
-                }}
-              />
+              {controls(m, m.removable)}
             </SettingsRow>
           ))}
           {rows.map(cm => {
-            const m = enabled(cm.id);
+            const m = catalogModel(cm.id);
 
             return (
               <SettingsRow
@@ -575,24 +532,6 @@ export function ProviderPage({
                   .join(' · ')}
               >
                 {m && controls(m)}
-                <Switch
-                  checked={!!m}
-                  aria-label={`${cm.name} in the model picker`}
-                  onCheckedChange={next =>
-                    void run(() =>
-                      next
-                        ? onModels.add([
-                            {
-                              kind: 'catalog',
-                              providerId: c.providerId,
-                              modelId: cm.id,
-                              credentialId: c.id,
-                            },
-                          ])
-                        : onModels.remove(m!.id),
-                    )
-                  }
-                />
               </SettingsRow>
             );
           })}
@@ -657,7 +596,6 @@ export function ProviderPage({
           settings={settings}
           onClose={() => setAdding(false)}
           onAdd={onModels.add}
-          initialMode="custom"
           defaultCredentialId={c.id}
         />
       )}

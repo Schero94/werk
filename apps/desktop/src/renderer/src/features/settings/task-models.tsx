@@ -13,7 +13,7 @@ import {ProviderAvatar} from './provider-avatar';
 /** The select value for "pick automatically"; it can't be empty, since that isn't a model id. */
 const AUTO = 'auto';
 
-/** Which enabled model the side jobs run on: quick background work, and subagents. */
+/** Which model the side jobs run on: quick background work, and subagents. */
 export function TaskModels({
   settings,
   onSave,
@@ -26,7 +26,7 @@ export function TaskModels({
   return (
     <SettingsSection
       title="Default models"
-      hint="Pick from your enabled models. Applies to every workspace from the next message."
+      hint="Applies to every workspace from the next message."
     >
       <SettingsCard>
         <TaskModelRow

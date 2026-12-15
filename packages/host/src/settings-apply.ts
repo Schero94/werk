@@ -123,7 +123,7 @@ export function applySettings(
         checkSoon = req.credentialId;
       break;
     case 'settings.removeCredential':
-      settings.removeCredential(req.credentialId);
+      settings.removeCredential(req.credentialId, req.keepModels);
       break;
     case 'settings.setTheme':
       // Only the windows care: no session needs rebuilding.
@@ -237,7 +237,7 @@ export function startCredentialCheck(
       settings.setCredentialCheck(id, 'checking');
       void discoverBifrostModels(target.baseURL, target.apiKey, ctx.catalog)
         .then(
-          () => ({ok: true}),
+          models => ({ok: true, models}),
           (err: unknown) => ({
             ok: false,
             message: err instanceof Error ? err.message : 'The check failed.',

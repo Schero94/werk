@@ -198,6 +198,7 @@ export function settingsHandlers(
       settings.setCredentialCheck(credentialId, {
         ok: true,
         fingerprint: target.fingerprint,
+        models,
       });
 
       ctx.broadcastSettings();
@@ -242,6 +243,14 @@ export function settingsHandlers(
 
       if (config.credentialId) {
         settings.updateCredential(config.credentialId, {apiKey});
+        if (
+          settings.credentials.some(
+            c =>
+              c.id === config.credentialId &&
+              c.providerId === BIFROST_PROVIDER_ID,
+          )
+        )
+          startCredentialCheck(ctx, config.credentialId);
       } else {
         const credentialId = settings.addCredential(
           {

@@ -8,6 +8,7 @@ import {
   bifrostAdapterForModel,
   bifrostEndpointForAdapter,
   type Catalog,
+  type CatalogModel,
   configFromBifrostModel,
   configFromCatalog,
   configFromCustom,
@@ -76,6 +77,8 @@ interface StoredCredential {
   location?: string;
   /** Versions 1 to 3 kept the key here; moved to `auth.json` by the version 4 migration. */
   apiKey?: string;
+  /** Bifrost routes from the last successful check of this key. Other metadata comes from the current catalog. */
+  gatewayModelIds?: string[];
   /** The last connection check of this key and endpoint; dropped when either changes. */
   check?: {ok: boolean; message?: string};
 }
@@ -273,6 +276,7 @@ export class SettingsStore {
       return;
     }
 
+    this.available = undefined;
     this.authVersion = version;
 
     if (text === undefined) {
@@ -298,6 +302,7 @@ export class SettingsStore {
       return false;
     }
 
+    this.available = undefined;
     this.version = version;
     if (text === undefined) return false;
 
@@ -572,8 +577,64 @@ export class SettingsStore {
     return this.model(this.data.decisionModelId);
   }
 
+  private catalog: Catalog = {};
+  private available?: Map<string, ModelConfig>;
+
+  setCatalog(catalog: Catalog): void {
+    this.catalog = catalog;
+    this.available = undefined;
+  }
+
+  private catalogIds(c: StoredCredential): string[] {
+    if (!this.credentialHasAuth(c.id)) return [];
+    if (c.providerId === BIFROST_PROVIDER_ID) return c.gatewayModelIds ?? [];
+    const provider = this.catalog[c.providerId];
+
+    return provider?.adapter === c.adapter
+      ? provider.models.map(m => m.id)
+      : [];
+  }
+
+  private providerModelIds(c: StoredCredential): Set<string> {
+    return new Set(this.catalogIds(c).map(id => `${c.providerId}/${id}`));
+  }
+
+  // Keep saved preferences and custom endpoints. The connection supplies the other models.
+  private modelIndex(): Map<string, ModelConfig> {
+    if (this.available) return this.available;
+    const models = new Map<string, ModelConfig>();
+
+    for (const m of this.data.models) {
+      const c = this.data.credentials.find(c => c.id === m.credentialId);
+      if (
+        m.source === 'catalog' &&
+        m.providerId === BIFROST_PROVIDER_ID &&
+        c?.gatewayModelIds &&
+        !c.gatewayModelIds.includes(m.modelId)
+      )
+        continue;
+      models.set(m.id, m);
+    }
+
+    for (const c of this.data.credentials) {
+      for (const id of this.catalogIds(c)) {
+        if (models.has(`${c.providerId}/${id}`)) continue;
+        const config =
+          c.providerId === BIFROST_PROVIDER_ID
+            ? configFromBifrostModel(id, this.catalog)
+            : configFromCatalog(this.catalog, c.providerId, id);
+
+        if (config) models.set(config.id, {...config, credentialId: c.id});
+      }
+    }
+
+    this.available = models;
+
+    return models;
+  }
+
   get models(): readonly ModelConfig[] {
-    return this.data.models;
+    return [...this.modelIndex().values()];
   }
 
   get credentials(): readonly StoredCredential[] {
@@ -581,7 +642,7 @@ export class SettingsStore {
   }
 
   model(id: string | null | undefined): ModelConfig | undefined {
-    return this.models.find(m => m.id === id);
+    return id ? this.modelIndex().get(id) : undefined;
   }
 
   /** The model for a thread: its own if it still exists, else the default, else the first enabled. */
@@ -897,17 +958,55 @@ export class SettingsStore {
     this.save();
   }
 
-  /** Deletes a credential; the models that used it stay enabled but have nothing to connect with. */
-  removeCredential(id: string): void {
+  /** Remove this connection and its saved models. Keep selections that another key still supplies. */
+  removeCredential(id: string, keepModels = false): void {
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential) return;
+    const removed = this.providerModelIds(credential);
     this.checking.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     this.setCredentialKey(id, undefined);
-    for (const m of this.data.models)
-      if (m.credentialId === id) delete m.credentialId;
+
+    if (keepModels) {
+      for (const m of this.data.models)
+        if (m.credentialId === id) delete m.credentialId;
+    } else {
+      this.data.models = this.data.models.filter(m => {
+        if (m.credentialId !== id) return true;
+        removed.add(m.id);
+
+        return false;
+      });
+    }
+
+    this.clearRemovedSelections(removed);
     this.save();
   }
 
+  private clearRemovedSelections(removed: ReadonlySet<string>): void {
+    this.available = undefined;
+
+    for (const field of [
+      'defaultModelId',
+      'smallModelId',
+      'subagentModelId',
+      'observerModelId',
+      'decisionModelId',
+    ] as const) {
+      const id = this.data[field];
+      if (id && removed.has(id) && !this.model(id))
+        this.data[field] =
+          field === 'defaultModelId' ? (this.models[0]?.id ?? null) : null;
+    }
+  }
+
   private setCredentialKey(id: string, key: string | undefined): void {
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (
+      credential?.providerId === BIFROST_PROVIDER_ID &&
+      this.auth.credentials?.[id] !== undefined
+    )
+      credential.gatewayModelIds = [];
     const keys = {...this.auth.credentials};
     if (key) keys[id] = key;
     else delete keys[id];
@@ -974,6 +1073,27 @@ export class SettingsStore {
         config.credentialId = credential.id;
       }
 
+      if (input.kind === 'catalog' && config.credentialId) {
+        const endpoint = this.data.credentials.find(
+          c => c.id === config.credentialId,
+        );
+
+        // A custom endpoint can supply the same model as a direct connection.
+        if (endpoint?.providerId === 'custom') {
+          if (
+            this.data.models.some(
+              m =>
+                m.source === 'catalog' &&
+                m.credentialId === endpoint.id &&
+                m.providerId === input.providerId &&
+                m.modelId === input.modelId,
+            )
+          )
+            continue;
+          config.id = `custom/${endpoint.id}/${config.id}`;
+        }
+      }
+
       if (this.data.models.some(m => m.id === config.id)) continue;
       this.data.models.push(config);
       added.push(config.id);
@@ -986,8 +1106,9 @@ export class SettingsStore {
   }
 
   updateModel(id: string, u: ModelUpdate): void {
-    const model = this.data.models.find(m => m.id === id);
-    if (!model) throw new Error('Model not found.');
+    const current = this.model(id);
+    if (!current) throw new Error('Model not found.');
+    const model = {...current};
 
     if (
       u.name !== undefined ||
@@ -1063,6 +1184,9 @@ export class SettingsStore {
       else delete model.credentialId;
     }
 
+    const saved = this.data.models.findIndex(m => m.id === model.id);
+    if (saved === -1) this.data.models.push(model);
+    else this.data.models[saved] = model;
     this.save();
   }
 
@@ -1089,13 +1213,19 @@ export class SettingsStore {
   }
 
   removeModel(id: string): void {
+    const saved = this.data.models.find(m => m.id === id);
+    const connection = this.data.credentials.find(
+      c => c.id === saved?.credentialId,
+    );
+
+    if (!saved || (connection && this.providerModelIds(connection).has(id))) {
+      throw new Error(
+        'This model is available through its provider. Disconnect the provider to remove it.',
+      );
+    }
+
     this.data.models = this.data.models.filter(m => m.id !== id);
-    if (this.data.defaultModelId === id)
-      this.data.defaultModelId = this.data.models[0]?.id ?? null;
-    if (this.data.smallModelId === id) this.data.smallModelId = null;
-    if (this.data.subagentModelId === id) this.data.subagentModelId = null;
-    if (this.data.observerModelId === id) this.data.observerModelId = null;
-    if (this.data.decisionModelId === id) this.data.decisionModelId = null;
+    this.clearRemovedSelections(new Set([id]));
     this.save();
   }
 
@@ -1134,6 +1264,11 @@ export class SettingsStore {
   };
 
   toPublic(catalog: Catalog): AppSettings {
+    const available = this.models;
+    const supplied = new Map(
+      this.data.credentials.map(c => [c.id, this.providerModelIds(c)]),
+    );
+
     const credentials: CredentialSummary[] = this.data.credentials.map(c => ({
       id: c.id,
       name: c.name,
@@ -1158,24 +1293,34 @@ export class SettingsStore {
             ? 'connected'
             : 'error',
       statusMessage: c.check?.ok === false ? c.check.message : undefined,
-      modelCount: this.data.models.filter(m => m.credentialId === c.id).length,
+      modelCount: new Set([
+        ...(supplied.get(c.id) ?? []),
+        ...available.filter(m => m.credentialId === c.id).map(m => m.id),
+      ]).size,
     }));
 
-    const models: ModelSummary[] = this.data.models.map(config => {
-      const connection = this.connection(config.id)!;
-      const found = findApiKey(
-        connection.config,
-        connection.keys,
-        connection.env,
-      );
+    const models: ModelSummary[] = available.map(config => {
+      const credential = credentials.find(c => c.id === config.credentialId);
+      const found = credential
+        ? credential.hasKey ||
+          (credential.adapter === 'google-vertex' &&
+            credential.project &&
+            credential.location)
+        : findApiKey(config);
 
       return {
         id: config.id,
         name: config.name,
         providerId: config.providerId,
-        providerName: config.providerName,
+        providerName:
+          config.source === 'catalog' && credential?.providerId === 'custom'
+            ? credential.name
+            : config.providerName,
         modelId: config.modelId,
         source: config.source,
+        ...(credential &&
+          config.source === 'catalog' &&
+          !supplied.get(credential.id)?.has(config.id) && {removable: true}),
         adapter: config.adapter,
         baseURL: config.baseURL,
         contextWindow: config.contextWindow,
@@ -1184,11 +1329,7 @@ export class SettingsStore {
         effort: validEffort(config.reasoning, config.effort),
         credentialId: config.credentialId ?? null,
         price: config.source === 'custom' ? (config.price ?? null) : null,
-        keySource: !found
-          ? 'missing'
-          : found.source === 'env'
-            ? 'env'
-            : 'credential',
+        keySource: !found ? 'missing' : credential ? 'credential' : 'env',
       };
     });
 
@@ -1247,7 +1388,8 @@ export class SettingsStore {
     catalog: Catalog,
   ): {config: ModelConfig; keys: ModelKeys; fingerprint: string} | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
-    if (!credential) return undefined;
+    if (!credential || credential.providerId === BIFROST_PROVIDER_ID)
+      return undefined;
     const stored = this.auth.credentials?.[id];
     const apiKey = this.decrypt(stored);
     const hasAdc =
@@ -1298,7 +1440,14 @@ export class SettingsStore {
   /** Marks a check as running, or records how it ended unless the key or endpoint changed meanwhile. */
   setCredentialCheck(
     id: string,
-    result: 'checking' | {ok: boolean; message?: string; fingerprint: string},
+    result:
+      | 'checking'
+      | {
+          ok: boolean;
+          message?: string;
+          fingerprint: string;
+          models?: CatalogModel[];
+        },
   ): void {
     if (result === 'checking') {
       this.checking.add(id);
@@ -1313,6 +1462,12 @@ export class SettingsStore {
       this.credentialFingerprint(credential) !== result.fingerprint
     )
       return;
+    if (
+      result.ok &&
+      result.models &&
+      credential.providerId === BIFROST_PROVIDER_ID
+    )
+      credential.gatewayModelIds = result.models.map(m => m.id);
     credential.check = result.ok
       ? {ok: true}
       : {ok: false, message: result.message};
@@ -1499,6 +1654,7 @@ export class SettingsStore {
   }
 
   private save(): void {
+    this.available = undefined;
     this.mutationEpoch++;
     // Both are replaced whole, so a crash mid-save can't leave either half-written; both end up private (0600).
     const authJson = JSON.stringify(this.auth, null, 2);
