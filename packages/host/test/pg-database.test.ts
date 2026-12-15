@@ -5,6 +5,8 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
+  rmSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -218,9 +220,9 @@ test('the database flag copies files in, keeps them, and copies the newer data b
   );
 });
 
-// An older version of the app knows nothing of the database and keeps writing files; those are then the newest data.
-test('files written after the database took over win, and the old database is set aside', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-newer-')));
+// Once the database is in use, touching or rewriting legacy flat files must never override or set aside the database.
+test('database always wins once in use even if workspace.json is modified', async () => {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-wins-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
 
@@ -228,68 +230,24 @@ test('files written after the database took over win, and the old database is se
   const inDb = await turn(dataDir, first.storage, work, 'in the database');
   assert.equal(dataState(dataDir), 'database');
 
-  // An app on files (as an older version would) runs a turn without copying the database back.
-  const older = await turn(dataDir, fileStorage(dataDir), work, 'older app');
-  assert.equal(dataState(dataDir), 'files-newer');
-  assert.ok(
-    !databaseInUse(dataDir),
-    'main must not copy the database over them',
+  // Simulate legacy flat files being touched or written while the database is in use.
+  await turn(dataDir, fileStorage(dataDir), work, 'stale file write');
+  utimesSync(
+    join(dataDir, 'workspace.json'),
+    new Date('2026-12-15T00:00:00Z'),
+    new Date('2026-12-15T00:00:00Z'),
   );
 
-  const on = await openStorage(dataDir, true);
-  assert.equal(on.copied?.direction, 'files → database');
-  assert.ok(existsSync(join(dataDir, DATABASE_DIR, 'pg-set-aside')));
-  assert.match(
-    (await said(dataDir, on.storage, older.threadId)).text,
-    /re: older app/,
-  );
+  assert.equal(dataState(dataDir), 'database');
+  assert.ok(databaseInUse(dataDir));
 
   const reopened = await openStorage(dataDir, true);
-  const host = await createHost({
-    env: testEnv(dataDir),
-    loadCatalog: false,
-    storage: reopened.storage,
-  });
-
-  const has = host.context.store.threads.some(t => t.id === inDb.threadId);
-  await host.dispose(1000);
-  assert.equal(has, false, 'only what the files had');
-  assert.equal(dataState(dataDir), 'database');
-
-  // Off while the files are newer: they're kept, not overwritten.
-  await turn(dataDir, fileStorage(dataDir), work, 'older again');
-  const off = await openStorage(dataDir, false);
-  assert.equal(off.copied, undefined);
-  assert.equal(dataState(dataDir), 'files');
-});
-
-// Marks written before they noted the files held only the time of the copy.
-test('an old in-use mark counts files changed after its time as newer', async () => {
-  const dataDir = realpathSync(
-    mkdtempSync(join(tmpdir(), 'rokura-pg-oldmark-')),
+  assert.equal(reopened.copied, undefined);
+  assert.equal(existsSync(join(dataDir, DATABASE_DIR, 'pg-set-aside')), false);
+  assert.match(
+    (await said(dataDir, reopened.storage, inDb.threadId)).text,
+    /re: in the database/,
   );
-
-  mkdirSync(join(dataDir, DATABASE_DIR));
-  writeFileSync(join(dataDir, 'workspace.json'), '{}');
-  writeFileSync(
-    join(dataDir, DATABASE_DIR, 'in-use'),
-    '2026-11-22T20:53:23.086Z\n',
-  );
-
-  utimesSync(
-    join(dataDir, 'workspace.json'),
-    new Date('2026-11-22T20:00:00Z'),
-    new Date('2026-11-22T20:00:00Z'),
-  );
-
-  assert.equal(dataState(dataDir), 'database');
-  utimesSync(
-    join(dataDir, 'workspace.json'),
-    new Date('2026-11-22T21:08:00Z'),
-    new Date('2026-11-22T21:08:00Z'),
-  );
-
-  assert.equal(dataState(dataDir), 'files-newer');
 });
 
 // The files are the data while the flag is off, so turning it on again starts from them, not the database's old copy.
@@ -329,4 +287,302 @@ test('turning the database on again starts from the files, not what the database
   const has = host.context.store.threads.some(t => t.id === inDb.threadId);
   await host.dispose(1000);
   assert.equal(has, false, 'the deleted thread stays deleted');
+});
+
+test('recovers a newer pg-set-aside with JSON in-use mark and is idempotent on subsequent launches', async () => {
+  const dataDir = realpathSync(
+    mkdtempSync(join(tmpdir(), 'rokura-pg-recover-')),
+  );
+  const work = join(dataDir, 'project');
+  mkdirSync(work);
+
+  // Older data on flat files, then migrated to PG and used for newer work.
+  await turn(dataDir, fileStorage(dataDir), work, 'stale flat-file thread');
+  const first = await openStorage(dataDir, true);
+  const newer = await turn(dataDir, first.storage, work, 'real recent work');
+
+  // Simulate 0.1.76 files-newer bug: real pg moved to pg-set-aside, old flat files re-imported, JSON in-use written.
+  const dbDir = join(dataDir, DATABASE_DIR);
+  renameSync(join(dbDir, 'pg'), join(dbDir, 'pg-set-aside'));
+  rmSync(join(dbDir, 'in-use'));
+  const reimported = await openStorage(dataDir, true);
+  await reimported.storage.close();
+  assert.equal(reimported.copied?.direction, 'files → database');
+  writeFileSync(
+    join(dbDir, 'in-use'),
+    `${JSON.stringify({at: new Date().toISOString(), files: {mtimeMs: 123, size: 45}})}\n`,
+  );
+
+  // Launch 1 after update: automatically restores pg-set-aside and keeps pg-replaced.
+  const recovered = await openStorage(dataDir, true);
+
+  try {
+    assert.equal(existsSync(join(dbDir, 'pg-set-aside')), false);
+    assert.ok(existsSync(join(dbDir, 'pg-replaced')));
+    assert.match(
+      readFileSync(join(dbDir, 'pg-set-aside-checked'), 'utf8'),
+      /^restored /,
+    );
+
+    assert.match(
+      (await said(dataDir, recovered.storage, newer.threadId)).text,
+      /re: real recent work/,
+    );
+  } finally {
+    await recovered.storage.close().catch(() => {});
+  }
+
+  // Launch 2: fast path, pg-set-aside-checked stays intact and restored data persists.
+  const second = await openStorage(dataDir, true);
+
+  try {
+    assert.equal(second.copied, undefined);
+    assert.match(
+      (await said(dataDir, second.storage, newer.threadId)).text,
+      /re: real recent work/,
+    );
+  } finally {
+    await second.storage.close().catch(() => {});
+  }
+});
+
+test('recovers pg-set-aside when re-imported pg has zero threads', async () => {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-empty-')));
+  const work = join(dataDir, 'project');
+  mkdirSync(work);
+
+  const first = await openStorage(dataDir, true);
+  const real = await turn(dataDir, first.storage, work, 'only in set-aside');
+
+  // Re-import from empty flat files -> pg has 0 threads.
+  const dbDir = join(dataDir, DATABASE_DIR);
+  renameSync(join(dbDir, 'pg'), join(dbDir, 'pg-set-aside'));
+  rmSync(join(dbDir, 'in-use'));
+  const emptyPg = await openStorage(dataDir, true);
+  await emptyPg.storage.close();
+
+  const recovered = await openStorage(dataDir, true);
+
+  try {
+    assert.equal(existsSync(join(dbDir, 'pg-set-aside')), false);
+    assert.ok(existsSync(join(dbDir, 'pg-replaced')));
+    assert.match(
+      (await said(dataDir, recovered.storage, real.threadId)).text,
+      /re: only in set-aside/,
+    );
+  } finally {
+    await recovered.storage.close().catch(() => {});
+  }
+});
+
+test('restores newer pg-set-aside AND merges new threads created in pg after in-use', async () => {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-merge-')));
+  const work = join(dataDir, 'project');
+  const otherWork = join(dataDir, 'other-project');
+  mkdirSync(work);
+  mkdirSync(otherWork);
+
+  // Stale flat-file thread, then real PG work in pg-set-aside.
+  await turn(dataDir, fileStorage(dataDir), work, 'stale flat-file thread');
+  const first = await openStorage(dataDir, true);
+  const lost = await turn(
+    dataDir,
+    first.storage,
+    work,
+    'real work before update',
+  );
+
+  // Simulate files-newer re-import, then user creates a brand-new thread while broken.
+  const dbDir = join(dataDir, DATABASE_DIR);
+  renameSync(join(dbDir, 'pg'), join(dbDir, 'pg-set-aside'));
+  rmSync(join(dbDir, 'in-use'));
+
+  const reimported = await openStorage(dataDir, true);
+  const afterBug = await turn(
+    dataDir,
+    reimported.storage,
+    otherWork,
+    'created while broken',
+  );
+
+  const recovered = await openStorage(dataDir, true);
+
+  try {
+    assert.equal(existsSync(join(dbDir, 'pg-set-aside')), false);
+    assert.ok(existsSync(join(dbDir, 'pg-replaced')));
+    assert.match(
+      readFileSync(join(dbDir, 'pg-set-aside-checked'), 'utf8'),
+      /^restored:merged=1 /,
+    );
+
+    const host = await createHost({
+      env: testEnv(dataDir),
+      loadCatalog: false,
+      storage: recovered.storage,
+    });
+
+    const client = connectInMemory(
+      host.dispatcher(() => ({}) as never),
+      host.events,
+    );
+
+    await client.invoke('openThread', lost.threadId);
+    const lostSession = (await client.invoke('getSession')) as SessionInfo;
+    assert.match(
+      JSON.stringify(lostSession.events),
+      /re: real work before update/,
+    );
+
+    await client.invoke('openThread', afterBug.threadId);
+    const afterSession = (await client.invoke('getSession')) as SessionInfo;
+    assert.match(
+      JSON.stringify(afterSession.events),
+      /re: created while broken/,
+    );
+
+    client.close();
+    await host.dispose(1000);
+  } finally {
+    await recovered.storage.close().catch(() => {});
+  }
+});
+
+test('does not swap an older pg-set-aside when pg is newer and in-use is newer than both', async () => {
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-pg-older-')));
+  const work = join(dataDir, 'project');
+  mkdirSync(work);
+
+  const first = await openStorage(dataDir, true);
+  await turn(dataDir, first.storage, work, 'weeks-old set-aside');
+
+  const dbDir = join(dataDir, DATABASE_DIR);
+  renameSync(join(dbDir, 'pg'), join(dbDir, 'pg-set-aside'));
+  rmSync(join(dbDir, 'in-use'));
+
+  const current = await openStorage(dataDir, true);
+  const newer = await turn(dataDir, current.storage, work, 'newer live pg');
+
+  // Make in-use newer than pg's latest thread so we specifically test the asideLatest <= currentLatest guard.
+  writeFileSync(
+    join(dbDir, 'in-use'),
+    `${new Date(Date.now() + 60_000).toISOString()}\n`,
+  );
+
+  const reopened = await openStorage(dataDir, true);
+
+  try {
+    assert.ok(existsSync(join(dbDir, 'pg-set-aside')));
+    assert.equal(existsSync(join(dbDir, 'pg-replaced')), false);
+    assert.match(
+      readFileSync(join(dbDir, 'pg-set-aside-checked'), 'utf8'),
+      /^skipped:pg-newer /,
+    );
+
+    assert.match(
+      (await said(dataDir, reopened.storage, newer.threadId)).text,
+      /re: newer live pg/,
+    );
+  } finally {
+    await reopened.storage.close().catch(() => {});
+  }
+});
+
+test('recovers pg-set-aside if pg is missing while in-use exists (mid-setAside crash)', async () => {
+  const dataDir = realpathSync(
+    mkdtempSync(join(tmpdir(), 'rokura-pg-missing-')),
+  );
+  const work = join(dataDir, 'project');
+  mkdirSync(work);
+
+  const first = await openStorage(dataDir, true);
+  const saved = await turn(dataDir, first.storage, work, 'survived crash');
+
+  const dbDir = join(dataDir, DATABASE_DIR);
+  renameSync(join(dbDir, 'pg'), join(dbDir, 'pg-set-aside'));
+
+  const reopened = await openStorage(dataDir, true);
+
+  try {
+    assert.equal(existsSync(join(dbDir, 'pg-set-aside')), false);
+    assert.match(
+      readFileSync(join(dbDir, 'pg-set-aside-checked'), 'utf8'),
+      /^restored:missing-pg /,
+    );
+
+    assert.match(
+      (await said(dataDir, reopened.storage, saved.threadId)).text,
+      /re: survived crash/,
+    );
+  } finally {
+    await reopened.storage.close().catch(() => {});
+  }
+});
+
+test('ignores an unreadable pg-set-aside folder without touching pg', async () => {
+  const dataDir = realpathSync(
+    mkdtempSync(join(tmpdir(), 'rokura-pg-corrupt-')),
+  );
+  const work = join(dataDir, 'project');
+  mkdirSync(work);
+
+  const first = await openStorage(dataDir, true);
+  const live = await turn(dataDir, first.storage, work, 'live database work');
+
+  const dbDir = join(dataDir, DATABASE_DIR);
+  mkdirSync(join(dbDir, 'pg-set-aside'));
+  writeFileSync(
+    join(dbDir, 'pg-set-aside', 'PG_VERSION'),
+    'not-a-pg-cluster\n',
+  );
+
+  const reopened = await openStorage(dataDir, true);
+
+  try {
+    assert.match(
+      readFileSync(join(dbDir, 'pg-set-aside-checked'), 'utf8'),
+      /^skipped:unreadable /,
+    );
+
+    assert.equal(existsSync(join(dbDir, 'pg-replaced')), false);
+    assert.match(
+      (await said(dataDir, reopened.storage, live.threadId)).text,
+      /re: live database work/,
+    );
+  } finally {
+    await reopened.storage.close().catch(() => {});
+  }
+});
+
+test('re-migrates from files if pg exists without an in-use mark (interrupted first migration)', async () => {
+  const dataDir = realpathSync(
+    mkdtempSync(join(tmpdir(), 'rokura-pg-partial-')),
+  );
+  const work = join(dataDir, 'project');
+  mkdirSync(work);
+
+  const onFiles = await turn(
+    dataDir,
+    fileStorage(dataDir),
+    work,
+    'from flat files',
+  );
+  const partial = await openStorage(dataDir, true);
+  await partial.storage.close();
+
+  // Simulate crash before in-use was written.
+  rmSync(join(dataDir, DATABASE_DIR, 'in-use'));
+  assert.equal(dataState(dataDir), 'files');
+
+  const retried = await openStorage(dataDir, true);
+
+  try {
+    assert.equal(retried.copied?.direction, 'files → database');
+    assert.equal(dataState(dataDir), 'database');
+    assert.match(
+      (await said(dataDir, retried.storage, onFiles.threadId)).text,
+      /re: from flat files/,
+    );
+  } finally {
+    await retried.storage.close().catch(() => {});
+  }
 });
