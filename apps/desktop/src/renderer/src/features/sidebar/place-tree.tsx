@@ -742,7 +742,7 @@ export function PlaceTree({
             {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} found
           </span>
           <span className="ml-auto shrink-0 font-medium text-body-strong group-hover:text-ink">
-            Import
+            Manage
           </span>
         </button>
       ) : null}

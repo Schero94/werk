@@ -561,6 +561,13 @@ export const invokes = {
     z.tuple([Id, z.array(z.string().min(1).max(4096)).min(1).max(500)]),
   ),
   /**
+   * Deletes worktrees made outside n8n Loop from disk, by folder; only ones `listOutsideWorktrees` has. One with
+   * uncommitted changes is kept, and so is its branch unless it's merged.
+   */
+  deleteOutsideWorktrees: returns<WorktreeResult>()(
+    z.tuple([Id, z.array(z.string().min(1).max(4096)).min(1).max(500)]),
+  ),
+  /**
    * Fetches the remotes of the project's first repository, so `listBranches` sees branches pushed since; false when it
    * couldn't (offline, or the remote wants a sign-in).
    */

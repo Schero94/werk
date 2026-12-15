@@ -1103,6 +1103,71 @@ export function worktreeService(ctx: AppContext) {
     );
 
   /**
+   * Deletes worktrees made outside n8n Loop, folder and all, and their branches when merged. Only ones still outside
+   * the sidebar qualify, so a path from the renderer can never reach the main checkout or one of ours; one with
+   * uncommitted changes is kept and says so.
+   */
+  const deleteOutside: Handlers['deleteOutsideWorktrees'] = (
+    projectId,
+    paths,
+  ) =>
+    exclusive(
+      projectId,
+      'local',
+      async () => {
+        const m = machineFor(projectId, 'local');
+        const roots = await requireRoots(m);
+        const found = new Map(
+          (await outside(projectId)).map(w => [w.path, w.branch]),
+        );
+
+        const warnings: string[] = [];
+        let deleted = 0;
+
+        for (const path of paths) {
+          const branch = found.get(path);
+
+          if (!branch) {
+            warnings.push(
+              `${basename(path)}: It isn't a worktree outside n8n Loop any more.`,
+            );
+
+            continue;
+          }
+
+          try {
+            if ((await m.g.changedFiles(path)).length) {
+              warnings.push(
+                `${basename(path)}: It has uncommitted changes, so it was kept.`,
+              );
+
+              continue;
+            }
+
+            const report = await wt.removeWorktrees(
+              [{repoRoot: roots[0]!, path, branch, baseBranch: null}],
+              {deleteBranch: true, force: false},
+              m.g,
+            );
+
+            warnings.push(...report.warnings);
+            deleted++;
+          } catch (err) {
+            warnings.push(
+              `${basename(path)}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+
+        return result(
+          `Deleted ${deleted} ${deleted === 1 ? 'worktree' : 'worktrees'} from disk.`,
+          {warnings},
+        );
+      },
+      true,
+    );
+
+  /**
    * Makes a new worktree for a thread that is about to start from a blank main-checkout draft, without changing what's
    * open on the host. Returns the new worktree's id, or null when the workspace has no git repositories.
    */
@@ -1748,6 +1813,7 @@ export function worktreeService(ctx: AppContext) {
     branches,
     outside,
     importMany,
+    deleteOutside,
     sync,
     syncMain,
     pullMain,

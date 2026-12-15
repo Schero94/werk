@@ -807,3 +807,34 @@ test('worktrees made outside n8n Loop are listed and imported together, and can 
 
   host.dispose();
 });
+
+test('worktrees made outside n8n Loop can be deleted from disk, keeping dirty ones and unmerged branches', async () => {
+  const {dir, h, work, host, projectId} = await setup();
+  const merged = join(dir, 'out', 'merged');
+  const ahead = join(dir, 'out', 'ahead');
+  const dirty = join(dir, 'out', 'dirty');
+  git(work, 'worktree', 'add', '-q', merged, '-b', 'merged');
+  git(work, 'worktree', 'add', '-q', ahead, '-b', 'ahead');
+  git(work, 'worktree', 'add', '-q', dirty, '-b', 'dirty');
+  git(ahead, 'commit', '-q', '--allow-empty', '-m', 'not landed');
+  writeFileSync(join(dirty, 'wip.txt'), 'wip');
+
+  const res = await h.deleteOutsideWorktrees(projectId, [
+    merged,
+    ahead,
+    dirty,
+    work,
+  ]);
+
+  assert.match(res.message, /Deleted 2 worktrees/);
+  assert.ok(!existsSync(merged) && !existsSync(ahead) && existsSync(dirty));
+  assert.ok(res.warnings.some(w => /ahead.*kept/.test(w)));
+  assert.ok(res.warnings.some(w => /dirty: .*uncommitted/.test(w)));
+  // The main checkout is never one of them, whatever the renderer sends.
+  assert.ok(res.warnings.some(w => /isn't a worktree outside/.test(w)));
+  assert.ok(existsSync(work));
+  const branches = git(work, 'branch', '--format=%(refname:short)');
+  assert.ok(!/\bmerged\b/.test(branches) && /\bahead\b/.test(branches));
+
+  host.dispose();
+});

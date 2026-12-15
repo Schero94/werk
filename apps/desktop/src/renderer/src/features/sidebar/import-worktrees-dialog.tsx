@@ -27,17 +27,21 @@ const tildify = (path: string) =>
 
 /**
  * Picks worktrees on disk to add to the sidebar, in the command palette's look: space (or a click) ticks one, ⌘A ticks
- * every one shown, Enter adds the ticked ones, or the highlighted one when none is ticked.
+ * every one shown, Enter adds the ticked ones, or the highlighted one when none is ticked. Delete removes the ticked
+ * ones from disk instead, after a confirm.
  */
 export function ImportWorktreesDialog({
   found,
   onClose,
   onImport,
+  onDelete,
 }: {
   found: OutsideWorktree[];
   onClose: () => void;
   /** Starts adding them. The dialog closes at once; progress is a notice. */
   onImport: (paths: string[]) => void;
+  /** Starts deleting them from disk, the same way. */
+  onDelete: (paths: string[]) => void;
 }): ReactNode {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -93,6 +97,21 @@ export function ImportWorktreesDialog({
     onClose();
   };
 
+  // Only ticked ones, never just the highlighted row: deleting is the one action here that can't be undone.
+  const remove = () => {
+    if (!picked.size) return;
+    const n = picked.size;
+    const what = n === 1 ? 'this worktree' : `these ${n} worktrees`;
+    if (
+      !confirm(
+        `Delete ${what} from disk?\nTheir folders go. A branch is deleted too when it's merged; one with uncommitted changes is kept.`,
+      )
+    )
+      return;
+    onDelete([...picked]);
+    onClose();
+  };
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     const n = rows.length;
 
@@ -128,7 +147,7 @@ export function ImportWorktreesDialog({
         onKeyDown={onKeyDown}
       >
         <div className="flex items-center gap-1.5 px-3 pt-2.5 text-xs text-muted-ink">
-          <span className="flex-1">Import worktrees</span>
+          <span className="flex-1">Manage worktrees</span>
           <span className="tabular-nums">
             {count
               ? `${count} of ${found.length} selected`
@@ -202,9 +221,19 @@ export function ImportWorktreesDialog({
           <KeyHint k="⌘A">All</KeyHint>
           <KeyHint k="esc">Close</KeyHint>
           {/* Clickable too, so the keys aren't the only way to finish. With nothing ticked it adds the highlighted one. */}
+          {count > 0 && (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="ml-auto text-destructive hover:text-destructive"
+              onClick={remove}
+            >
+              Delete {count}
+            </Button>
+          )}
           <Button
             size="xs"
-            className="ml-auto"
+            className={count > 0 ? undefined : 'ml-auto'}
             disabled={!canAdd}
             onClick={add}
           >

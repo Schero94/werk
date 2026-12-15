@@ -351,6 +351,28 @@ export function ProjectThreads({
       });
   };
 
+  /** Deletes the picked worktrees from disk in one go, with one notice for them all. */
+  const deleteOutsideWorktrees = (paths: string[]) => {
+    const progress = showNotice({
+      tone: 'busy',
+      title: `Deleting ${paths.length} ${paths.length === 1 ? 'worktree' : 'worktrees'}`,
+      lines: ['This might take a few seconds'],
+      sticky: true,
+    });
+
+    void host
+      .deleteOutsideWorktrees(project.id, paths)
+      .then(result => setNotice({result}))
+      .catch(err => setNotice({error: ipcErrorMessage(err)}))
+      .finally(() => {
+        dismissNotice(progress);
+        // The sidebar's own worktrees didn't change, so nothing else reads the list again.
+        void host
+          .listOutsideWorktrees(project.id)
+          .then(setOutside, () => setOutside([]));
+      });
+  };
+
   const newWorktree = naming && (
     <NewWorktreeDialog
       projectId={project.id}
@@ -521,6 +543,7 @@ export function ProjectThreads({
           found={outside}
           onClose={() => setImporting(false)}
           onImport={importWorktrees}
+          onDelete={deleteOutsideWorktrees}
         />
       )}
 
