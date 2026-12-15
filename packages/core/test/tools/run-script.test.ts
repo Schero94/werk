@@ -360,8 +360,8 @@ test('run_script returns raw text from fs.read, structured matches from fs.searc
         raw: string;
         numbered: string;
         matches: Array<{path: string; line: number; text: string}>;
-        editMsg: string;
-        multiMsg: string;
+        editMsg: {ok: boolean; path: string; output?: string; error?: string};
+        multiMsg: {ok: boolean; path: string; output?: string; error?: string};
         cmd: {ok: boolean; exitCode: number; output: string};
       };
     };
@@ -372,8 +372,10 @@ test('run_script returns raw text from fs.read, structured matches from fs.searc
     assert.equal(parsed.result.matches[0]?.path, 'hello.txt');
     assert.equal(parsed.result.matches[0]?.line, 2);
     assert.equal(parsed.result.matches[0]?.text, 'beta');
-    assert.match(parsed.result.editMsg, /Edited hello\.txt/);
-    assert.match(parsed.result.multiMsg, /Edited hello\.txt/);
+    assert.equal(parsed.result.editMsg.ok, true);
+    assert.match(parsed.result.editMsg.output ?? '', /Edited hello\.txt/);
+    assert.equal(parsed.result.multiMsg.ok, true);
+    assert.match(parsed.result.multiMsg.output ?? '', /Edited hello\.txt/);
     assert.equal(parsed.result.cmd.ok, true);
     assert.equal(parsed.result.cmd.exitCode, 0);
     assert.match(parsed.result.cmd.output, /ALPHA\nBETA\nGAMMA/);
@@ -1269,6 +1271,208 @@ test('run_script does not emit unhandledRejection when an un-awaited fs.list is 
     assert.deepEqual(rejections, []);
   } finally {
     process.off('unhandledRejection', onUnhandled);
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script strips TypeScript annotations and exposes standard web globals', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    callId: 'c-ts-globals',
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    const res = await tool.run(
+      {
+        title: 'ts syntax and web globals',
+        code: `
+          interface Item { label: string; count: number }
+          const format = (item: Item): string => \`\${item.label}:\${item.count}\`;
+          const encoded: string = btoa('hello world');
+          const decoded: string = atob(encoded);
+          const bytes = new TextEncoder().encode('loop');
+          const text = new TextDecoder().decode(bytes);
+          const url = new URL('https://example.com/a?x=1');
+          const params = new URLSearchParams(url.search);
+          const cloned = structuredClone({ok: true});
+          return {
+            formatted: format({label: 'hits', count: 3} as Item),
+            decoded,
+            text,
+            x: params.get('x'),
+            cloned,
+          };
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const parsed = JSON.parse(res.output) as {
+      result: {
+        formatted: string;
+        decoded: string;
+        text: string;
+        x: string;
+        cloned: {ok: boolean};
+      };
+    };
+
+    assert.deepEqual(parsed.result, {
+      formatted: 'hits:3',
+      decoded: 'hello world',
+      text: 'loop',
+      x: '1',
+      cloned: {ok: true},
+    });
+
+    const bad = await tool.run(
+      {
+        title: 'genuine syntax error',
+        code: 'const x = {;',
+      },
+      ctx,
+    );
+
+    assert.equal(bad.ok, false);
+    assert.match(bad.output, /Unexpected token/);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script fs.batchEdit isolates per-file failures and sequential errors report already-applied edits', async () => {
+  const {dir, sandbox} = tempSandbox();
+  await sandbox.writeFile('a.txt', 'alpha\nbeta\n');
+  await sandbox.writeFile('b.txt', 'one\ntwo\n');
+  await sandbox.writeFile('c.txt', 'foo\nbar\n');
+  const tool = runScriptTool();
+  const ctx = {
+    sandbox,
+    callId: 'c-batch-edit',
+    signal: new AbortController().signal,
+    onOutput: () => {},
+    authorizeTool: async () => ({}),
+  };
+
+  try {
+    const batchRes = await tool.run(
+      {
+        title: 'batch edit 3 files with 1 mismatch',
+        code: `
+          return await fs.batchEdit([
+            {path: 'a.txt', edits: [{old_string: 'alpha', new_string: 'ALPHA'}]},
+            {path: 'b.txt', edits: [{old_string: 'missing', new_string: 'X'}]},
+            {path: 'c.txt', edits: [{old_string: 'foo', new_string: 'FOO'}]},
+          ]);
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(batchRes.ok, true, batchRes.output);
+    const parsed = JSON.parse(batchRes.output) as {
+      result: {
+        ok: boolean;
+        applied: string[];
+        failed: Array<{path: string; error: string}>;
+      };
+    };
+
+    assert.equal(parsed.result.ok, false);
+    assert.deepEqual(parsed.result.applied, ['a.txt', 'c.txt']);
+    assert.equal(parsed.result.failed.length, 1);
+    assert.equal(parsed.result.failed[0]?.path, 'b.txt');
+    assert.match(parsed.result.failed[0]?.error ?? '', /old_string not found/);
+    assert.equal(
+      readFileSync(path.join(dir, 'a.txt'), 'utf8'),
+      'ALPHA\nbeta\n',
+    );
+
+    assert.equal(readFileSync(path.join(dir, 'c.txt'), 'utf8'), 'FOO\nbar\n');
+    assert.deepEqual(
+      batchRes.meta?.scriptSteps?.map(s => ({
+        tool: s.tool,
+        subject: s.subject,
+        status: s.status,
+      })),
+      [
+        {tool: 'multi_edit', subject: 'a.txt', status: 'ok'},
+        {tool: 'multi_edit', subject: 'b.txt', status: 'error'},
+        {tool: 'multi_edit', subject: 'c.txt', status: 'ok'},
+      ],
+    );
+
+    const partialRes = await tool.run(
+      {
+        title: 'sequential edits with mid-batch mismatch',
+        code: `
+          await fs.edit('a.txt', 'beta', 'BETA');
+          await fs.edit('b.txt', 'not-there', 'NOPE');
+          await fs.edit('c.txt', 'bar', 'BAR');
+          return 'done';
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(partialRes.ok, true, partialRes.output);
+    const partialParsed = JSON.parse(partialRes.output) as {
+      result: string;
+      failedEdits?: Array<{path: string; error: string}>;
+    };
+
+    assert.equal(partialParsed.result, 'done');
+    assert.equal(partialParsed.failedEdits?.length, 1);
+    assert.equal(partialParsed.failedEdits?.[0]?.path, 'b.txt');
+    assert.match(partialParsed.failedEdits?.[0]?.error ?? '', /not found/);
+    assert.equal(await sandbox.readFile('a.txt'), 'ALPHA\nBETA\n');
+    assert.equal(await sandbox.readFile('c.txt'), 'FOO\nBAR\n');
+
+    const crashRes = await tool.run(
+      {
+        title: 'edit then runtime crash',
+        code: `
+          await fs.edit('b.txt', 'one', 'ONE');
+          throw new Error('unexpected crash');
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(crashRes.ok, false);
+    assert.match(
+      crashRes.output,
+      /Edits already applied to disk before error \(1 file\): b\.txt/,
+    );
+
+    // fs.read clamps 0-based offset to 1, and multiEdit accepts camelCase keys
+    const ergoRes = await tool.run(
+      {
+        title: 'zero-based offset and camelCase multiEdit',
+        code: `
+          const head = await fs.read('a.txt', {offset: 0, limit: 1});
+          const camel = await fs.multiEdit('b.txt', [{oldString: 'two', newString: 'TWO'}]);
+          return {head, camelOk: camel.ok};
+        `,
+      },
+      ctx,
+    );
+
+    assert.equal(ergoRes.ok, true, ergoRes.output);
+    const ergoParsed = JSON.parse(ergoRes.output) as {
+      result: {head: string; camelOk: boolean};
+    };
+
+    assert.equal(ergoParsed.result.head, 'ALPHA');
+    assert.equal(ergoParsed.result.camelOk, true);
+    assert.equal(await sandbox.readFile('b.txt'), 'ONE\nTWO\n');
+  } finally {
     rmSync(dir, {recursive: true, force: true});
   }
 });

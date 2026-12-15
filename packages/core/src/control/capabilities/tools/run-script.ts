@@ -1,5 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {mkdir, writeFile as writeFsFile} from 'node:fs/promises';
+import {stripTypeScriptTypes} from 'node:module';
 import path from 'node:path';
 import {Script, createContext} from 'node:vm';
 
@@ -141,6 +142,23 @@ function scriptErrorLocation(err: unknown): string {
   return ` (at line ${line}:${m[2]})`;
 }
 
+/** Compiles a wrapped script as JS, falling back to stripping TypeScript type annotations on SyntaxError. */
+function compileScript(wrapped: string): Script {
+  try {
+    return new Script(wrapped, {filename: 'run_script.js'});
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+
+    try {
+      const stripped = stripTypeScriptTypes(wrapped, {mode: 'strip'});
+
+      return new Script(stripped, {filename: 'run_script.js'});
+    } catch {
+      throw err;
+    }
+  }
+}
+
 function formatScriptOutput(payload: unknown): string {
   const serialized = JSON.stringify(payload);
 
@@ -177,15 +195,16 @@ export function runScriptTool(options: RunScriptOptions = {}) {
   return toolFromDef({
     description:
       'Run an async JavaScript program to execute multi-step coding, search, edit, shell, or MCP workflows in ONE step so large raw payloads never bloat context. ' +
-      'Inside the script you have: ' +
-      '`fs.list(dir?, glob?)` -> string[], ' +
-      '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> raw string (whole file by default), ' +
-      '`fs.readImage(path)` -> attaches an image (PNG, JPEG, GIF, WebP) for you to view, ' +
-      '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Array<{path, line, text}> (or string[] with filesOnly), ' +
-      '`fs.edit(path, old_string, new_string, {replaceAll?}?)`, ' +
-      '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])`, ' +
-      '`fs.write(path, content)`, ' +
-      '`sh(command, {cwd?, timeoutMs?}?)` -> {ok, exitCode, output} (clean stdout/stderr; `ok` is `exitCode === 0`), ' +
+      'All `fs.*`, `sh`, and `call` helpers are async—always `await` them. Inside the script you have: ' +
+      '`fs.list(dir?, glob?)` -> Promise<string[]> (workspace-relative paths, e.g. `fs.list("src")` returns `["src/a.ts"]`—pass directly to `fs.read`/`fs.edit` without prepending `dir`), ' +
+      '`fs.read(path, {lineNumbers?, offset?, limit?}?)` -> Promise<string> (whole file by default; 1-based line offset; guard speculative paths with `.catch(() => null)`), ' +
+      '`fs.readImage(path)` -> Promise<string> (attaches PNG/JPEG/GIF/WebP to view), ' +
+      '`fs.search(pattern, dir?, {glob?, ignoreCase?, literal?, maxResults?, filesOnly?}?)` -> Promise<Array<{path, line, text}>> (or Promise<string[]> with filesOnly), ' +
+      '`fs.edit(path, old_string, new_string, {replaceAll?}?)` -> Promise<{ok, path, output?, error?}> (never throws on mismatch; any failed edits are also returned in `failedEdits`), ' +
+      '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])` -> Promise<{ok, path, output?, error?}> (never throws on mismatch), ' +
+      '`fs.batchEdit([{path, edits: [{old_string, new_string, replace_all?}]}])` -> Promise<{ok, applied, failed}> (preferred for multi-file edits), ' +
+      '`fs.write(path, content)` -> Promise<string>, ' +
+      '`sh(command, {cwd?, timeoutMs?}?)` -> Promise<{ok, exitCode, output}> (clean stdout/stderr; `ok` is `exitCode === 0`), ' +
       '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for any catalog/MCP namespace), ' +
       'persistent `state` object (kept in memory across `run_script` calls in this session), ' +
       '`bg.{list, status, wait, stop}` for background scripts, `log(...args)`, and `Promise.all(...)`. ' +
@@ -286,6 +305,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         images: ToolImage[],
         inFlight?: Set<string>,
         onOutput?: (chunk: string) => void,
+        failedEdits: Array<{path: string; error: string}> = [],
       ): Promise<unknown> => {
         const track = async <T>(
           label: string,
@@ -479,10 +499,24 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               opts?: {lineNumbers?: boolean; offset?: number; limit?: number},
             ): Promise<string> => {
               bumpCalls();
+              const normalizedOffset =
+                opts?.offset !== undefined
+                  ? Math.max(1, Math.floor(opts.offset))
+                  : undefined;
+
+              const normalizedLimit =
+                opts?.limit !== undefined
+                  ? Math.max(1, Math.floor(opts.limit))
+                  : undefined;
+
               const parsed = readFile.spec.parse({
                 path: filePath,
-                ...(opts?.offset !== undefined ? {offset: opts.offset} : {}),
-                ...(opts?.limit !== undefined ? {limit: opts.limit} : {}),
+                ...(normalizedOffset !== undefined
+                  ? {offset: normalizedOffset}
+                  : {}),
+                ...(normalizedLimit !== undefined
+                  ? {limit: normalizedLimit}
+                  : {}),
               });
 
               if (!parsed.ok) {
@@ -731,7 +765,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               oldString: string,
               newString: string,
               opts?: {replaceAll?: boolean},
-            ): Promise<string> => {
+            ): Promise<{
+              ok: boolean;
+              path: string;
+              output?: string;
+              error?: string;
+            }> => {
               bumpCalls();
               const res = await authorizeAndRun(
                 editFile,
@@ -745,7 +784,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 true,
               );
 
-              if (!res.ok) throw new Error(res.output);
+              if (!res.ok) {
+                failedEdits.push({path: filePath, error: res.output});
+
+                return {ok: false, path: filePath, error: res.output};
+              }
+
               fileEdits.push({
                 kind: 'edit',
                 path: filePath,
@@ -754,28 +798,50 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 ...(opts?.replaceAll ? {replaceAll: true} : {}),
               });
 
-              return res.output;
+              return {ok: true, path: filePath, output: res.output};
             },
 
             multiEdit: async (
               filePath: string,
               edits: Array<{
-                old_string: string;
-                new_string: string;
+                old_string?: string;
+                new_string?: string;
                 replace_all?: boolean;
+                oldString?: string;
+                newString?: string;
+                replaceAll?: boolean;
               }>,
-            ): Promise<string> => {
+            ): Promise<{
+              ok: boolean;
+              path: string;
+              output?: string;
+              error?: string;
+            }> => {
               bumpCalls();
+              const normalizedEdits = Array.isArray(edits)
+                ? edits.map(e => ({
+                    old_string: e.old_string ?? e.oldString ?? '',
+                    new_string: e.new_string ?? e.newString ?? '',
+                    ...((e.replace_all ?? e.replaceAll)
+                      ? {replace_all: true}
+                      : {}),
+                  }))
+                : edits;
+
               const res = await authorizeAndRun(
                 multiEdit,
                 'multi_edit',
-                {path: filePath, edits},
+                {path: filePath, edits: normalizedEdits},
                 true,
               );
 
-              if (!res.ok) throw new Error(res.output);
+              if (!res.ok) {
+                failedEdits.push({path: filePath, error: res.output});
 
-              for (const e of edits) {
+                return {ok: false, path: filePath, error: res.output};
+              }
+
+              for (const e of normalizedEdits) {
                 fileEdits.push({
                   kind: 'edit',
                   path: filePath,
@@ -785,7 +851,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 });
               }
 
-              return res.output;
+              return {ok: true, path: filePath, output: res.output};
             },
 
             write: async (
@@ -809,6 +875,18 @@ export function runScriptTool(options: RunScriptOptions = {}) {
 
               return res.output;
             },
+          },
+        );
+
+        const tracedMultiEdit = traced(
+          'multi_edit',
+          fsOps.multiEdit,
+          undefined,
+          (step, res) => {
+            if (!res.ok) {
+              step.status = 'error';
+              step.output = res.error;
+            }
           },
         );
 
@@ -837,8 +915,61 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 step.count = matches.length;
               },
             ),
-            edit: traced('edit_file', fsOps.edit),
-            multiEdit: traced('multi_edit', fsOps.multiEdit),
+            edit: traced('edit_file', fsOps.edit, undefined, (step, res) => {
+              if (!res.ok) {
+                step.status = 'error';
+                step.output = res.error;
+              }
+            }),
+            multiEdit: tracedMultiEdit,
+            batchEdit: guarded(
+              async (
+                entries: Array<{
+                  path: string;
+                  edits: Array<{
+                    old_string: string;
+                    new_string: string;
+                    replace_all?: boolean;
+                  }>;
+                }>,
+              ): Promise<{
+                ok: boolean;
+                applied: string[];
+                failed: Array<{path: string; error: string}>;
+              }> => {
+                if (!Array.isArray(entries)) {
+                  throw new Error(
+                    'fs.batchEdit expects an array of {path, edits}',
+                  );
+                }
+
+                const applied: string[] = [];
+                const failed: Array<{path: string; error: string}> = [];
+
+                for (const entry of entries) {
+                  try {
+                    const res = await tracedMultiEdit(entry.path, entry.edits);
+
+                    if (res.ok) {
+                      applied.push(entry.path);
+                    } else {
+                      failed.push({
+                        path: entry.path,
+                        error: res.error ?? 'edit failed',
+                      });
+                    }
+                  } catch (err) {
+                    if (scriptSignal.aborted) throw err;
+                    failed.push({
+                      path: entry.path,
+                      error: err instanceof Error ? err.message : String(err),
+                    });
+                  }
+                }
+
+                return {ok: failed.length === 0, applied, failed};
+              },
+            ),
             write: traced('write_file', fsOps.write),
           }),
         );
@@ -987,6 +1118,13 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             log: logFn,
             setTimeout,
             clearTimeout,
+            atob,
+            btoa,
+            TextEncoder,
+            TextDecoder,
+            URL,
+            URLSearchParams,
+            structuredClone,
             console: Object.freeze(
               Object.assign(Object.create(null) as Record<string, unknown>, {
                 log: logFn,
@@ -1019,7 +1157,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const vmContext = createContext(globals);
         const wrapped = `(async () => {\n${code}\n})()`;
         checkAborted();
-        const script = new Script(wrapped, {filename: 'run_script.js'});
+        const script = compileScript(wrapped);
 
         return script.runInContext(vmContext, {
           timeout: Math.min(timeout_ms, 5_000),
@@ -1127,6 +1265,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       const startedAt = Date.now();
       const logs: string[] = [];
       const fileEdits: ToolFileEdit[] = [];
+      const failedEdits: Array<{path: string; error: string}> = [];
       const images: ToolImage[] = [];
       // Pending operations can settle after timeout or a parallel rejection.
       const metadata = (spill?: ToolSpillHint) =>
@@ -1176,6 +1315,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           images,
           inFlight,
           forwardOutput,
+          failedEdits,
         );
 
         const value = await Promise.race([
@@ -1222,10 +1362,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           };
         }
 
-        const payload =
-          logs.length > 0
-            ? {result: value, logs, meta: {calls: callCount, durationMs}}
-            : {result: value, meta: {calls: callCount, durationMs}};
+        const payload = {
+          result: value,
+          ...(failedEdits.length > 0 ? {failedEdits} : {}),
+          ...(logs.length > 0 ? {logs} : {}),
+          meta: {calls: callCount, durationMs},
+        };
 
         const res = ok(
           formatScriptOutput(payload),
@@ -1240,12 +1382,17 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const loc = scriptErrorLocation(err);
+        const appliedPaths = [...new Set(fileEdits.map(e => e.path))];
+        const appliedTail = appliedPaths.length
+          ? `\nEdits already applied to disk before error (${appliedPaths.length} ${appliedPaths.length === 1 ? 'file' : 'files'}): ${appliedPaths.join(', ')}`
+          : '';
+
         const logTail = logs.length
           ? `\nLogs before error:\n${logs.join('\n')}`
           : '';
 
         const res = fail(
-          `run_script failed (${title}): ${msg}${loc}${logTail}`,
+          `run_script failed (${title}): ${msg}${loc}${appliedTail}${logTail}`,
         );
 
         return {...res, ...metadata()};
