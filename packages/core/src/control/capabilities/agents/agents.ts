@@ -390,6 +390,7 @@ const FULL_AGENT_LINES = `- Don't use it for what one read or search answers, or
 const section = (
   changes: string,
 ) => `${SPAWN_AGENT} hands a task to a subagent that works in its own context and returns only its report, which keeps this conversation small. Several calls in one reply run in parallel.
+- Unless the user asks for subagents, try independent tool calls in parallel before you delegate. Give each subagent a distinct task and avoid repeating its work.
 - Use it for open-ended exploration across many files, or many records in a connected service ("how does X work", "find everything that uses Y", "what was decided about Z"), and for several independent questions at once.
 - It costs far more than doing the work yourself: a subagent starts from nothing, rereads the project and makes its own model calls, often several times the tokens of a direct search or read. Spawn one only when it saves this conversation a lot of reading, or lets independent work run in parallel.
 ${changes}
