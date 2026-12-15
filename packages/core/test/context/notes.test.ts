@@ -30,6 +30,45 @@ test('the ledger tells each source its last key, records the new ones, and keeps
   assert.match(nearly.notes[0]!, /nearly full\. Wrap up now/);
 });
 
+test('a compacting session is told once before each compaction that it is coming', async () => {
+  let tokens = 65;
+  let compactions = 0;
+  const ledger = new NoteLedger([
+    contextWindowNotes(() => ({
+      tokens,
+      window: 100,
+      compactAt: 0.8,
+      compactions,
+    })),
+  ]);
+
+  assert.deepEqual((await ledger.collect('step', {}, 1)).notes, []);
+  tokens = 72;
+  const first = await ledger.collect('step', {}, 2);
+  assert.match(
+    first.notes[0]!,
+    /takes 72% .*At 80%, older history will be compacted automatically/,
+  );
+
+  assert.doesNotMatch(first.notes[0]!, /Wrap up now/);
+
+  // Not again before the compaction, even nearly full; again once it compacted and filled up again.
+  tokens = 96;
+  assert.deepEqual((await ledger.collect('step', first.told, 3)).notes, []);
+  compactions = 40;
+  tokens = 75;
+  assert.equal((await ledger.collect('step', first.told, 4)).notes.length, 1);
+
+  // A step that jumps past the compaction share is told it's about to happen, not that it will at a lower share.
+  compactions = 80;
+  tokens = 96;
+  const past = await ledger.collect('step', first.told, 5);
+  assert.match(
+    past.notes[0]!,
+    /takes 96% .*about to be compacted automatically/,
+  );
+});
+
 test("what's been told is read back from the newest message that records it", () => {
   const user = {role: 'user' as const, content: 'hi'};
   const history = [

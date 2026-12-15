@@ -247,9 +247,13 @@ export class Session {
 
     const sources: NoteSource[] = [
       ...(this.watch ? [this.watch.source] : []),
+      // Sessions that compact on their own are told compaction is coming instead of told to wrap up, which would end
+      // turns that compaction lets carry on.
       contextWindowNotes(() => ({
         tokens: this.budget.nextRequestTokens(this.pendingToolMessage()),
         window: this.opts.contextWindow,
+        compactAt: this.memory.compactsAt(),
+        compactions: this.memory.compactions(),
       })),
       stepBudgetNotes(this.opts.maxSteps),
       ...(this.jobs ? [jobNotes(this.jobs)] : []),

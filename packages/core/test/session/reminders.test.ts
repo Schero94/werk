@@ -124,6 +124,42 @@ test("the agent is warned once as the conversation nears the context window, and
   assert.match(notes[3]!, /takes 96%.*nearly full\. Wrap up now/);
 });
 
+test('a session that compacts on its own is told compaction is coming, not to wrap up', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
+  const model = new MockLanguageModelV4({
+    doStream: [
+      listCall('a', 50_000),
+      listCall('b', 82_000),
+      listCall('c', 96_000),
+      reply('Done.', 97_000),
+    ],
+  });
+
+  const session = new Session({
+    model,
+    contextWindow: 100_000,
+    // Memory on, compacting at 97% so this turn never reaches it: the notice comes from 87%.
+    memory: {
+      model: {model: new MockLanguageModelV4()},
+      observeAtShare: 2,
+      observeMidTurnAtShare: 2,
+      waitAtShare: 0.97,
+    },
+    sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+    onEvent: () => {},
+  });
+
+  await session.handle({type: 'session.message', text: 'go'});
+  const all = results(session.history);
+  for (const r of all) assert.doesNotMatch(r, /Wrap up now|nearly full/);
+  const told = all.filter(r => /will be compacted automatically/.test(r));
+  assert.equal(told.length, 1);
+  assert.match(
+    told[0]!,
+    /takes 9\d% .*At 97%, older history will be compacted automatically.*don't wrap up or suggest a new thread/,
+  );
+});
+
 test('contextWindowNotes counts a large pending tool result live on step 0', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'rokura-reminders-'));
   // Multi-line file so read_file returns ~16_000 chars (~4_600 tokens), plus system prompt -> >80% of 8_000 window.

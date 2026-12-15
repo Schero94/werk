@@ -48,7 +48,7 @@ const MEMORY_DEFAULTS: MemoryPolicy = {
   // Half of observeAtShare: when the cache expires, at most this much history isn't observed yet and is sent whole.
   observeNewShare: 0.1,
   observeMidTurnAtShare: 0.6,
-  waitAtShare: 0.9,
+  waitAtShare: 0.8,
   observeAtShare: 0.2,
   reflectAtShare: 0.15,
   reflectToShare: 0.09,
@@ -143,6 +143,24 @@ export class MemoryScheduler {
   private reflectPausedUntil = 0;
 
   constructor(private readonly host: MemoryHost) {}
+
+  /**
+   * The share of the window at which this session compacts on its own (`waitAtShare`), or undefined when it doesn't:
+   * memory is off, no window is known, or the Observer keeps failing. The agent is then told compaction is coming
+   * rather than told to wrap up.
+   */
+  compactsAt(): number | undefined {
+    const memory = this.settings;
+    if (!memory || !this.host.opts.contextWindow) return undefined;
+    if (this.observeFailures >= MAX_FORCED_FAILURES) return undefined;
+
+    return memory.waitAtShare;
+  }
+
+  /** Where the conversation last continued from observations, so a note can be given again after each compaction. */
+  compactions(): number {
+    return latestResume(this.host.messages)?.from ?? 0;
+  }
 
   /** The memory settings, or undefined when it's off. */
   get settings(): MemorySettings | undefined {

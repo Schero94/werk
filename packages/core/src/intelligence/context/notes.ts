@@ -176,17 +176,47 @@ export function appendToResults(
 /** Shares of the context window that warn the agent, highest first. */
 const CONTEXT_WARNINGS = [0.95, 0.8];
 
-/** A warning when the conversation takes most of the context window, once per threshold in a thread. */
+/** How far below the compaction share the agent is told compaction is coming. */
+const COMPACTION_NOTICE_LEAD = 0.1;
+
+/**
+ * A note when the conversation takes most of the context window. A session that compacts on its own (`compactAt`)
+ * is told once before each compaction that it's coming and to carry on; `compactions` changes with each one. Without
+ * compaction, it's warned once per threshold in a thread, and told to wrap up when nearly full.
+ */
 export function contextWindowNotes(
-  measure: () => {tokens: number; window: number | undefined},
+  measure: () => {
+    tokens: number;
+    window: number | undefined;
+    compactAt?: number;
+    compactions?: number;
+  },
 ): NoteSource {
   return {
     id: 'context-window',
     at: ['turn', 'step'],
     check({last}) {
-      const {tokens, window} = measure();
+      const {tokens, window, compactAt, compactions = 0} = measure();
       if (!window || tokens <= 0) return undefined;
       const share = tokens / window;
+
+      if (compactAt !== undefined) {
+        const key = `compact:${compactions}`;
+        if (share < compactAt - COMPACTION_NOTICE_LEAD || last === key)
+          return undefined;
+
+        const pct = Math.round(compactAt * 100);
+        const when =
+          share >= compactAt
+            ? 'Older history is about to be compacted automatically into notes'
+            : `At ${pct}%, older history will be compacted automatically into notes`;
+
+        return {
+          key,
+          text: `The conversation now takes ${Math.round(share * 100)}% of the model's context window (${tokens} of ${window} tokens). ${when} and this turn carries on from them. Keep working as normal: don't wrap up or suggest a new thread because of the context window. Keep what you read focused (search, read_file with offset and limit, no large outputs) so the space lasts.`,
+        };
+      }
+
       const threshold = CONTEXT_WARNINGS.find(t => share >= t);
       if (threshold === undefined || threshold <= Number(last ?? 0))
         return undefined;

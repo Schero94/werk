@@ -682,8 +682,8 @@ test('past 60% of the window a turn observes in the background without busting c
     // About 35K tokens of output in a 50K window: past 60%, short of 90%.
     tools: longTurnTools(140_000),
     contextWindow: 50_000,
-    // Never observed after a turn: past 100% of the window, only a full one is.
-    memory: {model: {model: memory.model}, observeAtShare: 1},
+    // Never observed after a turn: past 100% of the window, only a full one is. The band under test is 60% to 90%.
+    memory: {model: {model: memory.model}, observeAtShare: 1, waitAtShare: 0.9},
     sandbox,
     onEvent: () => {},
   });
@@ -743,7 +743,7 @@ test('between observeMidTurnAtShare and waitAtShare, background mid-turn observa
     model,
     tools: longTurnTools(140_000),
     contextWindow: 50_000,
-    memory: {model: {model: memory.model}, observeAtShare: 1},
+    memory: {model: {model: memory.model}, observeAtShare: 1, waitAtShare: 0.9},
     sandbox,
     onEvent: () => {},
   });

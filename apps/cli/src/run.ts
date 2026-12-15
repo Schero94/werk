@@ -74,6 +74,7 @@ export async function runCli(
       spec: options.model,
       effort: options.effort,
       baseUrl: options.baseUrl,
+      ...(options.contextLimit ? {contextLimit: options.contextLimit} : {}),
       env,
     });
 
