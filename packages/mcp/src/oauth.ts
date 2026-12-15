@@ -125,6 +125,7 @@ export class OAuthProvider implements OAuthClientProvider {
     private readonly redirect: string,
     private readonly onAuthorize?: (url: URL) => void,
     private readonly preset?: PresetClient,
+    private readonly signal?: AbortSignal,
   ) {
     if (preset?.anyResource) this.validateResourceURL = async () => undefined;
   }
@@ -170,6 +171,7 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   saveClientInformation(client: OAuthClientInformationMixed): void {
+    this.signal?.throwIfAborted();
     // A preset client is never registered; the SDK only stamps it with its server, which it doesn't need kept.
     if (this.preset) return;
     this.save({...this.load(), client, redirectUrl: this.redirect});
@@ -180,6 +182,8 @@ export class OAuthProvider implements OAuthClientProvider {
   }
 
   saveTokens(tokens: OAuthTokens): void {
+    // A cancel during the token exchange must leave nothing stored.
+    this.signal?.throwIfAborted();
     this.save({
       ...this.load(),
       tokens,
@@ -295,12 +299,31 @@ export function tokenProxyFetch(
   };
 }
 
+const cancelledError = () => new Error('Sign-in cancelled.');
+
+/** Makes every request of `baseFetch` fail once `signal` aborts. */
+export function abortableFetch(
+  signal: AbortSignal,
+  baseFetch: typeof fetch = fetch,
+): typeof fetch {
+  return (input, init) =>
+    baseFetch(input, {
+      ...init,
+      signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
+    });
+}
+
+export interface OAuthCallbackReservation {
+  redirectUrl: string;
+  release(): void;
+}
+
 /** Where the user's browser returns after signing in to an MCP server, carrying the authorization code. */
 export interface OAuthCallback {
-  /** The redirect URI registered with the OAuth server. */
-  url(): Promise<string>;
+  /** Reserves the redirect URI registered with the OAuth server; the callback stays available until the reservation is released. */
+  reserve(): Promise<OAuthCallbackReservation>;
   /** Resolves with the authorization code for the sign-in started with `state`. */
-  wait(state: string, timeoutMs: number): Promise<string>;
+  wait(state: string, timeoutMs: number, signal?: AbortSignal): Promise<string>;
   /** Cancels any pending sign-ins and releases resources. */
   close(): void;
 }
@@ -317,24 +340,41 @@ export class ExternalOAuthCallback implements OAuthCallback {
 
   constructor(private readonly redirectUrl: string) {}
 
-  async url(): Promise<string> {
-    return this.redirectUrl;
+  async reserve(): Promise<OAuthCallbackReservation> {
+    return {redirectUrl: this.redirectUrl, release: () => undefined};
   }
 
-  wait(state: string, timeoutMs: number): Promise<string> {
+  wait(
+    state: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(cancelledError());
+
+      const onAbort = () => {
+        clearTimeout(timer);
+        this.waiting.delete(state);
+        reject(cancelledError());
+      };
+
       const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
         this.waiting.delete(state);
         reject(new Error('Sign-in timed out. Try again.'));
       }, timeoutMs);
 
+      signal?.addEventListener('abort', onAbort, {once: true});
+
       this.waiting.set(state, {
         resolve: code => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           resolve(code);
         },
         reject: err => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           reject(err);
         },
       });
@@ -387,36 +427,67 @@ const CALLBACK_PATH = '/oauth/callback';
 export class OAuthCallbackServer implements OAuthCallback {
   private server?: Server;
   private starting?: Promise<string>;
+  private readonly reservations = new Set<object>();
   private readonly waiting = new Map<
     string,
     {resolve: (code: string) => void; reject: (err: Error) => void}
   >();
 
-  /** The redirect URL, starting the server if it isn't running. */
-  url(): Promise<string> {
+  /** Reserves the redirect URL, starting the server if it isn't running; it stays open until every reservation is released and no sign-in is waiting. */
+  async reserve(): Promise<OAuthCallbackReservation> {
+    const reservation = {};
+    this.reservations.add(reservation);
+
+    const release = () => {
+      if (!this.reservations.delete(reservation)) return;
+      this.closeIfIdle();
+    };
+
     this.starting ??= this.listen().catch(err => {
       this.starting = undefined;
       throw err;
     });
 
-    return this.starting;
+    try {
+      return {redirectUrl: await this.starting, release};
+    } catch (err) {
+      release();
+      throw err;
+    }
   }
 
   /** Resolves with the code for the sign-in started with `state`. */
-  wait(state: string, timeoutMs: number): Promise<string> {
+  wait(
+    state: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<string> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(cancelledError());
+
+      const onAbort = () => {
+        clearTimeout(timer);
+        this.finish(state);
+        reject(cancelledError());
+      };
+
       const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
         this.finish(state);
         reject(new Error('Sign-in timed out. Try again.'));
       }, timeoutMs);
 
+      signal?.addEventListener('abort', onAbort, {once: true});
+
       this.waiting.set(state, {
         resolve: code => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           resolve(code);
         },
         reject: err => {
           clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
           reject(err);
         },
       });
@@ -427,6 +498,7 @@ export class OAuthCallbackServer implements OAuthCallback {
     for (const w of this.waiting.values())
       w.reject(new Error('Sign-in cancelled.'));
     this.waiting.clear();
+    this.reservations.clear();
     this.server?.close();
     this.server?.closeIdleConnections();
     this.server = undefined;
@@ -435,7 +507,11 @@ export class OAuthCallbackServer implements OAuthCallback {
 
   private finish(state: string): void {
     this.waiting.delete(state);
-    if (this.waiting.size === 0) this.close();
+    this.closeIfIdle();
+  }
+
+  private closeIfIdle(): void {
+    if (this.waiting.size === 0 && this.reservations.size === 0) this.close();
   }
 
   private async listen(): Promise<string> {

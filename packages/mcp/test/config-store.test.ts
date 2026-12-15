@@ -181,7 +181,10 @@ test('ExternalOAuthCallback resolves matching state and rejects unknown or error
     'https://loop.example.com/oauth/mcp/callback',
   );
 
-  assert.equal(await cb.url(), 'https://loop.example.com/oauth/mcp/callback');
+  assert.equal(
+    (await cb.reserve()).redirectUrl,
+    'https://loop.example.com/oauth/mcp/callback',
+  );
 
   const pending = cb.wait('state-1', 5_000);
   assert.equal(cb.receive(new URLSearchParams('state=wrong&code=x')), null);
@@ -346,4 +349,28 @@ test('cloud-only MCP rejects name collision with hidden local stdio server inste
   ]);
 
   await service.close();
+});
+
+test('ExternalOAuthCallback refuses a callback for a sign-in that was cancelled', async () => {
+  const cb = new ExternalOAuthCallback(
+    'https://loop.example.com/oauth/mcp/callback',
+  );
+
+  const controller = new AbortController();
+  const waiting = assert.rejects(
+    cb.wait('state-1', 5_000, controller.signal),
+    /cancelled/,
+  );
+
+  controller.abort();
+  await waiting;
+  assert.equal(
+    cb.receive(new URLSearchParams('state=state-1&code=abc123')),
+    null,
+  );
+
+  await assert.rejects(
+    cb.wait('state-2', 5_000, AbortSignal.abort()),
+    /cancelled/,
+  );
 });

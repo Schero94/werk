@@ -25,6 +25,9 @@ export function mcpHandlers(
           },
           () => {},
         );
+      } else if (req.type === 'mcp.cancelSignIn') {
+        // A cancel changes no tools, so sessions keep what they have.
+        await ctx.mcp.handle(req);
       } else {
         await ctx.mcp.handle(req);
 

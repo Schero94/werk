@@ -46,6 +46,7 @@ import {
   type RawToolResult,
 } from './manager.ts';
 import {
+  abortableFetch,
   type AuthStore,
   authKey,
   FileAuthStore,
@@ -53,6 +54,7 @@ import {
   markNeedsSignIn,
   needsSignIn,
   type OAuthCallback,
+  type OAuthCallbackReservation,
   OAuthCallbackServer,
   OAuthProvider,
   savedRedirect,
@@ -131,6 +133,7 @@ interface SignIn {
   url?: string;
   pending: boolean;
   error?: string;
+  abort?: AbortController;
 }
 
 /** A server and how it would launch; without a launch, `blocked` says why it can't start. */
@@ -315,6 +318,11 @@ export class McpService {
       case 'mcp.signIn':
         // Finishing takes the user minutes in the browser; progress shows up in the view.
         this.signIn(req.name).catch(() => {});
+
+        return;
+
+      case 'mcp.cancelSignIn':
+        this.cancelSignIn(req.name);
 
         return;
 
@@ -568,9 +576,14 @@ export class McpService {
     const plan = this.planFor(name);
     const url = plan.launch?.config.url;
     if (!url) throw new Error(`"${name}" isn't a server you sign in to.`);
-    const state: SignIn = {pending: true};
+    const abort = new AbortController();
+    const {signal} = abort;
+    const state: SignIn = {pending: true, abort};
+    const previous = this.signIns.get(plan.key);
     this.signIns.set(plan.key, state);
+    previous?.abort?.abort(new Error('Sign-in cancelled.'));
     this.onChange();
+    let reservation: OAuthCallbackReservation | undefined;
 
     try {
       const client = signInClientFor(url);
@@ -582,25 +595,37 @@ export class McpService {
         throw new Error(
           `Import the n8n sign-in file first: ${name} signs in with n8n's own ${CLIENT_LABELS[client]} app.`,
         );
-      const redirect = await this.callback.url();
+      reservation = await this.callback.reserve();
+      signal.throwIfAborted();
       const provider = new OAuthProvider(
         this.auth,
         signInKey(url),
-        redirect,
+        reservation.redirectUrl,
         authorizationUrl => {
+          // The SDK swallows a failed token refresh and still redirects, so a cancel during the refresh is caught here.
+          signal.throwIfAborted();
           state.url = authorizationUrl.toString();
           this.openUrl?.(state.url);
           this.onChange();
         },
         preset,
+        signal,
       );
 
-      const fetchFn = tokenProxyFetch(preset?.tokenProxy);
+      const fetchFn = abortableFetch(
+        signal,
+        tokenProxyFetch(preset?.tokenProxy),
+      );
 
-      if ((await auth(provider, {serverUrl: url, fetchFn})) === 'REDIRECT') {
+      const authResult = await auth(provider, {serverUrl: url, fetchFn});
+
+      signal.throwIfAborted();
+
+      if (authResult === 'REDIRECT') {
         const code = await this.callback.wait(
           provider.stateValue,
           SIGN_IN_TIMEOUT_MS,
+          signal,
         );
 
         await auth(provider, {
@@ -623,6 +648,8 @@ export class McpService {
       }
 
       throw err;
+    } finally {
+      reservation?.release();
     }
 
     await this.manager.close(plan.key);
@@ -630,6 +657,23 @@ export class McpService {
     await this.closeSharing(url);
     await this.sync(true);
     await this.manager.get(plan.key)?.ready;
+  }
+
+  /** Stops a sign-in waiting for the browser or the server, so the server shows as needing one again. */
+  cancelSignIn(name: string): void {
+    const plan = this.planFor(name);
+    const state = this.signIns.get(plan.key);
+    if (!state?.pending) return;
+
+    // Removed before aborting so the sign-in's catch finds a different entry and records no error.
+    this.signIns.delete(plan.key);
+    state.abort?.abort(new Error('Sign-in cancelled.'));
+    const url = plan.launch?.config.url;
+
+    if (url && !isSignedIn(this.auth, signInKey(url)))
+      markNeedsSignIn(this.auth, signInKey(url));
+
+    this.onChange();
   }
 
   /** Closes the connections of every server signing in under the same key as `url`, so they pick up the change. */

@@ -4,6 +4,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -24,7 +25,15 @@ import {expandConfig, readMcpFile, updateMcpFile} from '../src/config.ts';
 import {iconLinks, siteOf} from '../src/icons.ts';
 import {McpService, type SecretStore} from '../src/index.ts';
 import {callTool, connectionTools} from '../src/manager.ts';
-import {FileAuthStore, OAuthCallbackServer} from '../src/oauth.ts';
+import {
+  abortableFetch,
+  authKey,
+  ExternalOAuthCallback,
+  FileAuthStore,
+  isSignedIn,
+  OAuthCallbackServer,
+} from '../src/oauth.ts';
+import {startOAuthServer} from './oauth-server.ts';
 
 const fixture = path.join(import.meta.dirname, 'fixture-server.mjs');
 const server = (extra: object = {}) => ({
@@ -317,7 +326,7 @@ test('a server that lists its tools to anyone but refuses the calls asks for a s
 
 test("the sign-in callback only accepts the sign-in it's waiting for", async () => {
   const callback = new OAuthCallbackServer();
-  const redirect = await callback.url();
+  const {redirectUrl: redirect} = await callback.reserve();
   const code = callback.wait('expected', 5_000);
   assert.equal((await fetch(`${redirect}?state=other&code=x`)).status, 404);
   assert.match(
@@ -328,7 +337,7 @@ test("the sign-in callback only accepts the sign-in it's waiting for", async () 
   assert.equal(await code, 'abc');
 
   const denied = assert.rejects(callback.wait('again', 5_000), /access_denied/);
-  await fetch(`${await callback.url()}?state=again&error=access_denied`);
+  await fetch(`${redirect}?state=again&error=access_denied`);
   await denied;
   callback.close();
 });
@@ -1454,4 +1463,289 @@ test('coalesced sign-in waiter exits immediately on abort, leader abort lets wai
   } finally {
     http.close();
   }
+});
+
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 5_000;
+
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('Timed out waiting.');
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
+async function oauthSetup(onOpen?: () => void) {
+  const oauth = await startOAuthServer();
+  after(() => oauth.close());
+  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
+  after(() => rmSync(base, {recursive: true, force: true}));
+  const globalFile = path.join(base, 'home', 'mcp.json');
+  const auth = new FileAuthStore(path.join(base, 'home', 'auth.json'));
+  const callback = new ExternalOAuthCallback('http://127.0.0.1:1/callback');
+  const opened: string[] = [];
+
+  const service = new McpService({
+    globalFile,
+    auth,
+    oauthCallback: callback,
+    oauthBrokerUrl: null,
+    openUrl: url => {
+      opened.push(url);
+      onOpen?.();
+    },
+  });
+
+  services.push(service);
+  writeJson(globalFile, {mcpServers: {gated: {url: oauth.url}}});
+
+  const finishInBrowser = async () => {
+    await until(() => opened.length > 0);
+    const state = new URL(opened.at(-1)!).searchParams.get('state')!;
+    await until(
+      () =>
+        callback.receive(new URLSearchParams({state, code: 'code-1'})) !== null,
+    );
+  };
+
+  return {oauth, auth, globalFile, service, opened, finishInBrowser};
+}
+
+const cancelGated = (service: McpService) =>
+  service.handle({type: 'mcp.cancelSignIn', name: 'gated'});
+
+test('cancelling a sign-in waiting for the browser returns the server to needs-auth without an error, and signing in again completes', async () => {
+  const {oauth, auth, service, opened, finishInBrowser} = await oauthSetup();
+  const signIn = service.signIn('gated');
+  const rejected = assert.rejects(signIn, /cancelled/);
+  await until(() => opened.length > 0);
+  assert.equal(service.server('gated')?.state, 'authorizing');
+
+  await cancelGated(service);
+  await rejected;
+
+  const view = service.server('gated');
+  assert.equal(view?.state, 'needs-auth');
+  assert.equal(view?.error, undefined);
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), false);
+
+  const retry = service.signIn('gated');
+  await until(() => opened.length > 1);
+  await finishInBrowser();
+  await retry;
+
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), true);
+  assert.equal(service.server('gated')?.state, 'connected');
+});
+
+test('cancelling when no sign-in is running changes nothing', async () => {
+  const {oauth, auth, globalFile, service} = await oauthSetup();
+  const stored = () => ({
+    auth: auth.get(authKey(oauth.url)),
+    config: readFileSync(globalFile, 'utf8'),
+  });
+
+  const before = stored();
+  await cancelGated(service);
+  assert.deepEqual(stored(), before);
+});
+
+test('cancelling before the sign-in page opens saves nothing and never opens it, and signing in again completes', async () => {
+  const {oauth, auth, service, opened, finishInBrowser} = await oauthSetup();
+  const registration = oauth.hold('/register');
+  const rejected = assert.rejects(service.signIn('gated'), /cancelled/);
+  await registration.reached;
+
+  await cancelGated(service);
+  registration.release();
+  await rejected;
+
+  assert.equal(opened.length, 0);
+  assert.deepEqual(JSON.parse(auth.get(authKey(oauth.url)) ?? '{}'), {
+    needsSignIn: true,
+  });
+
+  assert.equal(service.server('gated')?.state, 'needs-auth');
+
+  const retry = service.signIn('gated');
+  await finishInBrowser();
+  await retry;
+
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), true);
+  assert.equal(service.server('gated')?.state, 'connected');
+});
+
+test('cancelling between the sign-in page opening and the wait for the browser ends the sign-in at once', async () => {
+  const cancelNow: {run?: () => void} = {};
+  const {service} = await oauthSetup(() => cancelNow.run?.());
+  cancelNow.run = () => void cancelGated(service);
+
+  await assert.rejects(service.signIn('gated'), /cancelled/);
+  assert.equal(service.server('gated')?.state, 'needs-auth');
+});
+
+test('cancelling while a stored token is refreshed never opens the sign-in page', async () => {
+  const {oauth, auth, service, opened} = await oauthSetup();
+  auth.set(
+    authKey(oauth.url),
+    JSON.stringify({
+      client: {client_id: 'client-0'},
+      redirectUrl: 'http://127.0.0.1:1/callback',
+      tokens: {
+        access_token: 'stale',
+        token_type: 'Bearer',
+        refresh_token: 'refresh-0',
+      },
+    }),
+  );
+
+  const refresh = oauth.hold('/token');
+  const rejected = assert.rejects(service.signIn('gated'), /cancelled/);
+  await refresh.reached;
+
+  await cancelGated(service);
+  refresh.release();
+  await rejected;
+
+  assert.equal(opened.length, 0);
+});
+
+test('cancelling during the token exchange saves no tokens and never connects', async () => {
+  const {oauth, auth, service, finishInBrowser} = await oauthSetup();
+  const exchange = oauth.hold('/token');
+  const rejected = assert.rejects(service.signIn('gated'), /cancelled/);
+  await finishInBrowser();
+  await exchange.reached;
+
+  await cancelGated(service);
+  exchange.release();
+  await rejected;
+
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), false);
+  assert.equal(oauth.authenticatedRequests, 0);
+  assert.equal(service.server('gated')?.state, 'needs-auth');
+});
+
+test('signing in again stops the earlier attempt, so cancelling leaves neither able to save tokens or connect', async () => {
+  const {oauth, auth, service, opened} = await oauthSetup();
+  const registration = oauth.hold('/register');
+  const earlier = assert.rejects(service.signIn('gated'), /cancelled/);
+  await registration.reached;
+
+  const later = assert.rejects(service.signIn('gated'), /cancelled/);
+  await until(() => opened.length > 0);
+  await cancelGated(service);
+  await later;
+
+  registration.release();
+  await earlier;
+
+  assert.equal(opened.length, 1);
+  assert.equal(isSignedIn(auth, authKey(oauth.url)), false);
+  assert.equal(oauth.authenticatedRequests, 0);
+  assert.equal(service.server('gated')?.state, 'needs-auth');
+});
+
+test('the loopback callback refuses a sign-in that was cancelled', async () => {
+  const callback = new OAuthCallbackServer();
+
+  try {
+    const {redirectUrl: redirect} = await callback.reserve();
+    const closed = assert.rejects(
+      callback.wait('other-state', 5_000),
+      /cancelled/,
+    );
+
+    const controller = new AbortController();
+    const waiting = assert.rejects(
+      callback.wait('cancelled-state', 5_000, controller.signal),
+      /cancelled/,
+    );
+
+    controller.abort();
+    await waiting;
+    assert.equal(
+      (await fetch(`${redirect}?state=cancelled-state&code=x`)).status,
+      404,
+    );
+
+    await assert.rejects(
+      callback.wait('late-state', 5_000, AbortSignal.abort()),
+      /cancelled/,
+    );
+
+    callback.close();
+    await closed;
+  } finally {
+    callback.close();
+  }
+});
+
+test("cancelling one server's sign-in leaves another server's sign-in able to finish", async () => {
+  const first = await startOAuthServer();
+  const second = await startOAuthServer();
+  after(() => Promise.all([first.close(), second.close()]));
+  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
+  after(() => rmSync(base, {recursive: true, force: true}));
+  const globalFile = path.join(base, 'home', 'mcp.json');
+  const opened: string[] = [];
+
+  const service = new McpService({
+    globalFile,
+    auth: new FileAuthStore(path.join(base, 'home', 'auth.json')),
+    oauthBrokerUrl: null,
+    openUrl: url => void opened.push(url),
+  });
+
+  services.push(service);
+  writeJson(globalFile, {
+    mcpServers: {first: {url: first.url}, second: {url: second.url}},
+  });
+
+  const registration = first.hold('/register');
+  const firstSignIn = service.signIn('first');
+  await registration.reached;
+
+  const secondCancelled = assert.rejects(service.signIn('second'), /cancelled/);
+  await until(() => opened.length > 0);
+  await service.handle({type: 'mcp.cancelSignIn', name: 'second'});
+  await secondCancelled;
+
+  registration.release();
+  await until(() => opened.length > 1);
+  const authorization = new URL(opened.at(-1)!).searchParams;
+  const callback = new URL(authorization.get('redirect_uri')!);
+  callback.searchParams.set('state', authorization.get('state')!);
+  callback.searchParams.set('code', 'code-1');
+  assert.equal((await fetch(callback)).status, 200);
+  await firstSignIn;
+
+  assert.equal(service.server('first')?.state, 'connected');
+});
+
+test("abortableFetch aborts on its own signal or the caller's, and passes the request through otherwise", async () => {
+  const seen: AbortSignal[] = [];
+
+  const base = ((_input: unknown, init?: RequestInit) => {
+    assert.ok(init?.signal);
+    seen.push(init.signal);
+
+    return Promise.resolve(new Response('ok'));
+  }) as typeof fetch;
+
+  const own = new AbortController();
+  const caller = new AbortController();
+  const fetcher = abortableFetch(own.signal, base);
+
+  const response = await fetcher('http://x', {method: 'POST'});
+  assert.equal(await response.text(), 'ok');
+  await fetcher('http://x', {signal: caller.signal});
+  const [plain, withCaller] = seen;
+  assert.ok(plain && withCaller);
+  assert.deepEqual([plain.aborted, withCaller.aborted], [false, false]);
+
+  caller.abort();
+  assert.deepEqual([plain.aborted, withCaller.aborted], [false, true]);
+
+  own.abort();
+  assert.equal(plain.aborted, true);
 });
