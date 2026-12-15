@@ -5,6 +5,7 @@ import {
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
+  PanelLeftIcon,
 } from 'lucide-react';
 import type {ComponentProps, ReactNode} from 'react';
 
@@ -39,6 +40,7 @@ import {useBranding} from '@/lib/branding';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {cn} from '@/lib/utils';
 
 import {RailAccountButton} from './rail-account';
@@ -100,6 +102,13 @@ export function AppRail({
   onAccountSettings: () => void;
 }) {
   const share = useBranding() === 'share';
+  const showNames = useRailNames();
+  const toggleNamesLabel = showNames
+    ? 'Hide workspace names'
+    : 'Show workspace names';
+
+  const toggleNames = () => setRailNames(!showNames);
+  const iconSize = 17;
   const boardOn = useFeatureFlag('board');
   const todosOn = useFeatureFlag('todos');
   // Projects reorder by dragging their icons, as they did in the sidebar; Alt+Shift+Up/Down on a focused one too.
@@ -112,228 +121,288 @@ export function AppRail({
   const fileManager = host.platform === 'darwin' ? 'Finder' : 'file manager';
 
   return (
-    // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
-    <nav
-      data-chrome="rail"
-      aria-label="Workspaces"
-      className="flex w-14 shrink-0 flex-col items-center pt-1.5 pb-3 [background:transparent]"
-    >
-      <span className="mb-3 flex h-9 items-center justify-center select-none">
-        {share ? <ShareLogo size={18} /> : <Logo size={15} />}
-      </span>
-      {/* Projects scroll on their own when there are more than fit, so the foot stays put. */}
-      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-x-hidden overflow-y-auto pb-1 [scrollbar-width:none]">
-        <div className="relative">
-          {view.kind === 'home' && <ActiveBar />}
-          <RailButton
-            label="Recent threads"
-            active={view.kind === 'home'}
-            onClick={onHome}
-          >
-            <ClockIcon size={17} />
-          </RailButton>
-        </div>
-        <span aria-hidden className="my-1 h-px w-6 shrink-0 bg-hairline-soft" />
+    <ContextMenu>
+      <ContextMenuTrigger
+        // React bubbles a right-click inside a portaled menu or popover up to here; only the rail's own DOM opens this menu.
+        onContextMenu={event => {
+          const {target, currentTarget} = event;
+
+          if (!(target instanceof Node && currentTarget.contains(target))) {
+            event.preventBaseUIHandler();
+          }
+        }}
+        render={
+          <nav
+            data-chrome="rail"
+            aria-label="Workspaces"
+            // Transparent so the window shows through; the shorthand also clears any image layers a theme gives [data-chrome].
+            className="flex w-(--rail-width) shrink-0 flex-col items-center pt-1.5 pb-3 [background:transparent]"
+          />
+        }
+      >
+        <span className="mb-3 flex h-9 items-center justify-center select-none">
+          {share ? <ShareLogo size={18} /> : <Logo size={15} />}
+        </span>
+        {/* Projects scroll on their own when there are more than fit, so the foot stays put. */}
         <div
           className={cn(
-            'relative flex flex-col items-center gap-1',
-            sort.dragging && '[&_*]:pointer-events-none',
+            'flex min-h-0 w-full flex-1 flex-col overflow-x-hidden overflow-y-auto [scrollbar-width:none]',
+            'items-center gap-1',
+            // Captioned items are taller, so the list scrolls sooner; it fades out at the foot to say so.
+            showNames
+              ? 'pb-6 [mask-image:linear-gradient(to_bottom,black_calc(100%-24px),transparent)]'
+              : 'pb-1',
           )}
         >
-          {sort.order.map(id => {
-            const p = byId.get(id);
-            if (!p) return null;
-            const threads = threadsByProject.get(id) ?? [];
-            const threadIds = threads.map(t => t.id);
-            const need = sideNeed(threads);
-            const active = view.kind === 'project' && view.projectId === id;
-            const hasLocalFolder =
-              Boolean(local()) && p.sources.some(s => s.kind === 'folder');
+          <div className="relative">
+            {view.kind === 'home' && !showNames && <ActiveBar />}
+            <RailButton
+              label="Recent threads"
+              caption="Recent"
+              showLabel={showNames}
+              active={view.kind === 'home'}
+              onClick={onHome}
+            >
+              <ClockIcon size={iconSize} />
+            </RailButton>
+          </div>
+          <span
+            aria-hidden
+            className="my-1 h-px w-6 shrink-0 bg-hairline-soft"
+          />
+          <div
+            className={cn(
+              'relative flex flex-col',
+              'items-center gap-1',
+              sort.dragging && '[&_*]:pointer-events-none',
+            )}
+          >
+            {sort.order.map(id => {
+              const p = byId.get(id);
+              if (!p) return null;
+              const threads = threadsByProject.get(id) ?? [];
+              const threadIds = threads.map(t => t.id);
+              const need = sideNeed(threads);
+              const active = view.kind === 'project' && view.projectId === id;
+              const hasLocalFolder =
+                Boolean(local()) && p.sources.some(s => s.kind === 'folder');
 
-            return (
-              <div
-                key={id}
-                ref={sort.ref(id)}
-                style={sort.styleFor(id)}
-                className="relative"
-                onPointerDown={e => {
-                  if (e.button === 0) sort.onPointerDown(id, e);
-                }}
-                onKeyDown={e => {
-                  if (!e.altKey || !e.shiftKey) return;
+              return (
+                <div
+                  key={id}
+                  ref={sort.ref(id)}
+                  style={sort.styleFor(id)}
+                  className="relative"
+                  onPointerDown={e => {
+                    if (e.button === 0) sort.onPointerDown(id, e);
+                  }}
+                  onKeyDown={e => {
+                    if (!e.altKey || !e.shiftKey) return;
 
-                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                    e.preventDefault();
-                    sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
-                  }
-                }}
-              >
-                {active && <ActiveBar />}
-                <ContextMenu>
-                  <ContextMenuTrigger
-                    render={
-                      <RailButton
-                        label={p.name}
-                        status={need?.text}
-                        active={active}
-                        tile
-                        onClick={() => onProject(id)}
-                        dot={need?.dot ?? null}
-                      >
-                        <ProjectTile icon={p.icon} size={28} active={active} />
-                      </RailButton>
+                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      sort.moveBy(id, e.key === 'ArrowUp' ? -1 : 1);
                     }
-                  />
-                  <ContextMenuContent className="min-w-48">
-                    <ContextMenuGroup>
-                      <ContextMenuLabel>{p.name}</ContextMenuLabel>
-                      <ContextMenuItem onClick={() => onNewThreadInProject(p)}>
-                        <ComposeIcon size={13} />
-                        New thread
-                      </ContextMenuItem>
-                      <ContextMenuItem onClick={() => onOpenProjectOverview(p)}>
-                        <LayoutGridIcon size={13} />
-                        Open overview
-                      </ContextMenuItem>
-                      {boardOn && (
-                        <ContextMenuItem onClick={() => onOpenProjectBoard(p)}>
-                          <Columns3Icon size={13} />
-                          Open board
-                        </ContextMenuItem>
-                      )}
-                    </ContextMenuGroup>
-                    <ContextMenuSeparator />
-                    <ContextMenuGroup>
-                      {hasLocalFolder && (
-                        <ContextMenuItem
-                          onClick={() =>
-                            void local()
-                              ?.openPlace(
-                                {projectId: p.id, worktreeId: null},
-                                'reveal',
-                              )
-                              .catch((err: unknown) =>
-                                notify(ipcErrorMessage(err), 'error'),
-                              )
-                          }
+                  }}
+                >
+                  {active && !showNames && <ActiveBar />}
+                  <ContextMenu>
+                    <ContextMenuTrigger
+                      render={
+                        <RailButton
+                          label={p.name}
+                          showLabel={showNames}
+                          status={need?.text}
+                          active={active}
+                          tile
+                          onClick={() => onProject(id)}
+                          dot={need?.dot ?? null}
                         >
-                          <FolderIcon size={13} />
-                          Reveal in {fileManager}
+                          <ProjectTile
+                            icon={p.icon}
+                            size={28}
+                            active={active}
+                          />
+                        </RailButton>
+                      }
+                    />
+                    <ContextMenuContent className="min-w-48">
+                      <ContextMenuGroup>
+                        <ContextMenuLabel>{p.name}</ContextMenuLabel>
+                        <ContextMenuItem
+                          onClick={() => onNewThreadInProject(p)}
+                        >
+                          <ComposeIcon size={13} />
+                          New thread
                         </ContextMenuItem>
-                      )}
-                      <ContextMenuItem onClick={() => onEditProject(p)}>
-                        <SettingsIcon size={13} />
-                        Workspace settings
-                      </ContextMenuItem>
-                      <ContextMenuItem
-                        disabled={threadIds.length === 0}
-                        onClick={() => {
-                          const n = threadIds.length;
-                          const what =
-                            n === 1 ? 'its thread' : `all ${n} threads`;
+                        <ContextMenuItem
+                          onClick={() => onOpenProjectOverview(p)}
+                        >
+                          <LayoutGridIcon size={13} />
+                          Open overview
+                        </ContextMenuItem>
+                        {boardOn && (
+                          <ContextMenuItem
+                            onClick={() => onOpenProjectBoard(p)}
+                          >
+                            <Columns3Icon size={13} />
+                            Open board
+                          </ContextMenuItem>
+                        )}
+                      </ContextMenuGroup>
+                      <ContextMenuSeparator />
+                      <ContextMenuGroup>
+                        <ContextMenuItem onClick={toggleNames}>
+                          <PanelLeftIcon size={13} />
+                          {toggleNamesLabel}
+                        </ContextMenuItem>
+                        {hasLocalFolder && (
+                          <ContextMenuItem
+                            onClick={() =>
+                              void local()
+                                ?.openPlace(
+                                  {projectId: p.id, worktreeId: null},
+                                  'reveal',
+                                )
+                                .catch((err: unknown) =>
+                                  notify(ipcErrorMessage(err), 'error'),
+                                )
+                            }
+                          >
+                            <FolderIcon size={13} />
+                            Reveal in {fileManager}
+                          </ContextMenuItem>
+                        )}
+                        <ContextMenuItem onClick={() => onEditProject(p)}>
+                          <SettingsIcon size={13} />
+                          Workspace settings
+                        </ContextMenuItem>
+                        <ContextMenuItem
+                          disabled={threadIds.length === 0}
+                          onClick={() => {
+                            const n = threadIds.length;
+                            const what =
+                              n === 1 ? 'its thread' : `all ${n} threads`;
 
+                            if (
+                              confirm(
+                                `Archive ${what} in "${p.name}"? Running threads are stopped.`,
+                              )
+                            ) {
+                              void archiveThreads(threadIds);
+                            }
+                          }}
+                        >
+                          <ArchiveIcon size={13} />
+                          Archive all threads
+                        </ContextMenuItem>
+                      </ContextMenuGroup>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem
+                        className={menuItemDangerClass}
+                        onClick={() => {
                           if (
                             confirm(
-                              `Archive ${what} in "${p.name}"? Running threads are stopped.`,
+                              `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
                             )
                           ) {
-                            void archiveThreads(threadIds);
+                            void host.deleteProject(p.id);
                           }
                         }}
                       >
-                        <ArchiveIcon size={13} />
-                        Archive all threads
+                        <TrashIcon size={13} />
+                        Delete workspace
                       </ContextMenuItem>
-                    </ContextMenuGroup>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem
-                      className={menuItemDangerClass}
-                      onClick={() => {
-                        if (
-                          confirm(
-                            `Delete "${p.name}" and all of its threads? Nothing on disk is touched.`,
-                          )
-                        ) {
-                          void host.deleteProject(p.id);
-                        }
-                      }}
-                    >
-                      <TrashIcon size={13} />
-                      Delete workspace
-                    </ContextMenuItem>
-                  </ContextMenuContent>
-                </ContextMenu>
-              </div>
-            );
-          })}
-        </div>
-        <RailButton
-          label="New workspace"
-          active={creatingProject}
-          onClick={onNewProject}
-        >
-          <PlusIcon size={16} />
-        </RailButton>
-      </div>
-      <div className="flex flex-col items-center gap-1 pt-2">
-        {todosOn && (
+                    </ContextMenuContent>
+                  </ContextMenu>
+                </div>
+              );
+            })}
+          </div>
           <RailButton
-            label="Tasks"
+            label="New workspace"
+            caption="New"
+            showLabel={showNames}
+            active={creatingProject}
+            onClick={onNewProject}
+          >
+            <PlusIcon size={16} />
+          </RailButton>
+        </div>
+        <div className="flex flex-col items-center gap-1 pt-2">
+          {todosOn && (
+            <RailButton
+              label="Tasks"
+              showLabel={showNames}
+              status={
+                todosPending
+                  ? `${todosPending} need${todosPending === 1 ? 's' : ''} attention`
+                  : undefined
+              }
+              active={view.kind === 'todos'}
+              onClick={onTodos}
+              dot={todosPending ? NEED_DOT.waiting : null}
+            >
+              <svg
+                width={iconSize}
+                height={iconSize}
+                viewBox="0 0 16 16"
+                fill="none"
+              >
+                <circle
+                  cx="8"
+                  cy="8"
+                  r="5.75"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                />
+                <path
+                  d="M5.6 8.15L7.25 9.8L10.5 6.35"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </RailButton>
+          )}
+          <RailButton
+            label="Memory"
+            showLabel={showNames}
             status={
-              todosPending
-                ? `${todosPending} need${todosPending === 1 ? 's' : ''} attention`
+              memorySuggestions
+                ? `${memorySuggestions} suggestion${memorySuggestions === 1 ? '' : 's'}`
                 : undefined
             }
-            active={view.kind === 'todos'}
-            onClick={onTodos}
-            dot={todosPending ? NEED_DOT.waiting : null}
+            active={view.kind === 'memory'}
+            onPointerEnter={MemoryPage.preload}
+            onFocus={MemoryPage.preload}
+            onClick={onMemory}
+            dot={memorySuggestions ? NEED_DOT.waiting : null}
           >
-            <svg width="17" height="17" viewBox="0 0 16 16" fill="none">
-              <circle
-                cx="8"
-                cy="8"
-                r="5.75"
-                stroke="currentColor"
-                strokeWidth="1.4"
-              />
-              <path
-                d="M5.6 8.15L7.25 9.8L10.5 6.35"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <BrainIcon size={iconSize} />
           </RailButton>
-        )}
-        <RailButton
-          label="Memory"
-          status={
-            memorySuggestions
-              ? `${memorySuggestions} suggestion${memorySuggestions === 1 ? '' : 's'}`
-              : undefined
-          }
-          active={view.kind === 'memory'}
-          onPointerEnter={MemoryPage.preload}
-          onFocus={MemoryPage.preload}
-          onClick={onMemory}
-          dot={memorySuggestions ? NEED_DOT.waiting : null}
-        >
-          <BrainIcon size={17} />
-        </RailButton>
-        <RailButton
-          label="Settings"
-          shortcut={SETTINGS_KEY}
-          active={view.kind === 'settings'}
-          onPointerEnter={SettingsPage.preload}
-          onFocus={SettingsPage.preload}
-          onClick={onSettings}
-        >
-          <SettingsIcon size={17} />
-        </RailButton>
-        <RailAccountButton onOpenAccountSettings={onAccountSettings} />
-      </div>
-    </nav>
+          <RailButton
+            label="Settings"
+            showLabel={showNames}
+            shortcut={SETTINGS_KEY}
+            active={view.kind === 'settings'}
+            onPointerEnter={SettingsPage.preload}
+            onFocus={SettingsPage.preload}
+            onClick={onSettings}
+          >
+            <SettingsIcon size={iconSize} />
+          </RailButton>
+          <RailAccountButton onOpenAccountSettings={onAccountSettings} />
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="min-w-48">
+        <ContextMenuItem onClick={toggleNames}>
+          <PanelLeftIcon size={13} />
+          {toggleNamesLabel}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -348,13 +417,15 @@ function ActiveBar() {
 }
 
 /**
- * A rail item: its icon on a tile that lifts off the floor when it's the current one, its name in a tooltip to the
- * right, and an optional dot in its corner for what needs you there.
+ * A rail item: its icon on a tile that lifts off the floor when it's the current one, and an optional dot in its
+ * corner for what needs you there. Its name shows in a tooltip, or under the icon as a short caption when names are on.
  */
 function RailButton({
   active,
   tile = false,
   label,
+  caption,
+  showLabel = false,
   status,
   shortcut,
   dot,
@@ -367,6 +438,10 @@ function RailButton({
   /** The child already draws its own elevated tile and active highlight, so skip the button's outer halo. */
   tile?: boolean;
   label: string;
+  /** A shorter name for the caption under the icon; the label otherwise. */
+  caption?: string;
+  /** Draws the name under the icon, up to two lines. */
+  showLabel?: boolean;
   /** Optional secondary status line shown under the label in the tooltip. */
   status?: string;
   shortcut?: string;
@@ -378,6 +453,41 @@ function RailButton({
 }) {
   const ariaLabel = status ? `${label} · ${status}` : label;
 
+  // With a caption the whole item is the target, so the icon's square reacts to hovering either part.
+  const hover = showLabel
+    ? 'group-hover/rail-item:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] group-hover/rail-item:text-ink'
+    : 'hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink';
+
+  const square = tile
+    ? cn(
+        'size-9 justify-center',
+        showLabel ? 'group-hover/rail-item:scale-[1.04]' : 'hover:scale-[1.04]',
+      )
+    : cn(
+        'size-9 justify-center',
+        hover,
+        active &&
+          'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge)',
+      );
+
+  const base =
+    'relative flex shrink-0 items-center rounded-[9px] text-muted-ink transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out)';
+
+  const dotMark = dot && (
+    <span
+      aria-hidden
+      className={cn(
+        'absolute flex',
+        tile ? 'top-0.5 right-0.5' : 'top-1.5 right-1.5',
+      )}
+    >
+      <span className={cn(dot, (tile || cutout) && 'ring-2 ring-floor')} />
+    </span>
+  );
+
+  const focus =
+    'cursor-pointer outline-none focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid';
+
   return (
     <Tooltip>
       <TooltipTrigger
@@ -387,55 +497,89 @@ function RailButton({
             aria-label={ariaLabel}
             aria-current={active ? 'page' : undefined}
             className={cn(
-              'relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[9px] text-muted-ink outline-none transition-[background-color,color,box-shadow,transform] duration-(--duration-fast) ease-(--ease-out) focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid',
-              tile
-                ? 'hover:scale-[1.04]'
-                : cn(
-                    'hover:bg-[color-mix(in_oklab,var(--color-floor-hover),var(--color-ink)_7%)] hover:text-ink',
-                    active &&
-                      'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge) hover:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_13%)]',
-                  ),
+              showLabel
+                ? cn(
+                    'group/rail-item flex w-16 shrink-0 flex-col items-center gap-1 rounded-[9px] pb-0.5',
+                    focus,
+                  )
+                : cn(base, square, focus),
               className,
             )}
             {...props}
           />
         }
       >
-        {children}
-        {dot && (
-          <span
-            aria-hidden
-            className={cn(
-              'absolute flex',
-              tile ? 'top-0.5 right-0.5' : 'top-1.5 right-1.5',
-            )}
-          >
+        {showLabel ? (
+          <>
+            <span className={cn(base, square)}>
+              {children}
+              {dotMark}
+            </span>
             <span
-              className={cn(dot, (tile || cutout) && 'ring-2 ring-floor')}
-            />
-          </span>
+              className={cn(
+                'line-clamp-2 w-full text-center text-[11px] leading-[13px] font-medium break-words transition-colors duration-(--duration-fast)',
+                active
+                  ? 'text-ink'
+                  : 'text-muted-ink group-hover/rail-item:text-ink',
+              )}
+            >
+              {caption ?? label}
+            </span>
+          </>
+        ) : (
+          <>
+            {children}
+            {dotMark}
+          </>
         )}
       </TooltipTrigger>
-      <TooltipContent
-        side="right"
-        sideOffset={8}
-        className="flex-col items-start gap-0.5 text-left"
-      >
+      <RailTooltip
+        // A caption can be cut off or shortened, so the tooltip keeps the full name then.
+        label={showLabel && !tile && !caption ? undefined : label}
+        shortcut={shortcut}
+        status={status}
+        dot={dot}
+      />
+    </Tooltip>
+  );
+}
+
+/** Tooltip body; omitted when there is nothing to add beyond a label the row already shows. */
+function RailTooltip({
+  label,
+  shortcut,
+  status,
+  dot,
+}: {
+  label?: string;
+  shortcut?: string;
+  status?: string;
+  dot?: string | null;
+}) {
+  if (!label && !shortcut && !status) return null;
+
+  return (
+    <TooltipContent
+      side="right"
+      sideOffset={8}
+      className="flex-col items-start gap-0.5 text-left"
+    >
+      {(label || shortcut) && (
         <div className="flex items-center gap-2">
-          <span>{label}</span>
+          {label && <span>{label}</span>}
           {shortcut && (
             <kbd className="rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft">
               {shortcut}
             </kbd>
           )}
         </div>
-        {status && (
-          <div className="flex items-center gap-1.5 text-[11px] leading-3.5 font-normal text-muted-soft">
-            {dot && <span aria-hidden className={cn('shrink-0', dot)} />}
-            <span>{status}</span>
-          </div>
-        )}
-      </TooltipContent>
-    </Tooltip>
+      )}
+      {status && (
+        <div className="flex items-center gap-1.5 text-[11px] leading-3.5 font-normal text-muted-soft">
+          {dot && <span aria-hidden className={cn('shrink-0', dot)} />}
+          <span>{status}</span>
+        </div>
+      )}
+    </TooltipContent>
   );
 }
