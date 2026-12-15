@@ -5,12 +5,12 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {PlusIcon, RotateCcwIcon, XIcon} from 'lucide-react';
 import {
+  type ReactElement,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 
 import {SearchSelect, type SearchSelectGroup} from '@/components/search-select';
@@ -24,18 +24,23 @@ import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
-import {terminalFont} from '@/lib/code-style';
+import {deferred} from '@/lib/deferred';
 import {local} from '@/lib/host';
+import {refreshTerminalDefaults} from '@/lib/terminal-defaults';
 import {
   isDefaultTerminalSettings,
   isTerminalCursorStyle,
   resetTerminalSettings,
-  resolveTerminalFontFamily,
   setTerminalSettings,
   type TerminalCursorStyle,
   useTerminalSettings,
 } from '@/lib/terminal-settings';
-import {getThemeId, getThemePreference, subscribeTheme} from '@/lib/theme';
+
+import {
+  TerminalAdvanced,
+  TerminalClipboardEssentials,
+} from './terminal-controls';
+import {TerminalThemes} from './terminal-themes';
 
 const DEFAULT_SHELL_CONFIG: TerminalShellConfig = {
   shell: '',
@@ -44,25 +49,9 @@ const DEFAULT_SHELL_CONFIG: TerminalShellConfig = {
   env: [],
 };
 
-const FONT_SIZE_OPTIONS = [
-  {value: 'default', label: 'Theme default'},
-  {value: '11', label: '11px'},
-  {value: '12', label: '12px'},
-  {value: '13', label: '13px'},
-  {value: '14', label: '14px'},
-  {value: '15', label: '15px'},
-  {value: '16', label: '16px'},
-  {value: '18', label: '18px'},
-];
+const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24];
 
-const LINE_HEIGHT_OPTIONS = [
-  {value: 'default', label: 'Theme default'},
-  {value: '1.2', label: 'Compact (1.2)'},
-  {value: '1.35', label: 'Snug (1.35)'},
-  {value: '1.5', label: 'Default (1.5)'},
-  {value: '1.65', label: 'Relaxed (1.65)'},
-  {value: '1.8', label: 'Airy (1.8)'},
-];
+const LINE_HEIGHTS = [1, 1.1, 1.2, 1.35, 1.5, 1.65, 1.8];
 
 const CURSOR_STYLE_OPTIONS: {value: TerminalCursorStyle; label: string}[] = [
   {value: 'block', label: 'Block'},
@@ -70,13 +59,7 @@ const CURSOR_STYLE_OPTIONS: {value: TerminalCursorStyle; label: string}[] = [
   {value: 'underline', label: 'Underline'},
 ];
 
-const SCROLLBACK_OPTIONS = [
-  {value: '1000', label: '1,000 lines'},
-  {value: '5000', label: '5,000 lines'},
-  {value: '10000', label: '10,000 lines'},
-  {value: '25000', label: '25,000 lines'},
-  {value: '50000', label: '50,000 lines'},
-];
+const SCROLLBACK_VALUES = [1000, 5000, 10000, 25000, 50000];
 
 const FALLBACK_MONO_FONTS: InstalledFont[] = [
   'Cascadia Code',
@@ -154,82 +137,15 @@ const toEnvRows = (env: TerminalShellEnvVar[]): EnvRow[] =>
 const stripEnvIds = (rows: EnvRow[]): TerminalShellEnvVar[] =>
   rows.map(({key, value}) => ({key, value}));
 
-function TerminalSample({
-  fontFamily,
-  fontSize,
-  lineHeight,
-  ligatures,
-  cursorStyle,
-  cursorBlink,
-}: {
-  fontFamily: string;
-  fontSize: number;
-  lineHeight: number;
-  ligatures: boolean;
-  cursorStyle: TerminalCursorStyle;
-  cursorBlink: boolean;
-}) {
-  return (
-    <div className="py-4">
-      <div
-        className="overflow-x-auto rounded-[6px] border border-hairline bg-code-bg px-4 py-3 text-body-strong"
-        style={{
-          fontFamily,
-          fontSize: `${fontSize}px`,
-          lineHeight,
-          fontVariantLigatures: ligatures ? 'contextual' : 'none',
-        }}
-      >
-        <div className="whitespace-nowrap">
-          <span className="text-info">~/Projects/rokura</span>{' '}
-          <span className="text-brand">{'\ue0a0'} main</span>{' '}
-          <span className="text-muted-soft">❯</span>{' '}
-          <span className="text-ink">pnpm test --filter =&gt; !==</span>
-        </div>
-        <div className="whitespace-nowrap text-muted-ink">
-          <span className="text-diff-insert-ink">✓</span>{' '}
-          apps/desktop/test/terminals.test.ts{' '}
-          <span className="text-diff-insert-ink">(12 passed)</span>
-        </div>
-        <div className="whitespace-nowrap">
-          <span className="text-info">~/Projects/rokura</span>{' '}
-          <span className="text-brand">main</span>{' '}
-          <span className="text-muted-soft">❯</span>{' '}
-          {cursorStyle === 'block' && (
-            <span
-              className={`inline-block w-[0.55em] bg-body-strong align-text-bottom ${
-                cursorBlink ? 'animate-pulse' : ''
-              }`}
-              style={{height: '1.05em'}}
-            />
-          )}
-          {cursorStyle === 'bar' && (
-            <span
-              className={`inline-block w-[2px] bg-body-strong align-text-bottom ${
-                cursorBlink ? 'animate-pulse' : ''
-              }`}
-              style={{height: '1.1em'}}
-            />
-          )}
-          {cursorStyle === 'underline' && (
-            <span
-              className={`inline-block w-[0.55em] border-b-2 border-body-strong align-text-bottom ${
-                cursorBlink ? 'animate-pulse' : ''
-              }`}
-              style={{height: '1.05em'}}
-            />
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
+const TerminalSample = deferred(() =>
+  import('./terminal-sample').then(m => m.TerminalSample),
+);
 
-export function TerminalTab({blurb}: {blurb: string}) {
+export function TerminalTab({blurb}: {blurb: string}): ReactElement {
   const settings = useTerminalSettings();
-  // Subscribe to theme changes so the live sample reflects the active theme's fallback tokens.
-  const themeId = useSyncExternalStore(subscribeTheme, getThemeId);
-  const themePref = useSyncExternalStore(subscribeTheme, getThemePreference);
+  useEffect(() => {
+    void refreshTerminalDefaults();
+  }, []);
 
   const localApi = local();
   const [shell, setShell] = useState('');
@@ -393,24 +309,8 @@ export function TerminalTab({blurb}: {blurb: string}) {
     scheduleShellSave(next, immediate);
   };
 
-  const themeResolved = useMemo(() => {
-    void themeId;
-    void themePref;
-
-    return terminalFont();
-  }, [themeId, themePref]);
-
-  const resolvedFontFamily = resolveTerminalFontFamily(
-    settings.fontFamily,
-    themeResolved.family,
-  );
-
-  const resolvedFontSize = settings.fontSize ?? themeResolved.size;
-  const resolvedLineHeight =
-    settings.lineHeight ?? themeResolved.lineHeight / themeResolved.size;
-
   const hasChanges =
-    !isDefaultTerminalSettings(settings) ||
+    !isDefaultTerminalSettings() ||
     (Boolean(localApi) && !isDefaultShellConfig(currentShellConfig));
 
   const resetAll = () => {
@@ -431,10 +331,46 @@ export function TerminalTab({blurb}: {blurb: string}) {
   const sizeValue =
     settings.fontSize === null ? 'default' : String(settings.fontSize);
 
+  const fontSizeOptions = useMemo(() => {
+    const sizes =
+      settings.fontSize !== null && !FONT_SIZES.includes(settings.fontSize)
+        ? [...FONT_SIZES, settings.fontSize].sort((a, b) => a - b)
+        : FONT_SIZES;
+
+    return [
+      {value: 'default', label: 'Default'},
+      ...sizes.map(n => ({value: String(n), label: `${n}px`})),
+    ];
+  }, [settings.fontSize]);
+
   const lineHeightValue =
     settings.lineHeight === null ? 'default' : String(settings.lineHeight);
 
+  const lineHeightOptions = useMemo(() => {
+    const heights =
+      settings.lineHeight !== null &&
+      !LINE_HEIGHTS.includes(settings.lineHeight)
+        ? [...LINE_HEIGHTS, settings.lineHeight].sort((a, b) => a - b)
+        : LINE_HEIGHTS;
+
+    return [
+      {value: 'default', label: 'Default'},
+      ...heights.map(n => ({value: String(n), label: `${n}×`})),
+    ];
+  }, [settings.lineHeight]);
+
   const scrollbackValue = String(settings.scrollback);
+
+  const scrollbackOptions = useMemo(() => {
+    const values = SCROLLBACK_VALUES.includes(settings.scrollback)
+      ? SCROLLBACK_VALUES
+      : [...SCROLLBACK_VALUES, settings.scrollback].sort((a, b) => a - b);
+
+    return values.map(n => ({
+      value: String(n),
+      label: `${n.toLocaleString()} lines`,
+    }));
+  }, [settings.scrollback]);
 
   return (
     <>
@@ -457,6 +393,7 @@ export function TerminalTab({blurb}: {blurb: string}) {
         hint="Updates open terminal tabs live."
       >
         <SettingsCard>
+          <TerminalThemes />
           <SettingsRow
             title="Font family"
             description="Any font installed on this computer."
@@ -484,11 +421,11 @@ export function TerminalTab({blurb}: {blurb: string}) {
               <SettingsSelect
                 aria-label="Font size"
                 label={
-                  FONT_SIZE_OPTIONS.find(o => o.value === sizeValue)?.label ??
+                  fontSizeOptions.find(o => o.value === sizeValue)?.label ??
                   `${settings.fontSize}px`
                 }
                 value={sizeValue}
-                options={FONT_SIZE_OPTIONS}
+                options={fontSizeOptions}
                 onValueChange={value => {
                   if (value === 'default')
                     setTerminalSettings({fontSize: null});
@@ -498,11 +435,11 @@ export function TerminalTab({blurb}: {blurb: string}) {
               <SettingsSelect
                 aria-label="Line height"
                 label={
-                  LINE_HEIGHT_OPTIONS.find(o => o.value === lineHeightValue)
-                    ?.label ?? String(settings.lineHeight)
+                  lineHeightOptions.find(o => o.value === lineHeightValue)
+                    ?.label ?? `${settings.lineHeight}×`
                 }
                 value={lineHeightValue}
-                options={LINE_HEIGHT_OPTIONS}
+                options={lineHeightOptions}
                 onValueChange={value => {
                   if (value === 'default')
                     setTerminalSettings({lineHeight: null});
@@ -544,9 +481,13 @@ export function TerminalTab({blurb}: {blurb: string}) {
                     setTerminalSettings({cursorStyle: value});
                 }}
               />
-              <label className="flex cursor-pointer items-center gap-2 type-small text-muted-ink">
+              <label
+                htmlFor="terminal-cursor-blink"
+                className="flex cursor-pointer items-center gap-2 type-small text-muted-ink"
+              >
                 <span>Blink</span>
                 <Switch
+                  id="terminal-cursor-blink"
                   aria-label="Cursor blink"
                   checked={settings.cursorBlink}
                   onCheckedChange={checked =>
@@ -557,14 +498,7 @@ export function TerminalTab({blurb}: {blurb: string}) {
             </div>
           </SettingsRow>
 
-          <TerminalSample
-            fontFamily={resolvedFontFamily}
-            fontSize={resolvedFontSize}
-            lineHeight={resolvedLineHeight}
-            ligatures={settings.ligatures}
-            cursorStyle={settings.cursorStyle}
-            cursorBlink={settings.cursorBlink}
-          />
+          <TerminalSample />
         </SettingsCard>
       </SettingsSection>
 
@@ -741,7 +675,7 @@ export function TerminalTab({blurb}: {blurb: string}) {
 
       <SettingsSection
         title="Behavior"
-        hint="Keyboard and scrollback settings."
+        hint="Keyboard, clipboard, and scrollback."
       >
         <SettingsCard>
           <SettingsRow
@@ -757,15 +691,16 @@ export function TerminalTab({blurb}: {blurb: string}) {
             />
           </SettingsRow>
 
+          <TerminalClipboardEssentials />
           <SettingsRow title="Scrollback" description="Lines kept per tab.">
             <SettingsSelect
               aria-label="Scrollback"
               label={
-                SCROLLBACK_OPTIONS.find(o => o.value === scrollbackValue)
+                scrollbackOptions.find(o => o.value === scrollbackValue)
                   ?.label ?? `${settings.scrollback.toLocaleString()} lines`
               }
               value={scrollbackValue}
-              options={SCROLLBACK_OPTIONS}
+              options={scrollbackOptions}
               onValueChange={value =>
                 setTerminalSettings({scrollback: Number(value)})
               }
@@ -773,6 +708,7 @@ export function TerminalTab({blurb}: {blurb: string}) {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+      <TerminalAdvanced />
     </>
   );
 }

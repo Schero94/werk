@@ -1,16 +1,19 @@
 import type {ITerminalOptions, ITheme} from '@xterm/xterm';
 
-import {cssColor, terminalFont} from '@/lib/code-style';
 import {
+  completePalette,
+  presetColors,
+  type TerminalTheme,
+} from '../../../../shared/terminal-themes';
+import {cssColor, terminalFont} from '../../lib/code-style';
+import {
+  getExplicitTerminalSettings,
   getTerminalSettings,
   resolveTerminalFontFamily,
-} from '@/lib/terminal-settings';
+} from '../../lib/terminal-settings';
+import {getColorMode} from '../../lib/theme';
 
-/**
- * The code surface's colours, so the terminal reads like the app's other code views. Opaque on purpose: xterm's
- * stylesheet paints black behind a transparent theme. Red and green are the diff inks, so `git diff` here matches
- * the Changes page; each mode supplies a readable ANSI palette.
- */
+/** Use the Loop theme for command output and tabs without a terminal palette. */
 function codeTerminalTheme(): ITheme {
   const background = cssColor('--color-code-bg');
   const ink = cssColor('--color-body-strong');
@@ -40,57 +43,161 @@ function codeTerminalTheme(): ITheme {
   };
 }
 
+function platformFallbackFonts(): string {
+  const hint =
+    typeof navigator !== 'undefined'
+      ? `${navigator.platform} ${navigator.userAgent}`.toLowerCase()
+      : '';
+
+  if (hint.includes('win')) {
+    return '"Cascadia Mono", Consolas, "Courier New", ui-monospace, monospace';
+  }
+
+  if (hint.includes('mac')) {
+    return '"SF Mono", Menlo, Monaco, ui-monospace, monospace';
+  }
+
+  return '"DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", ui-monospace, monospace';
+}
+
+type TerminalLook = Required<
+  Pick<
+    ITerminalOptions,
+    | 'allowProposedApi'
+    | 'fontFamily'
+    | 'fontSize'
+    | 'fontWeight'
+    | 'lineHeight'
+    | 'minimumContrastRatio'
+    | 'theme'
+  >
+>;
+
 /**
- * The look every xterm in the app shares, the Terminal tab and the transcript's run_command calls alike: the active
- * theme's terminal/code tokens with any user overrides from Settings -> Terminal layered on top.
+ * Command output in chat follows Loop's code theme and only honors explicit user font/size
+ * overrides — never imported external terminal defaults, so opening a Terminal tab won't cause
+ * chat command blocks to jump.
  */
-export function terminalLook(): Pick<
-  ITerminalOptions,
-  | 'allowProposedApi'
-  | 'fontFamily'
-  | 'fontSize'
-  | 'lineHeight'
-  | 'minimumContrastRatio'
-  | 'theme'
-> {
+export function terminalLook(): TerminalLook {
   const theme = terminalFont();
-  const user = getTerminalSettings();
+  const explicit = getExplicitTerminalSettings();
 
   return {
     allowProposedApi: true,
-    fontFamily: resolveTerminalFontFamily(user.fontFamily, theme.family),
-    fontSize: user.fontSize ?? theme.size,
-    lineHeight: user.lineHeight ?? theme.lineHeight / theme.size,
+    fontFamily: resolveTerminalFontFamily(
+      explicit.fontFamily ?? '',
+      theme.family,
+    ),
+    fontSize: explicit.fontSize ?? theme.size,
+    fontWeight: 'normal',
+    lineHeight: explicit.lineHeight ?? theme.lineHeight / theme.size,
     minimumContrastRatio: 4.5,
     theme: codeTerminalTheme(),
   };
 }
 
-/** Full xterm options for interactive Terminal tabs: `terminalLook()` plus cursor and behavior preferences. */
-export function terminalOptions(): Pick<
-  ITerminalOptions,
-  | 'allowProposedApi'
-  | 'fontFamily'
-  | 'fontSize'
-  | 'lineHeight'
-  | 'minimumContrastRatio'
-  | 'theme'
-  | 'cursorStyle'
-  | 'cursorBlink'
-  | 'macOptionClickForcesSelection'
-  | 'macOptionIsMeta'
-  | 'scrollOnUserInput'
-  | 'scrollback'
-> {
+function loopTabLook(): TerminalLook {
   const user = getTerminalSettings();
+  const hasDom = typeof document !== 'undefined' && Boolean(document.body);
+
+  if (!hasDom) {
+    return {
+      allowProposedApi: true,
+      fontFamily: resolveTerminalFontFamily(
+        user.fontFamily,
+        platformFallbackFonts(),
+      ),
+      fontSize: user.fontSize ?? 13,
+      fontWeight: 'normal',
+      lineHeight: user.lineHeight ?? 1.2,
+      minimumContrastRatio: 1,
+      theme: completePalette({}, getColorMode()),
+    };
+  }
+
+  const font = terminalFont();
 
   return {
-    ...terminalLook(),
+    allowProposedApi: true,
+    fontFamily: resolveTerminalFontFamily(user.fontFamily, font.family),
+    fontSize: user.fontSize ?? font.size,
+    fontWeight: 'normal',
+    lineHeight: user.lineHeight ?? font.lineHeight / font.size,
+    minimumContrastRatio: 1,
+    theme: codeTerminalTheme(),
+  };
+}
+
+function resolveTabLook(
+  name: TerminalTheme,
+  mode: 'dark' | 'light',
+): TerminalLook {
+  if (name === 'loop') return loopTabLook();
+
+  const user = getTerminalSettings();
+  const syncedColors =
+    mode === 'light' && user.lightColors ? user.lightColors : user.colors;
+
+  const palette = presetColors(name, syncedColors, mode);
+
+  // When `theme === 'auto'` and no synced palette is available, follow Loop's light/dark theme
+  // instead of hardcoding any third-party terminal palette.
+  if (!palette) return loopTabLook();
+
+  return {
+    allowProposedApi: true,
+    fontFamily: resolveTerminalFontFamily(
+      user.fontFamily,
+      platformFallbackFonts(),
+    ),
+    fontSize: user.fontSize ?? 13,
+    fontWeight: 'normal',
+    lineHeight: user.lineHeight ?? 1.2,
+    minimumContrastRatio: 1,
+    theme: palette,
+  };
+}
+
+type TerminalOptions = TerminalLook &
+  Required<
+    Pick<
+      ITerminalOptions,
+      | 'fontWeightBold'
+      | 'drawBoldTextInBrightColors'
+      | 'scrollSensitivity'
+      | 'fastScrollSensitivity'
+      | 'cursorStyle'
+      | 'cursorBlink'
+      | 'macOptionClickForcesSelection'
+      | 'macOptionIsMeta'
+      | 'scrollOnUserInput'
+      | 'scrollback'
+    >
+  >;
+
+export function terminalOptions(): TerminalOptions {
+  const user = getTerminalSettings();
+  const mode = getColorMode();
+
+  const name =
+    user.lightTheme && mode === 'light' ? user.lightTheme : user.theme;
+
+  const look = resolveTabLook(name, mode);
+
+  return {
+    ...look,
+    fontWeight: user.fontWeight ?? look.fontWeight,
+    fontWeightBold: user.fontWeightBold,
+    drawBoldTextInBrightColors: user.drawBoldTextInBrightColors,
+    minimumContrastRatio:
+      user.minimumContrastRatio ?? look.minimumContrastRatio,
     cursorStyle: user.cursorStyle,
     cursorBlink: user.cursorBlink,
     macOptionClickForcesSelection: true,
     macOptionIsMeta: user.macOptionIsMeta,
-    scrollOnUserInput: true,
+    scrollSensitivity: user.scrollSensitivity,
+    fastScrollSensitivity: user.fastScrollSensitivity,
+    scrollOnUserInput: user.scrollOnUserInput,
     scrollback: user.scrollback,
   };
 }

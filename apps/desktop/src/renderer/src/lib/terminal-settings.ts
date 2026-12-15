@@ -1,17 +1,67 @@
+import type {
+  TerminalAppearance,
+  TerminalAppearanceCatalog,
+} from '@n8n-loop/protocol/host-api/types';
 import {useSyncExternalStore} from 'react';
+
+import {
+  isTerminalTheme,
+  PALETTE_KEYS,
+  type TerminalTheme,
+} from '../../../shared/terminal-themes';
 
 export type TerminalCursorStyle = 'bar' | 'block' | 'underline';
 
+function normalizeColors(raw: unknown): Record<string, string> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const colors: Record<string, string> = {};
+
+  for (const [name, value] of Object.entries(raw)) {
+    if (
+      PALETTE_KEYS.has(name) &&
+      typeof value === 'string' &&
+      /^#[0-9a-f]{6}$/i.test(value)
+    )
+      colors[name] = value.toLowerCase();
+  }
+
+  return Object.keys(colors).length ? colors : null;
+}
+
 /** Device-local appearance and behavior settings for embedded xterm terminals. */
 export interface TerminalSettings {
+  /** Which detected local terminal to inherit defaults from: `'auto'`, `'none'`, or a source name. */
+  syncSource: string;
+  theme: TerminalTheme;
+  lightTheme: TerminalTheme | null;
+  /** Primary (or dark-mode) synced palette. Memory-only; never persisted in localStorage. */
+  colors: Record<string, string> | null;
+  /** Separate light-mode synced palette, when available. Memory-only. */
+  lightColors: Record<string, string> | null;
   /** Custom font family (e.g. a Nerd Font); empty string follows the active theme. */
   fontFamily: string;
-  /** Font size in px; null follows the active theme. */
+  /** Font size in px (supports 0.5px increments); null follows the active theme. */
   fontSize: number | null;
-  /** Line height multiplier (e.g. 1.5); null follows the active theme. */
+  /** Row height multiplier; null follows the active theme. */
   lineHeight: number | null;
   /** Enable OpenType coding ligatures (e.g. =>, !==) when the chosen font supports them. */
   ligatures: boolean;
+  fontWeight: number | null;
+  fontWeightBold: number;
+  paddingX: number;
+  paddingY: number;
+  minimumContrastRatio: number | null;
+  drawBoldTextInBrightColors: boolean;
+  gpuAcceleration: boolean;
+  inlineImages: boolean;
+  copyOnSelect: boolean;
+  trimGutter: boolean;
+  rightClickPaste: boolean;
+  allowOsc52: boolean;
+  hidePointer: boolean;
+  scrollOnUserInput: boolean;
+  scrollSensitivity: number;
+  fastScrollSensitivity: number;
   cursorStyle: TerminalCursorStyle;
   cursorBlink: boolean;
   macOptionIsMeta: boolean;
@@ -19,20 +69,61 @@ export interface TerminalSettings {
 }
 
 const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
+  syncSource: 'auto',
+  theme: 'auto',
+  lightTheme: null,
+  colors: null,
+  lightColors: null,
   fontFamily: '',
   fontSize: null,
   lineHeight: null,
   ligatures: true,
+  fontWeight: null,
+  fontWeightBold: 700,
+  paddingX: 16,
+  paddingY: 12,
+  minimumContrastRatio: null,
+  drawBoldTextInBrightColors: true,
+  gpuAcceleration: true,
+  inlineImages: true,
+  copyOnSelect: false,
+  trimGutter: true,
+  rightClickPaste: false,
+  allowOsc52: true,
+  hidePointer: false,
+  scrollOnUserInput: true,
+  scrollSensitivity: 1.15,
+  fastScrollSensitivity: 5,
   cursorStyle: 'block',
   cursorBlink: true,
   macOptionIsMeta: true,
   scrollback: 10_000,
 };
 
-const STORAGE_KEY = 'rokura:terminal-settings';
-const listeners = new Set<() => void>();
+const ADVANCED_KEYS: (keyof TerminalSettings)[] = [
+  'fontWeight',
+  'fontWeightBold',
+  'paddingX',
+  'paddingY',
+  'minimumContrastRatio',
+  'drawBoldTextInBrightColors',
+  'gpuAcceleration',
+  'inlineImages',
+  'trimGutter',
+  'allowOsc52',
+  'scrollSensitivity',
+  'fastScrollSensitivity',
+  'scrollOnUserInput',
+  'hidePointer',
+];
 
-/** Bundled Nerd Font Symbols Only fallback (PUA-scoped) so prompt icons render without installing a Nerd Font. */
+const STORAGE_KEY = 'rokura:terminal-settings';
+
+/**
+ * Bundled Symbols Nerd Font Mono family name (loaded via `@font-face` in `styles/fonts.css`).
+ * Appended as a fallback in every terminal font stack so Powerline/Starship/git/file glyphs
+ * render reliably even when the user's chosen font is not Nerd Font patched.
+ */
 export const NERD_FONT_FALLBACK = '"Symbols Nerd Font Mono"';
 
 export function isTerminalCursorStyle(
@@ -41,50 +132,45 @@ export function isTerminalCursorStyle(
   return value === 'bar' || value === 'block' || value === 'underline';
 }
 
-/** Inserts the bundled Nerd Font symbols fallback right before any generic `monospace` family. */
 function appendNerdFontFallback(stack: string): string {
+  if (/symbols\s+nerd\s+font/i.test(stack)) return stack;
+
   const parts = stack
     .split(',')
-    .map(p => p.trim())
+    .map(part => part.trim())
     .filter(Boolean);
 
-  if (
-    parts.some(
-      p =>
-        p.replace(/^['"]|['"]$/g, '').toLowerCase() ===
-        'symbols nerd font mono',
-    )
-  ) {
+  if (parts.length === 0) return `${NERD_FONT_FALLBACK}, monospace`;
+
+  const genericIdx = parts.findIndex(
+    part => part.toLowerCase() === 'monospace',
+  );
+
+  if (genericIdx >= 0) {
+    parts.splice(genericIdx, 0, NERD_FONT_FALLBACK);
+
     return parts.join(', ');
   }
 
-  const monoIdx = parts.findIndex(p => p.toLowerCase() === 'monospace');
-
-  if (monoIdx === -1) {
-    return [...parts, NERD_FONT_FALLBACK].join(', ');
-  }
-
-  return [
-    ...parts.slice(0, monoIdx),
-    NERD_FONT_FALLBACK,
-    ...parts.slice(monoIdx),
-  ].join(', ');
+  return `${parts.join(', ')}, ${NERD_FONT_FALLBACK}`;
 }
 
-/** Formats a user-selected font family with the theme's fallback stack and bundled Nerd Font symbols. */
+/**
+ * Resolves the xterm `fontFamily` CSS stack from the user's chosen font family and the theme's
+ * fallback stack. Always guarantees the bundled Symbols Nerd Font Mono fallback is present.
+ */
 export function resolveTerminalFontFamily(
-  customFont: string,
+  customFamily: string,
   fallback: string,
 ): string {
-  const trimmed = customFont.trim();
+  const trimmed = customFamily.trim();
   if (!trimmed) return appendNerdFontFallback(fallback);
 
-  const alreadyQuoted =
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")));
-
-  if (trimmed.includes(',') || alreadyQuoted) {
+  if (
+    trimmed.includes(',') ||
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
     return appendNerdFontFallback(`${trimmed}, ${fallback}`);
   }
 
@@ -93,78 +179,228 @@ export function resolveTerminalFontFamily(
   return appendNerdFontFallback(`"${escaped}", ${fallback}`);
 }
 
-function clamp(n: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, n));
+function numberInRange<T extends number | null>(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: T,
+  precision = 1,
+): number | T {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+
+  return (
+    Math.round(Math.min(max, Math.max(min, value)) * precision) / precision
+  );
 }
 
 export function normalizeTerminalSettings(
   raw: Record<string, unknown>,
 ): TerminalSettings {
-  const fontFamily =
-    typeof raw.fontFamily === 'string'
-      ? raw.fontFamily.trim().slice(0, 300)
-      : DEFAULT_TERMINAL_SETTINGS.fontFamily;
+  const defaults = DEFAULT_TERMINAL_SETTINGS;
+  const colors = normalizeColors(raw.colors);
+  const lightColors = normalizeColors(raw.lightColors);
 
-  const fontSize =
-    typeof raw.fontSize === 'number' && Number.isFinite(raw.fontSize)
-      ? Math.round(clamp(raw.fontSize, 10, 24))
-      : null;
+  const flag = (key: keyof TerminalSettings) =>
+    typeof raw[key] === 'boolean' ? raw[key] : defaults[key] === true;
 
-  const lineHeight =
-    typeof raw.lineHeight === 'number' && Number.isFinite(raw.lineHeight)
-      ? Math.round(clamp(raw.lineHeight, 1.0, 2.2) * 100) / 100
-      : null;
-
-  const ligatures =
-    typeof raw.ligatures === 'boolean'
-      ? raw.ligatures
-      : DEFAULT_TERMINAL_SETTINGS.ligatures;
-
-  const cursorStyle = isTerminalCursorStyle(raw.cursorStyle)
-    ? raw.cursorStyle
-    : DEFAULT_TERMINAL_SETTINGS.cursorStyle;
-
-  const cursorBlink =
-    typeof raw.cursorBlink === 'boolean'
-      ? raw.cursorBlink
-      : DEFAULT_TERMINAL_SETTINGS.cursorBlink;
-
-  const macOptionIsMeta =
-    typeof raw.macOptionIsMeta === 'boolean'
-      ? raw.macOptionIsMeta
-      : DEFAULT_TERMINAL_SETTINGS.macOptionIsMeta;
-
-  const scrollback =
-    typeof raw.scrollback === 'number' && Number.isFinite(raw.scrollback)
-      ? Math.round(clamp(raw.scrollback, 500, 100_000))
-      : DEFAULT_TERMINAL_SETTINGS.scrollback;
+  const syncSource =
+    typeof raw.syncSource === 'string' && raw.syncSource.trim()
+      ? raw.syncSource.trim().slice(0, 64)
+      : defaults.syncSource;
 
   return {
-    fontFamily,
-    fontSize,
-    lineHeight,
-    ligatures,
-    cursorStyle,
-    cursorBlink,
-    macOptionIsMeta,
-    scrollback,
+    syncSource,
+    theme: isTerminalTheme(raw.theme) ? raw.theme : defaults.theme,
+    lightTheme: isTerminalTheme(raw.lightTheme) ? raw.lightTheme : null,
+    colors,
+    lightColors,
+    fontFamily:
+      typeof raw.fontFamily === 'string'
+        ? raw.fontFamily.trim().slice(0, 300)
+        : defaults.fontFamily,
+    fontSize: numberInRange(raw.fontSize, 10, 24, null, 2),
+    lineHeight: numberInRange(raw.lineHeight, 1, 2.2, null, 100),
+    fontWeight: numberInRange(raw.fontWeight, 100, 900, null),
+    fontWeightBold: numberInRange(
+      raw.fontWeightBold,
+      100,
+      900,
+      defaults.fontWeightBold,
+    ),
+    paddingX: numberInRange(raw.paddingX, 0, 40, defaults.paddingX),
+    paddingY: numberInRange(raw.paddingY, 0, 40, defaults.paddingY),
+    minimumContrastRatio: numberInRange(
+      raw.minimumContrastRatio,
+      1,
+      21,
+      null,
+      100,
+    ),
+    ligatures: flag('ligatures'),
+    drawBoldTextInBrightColors: flag('drawBoldTextInBrightColors'),
+    gpuAcceleration: flag('gpuAcceleration'),
+    inlineImages: flag('inlineImages'),
+    cursorStyle: isTerminalCursorStyle(raw.cursorStyle)
+      ? raw.cursorStyle
+      : defaults.cursorStyle,
+    cursorBlink: flag('cursorBlink'),
+    macOptionIsMeta: flag('macOptionIsMeta'),
+    copyOnSelect: flag('copyOnSelect'),
+    trimGutter: flag('trimGutter'),
+    rightClickPaste: flag('rightClickPaste'),
+    allowOsc52: flag('allowOsc52'),
+    hidePointer: flag('hidePointer'),
+    scrollOnUserInput: flag('scrollOnUserInput'),
+    scrollSensitivity: numberInRange(
+      raw.scrollSensitivity,
+      0.1,
+      10,
+      defaults.scrollSensitivity,
+      100,
+    ),
+    fastScrollSensitivity: numberInRange(
+      raw.fastScrollSensitivity,
+      1,
+      20,
+      defaults.fastScrollSensitivity,
+      100,
+    ),
+    scrollback: numberInRange(
+      raw.scrollback,
+      500,
+      100_000,
+      defaults.scrollback,
+    ),
   };
 }
 
-function parse(raw: string | null): TerminalSettings {
-  if (!raw) return DEFAULT_TERMINAL_SETTINGS;
+const EMPTY_CATALOG: TerminalAppearanceCatalog = {
+  profiles: [],
+  recommended: null,
+};
+
+let catalog: TerminalAppearanceCatalog = EMPTY_CATALOG;
+let cachedRaw: string | null | undefined;
+let storageFailed = false;
+let cachedSettings: TerminalSettings = DEFAULT_TERMINAL_SETTINGS;
+let cachedOverrides: Partial<TerminalSettings> = {};
+const listeners = new Set<() => void>();
+
+function resolveProfileForSource(
+  syncSource: string,
+): TerminalAppearance | null {
+  if (syncSource === 'none') return null;
+
+  if (syncSource === 'auto') {
+    if (catalog.recommended) {
+      const hit = catalog.profiles.find(p => p.source === catalog.recommended);
+      if (hit) return hit;
+    }
+
+    return catalog.profiles[0] ?? null;
+  }
+
+  return catalog.profiles.find(p => p.source === syncSource) ?? null;
+}
+
+function defaultsForSource(syncSource: string): TerminalSettings {
+  const profile = resolveProfileForSource(syncSource);
+
+  return profile
+    ? normalizeTerminalSettings({...profile, syncSource})
+    : {...DEFAULT_TERMINAL_SETTINGS, syncSource};
+}
+
+function isCatalog(
+  input: TerminalAppearanceCatalog | TerminalAppearance | null,
+): input is TerminalAppearanceCatalog {
+  return (
+    Boolean(input) &&
+    typeof input === 'object' &&
+    Array.isArray((input as TerminalAppearanceCatalog).profiles)
+  );
+}
+
+/** Keep discovered local terminal appearances in memory. Only explicit changes belong in storage. */
+export function applyTerminalDefaults(
+  input: TerminalAppearanceCatalog | TerminalAppearance | null,
+): void {
+  if (!input) {
+    catalog = EMPTY_CATALOG;
+  } else if (isCatalog(input)) {
+    catalog = input;
+  } else {
+    catalog = {
+      profiles: [input],
+      recommended: input.source ?? null,
+    };
+  }
+
+  cachedSettings = settingsFor(cachedOverrides);
+  for (const listener of listeners) listener();
+}
+
+function getTerminalCatalog(): TerminalAppearanceCatalog {
+  return catalog;
+}
+
+export function useTerminalCatalog(): TerminalAppearanceCatalog {
+  return useSyncExternalStore(
+    subscribeTerminalSettings,
+    getTerminalCatalog,
+    () => EMPTY_CATALOG,
+  );
+}
+
+export function activeTerminalSource(): string | null {
+  const settings = getTerminalSettings();
+  const profile = resolveProfileForSource(settings.syncSource);
+
+  return profile?.source ?? null;
+}
+
+function parseOverrides(raw: string | null): Partial<TerminalSettings> {
+  if (!raw) return {};
 
   try {
-    const obj = JSON.parse(raw) as Record<string, unknown>;
-    if (!obj || typeof obj !== 'object') return DEFAULT_TERMINAL_SETTINGS;
+    const obj = JSON.parse(raw) as unknown;
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
 
-    return normalizeTerminalSettings(obj);
+    // Older versions saved all eight settings, including values left at defaults.
+    const legacy =
+      !('version' in obj) &&
+      Object.keys(obj).length === 8 &&
+      'fontFamily' in obj &&
+      'scrollback' in obj &&
+      'macOptionIsMeta' in obj &&
+      'cursorStyle' in obj &&
+      'lineHeight' in obj &&
+      'fontSize' in obj &&
+      'cursorBlink' in obj &&
+      'ligatures' in obj;
+
+    if (legacy) {
+      return changesFrom(
+        normalizeTerminalSettings({...obj}),
+        DEFAULT_TERMINAL_SETTINGS,
+      );
+    }
+
+    const normalized = normalizeTerminalSettings({...obj});
+    const cleaned: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(normalized)) {
+      if (key === 'colors' || key === 'lightColors') continue;
+      if (Object.hasOwn(obj, key)) cleaned[key] = value;
+    }
+
+    return cleaned as Partial<TerminalSettings>;
   } catch {
-    return DEFAULT_TERMINAL_SETTINGS;
+    return {};
   }
 }
 
-function readRaw(): string | null {
+function readStorage(): string | null {
   try {
     return localStorage.getItem(STORAGE_KEY);
   } catch {
@@ -172,92 +408,142 @@ function readRaw(): string | null {
   }
 }
 
-let cachedRaw: string | null | undefined;
-let cached: TerminalSettings = DEFAULT_TERMINAL_SETTINGS;
-let storageFailed = false;
+function settingsFor(overrides: Partial<TerminalSettings>): TerminalSettings {
+  const syncSource =
+    typeof overrides.syncSource === 'string' && overrides.syncSource.trim()
+      ? overrides.syncSource.trim()
+      : 'auto';
 
-export function getTerminalSettings(): TerminalSettings {
-  if (storageFailed) return cached;
-  const raw = readRaw();
+  const base = defaultsForSource(syncSource);
 
-  if (raw !== cachedRaw) {
-    cachedRaw = raw;
-    cached = parse(raw);
-  }
-
-  return cached;
+  return normalizeTerminalSettings({
+    ...base,
+    ...overrides,
+    syncSource,
+    colors: base.colors,
+    lightColors: base.lightColors,
+  });
 }
 
-function commit(next: TerminalSettings): void {
-  const normalized = normalizeTerminalSettings(
-    next as unknown as Record<string, unknown>,
-  );
+function ensureSynced(): void {
+  if (storageFailed) return;
+  const raw = readStorage();
+  if (raw === cachedRaw) return;
+  cachedRaw = raw;
+  cachedOverrides = parseOverrides(raw);
+  cachedSettings = settingsFor(cachedOverrides);
+}
 
-  const serialized = JSON.stringify(normalized);
-  cached = normalized;
+export function getTerminalSettings(): TerminalSettings {
+  ensureSynced();
 
-  try {
-    localStorage.setItem(STORAGE_KEY, serialized);
-    cachedRaw = serialized;
-    storageFailed = false;
-  } catch {
-    // Keep the choice for this session when storage is unavailable.
-    storageFailed = true;
+  return cachedSettings;
+}
+
+/** Explicit user-only overrides (excluding imported terminal defaults). Used by inline chat terminals. */
+export function getExplicitTerminalSettings(): Partial<TerminalSettings> {
+  ensureSynced();
+
+  return cachedOverrides;
+}
+
+function changesFrom(
+  settings: TerminalSettings,
+  defaults: TerminalSettings,
+): Partial<TerminalSettings> {
+  const out: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(settings)) {
+    if (key === 'colors' || key === 'lightColors') continue;
+
+    if (key === 'syncSource') {
+      if (value !== 'auto') out[key] = value;
+      continue;
+    }
+
+    if (value !== defaults[key as keyof TerminalSettings]) {
+      out[key] = value;
+    }
   }
 
-  for (const listener of listeners) listener();
+  return out as Partial<TerminalSettings>;
 }
 
 export function setTerminalSettings(patch: Partial<TerminalSettings>): void {
-  commit({...getTerminalSettings(), ...patch});
+  ensureSynced();
+  const next = settingsFor({...cachedOverrides, ...patch});
+  const base = defaultsForSource(next.syncSource);
+  const overrides = {...cachedOverrides};
+
+  // Only an edit to a setting can remove its override. A new profile can have the same value.
+  for (const key of Object.keys(patch) as (keyof TerminalSettings)[]) {
+    delete overrides[key];
+  }
+
+  commit(next, {...overrides, ...changesFrom(next, base)});
 }
 
-export function resetTerminalSettings(): void {
-  cached = DEFAULT_TERMINAL_SETTINGS;
+function commit(
+  next: TerminalSettings,
+  overrides: Partial<TerminalSettings>,
+): void {
+  cachedOverrides = overrides;
+  cachedSettings = next;
 
   try {
-    localStorage.removeItem(STORAGE_KEY);
-    cachedRaw = null;
+    if (Object.keys(overrides).length === 0) {
+      localStorage.removeItem(STORAGE_KEY);
+      cachedRaw = null;
+    } else {
+      const serialized = JSON.stringify({version: 2, ...overrides});
+      localStorage.setItem(STORAGE_KEY, serialized);
+      cachedRaw = serialized;
+    }
+
     storageFailed = false;
   } catch {
+    // Keep the changes in memory until the next write or a change in another window.
     storageFailed = true;
   }
 
   for (const listener of listeners) listener();
 }
 
-export function isDefaultTerminalSettings(s: TerminalSettings): boolean {
-  return (
-    s.fontFamily === DEFAULT_TERMINAL_SETTINGS.fontFamily &&
-    s.fontSize === DEFAULT_TERMINAL_SETTINGS.fontSize &&
-    s.lineHeight === DEFAULT_TERMINAL_SETTINGS.lineHeight &&
-    s.ligatures === DEFAULT_TERMINAL_SETTINGS.ligatures &&
-    s.cursorStyle === DEFAULT_TERMINAL_SETTINGS.cursorStyle &&
-    s.cursorBlink === DEFAULT_TERMINAL_SETTINGS.cursorBlink &&
-    s.macOptionIsMeta === DEFAULT_TERMINAL_SETTINGS.macOptionIsMeta &&
-    s.scrollback === DEFAULT_TERMINAL_SETTINGS.scrollback
-  );
+export function resetTerminalSettings(): void {
+  commit(defaultsForSource('auto'), {});
+}
+
+export function isDefaultTerminalSettings(): boolean {
+  return Object.keys(getExplicitTerminalSettings()).length === 0;
+}
+
+export function hasAdvancedTerminalOverrides(s: TerminalSettings): boolean {
+  const base = defaultsForSource(s.syncSource);
+
+  return ADVANCED_KEYS.some(key => s[key] !== base[key]);
+}
+
+function onStorage(event: StorageEvent): void {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  storageFailed = false;
+  cachedRaw = undefined;
+  for (const listener of listeners) listener();
 }
 
 export function subscribeTerminalSettings(listener: () => void): () => void {
+  if (!listeners.size) window.addEventListener('storage', onStorage);
   listeners.add(listener);
-
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === STORAGE_KEY || !event.key) {
-      storageFailed = false;
-      cachedRaw = undefined;
-      listener();
-    }
-  };
-
-  window.addEventListener('storage', onStorage);
 
   return () => {
     listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
+    if (!listeners.size) window.removeEventListener('storage', onStorage);
   };
 }
 
 export function useTerminalSettings(): TerminalSettings {
-  return useSyncExternalStore(subscribeTerminalSettings, getTerminalSettings);
+  return useSyncExternalStore(
+    subscribeTerminalSettings,
+    getTerminalSettings,
+    () => DEFAULT_TERMINAL_SETTINGS,
+  );
 }
