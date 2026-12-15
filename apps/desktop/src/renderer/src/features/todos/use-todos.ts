@@ -8,7 +8,7 @@ import type {
   TodosSnapshot,
   TodoUpdateInput,
 } from '@n8n-loop/protocol/host-api/todos';
-import {useCallback, useEffect, useMemo, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 
@@ -49,38 +49,49 @@ export function useTodos(enabled: boolean): TodosState {
   const [view, setView] = useState<TodosView>('today');
   const [sourcesOpen, setSourcesOpen] = useState(false);
 
+  // Every fetch takes a ticket; only the latest one may land. A mutation's own refresh and the host's
+  // todosChanged push often race, and an older snapshot landing last flashes the previous state back.
+  const ticketRef = useRef(0);
+
   const refresh = useCallback(async () => {
     if (!enabled) return;
+    const ticket = ++ticketRef.current;
 
     try {
       const next = await host.todosSnapshot();
+      if (ticket !== ticketRef.current) return;
       setSnapshot(next);
       setError(null);
     } catch (err) {
+      if (ticket !== ticketRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (ticket === ticketRef.current) setLoading(false);
     }
   }, [enabled]);
 
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
+    let live = true;
+    const tickets = ticketRef;
 
     const load = () => {
+      const ticket = ++tickets.current;
+      const latest = () => live && ticket === tickets.current;
+
       void host
         .todosSnapshot()
         .then(next => {
-          if (cancelled) return;
+          if (!latest()) return;
           setSnapshot(next);
           setError(null);
         })
         .catch(err => {
-          if (cancelled) return;
+          if (!latest()) return;
           setError(err instanceof Error ? err.message : String(err));
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (latest()) setLoading(false);
         });
     };
 
@@ -88,20 +99,30 @@ export function useTodos(enabled: boolean): TodosState {
     const unsub = host.onTodosChanged(load);
 
     return () => {
-      cancelled = true;
+      live = false;
       unsub();
     };
   }, [enabled]);
 
   const sync = useCallback(async (source?: TodoSourceId) => {
+    const ticket = ++ticketRef.current;
+
     try {
       const next = await host.todosSync(source);
+      if (ticket !== ticketRef.current) return;
       setSnapshot(next);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  /** Shows a change right away instead of after the host round trip; the next snapshot confirms or reverts it. */
+  const patchTasks = useCallback(
+    (fn: (tasks: TodoItem[]) => TodoItem[]) =>
+      setSnapshot(s => (s ? {...s, tasks: fn(s.tasks)} : s)),
+    [],
+  );
 
   const create = useCallback(
     async (input: TodoCreateInput) => {
@@ -115,20 +136,30 @@ export function useTodos(enabled: boolean): TodosState {
 
   const update = useCallback(
     async (input: TodoUpdateInput) => {
-      const item = await host.todosUpdate(input);
-      void refresh();
+      patchTasks(tasks =>
+        tasks.map(t => (t.id === input.id ? applyUpdate(t, input) : t)),
+      );
 
-      return item;
+      try {
+        return await host.todosUpdate(input);
+      } finally {
+        void refresh();
+      }
     },
-    [refresh],
+    [patchTasks, refresh],
   );
 
   const remove = useCallback(
     async (id: string) => {
-      await host.todosDelete(id);
-      void refresh();
+      patchTasks(tasks => tasks.filter(t => t.id !== id));
+
+      try {
+        await host.todosDelete(id);
+      } finally {
+        void refresh();
+      }
     },
-    [refresh],
+    [patchTasks, refresh],
   );
 
   const runInLoop = useCallback(
@@ -229,4 +260,29 @@ export function useTodos(enabled: boolean): TodosState {
     postComment,
     updateSource,
   };
+}
+
+/** The fields of an update the renderer can show before the host confirms it. */
+function applyUpdate(task: TodoItem, input: TodoUpdateInput): TodoItem {
+  const next: TodoItem = {...task};
+  if (input.title !== undefined) next.title = input.title;
+  if (input.notes !== undefined) next.notes = input.notes;
+  if (input.plannedFor !== undefined) next.plannedFor = input.plannedFor;
+  if (input.completed !== undefined) next.completed = input.completed;
+  if (input.dismissed !== undefined) next.dismissed = input.dismissed;
+  if (input.checklist !== undefined) next.checklist = input.checklist;
+
+  if (input.statusId !== undefined) {
+    const status = task.capabilities.statusOptions?.find(
+      o => o.id === input.statusId,
+    );
+
+    if (status) next.remoteStatus = status;
+  }
+
+  if (input.projectId !== undefined && !task.thread) {
+    next.projectId = input.projectId;
+  }
+
+  return next;
 }

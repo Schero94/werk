@@ -254,7 +254,7 @@ export function TaskDetailPanel({
                   e.currentTarget.blur();
                 }
               }}
-              className="w-full resize-none rounded-md bg-transparent text-[15px] font-semibold leading-snug text-ink outline-none focus:bg-floor-hover focus:px-1.5 focus:py-1"
+              className="-mx-1.5 -my-1 block w-[calc(100%+0.75rem)] resize-none rounded-md bg-transparent px-1.5 py-1 text-[15px] font-semibold leading-snug text-ink outline-none focus:bg-floor-hover"
             />
           ) : (
             <h2 className="text-[15px] font-semibold leading-snug text-ink">
@@ -269,7 +269,7 @@ export function TaskDetailPanel({
               onChange={e => setNotesDraft(e.target.value)}
               onBlur={commitNotes}
               placeholder="Add notes..."
-              className="w-full resize-none rounded-md border border-transparent bg-transparent text-[12.5px] leading-relaxed text-muted-ink outline-none placeholder:text-muted-soft focus:border-hairline focus:bg-floor-hover focus:p-2"
+              className="-mx-2 block w-[calc(100%+1rem)] resize-none rounded-md border border-transparent bg-transparent px-2 py-1 text-[12.5px] leading-relaxed text-muted-ink outline-none placeholder:text-muted-soft focus:border-hairline focus:bg-floor-hover"
             />
           ) : task.notes ? (
             <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-muted-ink">
@@ -290,7 +290,6 @@ export function TaskDetailPanel({
             {caps.statusOptions && caps.statusOptions.length > 0 ? (
               <select
                 value={task.remoteStatus?.id ?? caps.statusOptions[0]?.id}
-                disabled={busy}
                 onChange={e =>
                   void runAction(() =>
                     onUpdate({id: task.id, statusId: e.target.value}),
@@ -308,7 +307,6 @@ export function TaskDetailPanel({
               <Button
                 size="xs"
                 variant={task.completed ? 'secondary' : 'outline'}
-                disabled={busy}
                 onClick={() =>
                   void runAction(() =>
                     onUpdate({id: task.id, completed: !task.completed}),
@@ -342,7 +340,6 @@ export function TaskDetailPanel({
                   <button
                     key={opt.label}
                     type="button"
-                    disabled={busy}
                     onClick={() =>
                       void runAction(() =>
                         onUpdate({id: task.id, plannedFor: opt.id}),
@@ -379,7 +376,6 @@ export function TaskDetailPanel({
             {!task.thread ? (
               <select
                 value={task.projectId ?? ''}
-                disabled={busy}
                 onChange={e =>
                   void runAction(() =>
                     onUpdate({
