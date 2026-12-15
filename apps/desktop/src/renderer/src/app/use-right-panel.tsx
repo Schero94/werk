@@ -13,7 +13,7 @@ import {ScriptsPanel} from '@/features/scripts/scripts-panel';
 import {SchedulesPanel} from '@/features/threads/schedules-panel';
 
 import type {BarPosition, PanelTab} from './panel-state';
-import {PanelTabs, PanelTitle} from './right-panel';
+import {PanelTabs} from './right-panel';
 
 type SourceControlProps = ComponentProps<typeof SourceControl>;
 
@@ -243,7 +243,8 @@ export function useRightPanel(opts: UseRightPanelOptions) {
 
   const rightPanelHeader = useMemo(
     () =>
-      barPosition === 'top' ? (
+      // With the tabs on the side, each tab's own header names it.
+      barPosition === 'top' && (
         <PanelTabs
           tab={activePanelTab}
           onTab={setPanelTab}
@@ -252,8 +253,6 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           position={barPosition}
           onPosition={setBarPosition}
         />
-      ) : (
-        <PanelTitle tab={activePanelTab} />
       ),
     [
       barPosition,

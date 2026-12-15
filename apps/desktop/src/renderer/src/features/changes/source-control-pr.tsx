@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import {type FormEvent, type ReactNode, useState} from 'react';
 
+import {PanelEmpty} from '@/components/panel-header';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ChecksList} from '@/features/checks/checks-list';
@@ -583,11 +584,9 @@ export function SourceControlPrTab({
     }
 
     return (
-      <PrNotice
-        icon={<GitPullRequestIcon size={14} />}
-        title="No checkout"
-        detail="Open a local workspace to see its pull request and checks."
-      />
+      <PanelEmpty title="No checkout">
+        Open a local workspace to see its pull request and checks.
+      </PanelEmpty>
     );
   }
 
@@ -619,13 +618,7 @@ export function SourceControlPrTab({
 
     const text = UNAVAILABLE_TEXT[view.reason];
 
-    return (
-      <PrNotice
-        icon={<GitPullRequestIcon size={14} />}
-        title={text.title}
-        detail={text.detail}
-      />
-    );
+    return <PanelEmpty title={text.title}>{text.detail}</PanelEmpty>;
   }
 
   if (view.kind === 'no-pr') {

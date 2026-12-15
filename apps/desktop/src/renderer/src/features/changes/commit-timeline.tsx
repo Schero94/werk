@@ -14,6 +14,7 @@ import {
 import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
+import {PanelEmpty} from '@/components/panel-header';
 import {
   CommandFooter,
   CommandLabel,
@@ -46,14 +47,14 @@ export function SectionHeading({
   onToggle?: () => void;
 }) {
   const inner = (
-    <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-soft">
+    <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-soft">
       {collapsible && (
         <ChevronRightIcon
           size={12}
           className={cn('transition-transform', open && 'rotate-90')}
         />
       )}
-      <span>{title}</span>
+      <span className="truncate">{title}</span>
       {count !== undefined && (
         <span
           title={countTitle}
@@ -68,7 +69,7 @@ export function SectionHeading({
   return (
     <div
       className={cn(
-        'flex items-center justify-between px-1.5',
+        'flex items-center justify-between gap-2 px-1.5 whitespace-nowrap',
         (!collapsible || open) && 'mb-1.5',
       )}
     >
@@ -77,7 +78,7 @@ export function SectionHeading({
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex cursor-pointer items-center hover:text-ink"
+          className="flex min-w-0 cursor-pointer items-center hover:text-ink"
         >
           {inner}
         </button>
@@ -135,9 +136,9 @@ export function CommitTimeline({
 
   if (shownCommits.length === 0) {
     return (
-      <p className="px-4 py-6 text-center text-[12px] text-muted-soft">
-        {query ? `No commits matching "${query}".` : 'No commits yet.'}
-      </p>
+      <PanelEmpty
+        title={query ? `No commits matching "${query}"` : 'No commits yet'}
+      />
     );
   }
 

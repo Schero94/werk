@@ -3610,20 +3610,22 @@ export function App() {
                           />
                         }
                       >
-                        {botPanelTab === 'folders' ? (
-                          <FoldersPanel
-                            bot={openBotOf}
-                            sources={project?.sources ?? []}
-                          />
-                        ) : (
-                          <BotRequestsScope
-                            bot={openBotOf}
-                            view={botsView}
-                            threads={workspace.threads}
-                          >
-                            <RequestsPanel requests={botRequests} />
-                          </BotRequestsScope>
-                        )}
+                        <div className="flex min-h-0 flex-1 flex-col pt-3">
+                          {botPanelTab === 'folders' ? (
+                            <FoldersPanel
+                              bot={openBotOf}
+                              sources={project?.sources ?? []}
+                            />
+                          ) : (
+                            <BotRequestsScope
+                              bot={openBotOf}
+                              view={botsView}
+                              threads={workspace.threads}
+                            >
+                              <RequestsPanel requests={botRequests} />
+                            </BotRequestsScope>
+                          )}
+                        </div>
                       </PanelAside>
                     )}
                     {panelOpen && panelAllowed && (

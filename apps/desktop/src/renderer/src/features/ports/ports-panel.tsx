@@ -15,6 +15,12 @@ import {
 import {type ReactElement, useMemo, useState} from 'react';
 
 import {
+  PanelAction,
+  PanelEmpty,
+  PanelHeader,
+  PanelSubTabs,
+} from '@/components/panel-header';
+import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuTrigger,
@@ -23,6 +29,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {type Edge, SplitContextSubmenu} from '@/features/panes';
 import {local as localApi} from '@/lib/host';
@@ -214,7 +221,7 @@ function CheckoutPortRow({
         onStop={onStop}
         onShowDetails={onShowDetails}
       >
-        <div className="group flex items-center gap-1.5 px-2 py-1.5">
+        <div className="group relative flex items-center px-2 py-1.5">
           <button
             type="button"
             onClick={onToggle}
@@ -250,7 +257,8 @@ function CheckoutPortRow({
               )}
             </div>
           </button>
-          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+          {/* Drawn over the row's right end on hover, so the command gets the row's full width the rest of the time. */}
+          <div className="pointer-events-none absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 rounded-(--radius-xs) pl-1 opacity-0 transition-opacity [background:linear-gradient(var(--color-floor-hover),var(--color-floor-hover)),var(--color-canvas)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
             <button
               type="button"
               title={`Open ${url}`}
@@ -529,23 +537,18 @@ export function PortsPanel(props: {
           })}
         </div>
       ) : (
-        <div className="px-4 py-8 text-center">
-          <div className="text-[12.5px] font-medium text-muted-ink">
-            {filter.trim()
+        <PanelEmpty
+          title={
+            filter.trim()
               ? `No checkout ports matching "${filter.trim()}"`
-              : 'No servers running in this checkout'}
-          </div>
-          <p className="mt-1 text-[11.5px] text-muted-soft">
-            Start a dev server here and it will appear automatically.
-          </p>
-        </div>
+              : 'No servers running in this checkout'
+          }
+        >
+          Start a dev server here and it will appear automatically.
+        </PanelEmpty>
       );
   } else if (shownOther.length === 0) {
-    body = (
-      <p className="px-4 py-8 text-center text-[12px] text-muted-soft">
-        No matching ports.
-      </p>
-    );
+    body = <PanelEmpty title={`No ports matching "${filter.trim()}"`} />;
   } else if (groupOther) {
     body = (
       <GroupedOtherSection
@@ -581,72 +584,35 @@ export function PortsPanel(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Top header */}
-      <div className="shrink-0 border-b border-hairline-soft px-3.5 pt-3 pb-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 px-1 py-0.5">
-            <span className="truncate text-[13px] font-semibold text-ink">
-              Listening ports
-            </span>
-          </div>
-          <button
-            type="button"
-            title="Refresh ports"
-            aria-label="Refresh ports"
-            onClick={refresh}
-            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
-          >
-            <RefreshCwIcon size={13} />
-          </button>
-        </div>
-
-        <div className="mt-1 flex items-center justify-between px-1 text-[11px] text-muted-soft">
-          <span>
-            {mine.length > 0
-              ? `${mine.length} in this checkout · ${otherAll.length} elsewhere`
-              : `None in this checkout · ${otherAll.length} elsewhere`}
-          </span>
-        </div>
-
+      <PanelHeader
+        title="Ports"
+        actions={
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <PanelAction aria-label="Refresh ports" onClick={refresh} />
+              }
+            >
+              <RefreshCwIcon size={13} />
+            </TooltipTrigger>
+            <TooltipContent side="left">Refresh ports</TooltipContent>
+          </Tooltip>
+        }
+      >
         {error && (
-          <p
-            aria-live="polite"
-            className="mt-2 px-1 type-caption text-destructive"
-          >
+          <p aria-live="polite" className="mb-2 type-caption text-destructive">
             {error}
           </p>
         )}
-
-        {/* Underline tabs */}
-        <div className="mt-2 flex items-center gap-5" role="tablist">
-          {(
-            [
-              {id: 'mine', label: 'This checkout', count: mine.length},
-              {id: 'other', label: 'Other', count: otherAll.length},
-            ] as const
-          ).map(t => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                'relative flex cursor-pointer items-center gap-1.5 py-2 text-[12px] font-medium transition-colors',
-                tab === t.id ? 'text-ink' : 'text-muted-soft hover:text-ink',
-              )}
-            >
-              <span>{t.label}</span>
-              <span className="font-mono text-[11px] tabular-nums opacity-70">
-                {t.count}
-              </span>
-              {tab === t.id && (
-                <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-ink" />
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
+        <PanelSubTabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            {id: 'mine', label: 'This checkout', count: mine.length},
+            {id: 'other', label: 'Other', count: otherAll.length},
+          ]}
+        />
+      </PanelHeader>
 
       {/* Single scrollable tab body */}
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
@@ -661,7 +627,7 @@ export function PortsPanel(props: {
               aria-label="Filter ports"
               value={filter}
               onChange={e => setFilter(e.target.value)}
-              placeholder="Filter port, process, command…"
+              placeholder="Filter ports…"
               className="h-7 w-full rounded-(--radius-sm) bg-surface pr-7 pl-7 text-[12px] text-ink placeholder:text-muted-soft focus:ring-1 focus:ring-hairline focus:outline-none"
             />
             {filter && (
@@ -694,26 +660,29 @@ export function PortsPanel(props: {
         </div>
 
         <section className="px-2.5 py-2">
-          <div className="mb-1.5 flex items-center justify-between px-1.5">
-            <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-soft">
-              <span>
-                {tab === 'mine' ? 'This checkout' : 'Other processes'}
+          {/* With nothing listed the empty state says so; a "0" caption over it only repeats the tab. */}
+          {(tab === 'mine' ? shownMine.length : shownOther.length) > 0 && (
+            <div className="mb-1.5 flex items-center justify-between px-1.5">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-soft">
+                <span>
+                  {tab === 'mine' ? 'This checkout' : 'Other processes'}
+                </span>
+                <span className="rounded-full bg-surface px-1.5 py-[1px] font-mono text-[10px] text-muted-soft tabular-nums">
+                  {tab === 'mine' ? shownMine.length : shownOther.length}
+                </span>
               </span>
-              <span className="rounded-full bg-surface px-1.5 py-[1px] font-mono text-[10px] text-muted-soft tabular-nums">
-                {tab === 'mine' ? shownMine.length : shownOther.length}
-              </span>
-            </span>
-            {tab === 'other' && systemCount > 0 && (
-              <button
-                type="button"
-                onClick={() => setHideSystem(h => !h)}
-                title="Toggle macOS system daemons"
-                className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 text-[11px] text-muted-soft hover:bg-floor-hover hover:text-ink"
-              >
-                {hideSystem ? `+${systemCount} sys` : 'Hide sys'}
-              </button>
-            )}
-          </div>
+              {tab === 'other' && systemCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setHideSystem(h => !h)}
+                  title="Toggle macOS system daemons"
+                  className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 text-[11px] text-muted-soft hover:bg-floor-hover hover:text-ink"
+                >
+                  {hideSystem ? `+${systemCount} sys` : 'Hide sys'}
+                </button>
+              )}
+            </div>
+          )}
           {body}
         </section>
       </div>

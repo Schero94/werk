@@ -17,6 +17,12 @@ import {
 import {useEffect, useRef, useState} from 'react';
 
 import {
+  PanelAction,
+  PanelEmpty,
+  PanelHeader,
+  PanelSubTabs,
+} from '@/components/panel-header';
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -231,14 +237,13 @@ export function ScriptsPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 border-b border-hairline-soft px-3.5 pb-0">
-        <div className="flex items-center justify-between">
-          <span className="text-[13px] font-semibold text-ink">Scripts</span>
+      <PanelHeader
+        title="Scripts"
+        actions={
           <Tooltip>
             <TooltipTrigger
               render={
-                <button
-                  type="button"
+                <PanelAction
                   onClick={() => setCreating(v => !v)}
                   aria-label={
                     creating
@@ -247,7 +252,6 @@ export function ScriptsPanel({
                         ? 'Add a new script'
                         : 'Add a new lifecycle hook'
                   }
-                  className="flex size-7 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
                 />
               }
             >
@@ -261,37 +265,17 @@ export function ScriptsPanel({
                   : 'Add a new lifecycle hook'}
             </TooltipContent>
           </Tooltip>
-        </div>
-
-        <div className="mt-1.5 flex items-center gap-5" role="tablist">
-          {(
-            [
-              {id: 'scripts', label: 'Scripts', count: scripts.length},
-              {id: 'hooks', label: 'Hooks', count: activeHooksCount},
-            ] as const
-          ).map(t => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                'relative flex cursor-pointer items-center gap-1.5 py-2 text-[12px] font-medium transition-colors',
-                tab === t.id ? 'text-ink' : 'text-muted-soft hover:text-ink',
-              )}
-            >
-              <span>{t.label}</span>
-              <span className="font-mono text-[11px] tabular-nums opacity-70">
-                {t.count}
-              </span>
-              {tab === t.id && (
-                <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-ink" />
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
+        }
+      >
+        <PanelSubTabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            {id: 'scripts', label: 'Scripts', count: scripts.length},
+            {id: 'hooks', label: 'Hooks', count: activeHooksCount},
+          ]}
+        />
+      </PanelHeader>
 
       {error && (
         <div className="shrink-0 border-b border-hairline-soft bg-destructive/10 px-3.5 py-2 text-[11px] text-destructive">
@@ -414,21 +398,15 @@ export function ScriptsPanel({
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {tab === 'scripts' ? (
           scripts.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-              <p className="text-[12px] font-medium text-ink">No scripts yet</p>
-              <p className="mt-1 text-[11px] text-muted-soft">
+            // While the add form is open above, the empty state would only repeat it.
+            !creating && (
+              <PanelEmpty
+                title="No scripts yet"
+                action={{label: 'Add script', onClick: () => setCreating(true)}}
+              >
                 Save commands you run often, like dev servers, tests, or builds.
-              </p>
-              {!creating && (
-                <button
-                  type="button"
-                  onClick={() => setCreating(true)}
-                  className="mt-3 cursor-pointer rounded-(--radius-xs) bg-selected px-2.5 py-1 text-[11.5px] font-medium text-ink hover:bg-floor-hover"
-                >
-                  Add script
-                </button>
-              )}
-            </div>
+              </PanelEmpty>
+            )
           ) : (
             <div className="space-y-0.5">
               {scripts.map(s => {
@@ -604,22 +582,15 @@ export function ScriptsPanel({
             </div>
           )
         ) : hooks.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-            <p className="text-[12px] font-medium text-ink">No hooks yet</p>
-            <p className="mt-1 text-[11px] text-muted-soft">
+          !creating && (
+            <PanelEmpty
+              title="No hooks yet"
+              action={{label: 'Add hook', onClick: () => setCreating(true)}}
+            >
               Run commands automatically on worktree, thread, agent, or git
               lifecycle events.
-            </p>
-            {!creating && (
-              <button
-                type="button"
-                onClick={() => setCreating(true)}
-                className="mt-3 cursor-pointer rounded-(--radius-xs) bg-selected px-2.5 py-1 text-[11.5px] font-medium text-ink hover:bg-floor-hover"
-              >
-                Add hook
-              </button>
-            )}
-          </div>
+            </PanelEmpty>
+          )
         ) : (
           <div className="space-y-0.5">
             {hooks.map(h => {

@@ -23,6 +23,7 @@ import {
 } from 'react';
 
 import {isBoolean, useStoredState} from '@/app/use-stored-state';
+import {PanelAction, PanelEmpty, PanelHeader} from '@/components/panel-header';
 import {scrollRowIntoView} from '@/components/scroll-row-into-view';
 import {
   ContextMenu,
@@ -44,7 +45,7 @@ import {useArtifacts} from '@/features/artifacts/context';
 import {ContentSearch} from '@/features/explorer/content-search';
 import {RowMenuContent} from '@/features/explorer/row-menu';
 import type {Edge} from '@/features/panes';
-import {SidebarAction, SidebarScroll, SidebarSection} from '@/features/sidebar';
+import {SidebarAction, SidebarScroll} from '@/features/sidebar';
 import {host, local} from '@/lib/host';
 import {notify} from '@/lib/notify';
 
@@ -906,8 +907,7 @@ export function ProjectTree({
     );
 
   const rootListing = listings.get(rootDir);
-  const showGitlessEmpty =
-    hasGit === false &&
+  const showEmpty =
     creating !== rootDir &&
     !(editing?.kind !== 'rename' && editing?.dir === rootDir) &&
     Array.isArray(rootListing) &&
@@ -915,90 +915,93 @@ export function ProjectTree({
 
   return (
     <>
-      <div className="flex shrink-0 items-center gap-0.5 pr-3">
-        <SidebarSection className="mx-2 flex-1">
-          {single ?? 'Files'}
-        </SidebarSection>
-        {onCreate && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <SidebarAction
-                  aria-label="New file"
-                  onClick={() => startCreate(newFileDir())}
-                />
-              }
-            >
-              <FilePlusIcon size={13} />
-            </TooltipTrigger>
-            <TooltipContent>New file</TooltipContent>
-          </Tooltip>
-        )}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <SidebarAction
-                aria-label="Collapse all"
-                onClick={() => {
-                  setExpanded(new Set());
-                  setListings(prev => {
-                    const kept = new Map(prev);
-
-                    for (const k of kept.keys()) {
-                      if (k !== '' && k !== rootDir) kept.delete(k);
-                    }
-
-                    return kept;
-                  });
-                }}
-              />
-            }
-          >
-            <ChevronsDownUpIcon size={13} />
-          </TooltipTrigger>
-          <TooltipContent>Collapse all</TooltipContent>
-        </Tooltip>
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <DropdownMenuTrigger
-                  render={<SidebarAction aria-label="Explorer options" />}
-                />
-              }
-            >
-              <EllipsisIcon size={13} />
-            </TooltipTrigger>
-            <TooltipContent>Explorer options</TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={reload}>
-              <RotateCwIcon size={13} />
-              Reload files
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuCheckboxItem
-              checked={showDotfiles}
-              onCheckedChange={toggleDotfiles}
-            >
-              Show dotfiles
-            </DropdownMenuCheckboxItem>
-            {isGit && (
-              <DropdownMenuCheckboxItem
-                checked={showIgnored}
-                onCheckedChange={toggleIgnored}
-              >
-                Show git-ignored files
-              </DropdownMenuCheckboxItem>
+      <PanelHeader
+        title={single ?? 'Files'}
+        actions={
+          <>
+            {onCreate && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <PanelAction
+                      aria-label="New file"
+                      onClick={() => startCreate(newFileDir())}
+                    />
+                  }
+                >
+                  <FilePlusIcon size={13} />
+                </TooltipTrigger>
+                <TooltipContent>New file</TooltipContent>
+              </Tooltip>
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <PanelAction
+                    aria-label="Collapse all"
+                    onClick={() => {
+                      setExpanded(new Set());
+                      setListings(prev => {
+                        const kept = new Map(prev);
+
+                        for (const k of kept.keys()) {
+                          if (k !== '' && k !== rootDir) kept.delete(k);
+                        }
+
+                        return kept;
+                      });
+                    }}
+                  />
+                }
+              >
+                <ChevronsDownUpIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent>Collapse all</TooltipContent>
+            </Tooltip>
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <DropdownMenuTrigger
+                      render={<PanelAction aria-label="Explorer options" />}
+                    />
+                  }
+                >
+                  <EllipsisIcon size={13} />
+                </TooltipTrigger>
+                <TooltipContent>Explorer options</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={reload}>
+                  <RotateCwIcon size={13} />
+                  Reload files
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuCheckboxItem
+                  checked={showDotfiles}
+                  onCheckedChange={toggleDotfiles}
+                >
+                  Show dotfiles
+                </DropdownMenuCheckboxItem>
+                {isGit && (
+                  <DropdownMenuCheckboxItem
+                    checked={showIgnored}
+                    onCheckedChange={toggleIgnored}
+                  >
+                    Show git-ignored files
+                  </DropdownMenuCheckboxItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
       <ContextMenu>
         <ContextMenuTrigger
           render={
             <SidebarScroll
               role="tree"
+              className="pt-2"
               onKeyDown={onTreeKeyDown}
               onDragOver={ev => {
                 if (!dragging || !single) return;
@@ -1016,15 +1019,17 @@ export function ProjectTree({
           }
         >
           <div ref={treeRef}>
-            {showGitlessEmpty ? (
-              <div className="px-4 py-10 text-center">
-                <p className="type-small font-medium text-muted-ink">
-                  No files yet
-                </p>
-                <p className="mt-1 type-caption leading-relaxed text-muted-soft">
-                  Files you add or ask the agent to create will show up here.
-                </p>
-              </div>
+            {showEmpty ? (
+              <PanelEmpty
+                title="No files yet"
+                action={
+                  onCreate
+                    ? {label: 'New file', onClick: () => startCreate(rootDir)}
+                    : undefined
+                }
+              >
+                Files you add or ask the agent to create will show up here.
+              </PanelEmpty>
             ) : (
               <VirtualRows
                 rows={rows}

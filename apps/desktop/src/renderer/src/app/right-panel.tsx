@@ -163,17 +163,6 @@ export function PanelTabs({
   );
 }
 
-/** The open tab's name, at the top of the panel when the tabs are on the side. */
-export function PanelTitle({tab}: {tab: PanelTab}) {
-  return (
-    <div className="flex h-full items-center px-3">
-      <span className="truncate type-caption font-semibold tracking-wider text-muted-ink uppercase">
-        {TAB_INFO[tab].title}
-      </span>
-    </div>
-  );
-}
-
 /** A bot's panel tabs as icons: the requests it handed other bots, and the folders it works in. */
 export function BotPanelTabs({
   tab,
@@ -228,7 +217,7 @@ export const RightPanel = memo(function RightPanel({
   /** The tabs available in this workspace; hidden ones are not rendered. */
   shown?: readonly PanelTab[];
   size: ReturnType<typeof usePanelWidth>;
-  /** The strip across the top of the panel: its tabs (`top`) or the active tab's title (`side`). */
+  /** The strip across the top of the panel: its tabs, when they sit there. */
   header?: ReactNode;
   /** The tab strip, when the tabs are on the side. */
   tabs?: ReactNode;
@@ -292,7 +281,7 @@ export function PanelAside({
             {header}
           </div>
         )}
-        <div className="flex min-h-0 flex-1 flex-col pt-3">{children}</div>
+        <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       </div>
       {tabs && (
         <div className="flex shrink-0 border-l border-hairline-soft">

@@ -40,6 +40,7 @@ import {
   isNullableString,
   useStoredState,
 } from '@/app/use-stored-state';
+import {PanelAction, PanelEmpty} from '@/components/panel-header';
 import {Button} from '@/components/ui/button';
 import {
   ContextMenu,
@@ -956,12 +957,19 @@ export const SourceControl = memo(function SourceControl({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Top header */}
-      <div className="shrink-0 border-b border-hairline-soft px-3.5 pt-3 pb-0">
+      {/* Top header: the branch stands in the title's place, on the same 40px row as every tab's */}
+      <div className="shrink-0 border-b border-hairline-soft px-3">
+        {!log && (
+          <div className="flex h-10 items-center">
+            <span className="text-[13px] font-semibold text-ink">
+              Source Control
+            </span>
+          </div>
+        )}
         {log && (
           <>
             {/* Branch identity */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex h-10 items-center gap-1.5">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 {local && local.worktreeId === null ? (
                   <BranchPicker
@@ -1042,11 +1050,11 @@ export const SourceControl = memo(function SourceControl({
               </div>
 
               {place && (
-                <div className="flex shrink-0 items-center">
+                <div className="-mr-1 flex shrink-0 items-center">
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <SidebarAction
+                        <PanelAction
                           aria-label="Fetch from remote"
                           disabled={fetching}
                           onClick={() => void fetchRemote()}
@@ -1078,7 +1086,7 @@ export const SourceControl = memo(function SourceControl({
 
             {/* Base branch on its own quiet line */}
             {log.base && log.base !== log.branch && (
-              <div className="mt-0.5 flex items-center gap-1 px-1 text-[11px] text-muted-soft">
+              <div className="-mt-1.5 flex items-center gap-1 text-[11px] text-muted-soft">
                 <span className="shrink-0">from</span>
                 {place ? (
                   <CompareBase
@@ -1101,7 +1109,7 @@ export const SourceControl = memo(function SourceControl({
               (log.lines.additions > 0 || log.lines.deletions > 0)) ||
               log.ahead > 0 ||
               log.behind > 0) && (
-              <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-muted-soft">
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-soft">
                 <div className="flex items-center gap-2">
                   {log.lines && (
                     <DiffMeter
@@ -1352,7 +1360,7 @@ export const SourceControl = memo(function SourceControl({
         )}
 
         {/* 3-way underline tabs */}
-        <div className="mt-2 flex items-center gap-5" role="tablist">
+        <div className="mt-2.5 flex items-center gap-5" role="tablist">
           {tabs.map(t => (
             <button
               key={t.id}
@@ -1361,7 +1369,7 @@ export const SourceControl = memo(function SourceControl({
               aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
               className={cn(
-                'relative flex cursor-pointer items-center gap-1.5 py-2 text-[12px] font-medium transition-colors',
+                'relative flex cursor-pointer items-center gap-1.5 pt-0.5 pb-2 text-[12px] font-medium transition-colors',
                 tab === t.id ? 'text-ink' : 'text-muted-soft hover:text-ink',
               )}
             >
@@ -1560,7 +1568,7 @@ export const SourceControl = memo(function SourceControl({
                           <button
                             type="button"
                             onClick={onViewAll}
-                            className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink"
+                            className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption whitespace-nowrap text-muted-ink hover:bg-floor-hover hover:text-ink"
                           >
                             View all
                           </button>
@@ -1683,11 +1691,16 @@ export const SourceControl = memo(function SourceControl({
               {shownStaged.length === 0 &&
                 files.length === 0 &&
                 branchFiles.length === 0 && (
-                  <p className="px-4 py-6 text-center text-[12px] text-muted-soft">
-                    {query
-                      ? `No files matching "${filter.trim()}".`
-                      : 'No changes yet.'}
-                  </p>
+                  <PanelEmpty
+                    title={
+                      query
+                        ? `No files matching "${filter.trim()}"`
+                        : 'No changes yet'
+                    }
+                  >
+                    {!query &&
+                      'Files you or the agent edit in this checkout show up here.'}
+                  </PanelEmpty>
                 )}
             </div>
           </>
@@ -1711,9 +1724,7 @@ export const SourceControl = memo(function SourceControl({
                 onRefresh={log.reload}
               />
             ) : (
-              <p className="px-4 py-6 text-center text-[12px] text-muted-soft">
-                No commits yet.
-              </p>
+              <PanelEmpty title="No commits yet" />
             )}
           </>
         )}

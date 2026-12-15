@@ -18,6 +18,12 @@ import {
 import {type ReactElement, useEffect, useMemo, useState} from 'react';
 
 import {
+  PanelAction,
+  PanelEmpty,
+  PanelHeader,
+  PanelSubTabs,
+} from '@/components/panel-header';
+import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuTrigger,
@@ -26,6 +32,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {type Edge, SplitContextSubmenu} from '@/features/panes';
 import {local as localApi} from '@/lib/host';
@@ -175,7 +182,7 @@ function SessionRow({
       onImport={onImport}
       onOpen={onOpen}
     >
-      <div className="group flex items-start gap-1.5 rounded-(--radius-sm) px-2 py-1.5 transition-colors hover:bg-floor-hover">
+      <div className="group relative flex items-start rounded-(--radius-sm) px-2 py-1.5 transition-colors hover:bg-floor-hover">
         <button
           type="button"
           aria-label={`Open session ${session.title}`}
@@ -212,10 +219,11 @@ function SessionRow({
         </button>
         <div
           className={cn(
-            'flex shrink-0 items-center gap-0.5 pt-0.5 transition-opacity [@media(hover:none)]:opacity-100',
+            // Drawn over the row's right end on hover, so the title gets the row's full width the rest of the time.
+            'absolute top-1 right-1 flex items-center gap-0.5 rounded-(--radius-xs) pl-1 transition-opacity [background:linear-gradient(var(--color-floor-hover),var(--color-floor-hover)),var(--color-canvas)] [@media(hover:none)]:opacity-100',
             importing
               ? 'opacity-100'
-              : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+              : 'pointer-events-none opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100',
           )}
         >
           {canImport && onImport && (
@@ -431,81 +439,45 @@ export function AgentSessionsPanel(props: {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Top header */}
-      <div className="shrink-0 border-b border-hairline-soft px-3.5 pt-3 pb-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 px-1 py-0.5">
-            <span className="truncate text-[13px] font-semibold text-ink">
-              ADE Sessions
-            </span>
-          </div>
-          <button
-            type="button"
-            title="Refresh sessions"
-            aria-label="Refresh sessions"
-            onClick={() => void reload()}
-            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink"
-          >
-            <RefreshCwIcon
-              size={13}
-              className={cn(loading && 'animate-spin')}
-            />
-          </button>
-        </div>
-
-        <p className="mt-0.5 px-1 text-[11px] leading-snug text-muted-soft">
-          Past sessions from Agentic Development Environments (like Claude Code,
-          Codex, etc.) on this machine. Click to read, continue in Loop, or
-          resume in a terminal.
-        </p>
-
+      <PanelHeader
+        title="ADE Sessions"
+        actions={
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <PanelAction
+                  aria-label="Refresh sessions"
+                  onClick={() => void reload()}
+                />
+              }
+            >
+              <RefreshCwIcon
+                size={13}
+                className={cn(loading && 'animate-spin')}
+              />
+            </TooltipTrigger>
+            <TooltipContent side="left">Refresh sessions</TooltipContent>
+          </Tooltip>
+        }
+      >
         {(error || importError) && (
-          <p
-            aria-live="polite"
-            className="mt-2 px-1 type-caption text-destructive"
-          >
+          <p aria-live="polite" className="mb-2 type-caption text-destructive">
             {importError ?? error}
           </p>
         )}
-
-        {/* Underline tabs */}
-        <div className="mt-2 flex items-center gap-5" role="tablist">
-          {(
-            [
-              {
-                id: 'checkout',
-                label: hasGit ? 'This checkout' : 'This workspace',
-                count: checkoutSessions.length,
-              },
-              {
-                id: 'all',
-                label: 'All sessions',
-                count: allSessions.length,
-              },
-            ] as const
-          ).map(t => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={scope === t.id}
-              onClick={() => setScope(t.id)}
-              className={cn(
-                'relative flex cursor-pointer items-center gap-1.5 py-2 text-[12px] font-medium transition-colors',
-                scope === t.id ? 'text-ink' : 'text-muted-soft hover:text-ink',
-              )}
-            >
-              <span>{t.label}</span>
-              <span className="font-mono text-[11px] tabular-nums opacity-70">
-                {t.count}
-              </span>
-              {scope === t.id && (
-                <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-ink" />
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
+        <PanelSubTabs
+          value={scope}
+          onChange={setScope}
+          tabs={[
+            {
+              id: 'checkout',
+              label: hasGit ? 'This checkout' : 'This workspace',
+              count: checkoutSessions.length,
+            },
+            {id: 'all', label: 'All sessions', count: allSessions.length},
+          ]}
+        />
+      </PanelHeader>
 
       {/* Single scrollable tab body */}
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
@@ -558,16 +530,11 @@ export function AgentSessionsPanel(props: {
         )}
 
         {groups.length === 0 ? (
-          <div className="px-4 py-8 text-center">
-            <div className="text-[12.5px] font-medium text-muted-ink">
-              {emptyTitle}
-            </div>
-            <p className="mt-1 text-[11.5px] text-muted-soft">
-              {scope === 'checkout'
-                ? `Claude Code and Codex sessions run in this ${hasGit ? 'checkout' : 'workspace'} will appear here.`
-                : 'Claude Code and Codex sessions on this machine will appear here.'}
-            </p>
-          </div>
+          <PanelEmpty title={emptyTitle}>
+            {scope === 'checkout'
+              ? `Claude Code and Codex sessions run in this ${hasGit ? 'checkout' : 'workspace'} will appear here.`
+              : 'Claude Code and Codex sessions on this machine will appear here.'}
+          </PanelEmpty>
         ) : (
           <div className="divide-y divide-hairline-soft">
             {groups.map(group => (
