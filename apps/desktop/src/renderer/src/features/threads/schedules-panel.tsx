@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {type ReactElement, type ReactNode, useState} from 'react';
 
+import {PanelAction, PanelEmpty, PanelHeader} from '@/components/panel-header';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -207,32 +208,26 @@ export function SchedulesPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between border-b border-hairline-soft px-3.5 pb-1.5">
-        <span className="flex items-center gap-1.5">
-          <span className="text-[13px] font-semibold text-ink">Schedules</span>
-          {upcoming.length > 0 && (
-            <span className="font-mono text-[11px] text-muted-soft tabular-nums">
-              {upcoming.length}
-            </span>
-          )}
-        </span>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={toggle}
-                disabled={archived || (full && !open)}
-                aria-label={addLabel}
-                className="flex size-7 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft hover:bg-floor-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-              />
-            }
-          >
-            {open ? <XIcon size={13} /> : <PlusIcon size={13} />}
-          </TooltipTrigger>
-          <TooltipContent side="left">{addLabel}</TooltipContent>
-        </Tooltip>
-      </div>
+      <PanelHeader
+        title="Schedules"
+        count={upcoming.length}
+        actions={
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <PanelAction
+                  onClick={toggle}
+                  disabled={archived || (full && !open)}
+                  aria-label={addLabel}
+                />
+              }
+            >
+              {open ? <XIcon size={13} /> : <PlusIcon size={13} />}
+            </TooltipTrigger>
+            <TooltipContent side="left">{addLabel}</TooltipContent>
+          </Tooltip>
+        }
+      />
 
       {archived && (
         <div className="flex shrink-0 items-center gap-2 border-b border-hairline-soft bg-floor/60 px-3.5 py-2">
@@ -264,24 +259,15 @@ export function SchedulesPanel({
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {upcoming.length === 0 ? (
           !open && (
-            <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-              <p className="text-[12px] font-medium text-ink">
-                No schedules yet
-              </p>
-              <p className="mt-1 text-[11px] text-muted-soft">
-                Set a reminder or a recurring message. It runs in this thread
-                even when you're away.
-              </p>
-              {!archived && (
-                <button
-                  type="button"
-                  onClick={toggle}
-                  className="mt-3 cursor-pointer rounded-(--radius-xs) bg-selected px-2.5 py-1 text-[11.5px] font-medium text-ink hover:bg-floor-hover"
-                >
-                  Add schedule
-                </button>
-              )}
-            </div>
+            <PanelEmpty
+              title="No schedules yet"
+              action={
+                archived ? undefined : {label: 'Add schedule', onClick: toggle}
+              }
+            >
+              Set a reminder or a recurring message. It runs in this thread even
+              when you're away.
+            </PanelEmpty>
           )
         ) : (
           <ul className="space-y-0.5">
