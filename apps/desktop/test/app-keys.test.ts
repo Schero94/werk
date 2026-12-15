@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {windowKeyPush} from '../src/main/window-keys.ts';
+import {windowKeyPush, windowMouseNav} from '../src/main/window-keys.ts';
 import {isSettingsShortcut} from '../src/renderer/src/app/settings-shortcut.ts';
 
 const input = (key: string, mods: Partial<Record<string, boolean>> = {}) => ({
@@ -90,4 +90,22 @@ test('on the web, the typed character counts, not the physical key, and extra mo
     isSettingsShortcut(key({metaKey: true, ctrlKey: true}), true),
     false,
   );
+});
+
+test('main maps mouse Back and Forward side buttons on press and release, and leaves other mouse events alone', () => {
+  assert.equal(windowMouseNav({type: 'mouseDown', button: 'back'}), 'back');
+  assert.equal(windowMouseNav({type: 'mouseUp', button: 'back'}), 'back');
+  assert.equal(
+    windowMouseNav({type: 'mouseDown', button: 'forward'}),
+    'forward',
+  );
+
+  assert.equal(windowMouseNav({type: 'mouseUp', button: 'forward'}), 'forward');
+
+  assert.equal(windowMouseNav({type: 'mouseUp', button: 'left'}), null);
+  assert.equal(windowMouseNav({type: 'mouseUp', button: 'middle'}), null);
+  assert.equal(windowMouseNav({type: 'mouseUp', button: 'right'}), null);
+  assert.equal(windowMouseNav({type: 'mouseMove', button: 'back'}), null);
+  assert.equal(windowMouseNav({type: 'mouseWheel', button: 'back'}), null);
+  assert.equal(windowMouseNav({type: 'mouseUp'}), null);
 });

@@ -1223,6 +1223,8 @@ export interface Pushes {
   newTabKey: null;
   /** Cmd+, (Ctrl+, elsewhere) was pressed anywhere in the window; the page opens Settings. */
   settingsKey: null;
+  /** A mouse Back or Forward side button was clicked on the app's window; the page steps through visit history. */
+  navHistory: 'back' | 'forward';
   /**
    * A browser tab opened, changed or (`closed`) went away; `reveal` when the agent opened something the user should
    * see; `touched` when the user clicked, typed or scrolled in the page themselves; `pressed` too when that was a

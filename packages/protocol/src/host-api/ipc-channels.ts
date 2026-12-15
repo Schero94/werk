@@ -300,6 +300,7 @@ export const pushChannels = {
   newKey: 'window:new-key',
   newTabKey: 'window:new-tab-key',
   settingsKey: 'window:settings-key',
+  navHistory: 'window:nav-history',
   browserChanged: 'browser:changed',
   findShow: 'find:show',
   findResult: 'find:result',

@@ -3,6 +3,7 @@ import {
   createContext,
   type ReactNode,
   useContext,
+  useEffect,
 } from 'react';
 
 import {
@@ -12,6 +13,8 @@ import {
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {useLatest} from '@/lib/hooks';
+import {local} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {panelShortcutLabel} from './panel-shortcut';
@@ -27,6 +30,11 @@ export function Navigation({
   children: ReactNode;
 }): ReactNode {
   const history = useNavHistory(...params);
+  const latest = useLatest(history);
+  useEffect(
+    () => local()?.onNavHistory(direction => latest.current[direction]()),
+    [latest],
+  );
 
   return <History.Provider value={history}>{children}</History.Provider>;
 }
@@ -59,6 +67,7 @@ export function WindowBar({
   children?: ReactNode;
 }) {
   const history = useContext(History);
+
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
