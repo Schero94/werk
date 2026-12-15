@@ -108,6 +108,9 @@ export class ProjectRepo {
       ...(input.warnSharedCommits && {warnSharedCommits: true}),
       ...(input.memoryOff && {memoryOff: true}),
       ...(input.worktreeCopy && copySetting(input.worktreeCopy)),
+      ...(input.worktreeLocation && {
+        worktreeLocation: input.worktreeLocation,
+      }),
       ...(input.defaultPlacement && {
         defaultPlacement: input.defaultPlacement,
       }),
@@ -142,6 +145,10 @@ export class ProjectRepo {
       delete project.worktreeCopy;
       Object.assign(project, copySetting(input.worktreeCopy));
     }
+
+    if (input.worktreeLocation)
+      project.worktreeLocation = input.worktreeLocation;
+    else if (input.worktreeLocation === null) delete project.worktreeLocation;
 
     if (input.defaultPlacement)
       project.defaultPlacement = input.defaultPlacement;

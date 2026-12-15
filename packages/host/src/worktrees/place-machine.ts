@@ -1,4 +1,6 @@
-import {join, posix} from 'node:path';
+import {existsSync} from 'node:fs';
+import {appendFile, readFile} from 'node:fs/promises';
+import {basename, join, posix, resolve} from 'node:path';
 
 import {
   type Placement,
@@ -9,7 +11,11 @@ import {
 import type {AppContext} from '../app-context';
 import {gitRoots} from '../git/branch-sync';
 import {type Git, localRepos} from '../git/git';
+import {logger} from '../log';
 import type {StoredProject} from '../stores/workspace-store';
+import type {WorktreeDir} from './worktrees';
+
+const log = logger('worktrees');
 
 /** The machine a place's checkouts are on: git there, its main checkouts, and where its worktrees go. */
 export interface PlaceMachine {
@@ -17,7 +23,8 @@ export interface PlaceMachine {
   g: Git;
   /** The repositories' main checkouts: Local's, or Cloud's on the project's machine. */
   roots: () => Promise<string[]>;
-  dirFor: (worktreeId: string) => string;
+  /** Where a new worktree's checkouts go, on the branch it's made on: as the project's location setting says. */
+  placeFor: (worktreeId: string, branch: string) => WorktreeDir;
   /** Patterns of ignored files new worktrees copy from the main checkout: the account-wide ones, as the project says. */
   copy: readonly string[];
   /** What the main checkout is called: Local or Cloud. */
@@ -37,7 +44,7 @@ export function placeMachine(
       placement,
       g: localRepos,
       roots: () => gitRoots(p),
-      dirFor: id => join(ctx.env.dataDir, 'worktrees', p.id, id),
+      placeFor: (id, branch) => localPlace(ctx.env.dataDir, p, id, branch),
       copy,
       label: 'Local',
     };
@@ -59,10 +66,78 @@ export function placeMachine(
 
       return checks.filter((r): r is string => r !== null);
     },
-    dirFor: id => posix.join(c.worktreesDir, id),
+    // The machine is n8n Loop's own, so its worktrees always go where the rest of its checkouts are.
+    placeFor: id => posix.join(c.worktreesDir, id),
     copy,
     label: 'Cloud',
   };
+}
+
+/**
+ * Where a new worktree on this computer goes. The app's data folder by default (`<data>/worktrees/<project>/<id>`, one
+ * subfolder per repository); in each repository's `.worktrees` folder, or in a folder the user picked, under a folder
+ * named for the branch.
+ */
+function localPlace(
+  dataDir: string,
+  p: StoredProject,
+  id: string,
+  branch: string,
+): WorktreeDir {
+  const at = p.worktreeLocation;
+  if (!at) return join(dataDir, 'worktrees', p.id, id);
+  const leaf = branchFolder(branch);
+
+  return async root => {
+    if (at.kind === 'repo') {
+      await excludeWorktrees(root);
+
+      return freePath(join(root, '.worktrees', leaf));
+    }
+
+    return freePath(join(at.path, basename(root), leaf));
+  };
+}
+
+/** A branch as one folder name: `feat/x` becomes `feat-x`; n8n Loop's own `rokura/` prefix is left off. */
+export function branchFolder(branch: string): string {
+  const name = branch
+    .replace(/^rokura\//, '')
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/^[-.]+|-+$/g, '');
+
+  return name || 'worktree';
+}
+
+/** `path`, or `path-2`, `path-3`… when something is there already. */
+function freePath(path: string): string {
+  let free = path;
+  for (let n = 2; existsSync(free); n++) free = `${path}-${n}`;
+
+  return free;
+}
+
+/**
+ * Keeps worktrees made inside a repository out of its own `git status`: adds `/.worktrees/` to its `info/exclude`,
+ * which only this clone reads, so nothing needs committing.
+ */
+async function excludeWorktrees(root: string): Promise<void> {
+  try {
+    const common = resolve(
+      root,
+      (await localRepos.git(root, ['rev-parse', '--git-common-dir'])).trim(),
+    );
+
+    const file = join(common, 'info', 'exclude');
+    const now = await readFile(file, 'utf8').catch(() => '');
+    if (now.split('\n').some(l => l.trim() === '/.worktrees/')) return;
+    await appendFile(
+      file,
+      `${now && !now.endsWith('\n') ? '\n' : ''}/.worktrees/\n`,
+    );
+  } catch (err) {
+    log.warn(`Couldn't exclude .worktrees in ${root}`, err);
+  }
 }
 
 export async function requireRoots(m: PlaceMachine): Promise<string[]> {

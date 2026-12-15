@@ -139,6 +139,7 @@ import type {
   AppSettings,
   BotQueuePauseReason,
   BranchChoice,
+  OutsideWorktree,
   BranchLog,
   BranchPr,
   BtwEvent,
@@ -552,6 +553,19 @@ export const invokes = {
   /** Local and remote branches whose name has the query in it, the most recently committed to first; a few dozen each. */
   listBranches: returns<BranchChoice[]>()(
     z.tuple([Id, z.string().max(200), Placement.optional()]),
+  ),
+  /** Worktrees on this computer git knows for the project's repository but the sidebar doesn't have. */
+  listOutsideWorktrees: returns<OutsideWorktree[]>()(z.tuple([Id])),
+  /** Adds worktrees made outside n8n Loop to the sidebar as they are, by folder; nothing opens. */
+  importWorktrees: returns<WorktreeResult>()(
+    z.tuple([Id, z.array(z.string().min(1).max(4096)).min(1).max(500)]),
+  ),
+  /**
+   * Deletes worktrees made outside n8n Loop from disk, by folder; only ones `listOutsideWorktrees` has. One with
+   * uncommitted changes is kept, and so is its branch unless it's merged.
+   */
+  deleteOutsideWorktrees: returns<WorktreeResult>()(
+    z.tuple([Id, z.array(z.string().min(1).max(4096)).min(1).max(500)]),
   ),
   /**
    * Fetches the remotes of the project's first repository, so `listBranches` sees branches pushed since; false when it

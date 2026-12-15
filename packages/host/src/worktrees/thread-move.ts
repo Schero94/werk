@@ -237,14 +237,14 @@ export function threadWorktreeHost(
           const repos = proposal.existing
             ? await wt.existingBranchWorktrees(
                 roots,
-                m.dirFor(id),
+                m.placeFor(id, proposal.branch),
                 proposal.branch,
                 m.g,
                 m.copy,
               )
             : await wt.createWorktrees(
                 roots,
-                m.dirFor(id),
+                m.placeFor(id, proposal.branch),
                 proposal.branch,
                 proposal.base ?? undefined,
                 m.g,

@@ -202,7 +202,18 @@ export interface Worktree {
   placement: Placement;
   /** Created for or attached to the project's board; shown with a Board badge in the sidebar. */
   boardManaged?: boolean;
+  /**
+   * Made outside n8n Loop (by hand or another app) and added from disk. Removing it only takes it out of the sidebar:
+   * its folder and branch stay.
+   */
+  adopted?: boolean;
 }
+
+/**
+ * Where a project's new worktrees on this computer go: in each repository (`<repo>/.worktrees/<branch>`), or in a
+ * folder the user picked (`<folder>/<repo>/<branch>`). Absent puts them in the app's data folder.
+ */
+export type WorktreeLocation = {kind: 'repo'} | {kind: 'folder'; path: string};
 
 /**
  * A project's Cloud: its own checkout and worktrees on one cloud machine per project, which mirrors Local. Null until
@@ -268,6 +279,8 @@ export interface Project {
    * checkout, added to or replacing the account-wide setting. Absent uses the account-wide setting as it is.
    */
   worktreeCopy?: WorktreeCopy;
+  /** Where new worktrees on this computer go; absent puts them in the app's data folder. Existing ones stay put. */
+  worktreeLocation?: WorktreeLocation;
   /** Per-project override for where new threads run; absent follows the account default. */
   defaultPlacement?: ThreadPlacementDefault;
   /** Per-project override for cloud machine size; absent follows the account default. */
@@ -490,6 +503,12 @@ export interface WorktreeStatus {
 }
 
 /** A branch a new worktree can start from, or be opened on. */
+/** A worktree git lists for a project's repository that the sidebar doesn't have: made by hand or by another app. */
+export interface OutsideWorktree {
+  branch: string;
+  path: string;
+}
+
 export interface BranchChoice {
   /** As git names it: `feat/x`, or `origin/feat/x` for a remote branch. */
   name: string;
@@ -499,6 +518,8 @@ export interface BranchChoice {
   /** Why a worktree can't be opened on it, e.g. Local has it checked out; null when it can. */
   taken: string | null;
   isDefault: boolean;
+  /** Where it's checked out, when a worktree n8n Loop doesn't track has it: it can be added to the sidebar as it is. */
+  worktreePath?: string;
 }
 
 /** A local branch Local could check out. */

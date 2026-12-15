@@ -476,7 +476,7 @@ export function worktreeService(ctx: AppContext) {
     const m = machineFor(projectId, placementOf(w));
     assertIdle(projectId, [worktreeId]);
 
-    if (m.placement === 'local') {
+    if (m.placement === 'local' && !w.adopted) {
       await ctx.scripts.runHooksForTrigger(
         {projectId, worktreeId, placement: 'local'},
         'worktree:archive',
@@ -485,11 +485,17 @@ export function worktreeService(ctx: AppContext) {
       ctx.scripts.stopPlace({projectId, worktreeId, placement: 'local'});
     }
 
-    const removed = await wt.removeWorktrees(
-      w.repos,
-      {deleteBranch: true, force: input.force},
-      m.g,
-    );
+    if (w.adopted)
+      ctx.scripts.stopPlace({projectId, worktreeId, placement: 'local'});
+
+    // One added from disk isn't n8n Loop's to delete: it only leaves the sidebar, its folder and branch stay.
+    const removed = w.adopted
+      ? {warnings: [], conflicts: []}
+      : await wt.removeWorktrees(
+          w.repos,
+          {deleteBranch: true, force: input.force},
+          m.g,
+        );
 
     // Its folders are gone, so its tabs, and the shells working there, go too.
     if (m.placement === 'local')
@@ -895,6 +901,61 @@ export function worktreeService(ctx: AppContext) {
     }
   };
 
+  /** The real paths of the checkouts the project's worktrees on this computer have, to tell its own from others. */
+  async function trackedPaths(
+    projectId: string,
+    m: PlaceMachine,
+  ): Promise<Set<string>> {
+    const paths = (project(projectId).worktrees ?? [])
+      .filter(w => placementOf(w) === 'local')
+      .flatMap(w => w.repos.map(r => r.path));
+
+    return new Set(
+      await Promise.all(
+        paths.map(path => m.g.host.realpath(path).catch(() => path)),
+      ),
+    );
+  }
+
+  /**
+   * A worktree made outside n8n Loop, as one to track: the checkout git lists at `path`, on the branch it has. Not the
+   * main checkout, which is Local, and not one the sidebar has already.
+   */
+  async function adoptCheckout(
+    projectId: string,
+    roots: string[],
+    path: string,
+    m: PlaceMachine,
+  ): Promise<WorktreeRepo[]> {
+    if (roots.length > 1)
+      throw new Error(
+        'Adding a worktree from disk only works in workspaces with one git repository.',
+      );
+    const root = roots[0]!;
+    const real = await m.g.host.realpath(path).catch(() => path);
+    const checkouts = await m.g.listWorktrees(root);
+    const at = checkouts.findIndex(c => c.path === real);
+    if (at < 0) throw new Error(`${path} isn't a worktree of this repository.`);
+    if (at === 0) throw new Error(`That's the main checkout, which is Local.`);
+    const branch = checkouts[at]!.branch;
+    if (!branch)
+      throw new Error(
+        'That worktree has no branch checked out. Check one out first.',
+      );
+    if ((await trackedPaths(projectId, m)).has(real))
+      throw new Error('That worktree is in the sidebar already.');
+    const main = await m.g.defaultBranch(root);
+
+    return [
+      {
+        repoRoot: root,
+        path: real,
+        branch,
+        baseBranch: main && main !== branch ? main : null,
+      },
+    ];
+  }
+
   const create: Handlers['createWorktree'] = (projectId, input) => {
     const placement =
       input.placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
@@ -908,24 +969,30 @@ export function worktreeService(ctx: AppContext) {
         const roots = await requireRoots(m);
         const id = randomUUID();
         const branch = input.branch ?? `rokura/${id.slice(0, 8)}`;
-        let repos: WorktreeRepo[];
+        let repos: WorktreeRepo[] | undefined;
 
         try {
-          if (!input.existing && !input.from) {
+          if (input.adopt) {
+            if (placement !== 'local')
+              throw new Error(
+                'Only worktrees on this computer can be added from disk.',
+              );
+            repos = await adoptCheckout(projectId, roots, input.adopt, m);
+          } else if (!input.existing && !input.from) {
             await wt.fetchDefaultBranches(roots, m.g);
           }
 
-          repos = input.existing
+          repos ??= input.existing
             ? await wt.existingBranchWorktrees(
                 roots,
-                m.dirFor(id),
+                m.placeFor(id, input.existing.replace(/^origin\//, '')),
                 input.existing,
                 m.g,
                 m.copy,
               )
             : await wt.createWorktrees(
                 roots,
-                m.dirFor(id),
+                m.placeFor(id, branch),
                 branch,
                 input.from,
                 m.g,
@@ -944,11 +1011,13 @@ export function worktreeService(ctx: AppContext) {
           createdAt: Date.now(),
           repos,
           ...(placement === 'cloud' && {placement: 'cloud' as const}),
+          ...(input.adopt && {adopted: true}),
         });
 
         ctx.activate(projectId, null, id, placement);
 
-        if (placement === 'local') {
+        // Its setup is whoever made it's business: the hooks are for worktrees n8n Loop makes.
+        if (placement === 'local' && !input.adopt) {
           void ctx.scripts.runHooksForTrigger(
             {projectId, worktreeId: id, placement: 'local'},
             'worktree:create',
@@ -960,6 +1029,11 @@ export function worktreeService(ctx: AppContext) {
             ? `, tracking ${input.existing}`
             : '';
 
+        if (input.adopt)
+          return result(`Added ${name ?? on} from ${repos[0]?.path}.`, {
+            worktreeId: id,
+          });
+
         return result(`Created ${name ?? 'a worktree'} on ${on}${tracking}.`, {
           worktreeId: id,
         });
@@ -967,6 +1041,131 @@ export function worktreeService(ctx: AppContext) {
       true,
     );
   };
+
+  /**
+   * Worktrees of the project's one repository on this computer that the sidebar doesn't have, ones whose folder is gone
+   * and ones with no branch checked out left out. None for a workspace of several repositories, which can't add them.
+   */
+  const outside: Handlers['listOutsideWorktrees'] = async projectId => {
+    if (ctx.env.cloudOnly) return [];
+    const m = machineFor(projectId, 'local');
+    const roots = await m.roots();
+    if (roots.length !== 1) return [];
+    const [checkouts, tracked] = await Promise.all([
+      m.g.listWorktrees(roots[0]!),
+      trackedPaths(projectId, m),
+    ]);
+
+    return checkouts
+      .slice(1)
+      .filter(w => w.branch && !tracked.has(w.path) && existsSync(w.path))
+      .map(w => ({branch: w.branch!, path: w.path}));
+  };
+
+  /** Adds several worktrees from disk at once, without opening any: each one that can't be added says why. */
+  const importMany: Handlers['importWorktrees'] = (projectId, paths) =>
+    exclusive(
+      projectId,
+      'local',
+      async () => {
+        const m = machineFor(projectId, 'local');
+        const roots = await requireRoots(m);
+        const failed: string[] = [];
+        let added = 0;
+
+        for (const path of paths) {
+          try {
+            const repos = await adoptCheckout(projectId, roots, path, m);
+            store.addWorktree(projectId, {
+              id: randomUUID(),
+              createdAt: Date.now(),
+              repos,
+              adopted: true,
+            });
+
+            added++;
+          } catch (err) {
+            failed.push(
+              `${basename(path)}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+
+        // Nothing opens, so nothing else tells the sidebar they're there.
+        if (added) ctx.broadcastWorkspace();
+
+        return result(
+          `Added ${added} ${added === 1 ? 'worktree' : 'worktrees'} from disk.`,
+          {warnings: failed},
+        );
+      },
+      true,
+    );
+
+  /**
+   * Deletes worktrees made outside n8n Loop, folder and all, and their branches when merged. Only ones still outside
+   * the sidebar qualify, so a path from the renderer can never reach the main checkout or one of ours; one with
+   * uncommitted changes is kept and says so.
+   */
+  const deleteOutside: Handlers['deleteOutsideWorktrees'] = (
+    projectId,
+    paths,
+  ) =>
+    exclusive(
+      projectId,
+      'local',
+      async () => {
+        const m = machineFor(projectId, 'local');
+        const roots = await requireRoots(m);
+        const found = new Map(
+          (await outside(projectId)).map(w => [w.path, w.branch]),
+        );
+
+        const warnings: string[] = [];
+        let deleted = 0;
+
+        for (const path of paths) {
+          const branch = found.get(path);
+
+          if (!branch) {
+            warnings.push(
+              `${basename(path)}: It isn't a worktree outside n8n Loop any more.`,
+            );
+
+            continue;
+          }
+
+          try {
+            if ((await m.g.changedFiles(path)).length) {
+              warnings.push(
+                `${basename(path)}: It has uncommitted changes, so it was kept.`,
+              );
+
+              continue;
+            }
+
+            const report = await wt.removeWorktrees(
+              [{repoRoot: roots[0]!, path, branch, baseBranch: null}],
+              {deleteBranch: true, force: false},
+              m.g,
+            );
+
+            warnings.push(...report.warnings);
+            deleted++;
+          } catch (err) {
+            warnings.push(
+              `${basename(path)}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+
+        return result(
+          `Deleted ${deleted} ${deleted === 1 ? 'worktree' : 'worktrees'} from disk.`,
+          {warnings},
+        );
+      },
+      true,
+    );
 
   /**
    * Makes a new worktree for a thread that is about to start from a blank main-checkout draft, without changing what's
@@ -1006,7 +1205,7 @@ export function worktreeService(ctx: AppContext) {
         try {
           repos = await wt.createWorktrees(
             roots,
-            m.dirFor(id),
+            m.placeFor(id, branch),
             branch,
             undefined,
             m.g,
@@ -1082,6 +1281,18 @@ export function worktreeService(ctx: AppContext) {
       ]),
     );
 
+    // Worktrees on this computer that n8n Loop didn't make (or no longer tracks) can be added as they are.
+    const outside = new Map<string, string>();
+
+    if (effective === 'local') {
+      const tracked = await trackedPaths(projectId, m);
+
+      checkouts.forEach((w, i) => {
+        if (i > 0 && w.branch && !tracked.has(w.path))
+          outside.set(w.branch, w.path);
+      });
+    }
+
     const locals = new Set(
       all.filter(b => b.kind === 'local').map(b => b.name),
     );
@@ -1094,7 +1305,10 @@ export function worktreeService(ctx: AppContext) {
       if (q && !b.name.toLowerCase().includes(q)) continue;
       let taken: string | null = null;
 
-      if (b.kind === 'local') taken = where.get(b.name) ?? null;
+      const worktreePath = b.kind === 'local' ? outside.get(b.name) : undefined;
+
+      if (b.kind === 'local')
+        taken = worktreePath ? null : (where.get(b.name) ?? null);
       else {
         const local = splitRemoteRef(remotes, b.name)?.branch;
         if (local && locals.has(local))
@@ -1108,6 +1322,7 @@ export function worktreeService(ctx: AppContext) {
         ...b,
         taken,
         isDefault: b.kind === 'local' && b.name === main,
+        ...(worktreePath && {worktreePath}),
       });
     }
 
@@ -1527,13 +1742,16 @@ export function worktreeService(ctx: AppContext) {
       async () => {
         const removed = await closeWorktree(projectId, worktreeId, input);
         const main = placement === 'cloud' ? 'Cloud' : 'Local';
+        const done = w.adopted
+          ? 'Removed the worktree from n8n Loop'
+          : 'Removed the worktree';
 
         return result(
           input.threads === 'local'
-            ? `Removed the worktree; its threads moved to ${main}.`
+            ? `${done}; its threads moved to ${main}.`
             : input.threads === 'archive'
-              ? 'Removed the worktree and archived its threads.'
-              : 'Removed the worktree.',
+              ? `${done} and archived its threads.`
+              : `${done}.`,
           removed,
         );
       },
@@ -1620,6 +1838,9 @@ export function worktreeService(ctx: AppContext) {
     createForNewThread,
     fetch,
     branches,
+    outside,
+    importMany,
+    deleteOutside,
     sync,
     syncMain,
     pullMain,
