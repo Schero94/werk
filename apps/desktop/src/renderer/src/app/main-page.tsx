@@ -48,7 +48,7 @@ import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {deferred} from '@/lib/deferred';
 import {host} from '@/lib/host';
-import {RESOLVE_CONFLICTS_PROMPT} from '@/lib/places';
+import {resolveConflictsRequest} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
 
 import {LiveTranscriptView} from './live-transcript-view';
@@ -308,7 +308,13 @@ export function MainPage(props: Props): ReactNode {
           running={props.running}
           onAskAgent={() => {
             telemetry.track('conflict_resolved', {resolution: 'agent'});
-            void props.askAgent(RESOLVE_CONFLICTS_PROMPT);
+            const checkouts = props.place.conflicts.state?.checkouts ?? [];
+            const paths = checkouts.flatMap(c => c.files.map(f => f.path));
+            const operation =
+              checkouts.find(c => c.operation)?.operation ?? undefined;
+
+            const req = resolveConflictsRequest(paths, operation);
+            void props.askAgent(req.text, req.intent);
             nav.closePage('conflicts');
           }}
           onClose={() => nav.closePage('conflicts')}

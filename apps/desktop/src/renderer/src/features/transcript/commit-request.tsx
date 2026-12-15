@@ -11,9 +11,7 @@ import {WithSplitMenu} from '@/features/panes';
 import {cn} from '@/lib/utils';
 
 import type {CommitOutcome} from './commit-outcomes';
-
-const linkClass =
-  'cursor-pointer rounded-sm type-caption text-muted-ink underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring';
+import {byFolder, requestLinkClass as linkClass} from './file-groups';
 
 /** Lines of the message body shown before "Show more". */
 const BODY_LINES = 3;
@@ -158,26 +156,11 @@ function unwrap(text: string): string {
     .join('\n\n');
 }
 
-/** Files grouped by folder, folders in the order they first appear. */
-function byFolder(paths: string[]): [string, string[]][] {
-  const groups = new Map<string, string[]>();
-
-  for (const path of paths) {
-    const slash = path.lastIndexOf('/');
-    const dir = path.slice(0, slash + 1) || './';
-    const names = groups.get(dir) ?? [];
-    names.push(path.slice(slash + 1));
-    groups.set(dir, names);
-  }
-
-  return [...groups];
-}
-
 /**
  * A folder and its file count, opening to the file names alone since the folder is said once above them. A long folder
  * is cut from the left, so its last, most telling part stays visible.
  */
-function Folder({dir, names}: {dir: string; names: string[]}) {
+export function Folder({dir, names}: {dir: string; names: string[]}) {
   const [open, setOpen] = useState(false);
   const {openFile, canSplit} = useArtifacts();
 

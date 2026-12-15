@@ -553,11 +553,22 @@ export function ProjectThreads({
           onDismiss={gone => setNotice(n => (n === gone ? null : n))}
           onResolve={
             notice.inLocal || notice.worktreeId
-              ? () =>
+              ? () => {
+                  const msg = notice.result?.message ?? '';
+                  const operation =
+                    notice.again?.verb === 'rebase' || /\brebase\b/i.test(msg)
+                      ? 'rebase'
+                      : notice.again?.verb === 'merge' || /\bmerge\b/i.test(msg)
+                        ? 'merge'
+                        : undefined;
+
                   void git.askAgent(
                     notice.inLocal ? null : (notice.worktreeId ?? null),
                     notice.placement ?? 'local',
-                  )
+                    notice.result?.conflicts ?? [],
+                    operation,
+                  );
+                }
               : undefined
           }
           onResolveManually={

@@ -9,7 +9,7 @@ import {type Dispatch, type SetStateAction, useEffect, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {openPlace, RESOLVE_CONFLICTS_PROMPT, returnToPlace} from '@/lib/places';
+import {openPlace, resolveConflictsRequest, returnToPlace} from '@/lib/places';
 
 import type {Activity} from './activity-line';
 import type {Again, Notice} from './git-notice';
@@ -46,7 +46,12 @@ export interface GitActions {
   /** Goes to a worktree: its latest thread, or a new one there when it has none. */
   goTo: (worktreeId: string) => Promise<void>;
   /** Opens a thread where the conflicts are (a worktree, or a main checkout with null) and asks the agent to fix them. */
-  askAgent: (worktreeId: string | null, placement: Placement) => Promise<void>;
+  askAgent: (
+    worktreeId: string | null,
+    placement: Placement,
+    paths?: string[],
+    operation?: 'merge' | 'rebase',
+  ) => Promise<void>;
   /** Pulls a main checkout's branch; if git fails, hands the error to the agent in a new thread there. */
   pullLocal: (branch: string, placement: Placement) => Promise<void>;
   /** Pulls a worktree's branch from its remote. */
@@ -182,14 +187,24 @@ export function useGitActions(
   const goTo = (worktreeId: string) =>
     returnToPlace(threads, {projectId: project.id, worktreeId});
 
-  const askAgent = async (worktreeId: string | null, pl: Placement) => {
+  const askAgent = async (
+    worktreeId: string | null,
+    pl: Placement,
+    paths: string[] = [],
+    operation?: 'merge' | 'rebase',
+  ) => {
     await openPlace(threads, {
       projectId: project.id,
       worktreeId,
       placement: pl,
     });
 
-    await host.sendMessage({text: RESOLVE_CONFLICTS_PROMPT, attachments: []});
+    const req = resolveConflictsRequest(paths, operation);
+    await host.sendMessage({
+      text: req.text,
+      intent: req.intent,
+      attachments: [],
+    });
 
     setNotice(null);
   };

@@ -251,6 +251,13 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     /** The agent was also asked to push once it committed. */
     push: z.boolean().optional(),
   }),
+  /** Asking the agent to resolve merge or rebase conflicts in a checkout. */
+  z.object({
+    kind: z.literal('resolve'),
+    paths: z.array(z.string().max(4096)).max(10_000),
+    /** What hit conflicts, when known. */
+    operation: z.enum(['merge', 'rebase']).optional(),
+  }),
   /**
    * Picking up a turn that was interrupted, e.g. because the app quit or crashed while it ran; `after: "context-full"`
    * when it stopped because the conversation outgrew the context window, and continues from observations; `after: "stopped"`
