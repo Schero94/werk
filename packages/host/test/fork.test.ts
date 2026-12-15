@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {type CoreEvent, STEERED} from '@n8n-loop/protocol';
 
 import type {History} from '../src/stores/workspace-store.ts';
-import {forkThreadData} from '../src/threads/fork.ts';
+import {forkThreadData, rewindThreadData} from '../src/threads/fork.ts';
 import {threadUsage} from '../src/usage.ts';
 
 let seq = 0;
@@ -121,4 +121,32 @@ test("a fork's usage leaves out the turns it inherited", () => {
   const [entry] = threadUsage(meta, more);
   assert.equal(entry?.calls, 1);
   assert.equal(entry?.usage.inputTokens, 40);
+});
+
+test('rewindThreadData cuts events and history in place while keeping the session id', () => {
+  const cut = rewindThreadData({history, events}, 1);
+  assert.equal(cut.events.length, 4);
+  assert.equal(cut.events.at(-1)?.type, 'turn.finished');
+  assert.ok(cut.events.every(e => e.sessionId === 'src'));
+  assert.deepEqual(
+    cut.history.map(m => m.role),
+    ['user', 'assistant', 'tool', 'assistant'],
+  );
+});
+
+test('rewindThreadData to 0 clears all turns so the first message can be edited', () => {
+  const cut = rewindThreadData({history, events}, 0);
+  assert.deepEqual(cut.events, []);
+  assert.deepEqual(cut.history, []);
+});
+
+test('rewindThreadData rejects negative or unfinished turn counts', () => {
+  assert.throws(() => rewindThreadData({history, events}, -1));
+  const running = [...events, ev({type: 'turn.started', text: 'four'})];
+  assert.throws(() =>
+    rewindThreadData(
+      {history: [...history, {role: 'user', content: 'four'}], events: running},
+      4,
+    ),
+  );
 });

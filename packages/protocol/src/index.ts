@@ -369,6 +369,8 @@ export const ClientMsg = z.discriminatedUnion('type', [
       text: z.string(),
       attachments: z.array(Attachment).max(MAX_ATTACHMENTS).optional(),
       intent: MessageIntent.optional(),
+      /** Set when this message replaced an earlier one via rewind-and-resend. */
+      edited: z.literal(true).optional(),
     })
     .refine(
       m => m.text.trim() || m.attachments?.length,
@@ -488,6 +490,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     intent: MessageIntent.optional(),
+    /** Set when the user edited a past message and rewound the thread from this turn. */
+    edited: z.literal(true).optional(),
     /** How this turn ran, when that changed since the thread's previous stamp (see `TurnRuntime`). */
     runtime: TurnRuntime.optional(),
   }),

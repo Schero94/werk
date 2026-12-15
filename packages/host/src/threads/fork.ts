@@ -20,6 +20,28 @@ export function forkThreadData(
   };
 }
 
+/**
+ * A thread's conversation cut in place to its first `turns` finished turns (0 drops everything so the first message
+ * can be edited and resent). Keeps the thread's own session id.
+ */
+export function rewindThreadData(data: ThreadData, turns: number): ThreadData {
+  if (!Number.isInteger(turns) || turns < 0)
+    throw new Error('Pick a message to rewind to.');
+  if (turns === 0) return {events: [], history: []};
+
+  let finished = 0;
+  const end = data.events.findIndex(
+    e => e.type === 'turn.finished' && ++finished === turns,
+  );
+
+  if (end === -1) throw new Error("That message hasn't finished yet.");
+
+  return {
+    events: data.events.slice(0, end + 1).map(e => structuredClone(e)),
+    history: forkHistory(data.history, data.events, turns),
+  };
+}
+
 function forkEvents(
   events: readonly CoreEvent[],
   turns: number,

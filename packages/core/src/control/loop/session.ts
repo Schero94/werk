@@ -311,7 +311,12 @@ export class Session {
 
     switch (msg.type) {
       case 'session.message':
-        await this.runTurn(msg.text, msg.attachments ?? [], msg.intent);
+        await this.runTurn(
+          msg.text,
+          msg.attachments ?? [],
+          msg.intent,
+          msg.edited,
+        );
 
         return;
       case 'approval.respond':
@@ -606,6 +611,7 @@ export class Session {
     text: string,
     attachments: Attachment[],
     intent?: MessageIntent,
+    edited?: true,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -669,6 +675,7 @@ export class Session {
       text,
       ...(attachments.length ? {attachments} : {}),
       ...(intent ? {intent} : {}),
+      ...(edited ? {edited: true} : {}),
       ...(runtime ? {runtime} : {}),
     });
 

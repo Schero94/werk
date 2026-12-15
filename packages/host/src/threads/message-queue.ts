@@ -10,7 +10,10 @@ import type {
 export type OutgoingMessage = Pick<
   QueuedMessage,
   'text' | 'attachments' | 'intent'
->;
+> & {
+  /** Set when this message replaced an earlier one via rewind-and-resend. */
+  edited?: true;
+};
 
 export interface BotQueueState {
   paused: boolean;

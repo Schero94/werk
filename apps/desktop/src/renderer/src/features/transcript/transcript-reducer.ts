@@ -71,6 +71,8 @@ export type Item =
       intent?: MessageIntent;
       /** Sent to steer a running turn, so it's part of that turn rather than the start of one. */
       steered?: boolean;
+      /** Set when the user edited a past message and rewound the thread from this turn. */
+      edited?: true;
       /** The model and effort this turn switched to, when they differ from the thread's previous stamped turn. */
       switchedTo?: {model: string; effort: string | null};
     }
@@ -533,6 +535,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         threadId: e.sessionId,
         attachments: e.attachments ?? [],
         intent: e.intent,
+        ...(e.edited && {edited: true}),
         ...(switched && {
           switchedTo: {model: next.model.name, effort: next.effort},
         }),

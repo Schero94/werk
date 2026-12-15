@@ -491,6 +491,7 @@ export function App() {
     answer,
     stop,
     fork,
+    rewind,
   } = useAppState({
     onSettingsLoaded: s => {
       if (s.models.every(m => m.keySource === 'missing')) setOnboarding(true);
@@ -3013,6 +3014,7 @@ export function App() {
                   askAgent={askAgent}
                   answer={answer}
                   fork={fork}
+                  rewind={rewind}
                   nav={mainNav}
                 />
               </main>

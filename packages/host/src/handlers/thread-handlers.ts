@@ -60,6 +60,7 @@ type ThreadHandlers = Pick<
   | 'renameThread'
   | 'deleteThread'
   | 'forkThread'
+  | 'rewindThread'
   | 'archiveThreads'
   | 'getSession'
   | 'threadEventsSince'
@@ -334,6 +335,44 @@ export function threadHandlers(
       );
 
       ctx.activate(fork.projectId, fork.id);
+    },
+
+    async rewindThread(id, turns, text) {
+      const trimmed = text.trim();
+      if (!trimmed) throw new Error('Enter a message to resend.');
+      const meta = store.thread(id);
+      if (!meta) throw new Error('Thread not found.');
+      if (ctx.threads.running(id))
+        throw new Error('Wait for the agent to finish before editing.');
+
+      await claim(id);
+      btwRuns.get(id)?.abort();
+      btwRuns.delete(id);
+      ctx.queue.clear(id);
+
+      const {attachments} = await ctx.threads.rewind(id, turns);
+
+      const patch: Partial<
+        Pick<ThreadMeta, 'topics' | 'topicsCheckedTurns' | 'updatedAt'>
+      > = {updatedAt: Date.now()};
+
+      if (meta.topics?.length) {
+        const kept = meta.topics.filter(t => t.turnIndex < turns);
+        patch.topics = kept.length ? kept : undefined;
+      }
+
+      if (meta.topicsCheckedTurns !== undefined) {
+        patch.topicsCheckedTurns = Math.min(meta.topicsCheckedTurns, turns);
+      }
+
+      store.updateThread(id, patch);
+      ctx.broadcastWorkspace();
+
+      const message = {text: trimmed, attachments, edited: true as const};
+      if (ctx.gitQueue.holds(id)) ctx.queue.add(id, message);
+      else await ctx.startTurn(id, message);
+
+      if (turns > 0) void topicTracker.onMessageSent(id, trimmed);
     },
 
     archiveThreads(ids, archived, next) {

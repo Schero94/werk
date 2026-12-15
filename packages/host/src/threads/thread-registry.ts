@@ -13,6 +13,7 @@ import {
   type SessionOptions,
 } from '@n8n-loop/core';
 import {
+  type Attachment,
   type CoreEvent,
   memoryMarks,
   type PermissionRule,
@@ -35,6 +36,7 @@ import type {
 } from '../stores/workspace-store';
 import {reviewerSession} from './agent-review';
 import {attachmentReader, saveAttachment} from './attachments';
+import {rewindThreadData} from './fork';
 import {changedTurnRuntime, turnRuntime} from './turn-runtime';
 
 /** A thread that has been opened since launch. Its session is created lazily and dropped when settings change. */
@@ -69,6 +71,8 @@ interface LiveThread {
   writing: boolean;
   /** Periodic lease-renewal timer while a turn is running. */
   leaseTimer?: ReturnType<typeof setInterval>;
+  /** High-water mark for event sequence numbers after an in-place rewind so new events never reuse dropped seqs. */
+  minNextSeq?: number;
 }
 
 export interface ThreadRegistryDeps {
@@ -264,6 +268,84 @@ export class ThreadRegistry {
     };
   }
 
+  /**
+   * Truncates a thread in place to its first `turns` finished turns (0 clears all turns so the first message can be
+   * edited). Returns any attachments from the replaced turn so the caller can keep them when resending.
+   */
+  async rewind(
+    threadId: string,
+    turns: number,
+  ): Promise<{attachments: Attachment[]}> {
+    if (this.running(threadId))
+      throw new Error('Wait for the agent to finish before editing.');
+
+    const t = await this.get(threadId);
+    if (t.session?.running || t.status !== 'idle')
+      throw new Error('Wait for the agent to finish before editing.');
+
+    // Wait for any in-flight memory observation from a dropped turn so it doesn't land after we truncate.
+    const observing = t.session?.memorySettled;
+    if (observing) await observing;
+    if (t.session?.running)
+      throw new Error('Wait for the agent to finish before editing.');
+
+    const turnStarts = t.events.filter(
+      (e): e is Extract<CoreEvent, {type: 'turn.started'}> =>
+        e.type === 'turn.started',
+    );
+
+    const target = turnStarts[turns];
+    if (!target) throw new Error('That message was not found.');
+
+    const history = t.session
+      ? [...t.session.history]
+      : await this.ensureHistory(threadId, t);
+
+    const cut = rewindThreadData({events: t.events, history}, turns);
+    const prevMaxSeq = t.events.at(-1)?.seq ?? -1;
+
+    if (t.session) {
+      t.session.dispose();
+      t.session = null;
+    }
+
+    t.sandbox = undefined;
+    t.stale = false;
+    t.asking.clear();
+    t.minNextSeq = Math.max(t.minNextSeq ?? -1, prevMaxSeq);
+    t.events = cut.events;
+    t.history = cut.history;
+    t.saved = cut.events.length;
+    t.unsavedFrom = undefined;
+    this.lastStatus.delete(threadId);
+
+    const write = t.writeQueue.then(async () => {
+      await this.deps.store.saveThread(threadId, {
+        history: cut.history,
+        events: cut.events,
+      });
+
+      await this.deps.store.clearJournal(threadId);
+      t.version = await this.deps.store.threadVersion(threadId);
+      t.bytes = await this.deps.store.threadSize(threadId);
+      t.saved = cut.events.length;
+    });
+
+    t.writing = true;
+    const nextQueue = write
+      .catch(() => {})
+      .finally(() => {
+        if (t.writeQueue === nextQueue) t.writing = false;
+      });
+
+    t.writeQueue = nextQueue;
+
+    await write;
+    this.deps.onThreadChanged(threadId);
+
+    return {attachments: target.attachments ?? []};
+  }
+
   /** The thread's session if already loaded in memory; null otherwise. */
   liveSession(threadId: string): Session | null {
     return this.live.get(threadId)?.session ?? null;
@@ -395,7 +477,7 @@ export class ThreadRegistry {
           }
         },
       },
-      firstSeq: (t.events.at(-1)?.seq ?? -1) + 1,
+      firstSeq: Math.max(t.events.at(-1)?.seq ?? -1, t.minNextSeq ?? -1) + 1,
       // Read at each turn: the policy and other app-wide settings change without the session being rebuilt.
       runtime: () =>
         changedTurnRuntime(

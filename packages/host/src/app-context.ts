@@ -1059,7 +1059,7 @@ export class AppContext {
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
-    {text, attachments, intent}: OutgoingMessage,
+    {text, attachments, intent, edited}: OutgoingMessage,
   ): Promise<void> {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
@@ -1131,6 +1131,7 @@ export class AppContext {
           text,
           attachments,
           ...(intent ? {intent} : {}),
+          ...(edited ? {edited: true} : {}),
         }),
     )
       // Turns can run for minutes, so callers don't wait for them; progress arrives as events.

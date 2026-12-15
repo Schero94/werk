@@ -36,6 +36,7 @@ export const invokeChannels = {
   renameThread: 'thread:rename',
   deleteThread: 'thread:delete',
   forkThread: 'thread:fork',
+  rewindThread: 'thread:rewind',
   prepareThreadExport: 'thread:export-prepare',
   saveThreadExport: 'thread:export-save',
   discardThreadExport: 'thread:export-discard',

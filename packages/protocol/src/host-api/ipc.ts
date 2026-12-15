@@ -280,6 +280,10 @@ export const invokes = {
   deleteThread: returns()(z.tuple([Id])),
   /** Copies a thread's first `turns` finished turns into a new thread and opens it. */
   forkThread: returns()(z.tuple([Id, z.number().int().min(1).max(100_000)])),
+  /** Rewinds a thread in place to its first `turns` turns, then resends `text` as the next turn. */
+  rewindThread: returns()(
+    z.tuple([Id, z.number().int().min(0).max(100_000), z.string().min(1)]),
+  ),
   /**
    * Builds a thread's export, cleaned of secrets and its folders, and holds it for the user to review; nothing is
    * written yet. Save or discard it by the summary's token.

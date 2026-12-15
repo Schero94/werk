@@ -927,6 +927,21 @@ export function useAppState(callbacks: Callbacks) {
     [dispatch],
   );
 
+  /** Rewinds the open thread to its first `turns` turns and resends `text` as the next turn. */
+  const rewind = useCallback(
+    async (turns: number, text: string) => {
+      const threadId = openThread.current;
+      if (!threadId) return;
+
+      try {
+        await host.rewindThread(threadId, turns, text);
+      } catch (err) {
+        dispatch({type: 'error', text: ipcErrorMessage(err)});
+      }
+    },
+    [dispatch],
+  );
+
   return {
     settings,
     setSettings,
@@ -953,5 +968,6 @@ export function useAppState(callbacks: Callbacks) {
     answer,
     stop,
     fork,
+    rewind,
   };
 }

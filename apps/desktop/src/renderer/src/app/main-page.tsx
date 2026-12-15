@@ -162,6 +162,7 @@ interface Props {
   askAgent: (text: string, intent?: MessageIntent) => Promise<void>;
   answer: Answer;
   fork(turns: number): Promise<unknown>;
+  rewind(turns: number, text: string): Promise<unknown>;
   nav: {
     openHub(hub: HubView): void;
     /** Leaves a Bots page for a bot's conversation, never the one `gone` names (just deleted). */
@@ -656,6 +657,7 @@ function Transcript({
   send,
   answer,
   fork,
+  rewind,
   mcpIcons,
   nav,
   bots,
@@ -684,6 +686,11 @@ function Transcript({
           onFork={
             session.threadId && !bot && !readOnly
               ? turns => void fork(turns)
+              : undefined
+          }
+          onRewind={
+            session.threadId && !frozen
+              ? (turns, text) => void rewind(turns, text)
               : undefined
           }
           onResume={

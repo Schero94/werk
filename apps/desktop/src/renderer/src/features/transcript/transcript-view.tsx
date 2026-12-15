@@ -60,6 +60,7 @@ import {botSteps, groupBotItems} from './bot-turns';
 import {CommentsMessageCard} from './comments-message';
 import {type CommitOutcome, commitOutcomes} from './commit-outcomes';
 import {CommitRequestCard} from './commit-request';
+import {EditableUserMessage} from './editable-user-message';
 import {
   type Expanded,
   ExpandedContext,
@@ -374,6 +375,7 @@ export function TranscriptView({
   pricing,
   onShowCost,
   onFork,
+  onRewind,
   onResume,
   onContinue,
   onRetry,
@@ -403,6 +405,8 @@ export function TranscriptView({
   onShowCost?: (turnsAfter: number) => void;
   /** Starts a new thread with the first `turns` turns of this one; absent hides the fork buttons. */
   onFork?: (turns: number) => void;
+  /** Rewinds this thread in place to its first `turns` turns and resends `text`. */
+  onRewind?: (turns: number, text: string) => void;
   /** Continues a turn that was interrupted; absent hides the button. */
   onResume?: () => void;
   /** Continues a turn the user stopped; absent hides the button. */
@@ -442,6 +446,7 @@ export function TranscriptView({
   const showCost = useLatest(onShowCost);
   const answer = useLatest(onAnswer) as Answer;
   const fork = useLatest(onFork);
+  const rewind = useLatest(onRewind);
   const retryMemory = useLatest(onRetryMemory);
   const top = useRef<HTMLDivElement>(null);
 
@@ -884,6 +889,7 @@ export function TranscriptView({
                                               onShowCost={showCost}
                                               onAnswer={answer}
                                               onFork={fork}
+                                              onRewind={rewind}
                                               onRetryMemory={
                                                 isLatest && !running
                                                   ? retryMemory
@@ -1130,6 +1136,7 @@ interface TurnRowProps {
   onShowCost?: (turnsAfter: number) => void;
   onAnswer: Answer;
   onFork?: (turns: number) => void;
+  onRewind?: (turns: number, text: string) => void;
   onRetryMemory?: () => void;
   observeTurn: ObserveTurn;
 }
@@ -1147,6 +1154,7 @@ const TurnRow = memo(
     a.onShowCost === b.onShowCost &&
     a.onAnswer === b.onAnswer &&
     a.onFork === b.onFork &&
+    a.onRewind === b.onRewind &&
     a.onRetryMemory === b.onRetryMemory &&
     a.observeTurn === b.observeTurn &&
     sameArray(a.learned, b.learned) &&
@@ -1166,6 +1174,7 @@ function TurnRowBody({
   onShowCost,
   onAnswer,
   onFork,
+  onRewind,
   onRetryMemory,
   observeTurn,
 }: TurnRowProps) {
@@ -1326,6 +1335,8 @@ function TurnRowBody({
             pricing={pricing}
             onShowCost={onShowCost}
             onAnswer={onAnswer}
+            onRewind={onRewind}
+            rewindTurn={seg.fork !== undefined ? seg.fork - 1 : undefined}
             marks={item.id === workedId ? marks : undefined}
             activityMemory={
               item.id === activityId ? (memory ?? undefined) : undefined
@@ -1554,6 +1565,8 @@ interface GroupedItemProps {
   pricing: ModelPricing | null;
   onShowCost?: (turnsAfter: number) => void;
   onAnswer: Answer;
+  onRewind?: (turns: number, text: string) => void;
+  rewindTurn?: number;
   /** For a turn's work block, shown beside its cost. */
   marks?: Marks;
   /** For the latest activity row of an in-progress turn, folded into its summary line. */
@@ -1586,6 +1599,8 @@ const GroupedItem = memo(
     a.pricing === b.pricing &&
     a.onShowCost === b.onShowCost &&
     a.onAnswer === b.onAnswer &&
+    a.onRewind === b.onRewind &&
+    a.rewindTurn === b.rewindTurn &&
     sameMarks(a.marks, b.marks) &&
     sameActivityMemory(a.activityMemory, b.activityMemory) &&
     sameGrouped(a.item, b.item),
@@ -1596,9 +1611,12 @@ function GroupedItemBody({
   pricing,
   onShowCost,
   onAnswer,
+  onRewind,
+  rewindTurn,
   marks,
   activityMemory,
 }: GroupedItemProps) {
+  const {running} = useContext(CommitsContext);
   const inBot = useContext(InBotContext);
   const {color: botColor, name: botName} = useContext(BotColorContext);
   const botAvatar = useContext(BotAvatarContext);
@@ -1874,9 +1892,18 @@ function GroupedItemBody({
             <ReviewMessageCard review={review} />
           ) : (
             item.text && (
-              <UserMessageText
+              <EditableUserMessage
                 tint={botColor}
                 text={item.text}
+                disabled={running}
+                onRewind={
+                  onRewind &&
+                  rewindTurn !== undefined &&
+                  !item.steered &&
+                  !item.intent
+                    ? next => onRewind(rewindTurn, next)
+                    : undefined
+                }
                 renderImage={n => {
                   // `[Image n]` counts the attached images only, as the composer numbered them.
                   const image = item.attachments.filter(a =>
@@ -1899,6 +1926,9 @@ function GroupedItemBody({
             <span className="px-1.5 type-caption text-muted-soft">
               Steered while working
             </span>
+          )}
+          {item.edited && (
+            <span className="px-1.5 type-caption text-muted-soft">Edited</span>
           )}
           {item.switchedTo && (
             <span className="px-1.5 type-caption text-muted-soft">
