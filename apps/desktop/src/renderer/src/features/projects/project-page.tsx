@@ -5,9 +5,15 @@ import {
   type Project,
   type ProjectIcon,
   type WorktreeCopy,
+  type WorktreeLocation,
   worktreeCopyPatterns,
 } from '@n8n-loop/protocol/host-api/types';
-import {CircleAlertIcon} from 'lucide-react';
+import {
+  CircleAlertIcon,
+  FolderGit2Icon,
+  FolderOpenIcon,
+  HardDriveIcon,
+} from 'lucide-react';
 import {type FormEvent, useEffect, useState} from 'react';
 
 import {
@@ -93,6 +99,45 @@ const COPY_MODES: {value: CopyMode; label: string; description: string}[] = [
   },
 ];
 
+/** A path with the home folder shown as `~`. */
+const tildify = (path: string) =>
+  path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
+
+/** The location setting as the menu's value: the picked folder shows as the "choose" item, named for its folder. */
+const placeValue = (at: WorktreeLocation | null) =>
+  at?.kind === 'repo' ? 'repo' : at?.kind === 'folder' ? 'choose' : 'appdata';
+
+/** Where new worktrees can go, each with the path it means behind its info icon. */
+function worktreePlaces(at: WorktreeLocation | null, repo: string) {
+  return [
+    {
+      value: 'appdata',
+      label: 'App data',
+      icon: <HardDriveIcon size={12} />,
+      hint: '~/Library/Application Support/n8n Loop/worktrees/…',
+    },
+    {
+      value: 'repo',
+      label: 'Inside the repo',
+      icon: <FolderGit2Icon size={12} />,
+      hint: `${repo}/.worktrees/<branch>`,
+    },
+    at?.kind === 'folder'
+      ? {
+          value: 'choose',
+          label: 'Custom folder',
+          icon: <FolderIcon size={12} />,
+          hint: `${tildify(at.path)}/${repo}/<branch>`,
+        }
+      : {
+          value: 'choose',
+          label: 'Choose a folder…',
+          icon: <FolderOpenIcon size={12} />,
+          hint: 'Pick any folder on this Mac',
+        },
+  ];
+}
+
 const splitPatterns = (s: string) =>
   s
     .split(',')
@@ -120,6 +165,10 @@ export function ProjectPage({
   );
 
   const [memoryOn, setMemoryOn] = useState(!project?.memoryOff);
+  const [wtLocation, setWtLocation] = useState<WorktreeLocation | null>(
+    project?.worktreeLocation ?? null,
+  );
+
   const globalCopy = useSettings()?.worktreeCopy ?? DEFAULT_WORKTREE_COPY;
   const [copyMode, setCopyMode] = useState<CopyMode>(
     project?.worktreeCopy?.mode ?? 'default',
@@ -167,6 +216,15 @@ export function ProjectPage({
   });
 
   const hasGit = hasKnownGit || probedGit;
+
+  /** Opens the system folder dialog for where new worktrees go; cancelling keeps what was chosen. */
+  const chooseWtFolder = async () => {
+    const [path] = (await local()?.pickFolders()) ?? [];
+    if (path) setWtLocation({kind: 'folder', path});
+  };
+
+  const repoName = firstFolder ? draftName(firstFolder.input) : 'repo';
+  const wtPlaces = worktreePlaces(wtLocation, repoName);
 
   useEffect(() => {
     if (!project || hasKnownGit) return undefined;
@@ -221,6 +279,7 @@ export function ProjectPage({
         memoryOff: !memoryOn,
         // Only an existing project shows the field; a new one starts on the default.
         ...(project && {worktreeCopy: copySetting}),
+        ...(project && onLaptop && {worktreeLocation: wtLocation}),
       };
 
       if (project) await host.updateProject(project.id, input);
@@ -438,6 +497,48 @@ export function ProjectPage({
                   onCheckedChange={setMemoryOn}
                 />
               </SettingsRow>
+              {hasGit && onLaptop && (
+                <SettingsRow
+                  title="New worktrees go in"
+                  description={
+                    wtLocation?.kind === 'folder' ? (
+                      <>
+                        In{' '}
+                        <span className="font-mono text-xs text-ink">
+                          {tildify(wtLocation.path)}
+                        </span>{' '}
+                        ·{' '}
+                        <button
+                          type="button"
+                          onClick={() => void chooseWtFolder()}
+                          className="text-ink underline-offset-2 hover:underline"
+                        >
+                          Change
+                        </button>
+                        . Existing worktrees don't move.
+                      </>
+                    ) : (
+                      "Where n8n Loop makes new worktrees. Existing ones don't move."
+                    )
+                  }
+                >
+                  <SettingsSelect
+                    title="New worktrees go in"
+                    aria-label="Where new worktrees go"
+                    label={
+                      wtPlaces.find(o => o.value === placeValue(wtLocation))!
+                        .label
+                    }
+                    value={placeValue(wtLocation)}
+                    onValueChange={v => {
+                      if (v === 'choose') void chooseWtFolder();
+                      else if (v === 'repo') setWtLocation({kind: 'repo'});
+                      else if (v === 'appdata') setWtLocation(null);
+                    }}
+                    options={wtPlaces}
+                  />
+                </SettingsRow>
+              )}
               {hasGit && (
                 <SettingsRow
                   title="Copy into new worktrees"

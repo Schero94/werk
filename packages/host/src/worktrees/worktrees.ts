@@ -1,4 +1,4 @@
-import {basename, join} from 'node:path';
+import {basename, dirname, join} from 'node:path';
 
 import type {
   BranchStatus,
@@ -23,6 +23,12 @@ export interface Report {
 }
 
 const name = (root: string) => basename(root);
+
+/**
+ * Where a new worktree's checkouts go: a folder that gets one subfolder per repository, or a function giving each
+ * repository's checkout its own path.
+ */
+export type WorktreeDir = string | ((root: string) => Promise<string>);
 
 /** Applies a stash and drops it; one that conflicts stays in the stash list and is reported. */
 async function restore(
@@ -65,7 +71,7 @@ export async function fetchDefaultBranches(
  */
 export async function createWorktrees(
   roots: string[],
-  dir: string,
+  dir: WorktreeDir,
   branch: string,
   from?: string,
   g: Git = localRepos,
@@ -130,7 +136,7 @@ export async function createWorktrees(
  */
 export async function existingBranchWorktrees(
   roots: string[],
-  dir: string,
+  dir: WorktreeDir,
   existing: string,
   g: Git = localRepos,
   copy: readonly string[] = [],
@@ -219,19 +225,24 @@ interface WorktreePlan {
 async function addWorktrees(
   g: Git,
   roots: string[],
-  dir: string,
+  dir: WorktreeDir,
   copy: readonly string[],
   plan: (root: string) => Promise<WorktreePlan>,
 ): Promise<WorktreeRepo[]> {
   const done: {repo: WorktreeRepo; created: boolean}[] = [];
-  await g.host.mkdir(dir);
+  if (typeof dir === 'string') await g.host.mkdir(dir);
 
   try {
     const used = new Set<string>();
 
     for (const root of roots) {
       const p = await plan(root);
-      const path = join(dir, uniqueName(name(root), used));
+      const path =
+        typeof dir === 'string'
+          ? join(dir, uniqueName(name(root), used))
+          : await dir(root);
+
+      if (typeof dir !== 'string') await g.host.mkdir(dirname(path));
       await g.git(root, p.args(path));
       // Missing files only make the worktree less ready, so a copy that fails doesn't stop it being made.
       await copyIgnored(g, root, path, copy).catch(
@@ -268,7 +279,8 @@ async function addWorktrees(
           .catch(log.ignore(`Rolling back: deleting branch ${r.branch}`));
     }
 
-    await g.host.remove(dir);
+    // Each checkout of its own was taken down above; only a shared folder is left to clear.
+    if (typeof dir === 'string') await g.host.remove(dir);
     throw err;
   }
 }

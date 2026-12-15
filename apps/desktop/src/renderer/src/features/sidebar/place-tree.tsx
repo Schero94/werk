@@ -9,7 +9,7 @@ import type {
   Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, GitBranchIcon} from 'lucide-react';
+import {CloudIcon, FolderGit2Icon, GitBranchIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {
@@ -91,6 +91,10 @@ export interface PlaceShared {
     placement: Placement,
     force: boolean,
   ) => void;
+  /** Worktrees on this computer git knows but the sidebar doesn't have, under this computer's places; 0 hides the line. */
+  outsideCount?: number;
+  /** Opens the picker that adds them. */
+  onImportWorktrees?: () => void;
 }
 
 /** A worktree being made: what its row shows until it lands. */
@@ -725,6 +729,23 @@ export function PlaceTree({
       {localGroup}
       {activeWorktreeGroups}
       {pending}
+      {pl === 'local' && shared.outsideCount && shared.onImportWorktrees ? (
+        <button
+          type="button"
+          onClick={shared.onImportWorktrees}
+          title="Worktrees of this repository made outside n8n Loop"
+          className="group mt-1 flex w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 py-1 text-left type-caption text-muted-soft outline-none hover:bg-floor-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+        >
+          <FolderGit2Icon size={13} aria-hidden className="shrink-0" />
+          <span className="min-w-0 truncate">
+            {shared.outsideCount} more{' '}
+            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} found
+          </span>
+          <span className="ml-auto shrink-0 font-medium text-body-strong group-hover:text-ink">
+            Import
+          </span>
+        </button>
+      ) : null}
       {finishedEntries.length > 0 && (
         <div className="mt-2 border-t border-hairline-soft pt-2 opacity-[0.72] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none dark:opacity-[0.52] dark:hover:opacity-[0.92] dark:focus-within:opacity-[0.92]">
           <div className="mb-1 flex items-center justify-between px-2">

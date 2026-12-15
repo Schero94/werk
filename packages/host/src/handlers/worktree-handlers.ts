@@ -12,6 +12,8 @@ type WorktreeHandlers = Pick<
   | 'createWorktree'
   | 'listBranches'
   | 'fetchBranches'
+  | 'listOutsideWorktrees'
+  | 'importWorktrees'
   | 'listLocalBranches'
   | 'checkoutLocal'
   | 'renameWorktree'
@@ -51,6 +53,8 @@ export function worktreeHandlers(
     },
     listBranches: s.branches,
     fetchBranches: s.fetch,
+    listOutsideWorktrees: s.outside,
+    importWorktrees: s.importMany,
     listLocalBranches: s.localBranches,
     checkoutLocal: s.checkout,
     renameWorktree: s.rename,

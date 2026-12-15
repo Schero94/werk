@@ -1,5 +1,6 @@
 import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {
+  OutsideWorktree,
   Placement,
   Project,
   ThreadSummary,
@@ -16,6 +17,7 @@ import {dismissNotice, showNotice} from '@/lib/notify';
 import type {Place} from '@/lib/places';
 
 import {GitNotice} from './git-notice';
+import {ImportWorktreesDialog} from './import-worktrees-dialog';
 import {setSwitchable, useMachineSide} from './machine-side';
 import {MoreFewer} from './more-fewer';
 import {NewWorktreeDialog} from './new-worktree-dialog';
@@ -168,6 +170,24 @@ export function ProjectThreads({
   const [removing, setRemoving] = useState<Removing[]>([]);
   /** The worktrees being made: a row each says so where it will appear, until it does (or making it failed). */
   const [creating, setCreating] = useState<Creating[]>([]);
+  /** Worktrees on disk the sidebar doesn't have, read again whenever the project's worktrees or git state change. */
+  const [outside, setOutside] = useState<OutsideWorktree[]>([]);
+  const [importing, setImporting] = useState(false);
+  const outsideOn = open && !cloudHome && localStatus?.git === true;
+  const tracked = project.worktrees.length;
+
+  useEffect(() => {
+    if (!outsideOn) return;
+    let live = true;
+    host
+      .listOutsideWorktrees(project.id)
+      .then(list => live && setOutside(list))
+      .catch(() => live && setOutside([]));
+
+    return () => {
+      live = false;
+    };
+  }, [outsideOn, project.id, signature, tracked]);
 
   // Opening a thread (or starting one) on the other machine brings its side into view, so it's never hidden.
   const activeSide: Placement | null = active
@@ -224,10 +244,12 @@ export function ProjectThreads({
    */
   const createWorktree = (input: CreateWorktreeInput, after = false) => {
     const placement = input.placement ?? 'local';
-    const branch = (input.branch ?? input.existing ?? '').replace(
-      /^origin\//,
-      '',
-    );
+    const branch = (
+      input.branch ??
+      input.existing ??
+      input.adopt?.split('/').pop() ??
+      ''
+    ).replace(/^origin\//, '');
 
     const name = input.name ?? (branch || 'New worktree');
     const entry: Creating = {
@@ -243,8 +265,11 @@ export function ProjectThreads({
 
     const progress = showNotice({
       tone: 'busy',
-      title:
-        placement === 'cloud' ? 'Creating cloud worktree' : 'Creating worktree',
+      title: input.adopt
+        ? 'Adding worktree'
+        : placement === 'cloud'
+          ? 'Creating cloud worktree'
+          : 'Creating worktree',
       lines: [
         branch
           ? `${branch} · this might take a few seconds`
@@ -307,6 +332,25 @@ export function ProjectThreads({
       });
   };
 
+  /** Adds the picked worktrees from disk in one go, with one notice for them all; none of them opens. */
+  const importWorktrees = (paths: string[]) => {
+    const progress = showNotice({
+      tone: 'busy',
+      title: `Adding ${paths.length} ${paths.length === 1 ? 'worktree' : 'worktrees'}`,
+      lines: ['This might take a few seconds'],
+      sticky: true,
+    });
+
+    void host
+      .importWorktrees(project.id, paths)
+      .then(result => setNotice({result}))
+      .catch(err => setNotice({error: ipcErrorMessage(err)}))
+      .finally(() => {
+        dismissNotice(progress);
+        void reload('local');
+      });
+  };
+
   const newWorktree = naming && (
     <NewWorktreeDialog
       projectId={project.id}
@@ -359,6 +403,8 @@ export function ProjectThreads({
     removing,
     onCreateWorktree: input => createWorktree(input),
     onRemoveWorktree: removeWorktree,
+    outsideCount: outsideOn ? outside.length : 0,
+    onImportWorktrees: () => setImporting(true),
   };
 
   const tree = (pl: Placement) => (
@@ -469,6 +515,14 @@ export function ProjectThreads({
       )}
 
       {newWorktree}
+
+      {importing && (
+        <ImportWorktreesDialog
+          found={outside}
+          onClose={() => setImporting(false)}
+          onImport={importWorktrees}
+        />
+      )}
 
       {notice && (
         <GitNotice

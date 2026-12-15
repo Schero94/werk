@@ -54,3 +54,20 @@ in the new worktree under `data/worktrees/`, not in the repo. "Stay here" leaves
 note, folded into "Worked for Ns" once the turn ends, and the model gets "The user rejected this action."
 
 - The pending card has focus, so `press Enter` picks the row under the cursor (the first, "Move").
+
+## Where new worktrees go, and adding ones from disk
+
+Workspace settings (Actions for <project> → Workspace settings) has "New worktrees go in": App data (default),
+Inside the repo (`<repo>/.worktrees/<branch>`, added to `.git/info/exclude`), or a picked folder
+(`<folder>/<repo>/<branch>`). Worktrees git knows about that n8n Loop doesn't track show in the New worktree dialog
+under "Worktrees on disk"; Enter adds them. Their menu says "Remove from n8n Loop…", which keeps folder and branch.
+
+- Menu items carry their hint in the accessible name: use `click menuitemradio "/^Inside the repo/"`.
+- The folder picker is native and `window.n8nLoop` is read-only, so set a custom folder with
+  `call updateProject '[<id>, {"name":…, "sources":[{"kind":"folder","path":…}], "worktreeLocation":{"kind":"folder","path":…}}]'`.
+- Remove asks with `window.confirm`: stub it first with `eval "window.confirm=()=>true"`.
+- Make outside worktrees with `git -C repos/demo worktree add <path> -b <branch>`.
+- The sidebar shows "N more worktrees found · Import" under this computer's places when git has worktrees the
+  sidebar lacks; it opens a multi-select (options are `option "/<branch>/"`, click or space ticks, `press Meta+a`
+  ticks all, Enter adds). `wait-for text` doesn't see the dialog's "N of M selected" header; read it with
+  `snapshot --root dialog`. A fresh launch keeps folders outside `repos/`, so `rm -rf` old outside worktrees first.

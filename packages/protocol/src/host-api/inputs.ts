@@ -201,6 +201,17 @@ export const ProjectInput = z.strictObject({
     })
     .nullable()
     .optional(),
+  /** Where new worktrees on this computer go; null goes back to the app's data folder, omitted keeps the setting. */
+  worktreeLocation: z
+    .discriminatedUnion('kind', [
+      z.strictObject({kind: z.literal('repo')}),
+      z.strictObject({
+        kind: z.literal('folder'),
+        path: z.string().min(1).max(4096),
+      }),
+    ])
+    .nullable()
+    .optional(),
   /** Per-project override for where new threads run; null follows the account default. */
   defaultPlacement: ThreadPlacementDefault.nullable().optional(),
   /** Per-project override for cloud machine size; null follows the account default. */
@@ -257,10 +268,16 @@ export const CreateWorktreeInput = z
     name: z.string().trim().min(1).max(100).optional(),
     /** Where to make it: beside Local on this computer (default), or on the project's cloud machine. */
     placement: Placement.optional(),
+    /** The folder of a worktree made outside n8n Loop, to add to the sidebar as it is instead of making one. */
+    adopt: z.string().min(1).max(4096).optional(),
   })
   .refine(
     i => !i.existing || (!i.branch && !i.from),
     'Pick an existing branch or name a new one, not both.',
+  )
+  .refine(
+    i => !i.adopt || (!i.existing && !i.branch && !i.from),
+    'Add a worktree from disk or make a new one, not both.',
   );
 export type CreateWorktreeInput = z.infer<typeof CreateWorktreeInput>;
 

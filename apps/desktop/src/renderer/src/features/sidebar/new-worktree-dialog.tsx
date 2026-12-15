@@ -2,6 +2,7 @@ import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
 import type {BranchChoice, Placement} from '@n8n-loop/protocol/host-api/types';
 import {
   CloudDownloadIcon,
+  FolderGit2Icon,
   GitBranchIcon,
   GitBranchPlusIcon,
 } from 'lucide-react';
@@ -107,6 +108,8 @@ interface Branch {
   /** Why it can't get a worktree, e.g. "in Local". */
   taken: string | null;
   isDefault: boolean;
+  /** Where it's checked out, when a worktree n8n Loop doesn't track has it: picking it adds that worktree as it is. */
+  path: string | null;
 }
 
 /**
@@ -132,16 +135,24 @@ function merge(list: BranchChoice[]): Branch[] {
       committedAt: b.committedAt,
       taken: b.kind === 'local' ? b.taken : null,
       isDefault: b.isDefault,
+      path: b.worktreePath ?? null,
     });
   }
 
   return out.sort(
     (a, b) =>
-      Number(Boolean(a.remote)) - Number(Boolean(b.remote)) ||
+      rank(a) - rank(b) ||
       Number(b.isDefault) - Number(a.isDefault) ||
       b.committedAt - a.committedAt,
   );
 }
+
+/** Local branches first, then the worktrees on disk, then the ones only on a remote. */
+const rank = (b: Branch) => (b.remote ? 2 : b.path ? 1 : 0);
+
+/** A path with the home folder shown as `~`. */
+const tildify = (path: string) =>
+  path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
 
 type Row = {kind: 'create'; name: string} | {kind: 'branch'; branch: Branch};
 
@@ -216,7 +227,9 @@ export function NewWorktreeDialog({
     onCreate(
       r.kind === 'create'
         ? {branch: r.name, placement}
-        : {existing: r.branch.ref, placement},
+        : r.branch.path
+          ? {adopt: r.branch.path, placement}
+          : {existing: r.branch.ref, placement},
     );
 
     onClose();
@@ -246,12 +259,15 @@ export function NewWorktreeDialog({
   const meta = (r: Row) => {
     if (r.kind === 'create') return createFrom && `from ${createFrom}`;
 
+    if (r.branch.path) return tildify(r.branch.path);
+
     return r.branch.isDefault ? 'default' : relativeTime(r.branch.committedAt);
   };
 
   // Local branches and ones only on a remote are listed under their own labels.
   const group = (r: Row | undefined) => {
     if (r?.kind !== 'branch') return null;
+    if (r.branch.path) return 'Worktrees on disk';
     if (r.branch.remote) return `On ${r.branch.remote}`;
 
     return query.trim() ? 'Branches' : 'Recent branches';
@@ -259,11 +275,17 @@ export function NewWorktreeDialog({
 
   const icon = (r: Row) => {
     if (r.kind === 'create') return <GitBranchPlusIcon />;
+    if (r.branch.path) return <FolderGit2Icon />;
 
     return r.branch.remote ? <CloudDownloadIcon /> : <GitBranchIcon />;
   };
 
-  const enter = row?.kind === 'create' ? 'Create' : 'Open';
+  const enter =
+    row?.kind === 'create'
+      ? 'Create'
+      : row?.branch.path
+        ? 'Add to sidebar'
+        : 'Open';
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>

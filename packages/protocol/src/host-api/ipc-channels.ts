@@ -117,6 +117,8 @@ export const invokeChannels = {
   listLocalBranches: 'worktree:local-branches',
   listBranches: 'worktree:branches',
   fetchBranches: 'worktree:fetch-branches',
+  listOutsideWorktrees: 'worktree:outside',
+  importWorktrees: 'worktree:import',
   checkoutLocal: 'worktree:checkout-local',
   renameWorktree: 'worktree:rename',
   reorderWorktrees: 'worktree:reorder',

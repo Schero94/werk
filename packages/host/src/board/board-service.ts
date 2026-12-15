@@ -295,7 +295,7 @@ async function createBoardWorktree(
     await wt.fetchDefaultBranches(roots, m.g);
     const repos = await wt.createWorktrees(
       roots,
-      m.dirFor(id),
+      m.placeFor(id, branch),
       branch,
       undefined,
       m.g,

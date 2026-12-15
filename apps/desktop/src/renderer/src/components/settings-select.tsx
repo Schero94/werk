@@ -1,5 +1,5 @@
 import {Menu as MenuPrimitive} from '@base-ui/react/menu';
-import {CheckIcon, ChevronDownIcon} from 'lucide-react';
+import {CheckIcon, ChevronDownIcon, InfoIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {
@@ -25,6 +25,8 @@ export interface SettingsOption {
   singleLineDescription?: boolean;
   /** Tint the row as risky, e.g. a mode with no safeguards. */
   danger?: boolean;
+  /** More about the choice, e.g. the path it means, behind an info icon; shown in mono when it's a path. */
+  hint?: string;
 }
 
 /**
@@ -107,6 +109,28 @@ export function SettingsSelect({
             </span>
           ) : (
             <span className="min-w-0 flex-1 truncate">{o.label}</span>
+          )}
+          {o.hint && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span
+                    aria-label={o.hint}
+                    className="ml-auto flex size-4 shrink-0 items-center justify-center text-muted-ink hover:text-ink"
+                  />
+                }
+              >
+                <InfoIcon size={13} />
+              </TooltipTrigger>
+              <TooltipContent
+                // Below and to the left, so it never covers the label it explains, even at the window's edge.
+                side="bottom"
+                align="end"
+                className={o.hint.includes('/') ? 'font-mono' : undefined}
+              >
+                {o.hint}
+              </TooltipContent>
+            </Tooltip>
           )}
           <MenuPrimitive.RadioItemIndicator className={menuCheckClass}>
             <CheckIcon />

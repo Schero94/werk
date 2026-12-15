@@ -97,6 +97,18 @@ export function worktreeMenu({
             ? 'Its thread is archived'
             : `Its ${own.length} threads are archived`;
 
+        // One added from disk only leaves the sidebar: its folder, branch and changes stay.
+        if (worktree.adopted) {
+          if (
+            confirm(
+              `Remove ${worktree.name} from n8n Loop?\n${own.length ? `${threads}. ` : ''}Its folder and the ${branch} branch stay on disk.`,
+            )
+          )
+            onRemove(false);
+
+          return;
+        }
+
         if (
           !confirm(
             `Remove the ${worktree.name} worktree${placement === 'cloud' ? ' from Cloud' : ''}?\n${own.length ? `${threads}. ` : ''}The ${branch} branch is deleted too, unless it has unmerged work.`,
@@ -115,7 +127,7 @@ export function worktreeMenu({
       }}
     >
       <TrashIcon size={13} />
-      Remove worktree…
+      {worktree.adopted ? 'Remove from n8n Loop…' : 'Remove worktree…'}
     </DropdownMenuItem>
   );
 
