@@ -30,6 +30,7 @@ import {
   OPEN_THREAD_EVENT,
 } from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {telemetry} from '@/lib/telemetry';
 
 import {SessionCache} from './session-cache';
 import {shareStructure} from './share-structure';
@@ -803,6 +804,12 @@ export function useAppState(callbacks: Callbacks) {
         }
 
         if (!started) giveBack();
+        else if (!intent) {
+          telemetry.track('message_sent', {
+            is_new_thread: !threadId && !ws?.activeThreadId,
+            has_attachments: attachments.length > 0,
+          });
+        }
       } catch (err) {
         giveBack();
         dispatch({type: 'error', text: ipcErrorMessage(err)});

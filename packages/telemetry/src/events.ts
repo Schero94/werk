@@ -23,6 +23,8 @@ export interface TelemetrySuperProperties {
   arch?: string;
   env?: TelemetryEnvironment;
   feature_flags?: Record<string, boolean>;
+  /** Renderer only: the sidebar view in front, Recent (Home), a project's threads, or Bots. */
+  sidebar_view?: 'recent' | 'project' | 'bots';
 }
 
 export interface TelemetryUserTraits {
@@ -121,6 +123,11 @@ export interface TelemetryEventMap {
     output_tokens?: number;
     cost_usd?: number;
     is_bot: boolean;
+  };
+  /** A message the user typed and sent from the composer (renderer). */
+  message_sent: {
+    is_new_thread: boolean;
+    has_attachments: boolean;
   };
   turn_steered: {
     mode: 'steer' | 'interrupt' | 'cancel';

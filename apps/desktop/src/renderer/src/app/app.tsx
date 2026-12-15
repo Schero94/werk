@@ -553,6 +553,16 @@ export function App() {
   );
 
   const column = useSidebarSection(workspace, botProjectIds, draftPlace);
+  // Every renderer event carries the sidebar view in front, e.g. which one people work from when they send a message.
+  const sidebarView = column.bots
+    ? 'bots'
+    : column.section.kind === 'home'
+      ? 'recent'
+      : 'project';
+
+  useEffect(() => {
+    telemetry.setSuperProperties({sidebar_view: sidebarView});
+  }, [sidebarView]);
 
   /** A new thread's page, one per place, so what's typed or opened in one worktree's page stays there. */
   const blankKey = session?.projectId
