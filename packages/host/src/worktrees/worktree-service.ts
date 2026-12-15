@@ -22,7 +22,7 @@ import {
 } from '../git/branch-pr';
 import {gitRoots, refreshWorktreeBranches} from '../git/branch-sync';
 import * as conflicts from '../git/conflicts';
-import {type Git, localRepos, splitRemoteRef} from '../git/git';
+import {type Git, isRefLockError, localRepos, splitRemoteRef} from '../git/git';
 import {GitLocks} from '../git/git-locks';
 import type {GitPlace} from '../git/git-queue';
 import {byRefs} from '../git/ref-cache';
@@ -1259,6 +1259,18 @@ export function worktreeService(ctx: AppContext) {
                 continue;
               }
 
+              // A merge or rebase still waiting to be finished: pulling now would fail on git's own terms, or pile new
+              // conflicts on the open ones.
+              const inProgress = await m.g.integrationInProgress(root);
+
+              if (inProgress) {
+                warnings.push(
+                  `${name} is in the middle of a ${inProgress}. Finish or abort it, then pull.`,
+                );
+
+                continue;
+              }
+
               tried++;
               const before = await m.g.headCommit(root);
 
@@ -1276,8 +1288,14 @@ export function worktreeService(ctx: AppContext) {
                   continue;
                 }
 
+                const message =
+                  err instanceof Error ? err.message : String(err);
+
+                // Still locked after the retries: say what happened rather than show git's own wording.
                 warnings.push(
-                  `${name}: ${err instanceof Error ? err.message : String(err)}`,
+                  isRefLockError(message)
+                    ? `Another git process was updating ${name}, so it wasn't pulled. Try again in a moment.`
+                    : `${name}: ${message}`,
                 );
 
                 continue;
@@ -1339,7 +1357,16 @@ export function worktreeService(ctx: AppContext) {
     const roots = await m.roots();
     if (!roots.length) return {fetched: false, pulled: false};
 
-    await wt.fetchDefaultBranches(roots, m.g);
+    // Under each checkout's own lock, so it waits for a pull or other git work already running there instead of
+    // racing it for the same refs. Other checkouts aren't held up.
+    await ctx.gitLocks.run(
+      roots.map(r =>
+        effective === 'local'
+          ? GitLocks.repo(r)
+          : GitLocks.cloudRepo(projectId, r),
+      ),
+      () => wt.fetchDefaultBranches(roots, m.g),
+    );
 
     let pulled = false;
 

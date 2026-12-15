@@ -419,6 +419,26 @@ test('pulling brings origin into Local, and says when there is nothing to pull',
   host.dispose();
 });
 
+test('pulling waits for a merge or rebase in progress, and says so', async () => {
+  const {h, projectId, work, host} = await setup();
+
+  git(work, 'checkout', '-q', '-b', 'side');
+  commit(work, 'a.txt', 'side\n');
+  git(work, 'checkout', '-q', 'main');
+  commit(work, 'a.txt', 'main\n');
+  assert.throws(() => git(work, 'merge', 'side'));
+
+  await assert.rejects(
+    async () => h.pullCurrent(projectId),
+    /app is in the middle of a merge\. Finish or abort it, then pull\./,
+  );
+
+  // Nothing was touched: the merge is still there to finish.
+  assert.ok(existsSync(join(work, '.git', 'MERGE_HEAD')));
+
+  host.dispose();
+});
+
 test('a conflicting sync is left to resolve: listed, resolved file by file, then finished', async () => {
   const {h, projectId, work, worktree, host} = await setup();
   const {id, path} = await worktree('feat');

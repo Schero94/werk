@@ -52,11 +52,48 @@ export async function fetchDefaultBranches(
     roots.map(async root => {
       const def = await g.defaultBranch(root).catch(() => null);
       if (!def) return;
-      await g
-        .git(root, ['fetch', '-q', 'origin', def], {GIT_TERMINAL_PROMPT: '0'})
-        .catch(() => {});
+      await sharedFetch(g, root, def);
     }),
   );
+}
+
+/** Fetches under way, per machine, by repository (its shared git folder) and branch. */
+const fetching = new WeakMap<Git, Map<string, Promise<void>>>();
+
+/**
+ * Fetches a branch from `origin`, or joins the fetch of it already running for the same repository. Every checkout of
+ * a repository (the main one and its worktrees) shares its remote-tracking refs, so two fetches of the same branch at
+ * once would fight over the same ref lock; the second just waits for the first's result instead.
+ */
+async function sharedFetch(
+  g: Git,
+  root: string,
+  branch: string,
+): Promise<void> {
+  const repo = await g
+    .git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+    .then(out => out.trim())
+    .catch(() => root);
+
+  const key = `${repo}\0${branch}`;
+  let inFlight = fetching.get(g);
+  if (!inFlight) fetching.set(g, (inFlight = new Map()));
+
+  const running = inFlight.get(key);
+  if (running) return running;
+
+  const fetch = g
+    .git(root, ['fetch', '-q', 'origin', branch], {GIT_TERMINAL_PROMPT: '0'})
+    // Offline or no `origin`: nothing to do, as before.
+    .then(
+      () => {},
+      () => {},
+    )
+    .finally(() => inFlight.delete(key));
+
+  inFlight.set(key, fetch);
+
+  return fetch;
 }
 
 /**

@@ -2242,6 +2242,10 @@ export function App() {
                   status={checkoutGit}
                   busy={where.gitThreads.some(t => t.status !== 'idle')}
                   pullQueued={where.gitJobs.some(j => j.kind === 'pull')}
+                  integration={
+                    conflicts.state?.checkouts.find(c => c.operation)
+                      ?.operation ?? null
+                  }
                   autoPull={settings.autoPullDefaultBranch}
                   onAutoPull={async on => {
                     setSettings(

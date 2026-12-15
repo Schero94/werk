@@ -119,6 +119,7 @@ export function StaleBranchTab({
   status,
   busy = false,
   pullQueued = false,
+  integration = null,
   autoPull,
   onAutoPull,
   onRefresh,
@@ -128,6 +129,8 @@ export function StaleBranchTab({
   status: Pick<WorktreeStatus, 'branch' | 'defaultBranch' | 'current'> | null;
   busy?: boolean;
   pullQueued?: boolean;
+  /** The merge or rebase in progress in the checkout, from its conflicts, so Pull waits until it's finished. */
+  integration?: 'merge' | 'rebase' | null;
   autoPull: boolean;
   onAutoPull: (on: boolean) => Promise<void>;
   onRefresh?: () => void;
@@ -215,6 +218,16 @@ export function StaleBranchTab({
   );
 
   const diverged = Boolean(status && (status.current.unpushed ?? 0) > 0);
+  const conflicted = (status?.current.conflicts ?? 0) > 0;
+  // Pulling mid-merge or mid-rebase fails, or adds conflicts to the open ones: say why Pull waits instead.
+  const blocked = conflicted || Boolean(status?.current.unfinished);
+  const blockedNote = !blocked
+    ? null
+    : integration
+      ? `${integration} in progress`
+      : conflicted
+        ? 'unresolved conflicts'
+        : 'merge or rebase in progress';
 
   // When a running thread finishes while auto-pull is on and the checkout is clean, fast-forward right away.
   const prevBusyRef = useRef(busy);
@@ -407,8 +420,12 @@ export function StaleBranchTab({
                 <span className="font-medium text-ink">{branch}</span> is{' '}
                 {behind} {behind === 1 ? 'commit' : 'commits'} behind
                 {age && <span className="text-muted-soft"> · {age}</span>}
-                {autoPullNote && (
-                  <span className="text-muted-soft"> · {autoPullNote}</span>
+                {blockedNote ? (
+                  <span className="text-attention"> · {blockedNote}</span>
+                ) : (
+                  autoPullNote && (
+                    <span className="text-muted-soft"> · {autoPullNote}</span>
+                  )
                 )}
               </>
             )}
@@ -438,14 +455,38 @@ export function StaleBranchTab({
             </Tooltip>
           )}
 
-          <button
-            type="button"
-            disabled={pulling}
-            onClick={() => void pull()}
-            className={cn(TAB_ACTION, TAB_ACTION_PRIMARY)}
-          >
-            {pulling ? 'Pulling…' : 'Pull'}
-          </button>
+          {blocked ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  // A disabled button gets no pointer events, so the tooltip hangs on a wrapper.
+                  <span className="inline-flex">
+                    <button
+                      type="button"
+                      disabled
+                      className={cn(TAB_ACTION, TAB_ACTION_PRIMARY)}
+                    >
+                      Pull
+                    </button>
+                  </span>
+                }
+              />
+              <TooltipContent>
+                {integration
+                  ? `Finish or abort the ${integration} first`
+                  : 'Resolve the conflicts first'}
+              </TooltipContent>
+            </Tooltip>
+          ) : (
+            <button
+              type="button"
+              disabled={pulling}
+              onClick={() => void pull()}
+              className={cn(TAB_ACTION, TAB_ACTION_PRIMARY)}
+            >
+              {pulling ? 'Pulling…' : 'Pull'}
+            </button>
+          )}
 
           <Tooltip>
             <TooltipTrigger

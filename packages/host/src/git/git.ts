@@ -39,6 +39,37 @@ export function cachesUntracked(version: string): boolean {
 const untrackedCacheOk = new WeakMap<GitHost, Promise<boolean>>();
 
 /**
+ * Whether a git failure was another process holding a lock on a remote-tracking ref (or the packed refs) for a moment:
+ * a fetch elsewhere, an IDE's auto-fetch, an agent's own git. Git gives up before changing anything when it can't take
+ * the lock, so trying the same fetch again once the other process is done is safe.
+ */
+export function isRefLockError(message: string): boolean {
+  return /cannot lock ref 'refs\/remotes\/|unable to update local ref|packed-refs\.lock/i.test(
+    message,
+  );
+}
+
+/** The git subcommand in a list of arguments, past any leading `-c key=value` and other options. */
+function subcommand(args: readonly string[]): string | undefined {
+  let skip = false;
+
+  for (const a of args) {
+    if (skip) skip = false;
+    else if (a === '-c' || a === '-C') skip = true;
+    else if (!a.startsWith('-')) return a;
+  }
+
+  return undefined;
+}
+
+/**
+ * Commands retried when another process held a ref lock. Both only fail that way in their fetch step, before anything
+ * in the checkout changes; nothing else is retried, so no half-done command ever runs twice.
+ */
+const RETRIED_ON_REF_LOCK = new Set(['fetch', 'pull']);
+const REF_LOCK_RETRY_DELAYS_MS = [200, 600];
+
+/**
  * The git work Rokura does on a place's checkouts, on whichever machine holds them: `localRepos` for this computer, or
  * a `Git` made from a cloud machine's `GitHost`. Every call is the same either way.
  */
@@ -46,8 +77,29 @@ export class Git {
   constructor(readonly host: GitHost) {}
 
   /** git in a folder, with failures carrying git's own message. `env` adds to the environment, e.g. GIT_INDEX_FILE. */
-  git(cwd: string, args: string[], env?: Record<string, string>) {
-    return this.host.gitRaw(cwd, args, env);
+  async git(
+    cwd: string,
+    args: string[],
+    env?: Record<string, string>,
+  ): Promise<string> {
+    const retried = RETRIED_ON_REF_LOCK.has(subcommand(args) ?? '');
+
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.host.gitRaw(cwd, args, env);
+      } catch (err) {
+        const delay = REF_LOCK_RETRY_DELAYS_MS[attempt];
+
+        if (
+          !retried ||
+          delay === undefined ||
+          !isRefLockError(err instanceof Error ? err.message : String(err))
+        )
+          throw err;
+
+        await new Promise(r => setTimeout(r, delay));
+      }
+    }
   }
 
   private ok(cwd: string, args: string[]) {
