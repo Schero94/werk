@@ -7,6 +7,7 @@ import {Script, createContext} from 'node:vm';
 import type {ScriptStep, ToolFileEdit} from '@n8n-loop/protocol';
 import {z} from 'zod';
 
+import type {Job} from '../../../execution/jobs.ts';
 import {TOOL_OUTPUT_DIR, isToolOutput} from '../../../execution/tool-output.ts';
 import {imageType, looksBinaryText} from '../../../shared/file-kind.ts';
 import type {ToolSpillHint} from '../../../shared/tool-result.ts';
@@ -22,7 +23,7 @@ import {editFile} from './edit-file.ts';
 import {listFiles} from './list-files.ts';
 import {multiEdit} from './multi-edit.ts';
 import {readFile} from './read-file.ts';
-import {runCommandTool} from './run-command.ts';
+import {runCommandTool, settleStopped} from './run-command.ts';
 import {search as searchTool} from './search.ts';
 import type {ToolNamespace} from './tool-catalog.ts';
 import {writeFile} from './write-file.ts';
@@ -36,12 +37,19 @@ const MAX_SCRIPT_STEPS = 64;
 const MAX_STEP_SUBJECT_CHARS = 256;
 const MAX_STEP_OUTPUT_CHARS = 2_000;
 const MAX_TRACE_OUTPUT_CHARS = 12_000;
+/** How long before the script's own timeout a command it waits on moves to the background, so the timeout doesn't kill it. */
+const DEADLINE_MARGIN_MS = 3_000;
 
 function clip(value: string, limit: number): string {
   return value.length > limit ? value.slice(0, limit - 1) + '…' : value;
 }
 
-const runCommandForeground = runCommandTool({background: false});
+/** `sh()`: no `background` parameter, but a command still running at its timeout keeps running as a job. */
+const runCommandInScript = runCommandTool({
+  background: false,
+  waitHint: id =>
+    ` The user watches its output live. Wait for it with bg.wait("${id}", ms) in this or a later run_script; stop it with bg.stop("${id}") when you're done with it.`,
+});
 
 export interface RunScriptOptions {
   /** Deferred/catalog namespaces accessible via `call(ns, tool, args)` and `ns.tool(args)`. */
@@ -204,10 +212,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       '`fs.multiEdit(path, [{old_string, new_string, replace_all?}])` -> Promise<{ok, path, output?, error?}> (never throws on mismatch), ' +
       '`fs.batchEdit([{path, edits: [{old_string, new_string, replace_all?}]}])` -> Promise<{ok, applied, failed}> (preferred for multi-file edits), ' +
       '`fs.write(path, content)` -> Promise<string>, ' +
-      '`sh(command, {cwd?, timeoutMs?}?)` -> Promise<{ok, exitCode, output}> (clean stdout/stderr; `ok` is `exitCode === 0`), ' +
+      '`sh(command, {cwd?, timeoutMs?}?)` -> Promise<{ok, exitCode, output, running?, job?}> (clean stdout/stderr; `ok` is `exitCode === 0`; ' +
+      "a command still running at timeoutMs (default 120000) or near the script's own timeout keeps running as a background job and returns `{running: true, job}` instead of being killed: " +
+      'for long test runs, builds and installs, wait on it with `bg.wait(job, ms)` in this or a later run_script rather than detaching with nohup or &), ' +
       '`call(namespace, tool, args)` (and shorthand `ns.tool(args)` for any catalog/MCP namespace), ' +
       'persistent `state` object (kept in memory across `run_script` calls in this session), ' +
-      '`bg.{list, status, wait, stop}` for background scripts, `log(...args)`, and `Promise.all(...)`. ' +
+      "`bg.{list, status, wait, stop}` for background scripts and sh() jobs (`bg.wait(id, ms?)` returns a job's {status, exitCode, output since last read}), `log(...args)`, and `Promise.all(...)`. " +
       'JSON MCP outputs are auto-parsed into JS objects. Store raw records in `state` and `return` only a compact summary.',
     concurrent: false,
     schema: z.object({
@@ -306,6 +316,8 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         inFlight?: Set<string>,
         onOutput?: (chunk: string) => void,
         failedEdits: Array<{path: string; error: string}> = [],
+        /** When the script's timeout ends it; background scripts have none. */
+        deadline?: number,
       ): Promise<unknown> => {
         const track = async <T>(
           label: string,
@@ -321,14 +333,29 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           }
         };
 
-        // Foreground sh() inside run_script runs via sandbox.exec directly rather
-        // than the thread's background-job table (which caps concurrent jobs at 4).
+        // Only sh() gets the thread's jobs (see shCtx); nested catalog tools run without them.
         const scriptCtx: RunContext = {
           ...ctx,
           signal: scriptSignal,
           jobs: undefined,
           onOutput: onOutput ?? (() => {}),
         };
+
+        // sh() runs as a job, so a command still running at its timeout keeps running in the background rather than
+        // being killed. Jobs only count against the thread's cap once they're in the background, so parallel sh()
+        // calls are fine. An unread user message doesn't move new commands to the background at once, as it does for
+        // run_command: the script would carry on without their results.
+        const shCtx: RunContext = {
+          ...scriptCtx,
+          jobs: ctx.jobs,
+          steered: undefined,
+        };
+
+        /** Time left before the script's timeout, less a margin; Infinity for background scripts. */
+        const timeLeft = () =>
+          deadline === undefined
+            ? Infinity
+            : Math.max(1000, deadline - Date.now() - DEADLINE_MARGIN_MS);
 
         const checkAborted = () => {
           if (scriptSignal.aborted) {
@@ -346,6 +373,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           name: string,
           rawInput: Record<string, unknown>,
           requireWriteAuth = false,
+          baseCtx: RunContext = scriptCtx,
         ) => {
           const parsed = tool.spec.parse(rawInput);
 
@@ -353,21 +381,17 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             throw new Error(`Invalid arguments for ${name}: ${parsed.error}`);
           }
 
-          let nestedCtx = scriptCtx;
+          let nestedCtx = baseCtx;
 
-          if (scriptCtx.authorizeTool) {
-            const auth = await scriptCtx.authorizeTool(
-              tool,
-              parsed.input,
-              name,
-            );
+          if (baseCtx.authorizeTool) {
+            const auth = await baseCtx.authorizeTool(tool, parsed.input, name);
 
             if ('refused' in auth) {
               throw new Error(auth.refused.reason);
             }
 
             if (auth.approved) {
-              nestedCtx = {...scriptCtx, approved: auth.approved};
+              nestedCtx = {...baseCtx, approved: auth.approved};
             }
           } else if (
             requireWriteAuth ||
@@ -979,23 +1003,42 @@ export function runScriptTool(options: RunScriptOptions = {}) {
         const runShell = async (
           command: string,
           opts?: {cwd?: string; timeoutMs?: number},
-        ): Promise<{ok: boolean; exitCode: number | null; output: string}> => {
+        ): Promise<{
+          ok: boolean;
+          exitCode: number | null;
+          output: string;
+          running?: boolean;
+          job?: string;
+        }> => {
           bumpCalls();
           const label = `sh(${command.length > 48 ? `${command.slice(0, 48)}…` : command})`;
+          // With jobs, a command moves to the background before the script's own timeout would kill it.
+          const timeoutMs = ctx.jobs
+            ? Math.min(opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS, timeLeft())
+            : opts?.timeoutMs;
+
           const res = await track(label, () =>
             authorizeAndRun(
-              runCommandForeground,
+              runCommandInScript,
               'run_command',
               {
                 command,
                 ...(opts?.cwd !== undefined ? {cwd: opts.cwd} : {}),
-                ...(opts?.timeoutMs !== undefined
-                  ? {timeout_ms: opts.timeoutMs}
-                  : {}),
+                ...(timeoutMs !== undefined ? {timeout_ms: timeoutMs} : {}),
               },
               true,
+              shCtx,
             ),
           );
+
+          if (res.meta?.job)
+            return {
+              ok: false,
+              exitCode: null,
+              output: res.output,
+              running: true,
+              job: res.meta.job,
+            };
 
           const exitCode = parseExitCode(res.output, res.ok);
 
@@ -1011,7 +1054,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           runShell,
           ([command]) => command,
           (step, result) => {
-            if (!result.ok) step.status = 'error';
+            if (!result.ok && !result.running) step.status = 'error';
             if (result.exitCode !== null) step.exitCode = result.exitCode;
 
             if (result.output && remainingOutput > 0) {
@@ -1025,10 +1068,76 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           },
         );
 
+        // Commands sh() left running in the background: bg.status/wait/stop take their `job_` ids too.
+        const isJobId = (id: unknown): id is string =>
+          typeof id === 'string' && id.startsWith('job_');
+
+        const jobFor = (id: string): Job => {
+          const all = ctx.jobs;
+          if (!all)
+            throw new Error("Background commands aren't available here.");
+          const job = all.get(id);
+          if (job) return job;
+          const lost = all.lost(id);
+
+          throw new Error(
+            lost
+              ? `${id} (\`${lost.command}\`) ended when n8n Loop closed.${lost.logFile ? ` What it printed is in ${lost.logFile}.` : ''}`
+              : `Unknown job "${id}"`,
+          );
+        };
+
+        const jobView = (job: Job, output: string, note?: string) => {
+          // Once its ending has been read here, the next turn doesn't announce it again.
+          if (!job.running) job.reported = true;
+
+          return {
+            id: job.id,
+            command: job.command,
+            status: job.running ? 'running' : job.state,
+            exitCode: job.exitCode,
+            elapsedMs: (job.endedAt ?? Date.now()) - job.startedAt,
+            output,
+            ...(note ? {note} : {}),
+            logFile: job.logFile,
+          };
+        };
+
+        const waitJob = async (id: string, waitMs: number) => {
+          const job = jobFor(id);
+          let note: string | undefined;
+
+          if (job.running) {
+            const limit = Math.min(waitMs, MAX_TIMEOUT_MS, timeLeft());
+            ctx.jobs!.update(job, {waiting: true});
+            const r = await job.wait(limit, scriptSignal);
+            if (job.running) ctx.jobs!.update(job, {waiting: false});
+            note =
+              r === 'woken'
+                ? 'Stopped waiting because the user sent a message: return and reply to it before waiting again.'
+                : r === 'quiet'
+                  ? "It has printed nothing for 2 minutes; it may be waiting for input it can't get."
+                  : undefined;
+          }
+
+          return jobView(job, job.read(), note);
+        };
+
+        const stopJob = async (id: string) => {
+          const job = jobFor(id);
+
+          if (job.running) {
+            job.stop('agent');
+            await settleStopped(job);
+          }
+
+          return jobView(job, job.read());
+        };
+
         const bgApi = Object.freeze(
           Object.assign(Object.create(null) as Record<string, unknown>, {
-            list: () =>
-              [...bgScripts.values()].map(s => ({
+            list: () => [
+              ...[...bgScripts.values()].map(s => ({
                 id: s.id,
                 title: s.title,
                 status: s.status,
@@ -1036,7 +1145,23 @@ export function runScriptTool(options: RunScriptOptions = {}) {
                 elapsedMs: (s.endedAt ?? Date.now()) - s.startedAt,
                 logFile: s.logFile,
               })),
+              ...(ctx.jobs?.running() ?? [])
+                .filter(j => j.background)
+                .map(j => ({
+                  id: j.id,
+                  command: j.command,
+                  status: 'running',
+                  elapsedMs: Date.now() - j.startedAt,
+                  logFile: j.logFile,
+                })),
+            ],
             status: (id: string) => {
+              if (isJobId(id)) {
+                const job = jobFor(id);
+
+                return jobView(job, job.last(2_000));
+              }
+
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
               if (s.fileEdits.length) fileEdits.push(...s.fileEdits.splice(0));
@@ -1055,6 +1180,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               };
             },
             wait: guarded(async (id: string, waitMs: number = 60_000) => {
+              if (isJobId(id)) return waitJob(id, waitMs);
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
 
@@ -1087,6 +1213,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               };
             }),
             stop: (id: string) => {
+              if (isJobId(id)) return guarded(stopJob)(id);
               const s = bgScripts.get(id);
               if (!s) throw new Error(`Unknown background script "${id}"`);
 
@@ -1318,6 +1445,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
           inFlight,
           forwardOutput,
           failedEdits,
+          startedAt + timeout_ms,
         );
 
         const value = await Promise.race([

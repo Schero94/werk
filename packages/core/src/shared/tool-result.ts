@@ -21,6 +21,8 @@ export interface ToolResultMeta {
   scriptSteps?: ScriptStep[];
   /** Optional spilling hint applied at the model boundary (`ToolRunner`). */
   spill?: ToolSpillHint;
+  /** A command that kept running as a background job after its call returned: the job's id. */
+  job?: string;
 }
 
 export interface ToolResult {

@@ -102,7 +102,15 @@ const commonFields = (background: boolean) => ({
  * Creates the `run_command` tool with a schema and description that match whether background jobs are available.
  * When `background` is false, the `background` parameter and job-control instructions are omitted.
  */
-export function runCommandTool({background}: {background: boolean}) {
+export function runCommandTool({
+  background,
+  waitHint = id =>
+    ` The user watches its output live. Wait for it once with command_output (job: "${id}"); stop it with command_stop when you're done with it.`,
+}: {
+  background: boolean;
+  /** Told to the model when a command keeps running as a job: how to wait for it and stop it where this tool runs. */
+  waitHint?: (jobId: string) => string;
+}) {
   const schema = background
     ? z.object({
         ...commonFields(true),
@@ -214,7 +222,7 @@ export function runCommandTool({background}: {background: boolean}) {
 
           const followUp = woken
             ? ''
-            : ` The user watches its output live. Wait for it once with command_output (job: "${job.id}"); stop it with command_stop when you're done with it. All of its output goes to ${job.logFile}.`;
+            : `${waitHint(job.id)} All of its output goes to ${job.logFile}.`;
 
           return {
             ok: true,
@@ -222,7 +230,7 @@ export function runCommandTool({background}: {background: boolean}) {
               so.trim() ? `\n\nOutput so far:\n${so}` : ''
             }`,
             summary: `\`${command}\`${unsandboxed ? ' (outside the sandbox)' : ''} → running in the background`,
-            meta: {spill: {preview: 'ends'}},
+            meta: {spill: {preview: 'ends'}, job: job.id},
           };
         }
 

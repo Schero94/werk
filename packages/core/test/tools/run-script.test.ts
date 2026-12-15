@@ -1041,6 +1041,85 @@ test('run_script sh() runs more than 4 commands in parallel when ctx.jobs is pre
   }
 });
 
+test('run_script sh() keeps a command running at its timeout as a background job that bg.wait() reads', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'long sh',
+        code: `
+          const r = await sh('echo started; sleep 2; echo finished', {timeoutMs: 1000});
+          const waited = await bg.wait(r.job, 10000);
+          return {ok: r.ok, running: r.running, job: r.job, started: r.output.includes('started'),
+            status: waited.status, exitCode: waited.exitCode, finished: waited.output.includes('finished')};
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const {result} = JSON.parse(res.output) as {
+      result: Record<string, unknown>;
+    };
+
+    assert.equal(result.ok, false);
+    assert.equal(result.running, true);
+    assert.match(String(result.job), /^job_/);
+    assert.equal(result.started, true);
+    assert.equal(result.status, 'exited');
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.finished, true);
+    assert.equal(jobs.get(String(result.job))?.background, true);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script sh() moves a command to the background before the script times out', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const jobs = new Jobs();
+
+  try {
+    const res = await runScriptTool().run(
+      {
+        title: 'near deadline',
+        timeout_ms: 4500,
+        code: `
+          const r = await sh('sleep 30');
+          return {running: r.running, job: r.job};
+        `,
+      },
+      {
+        sandbox,
+        jobs,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+        authorizeTool: async () => ({}),
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const {result} = JSON.parse(res.output) as {
+      result: {running: boolean; job: string};
+    };
+
+    assert.equal(result.running, true);
+    assert.equal(jobs.get(result.job)?.running, true);
+  } finally {
+    jobs.stopAll();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
 test('run_script aborts in-flight sh() calls and stops streaming onOutput after throwing', async () => {
   const {dir, sandbox} = tempSandbox();
   const jobs = new Jobs();

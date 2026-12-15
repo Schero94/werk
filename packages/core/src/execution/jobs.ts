@@ -20,7 +20,10 @@ import {TOOL_OUTPUT_DIR} from './tool-output.ts';
 export type JobState = 'running' | 'exited' | 'stopped' | 'ended';
 export type StoppedBy = 'user' | 'agent';
 
-/** Most jobs a thread can have running at once. */
+/**
+ * Most background jobs a thread can have running at once. A command its call is still waiting on doesn't count, so a
+ * script can run many short commands in parallel; it counts once it keeps running after its call returns.
+ */
 const MAX_RUNNING_JOBS = 4;
 /** How long a job can print nothing before a wait on it returns early: it may be stuck on a prompt it can't answer. */
 export const QUIET_MS = 120_000;
@@ -267,9 +270,9 @@ export class Jobs {
   private readonly jobs = new Map<string, Job>();
   private readonly lostJobs = new Map<string, LostJob & {reported: boolean}>();
 
-  /** Starts a command as a job. Throws when the thread already has `MAX_RUNNING_JOBS` running. */
+  /** Starts a command as a job. Throws when the thread already has `MAX_RUNNING_JOBS` running in the background. */
   start(sandbox: Sandbox, opts: StartJob): Job {
-    const running = this.running();
+    const running = this.running().filter(j => j.background);
 
     if (running.length >= MAX_RUNNING_JOBS) {
       throw new Error(
