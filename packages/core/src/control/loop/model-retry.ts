@@ -9,6 +9,8 @@
 
 import {APICallError} from 'ai';
 
+import {safetyPolicyError} from './safety.ts';
+
 /** Wait before surfacing a "Waiting for response" status event on attempt 1. */
 export const SLOW_WAIT_MS = 20_000;
 
@@ -52,6 +54,7 @@ export function decideModelRetry(
   const no: ModelRetryDecision = {retry: false, delayMs: 0};
 
   if (tries >= MAX_MODEL_TRIES) return no;
+  if (safetyPolicyError(err)) return no;
   if (!APICallError.isInstance(err) || !err.isRetryable) return no;
   if (attemptMs > FAST_FAILURE_MS) return no;
 

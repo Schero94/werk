@@ -18,11 +18,13 @@ export function ComposerControls({
   session,
   onSettings,
   onAddModel,
+  openModelSignal,
 }: {
   settings: AppSettings;
   session: SessionInfo;
   onSettings: (settings: AppSettings) => void;
   onAddModel: () => void;
+  openModelSignal?: number;
 }) {
   // In a thread the choice is that thread's alone; before the first message there's no thread yet, so it sets the
   // defaults the next thread starts with.
@@ -100,6 +102,7 @@ export function ComposerControls({
     <>
       {settings.models.length > 0 && (
         <ModelEffortPicker
+          openSignal={openModelSignal}
           models={models}
           defaultModelId={null}
           modelId={selected?.id ?? null}

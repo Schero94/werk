@@ -673,16 +673,31 @@ export const CoreEvent = z.discriminatedUnion('type', [
     callId: z.string(),
     action: PendingAction,
   }),
+  /**
+   * The model's provider applied a safety safeguard to this step: refused the reply (`blocked`), silently served a
+   * different model (`rerouted`), or the model itself flagged a policy hold-back with the `Safety limit:` prefix
+   * (`held-back`).
+   */
+  z.object({
+    ...base,
+    type: z.literal('safety.notice'),
+    kind: z.enum(['blocked', 'rerouted', 'held-back']),
+    message: z.string(),
+    reason: z.string().optional(),
+    requestedModel: z.string().optional(),
+    servedModel: z.string().optional(),
+  }),
   z.object({
     ...base,
     type: z.literal('turn.finished'),
     status: TurnStatus,
     error: z.string().optional(),
     /**
-     * Where a failed turn's error came from, when it wasn't the model: `sandbox` means the place the thread runs (e.g. a
-     * cloud sandbox's provider refused its key), so clients don't mistake it for a model key problem.
+     * Where a failed turn's error came from, when it wasn't a normal model error: `sandbox` means the place the thread
+     * runs (e.g. a cloud sandbox's provider refused its key); `safety` means the provider's safety filter blocked it
+     * (already surfaced via `safety.notice`).
      */
-    errorSource: z.enum(['sandbox']).optional(),
+    errorSource: z.enum(['sandbox', 'safety']).optional(),
     /** The turn's tokens, including those its subagents used. */
     usage: Usage,
     /** How long the turn ran, in milliseconds. Absent in threads saved before it was recorded. */

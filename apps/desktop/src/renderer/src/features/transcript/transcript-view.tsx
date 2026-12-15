@@ -11,6 +11,7 @@ import {
   CalendarClockIcon,
   CircleAlertIcon,
   GaugeIcon,
+  ShieldAlertIcon,
   SquareIcon,
   ZapIcon,
 } from 'lucide-react';
@@ -357,6 +358,9 @@ const LatestWorkedContext = createContext<string | undefined>(undefined);
 /** Condenses a thread whose context window filled up into observations and continues from them; absent where it can't. */
 const CondenseContext = createContext<(() => void) | undefined>(undefined);
 
+/** Opens the composer's model picker so the user can switch models after a safety limit or block. */
+const SwitchModelContext = createContext<(() => void) | undefined>(undefined);
+
 /** What became of each commit request, by its message's id, and whether the thread is still working on it. */
 const CommitsContext = createContext<{
   outcomes: Map<string, CommitOutcome>;
@@ -380,6 +384,7 @@ export function TranscriptView({
   onContinue,
   onRetry,
   onCondense,
+  onSwitchModel,
   onRetryMemory,
   keyFix,
   onAnswer,
@@ -415,6 +420,8 @@ export function TranscriptView({
   onRetry?: () => void;
   /** Continues a turn that filled the context window from observations; absent hides the button. */
   onCondense?: () => void;
+  /** Opens the composer's model picker (offered on safety notices); absent hides the button. */
+  onSwitchModel?: () => void;
   /** Retries a failed observational memory save on the latest turn; absent hides the Retry button. */
   onRetryMemory?: () => void;
   /** Fixes a rejected API key from its error; absent shows the error without a fix. */
@@ -815,204 +822,210 @@ export function TranscriptView({
                     <CondenseContext.Provider
                       value={running ? undefined : onCondense}
                     >
-                      <KeyFixContext.Provider
-                        value={running ? undefined : keyFix}
+                      <SwitchModelContext.Provider
+                        value={running ? undefined : onSwitchModel}
                       >
-                        <CommitsContext.Provider value={commits}>
-                          <LiveProposals.Provider value={liveProposals}>
-                            <JobIndexContext.Provider value={jobs}>
-                              <StreamingContext.Provider value={streamingId}>
-                                <LatestWorkedContext.Provider
-                                  value={lastWorked}
-                                >
-                                  {/* The `chat` container: whether a bot's face has room to hang beside the column (BOT_ROW).
-                                      Disable browser scroll anchoring so it never fights our explicit scroll management. */}
-                                  <div
-                                    className="@container/chat [overflow-anchor:none]"
-                                    // Whose replies a quote of one is (see features/comments).
-                                    data-quote-bot={bot?.name}
+                        <KeyFixContext.Provider
+                          value={running ? undefined : keyFix}
+                        >
+                          <CommitsContext.Provider value={commits}>
+                            <LiveProposals.Provider value={liveProposals}>
+                              <JobIndexContext.Provider value={jobs}>
+                                <StreamingContext.Provider value={streamingId}>
+                                  <LatestWorkedContext.Provider
+                                    value={lastWorked}
                                   >
+                                    {/* The `chat` container: whether a bot's face has room to hang beside the column (BOT_ROW).
+                                      Disable browser scroll anchoring so it never fights our explicit scroll management. */}
                                     <div
-                                      className={cn(
-                                        'mx-auto flex max-w-(--content-width) flex-col gap-3 pt-6 pb-4 max-md:pt-3 max-md:pb-3',
-                                        COLUMN_GUTTER,
-                                        // Set here, not inherited: a subagent's transcript nests inside a bot's.
-                                        isBot
-                                          ? cn(BOT_GUTTER, STACK_USER_BUBBLES)
-                                          : '[--gutter:1.5rem]',
-                                      )}
+                                      className="@container/chat [overflow-anchor:none]"
+                                      // Whose replies a quote of one is (see features/comments).
+                                      data-quote-bot={bot?.name}
                                     >
-                                      {pinned && (
-                                        // Starts at the scroll area's edge, fading the turns out as they pass under it.
-                                        // Hidden on mobile where MobileShell already shows the bot header.
-                                        <div className="pointer-events-none sticky top-0 z-20 -mx-[var(--gutter,1.5rem)] -mt-6 flex justify-center bg-linear-to-b from-surface from-40% to-transparent px-[var(--gutter,1.5rem)] pt-3 pb-6 max-md:hidden">
-                                          {pinned}
-                                        </div>
-                                      )}
-                                      {hidden > 0 ? (
-                                        <div ref={top} className="h-px" />
-                                      ) : (
-                                        header
-                                      )}
-                                      {loading && segments.length === 0 && (
-                                        <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
-                                          <SpinnerIcon size={14} />
-                                          Loading thread…
-                                        </output>
-                                      )}
-                                      {segments
-                                        .slice(hidden)
-                                        .map((seg, i, visible) => {
-                                          const isLatest =
-                                            i === visible.length - 1;
-
-                                          const hasLastWorked =
-                                            lastWorked !== undefined &&
-                                            seg.items.some(
-                                              x =>
-                                                x.kind === 'worked' &&
-                                                x.id === lastWorked,
-                                            );
-
-                                          return (
-                                            <TurnRow
-                                              key={seg.key}
-                                              seg={seg}
-                                              turnIndex={hidden + i}
-                                              isLatest={isLatest}
-                                              hasLastWorked={hasLastWorked}
-                                              threadId={threadId}
-                                              learned={learnedIn.get(seg.key)}
-                                              isBot={isBot}
-                                              botAvatar={bot?.avatar}
-                                              pricing={pricing}
-                                              onShowCost={showCost}
-                                              onAnswer={answer}
-                                              onFork={fork}
-                                              onRewind={rewind}
-                                              onRetryMemory={
-                                                isLatest && !running
-                                                  ? retryMemory
-                                                  : undefined
-                                              }
-                                              observeTurn={observeTurn}
-                                            />
-                                          );
-                                        })}
-                                      {askedOpen.length > 0 && (
-                                        <AskedBotsWaiting names={askedOpen} />
-                                      )}
-                                      {startedIds.length > 0 && (
-                                        <StartedThreadsWaiting
-                                          ids={startedIds}
-                                        />
-                                      )}
-                                      {running &&
-                                        bot?.sent?.map(m => (
-                                          <div
-                                            key={m.id}
-                                            data-sent
-                                            data-user-bubble
-                                            className="my-2 flex max-w-[80%] flex-col items-end self-end"
-                                          >
-                                            <UserMessageText
-                                              tint={bot.color}
-                                              text={m.text}
-                                            />
-                                          </div>
-                                        ))}
-                                      {running && bot && (
-                                        <BotStatusLine
-                                          bot={bot}
-                                          items={items}
-                                          awaiting={awaiting}
-                                          modelStatus={modelStatus}
-                                        />
-                                      )}
-                                      {running && !bot && (
-                                        <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
-                                          {awaiting ? (
-                                            <>
-                                              <Mascot
-                                                size={24}
-                                                animated={false}
-                                              />
-                                              <span>
-                                                {awaiting === 'answers'
-                                                  ? 'Waiting for your answers'
-                                                  : 'Waiting for your approval'}
-                                              </span>
-                                            </>
-                                          ) : (
-                                            <>
-                                              <Mascot
-                                                size={24}
-                                                expression="thinking"
-                                              />
-                                              <WorkingLabel />
-                                              {turnStartedAt !== undefined && (
-                                                <TurnClock
-                                                  startedAt={turnStartedAt}
-                                                />
-                                              )}
-                                              {modelStatus && (
-                                                <ModelStatusNote
-                                                  status={modelStatus}
-                                                />
-                                              )}
-                                              {!modelStatus &&
-                                                onEditWorkingWords && (
-                                                  <WorkingWordsHint
-                                                    onEdit={onEditWorkingWords}
-                                                  />
-                                                )}
-                                            </>
-                                          )}
-                                        </div>
-                                      )}
-                                      {footer}
-                                      <div ref={setEndRef} />
-                                    </div>
-                                    <TopicRail
-                                      threadId={threadId}
-                                      topics={topics}
-                                      endEl={endEl}
-                                      onJump={jumpToTurn}
-                                    />
-                                    {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight. */}
-                                    <div className="pointer-events-none sticky bottom-3 z-20 flex h-0 items-end justify-center overflow-visible">
-                                      <button
-                                        type="button"
-                                        tabIndex={away ? 0 : -1}
-                                        aria-hidden={!away}
-                                        aria-label={
-                                          running
-                                            ? 'Follow latest'
-                                            : 'Jump to latest'
-                                        }
-                                        onClick={follow.jumpToEnd}
+                                      <div
                                         className={cn(
-                                          'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface/95 px-3 type-caption font-medium text-ink shadow-(--shadow-md) backdrop-blur-xs transition-[opacity,transform,background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover active:scale-95',
-                                          away
-                                            ? 'pointer-events-auto translate-y-0 opacity-100'
-                                            : 'pointer-events-none translate-y-2 opacity-0',
+                                          'mx-auto flex max-w-(--content-width) flex-col gap-3 pt-6 pb-4 max-md:pt-3 max-md:pb-3',
+                                          COLUMN_GUTTER,
+                                          // Set here, not inherited: a subagent's transcript nests inside a bot's.
+                                          isBot
+                                            ? cn(BOT_GUTTER, STACK_USER_BUBBLES)
+                                            : '[--gutter:1.5rem]',
                                         )}
                                       >
-                                        <ArrowDownIcon size={13} />
-                                        <span>
-                                          {running
-                                            ? 'Follow latest'
-                                            : 'Jump to latest'}
-                                        </span>
-                                      </button>
+                                        {pinned && (
+                                          // Starts at the scroll area's edge, fading the turns out as they pass under it.
+                                          // Hidden on mobile where MobileShell already shows the bot header.
+                                          <div className="pointer-events-none sticky top-0 z-20 -mx-[var(--gutter,1.5rem)] -mt-6 flex justify-center bg-linear-to-b from-surface from-40% to-transparent px-[var(--gutter,1.5rem)] pt-3 pb-6 max-md:hidden">
+                                            {pinned}
+                                          </div>
+                                        )}
+                                        {hidden > 0 ? (
+                                          <div ref={top} className="h-px" />
+                                        ) : (
+                                          header
+                                        )}
+                                        {loading && segments.length === 0 && (
+                                          <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
+                                            <SpinnerIcon size={14} />
+                                            Loading thread…
+                                          </output>
+                                        )}
+                                        {segments
+                                          .slice(hidden)
+                                          .map((seg, i, visible) => {
+                                            const isLatest =
+                                              i === visible.length - 1;
+
+                                            const hasLastWorked =
+                                              lastWorked !== undefined &&
+                                              seg.items.some(
+                                                x =>
+                                                  x.kind === 'worked' &&
+                                                  x.id === lastWorked,
+                                              );
+
+                                            return (
+                                              <TurnRow
+                                                key={seg.key}
+                                                seg={seg}
+                                                turnIndex={hidden + i}
+                                                isLatest={isLatest}
+                                                hasLastWorked={hasLastWorked}
+                                                threadId={threadId}
+                                                learned={learnedIn.get(seg.key)}
+                                                isBot={isBot}
+                                                botAvatar={bot?.avatar}
+                                                pricing={pricing}
+                                                onShowCost={showCost}
+                                                onAnswer={answer}
+                                                onFork={fork}
+                                                onRewind={rewind}
+                                                onRetryMemory={
+                                                  isLatest && !running
+                                                    ? retryMemory
+                                                    : undefined
+                                                }
+                                                observeTurn={observeTurn}
+                                              />
+                                            );
+                                          })}
+                                        {askedOpen.length > 0 && (
+                                          <AskedBotsWaiting names={askedOpen} />
+                                        )}
+                                        {startedIds.length > 0 && (
+                                          <StartedThreadsWaiting
+                                            ids={startedIds}
+                                          />
+                                        )}
+                                        {running &&
+                                          bot?.sent?.map(m => (
+                                            <div
+                                              key={m.id}
+                                              data-sent
+                                              data-user-bubble
+                                              className="my-2 flex max-w-[80%] flex-col items-end self-end"
+                                            >
+                                              <UserMessageText
+                                                tint={bot.color}
+                                                text={m.text}
+                                              />
+                                            </div>
+                                          ))}
+                                        {running && bot && (
+                                          <BotStatusLine
+                                            bot={bot}
+                                            items={items}
+                                            awaiting={awaiting}
+                                            modelStatus={modelStatus}
+                                          />
+                                        )}
+                                        {running && !bot && (
+                                          <div className="inline-flex items-center gap-2.5 type-small text-muted-ink">
+                                            {awaiting ? (
+                                              <>
+                                                <Mascot
+                                                  size={24}
+                                                  animated={false}
+                                                />
+                                                <span>
+                                                  {awaiting === 'answers'
+                                                    ? 'Waiting for your answers'
+                                                    : 'Waiting for your approval'}
+                                                </span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Mascot
+                                                  size={24}
+                                                  expression="thinking"
+                                                />
+                                                <WorkingLabel />
+                                                {turnStartedAt !== undefined && (
+                                                  <TurnClock
+                                                    startedAt={turnStartedAt}
+                                                  />
+                                                )}
+                                                {modelStatus && (
+                                                  <ModelStatusNote
+                                                    status={modelStatus}
+                                                  />
+                                                )}
+                                                {!modelStatus &&
+                                                  onEditWorkingWords && (
+                                                    <WorkingWordsHint
+                                                      onEdit={
+                                                        onEditWorkingWords
+                                                      }
+                                                    />
+                                                  )}
+                                              </>
+                                            )}
+                                          </div>
+                                        )}
+                                        {footer}
+                                        <div ref={setEndRef} />
+                                      </div>
+                                      <TopicRail
+                                        threadId={threadId}
+                                        topics={topics}
+                                        endEl={endEl}
+                                        onJump={jumpToTurn}
+                                      />
+                                      {/* Zero-height sticky wrapper so showing/hiding the pill never shifts scrollHeight. */}
+                                      <div className="pointer-events-none sticky bottom-3 z-20 flex h-0 items-end justify-center overflow-visible">
+                                        <button
+                                          type="button"
+                                          tabIndex={away ? 0 : -1}
+                                          aria-hidden={!away}
+                                          aria-label={
+                                            running
+                                              ? 'Follow latest'
+                                              : 'Jump to latest'
+                                          }
+                                          onClick={follow.jumpToEnd}
+                                          className={cn(
+                                            'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-surface/95 px-3 type-caption font-medium text-ink shadow-(--shadow-md) backdrop-blur-xs transition-[opacity,transform,background-color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover active:scale-95',
+                                            away
+                                              ? 'pointer-events-auto translate-y-0 opacity-100'
+                                              : 'pointer-events-none translate-y-2 opacity-0',
+                                          )}
+                                        >
+                                          <ArrowDownIcon size={13} />
+                                          <span>
+                                            {running
+                                              ? 'Follow latest'
+                                              : 'Jump to latest'}
+                                          </span>
+                                        </button>
+                                      </div>
                                     </div>
-                                  </div>
-                                </LatestWorkedContext.Provider>
-                              </StreamingContext.Provider>
-                            </JobIndexContext.Provider>
-                          </LiveProposals.Provider>
-                        </CommitsContext.Provider>
-                      </KeyFixContext.Provider>
+                                  </LatestWorkedContext.Provider>
+                                </StreamingContext.Provider>
+                              </JobIndexContext.Provider>
+                            </LiveProposals.Provider>
+                          </CommitsContext.Provider>
+                        </KeyFixContext.Provider>
+                      </SwitchModelContext.Provider>
                     </CondenseContext.Provider>
                   </RetryContext.Provider>
                 </ContinueStoppedContext.Provider>
@@ -2023,6 +2036,8 @@ function GroupedItemBody({
         return (
           <ContextFullNotice text={item.text} offer={item.contextFull.offer} />
         );
+      if (item.safety)
+        return <SafetyNotice kind={item.safety.kind} text={item.text} />;
 
       if (item.tone === 'info') {
         const row = (
@@ -2441,6 +2456,41 @@ function FailedNotice({
       {text}
       {onRetry &&
         ' Work up to the last finished step is saved, and Continue picks up from there.'}
+    </TranscriptNotice>
+  );
+}
+
+/** The provider applied a safety safeguard (block, silent reroute, or model hold-back). */
+function SafetyNotice({
+  kind,
+  text,
+}: {
+  kind: 'blocked' | 'rerouted' | 'held-back';
+  text: string;
+}) {
+  const onSwitchModel = useContext(SwitchModelContext);
+  const title =
+    kind === 'blocked'
+      ? 'Blocked by provider safety'
+      : kind === 'rerouted'
+        ? 'Model rerouted'
+        : 'Model held back on this';
+
+  const pill = kind === 'rerouted' ? 'Safety check' : 'Safety limit';
+
+  return (
+    <TranscriptNotice
+      status={kind === 'blocked' ? 'error' : 'info'}
+      title={title}
+      icon={<ShieldAlertIcon />}
+      pill={pill}
+      action={
+        onSwitchModel
+          ? {label: 'Switch model', onClick: onSwitchModel}
+          : undefined
+      }
+    >
+      {text}
     </TranscriptNotice>
   );
 }

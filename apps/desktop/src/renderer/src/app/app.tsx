@@ -335,6 +335,7 @@ export function App() {
   // First-run setup covers the app until it's finished or skipped; shown while no model has a key.
   const [onboarding, setOnboarding] = useState(false);
 
+  const [modelPickerTick, setModelPickerTick] = useState(0);
   const [storedSettingsTab, setSettingsTab] = useStoredState<SettingsTabId>(
     'rokura.settingsTab',
     'models',
@@ -2181,6 +2182,7 @@ export function App() {
             settings={settings}
             session={session}
             onSettings={setSettings}
+            openModelSignal={modelPickerTick}
             onAddModel={() => {
               setSettingsTab('models');
               openSettings();
@@ -3379,6 +3381,7 @@ export function App() {
                   transcriptStore={transcriptStore}
                   hasItems={hasItems}
                   keyFix={keyFix}
+                  onSwitchModel={() => setModelPickerTick(n => n + 1)}
                   sessionKeyFix={sessionKeyFix}
                   worktreeCard={worktreeCard || undefined}
                   composer={mainKind === 'new-thread' && composer(true)}

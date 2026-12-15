@@ -142,6 +142,8 @@ export type Item =
       authFailed?: {offer: boolean; resolved?: boolean};
       /** The turn failed in the place the thread runs (its cloud sandbox), not in the model. */
       sandboxFailed?: boolean;
+      /** The provider applied a safety safeguard (blocked, rerouted, or the model reported a safety limit). */
+      safety?: {kind: 'blocked' | 'rerouted' | 'held-back'; reason?: string};
       /**
        * The turn failed in the model call. `offer` while it can still be continued: only on the latest turn, while nothing
        * came after it; `resumed` once it was, derived from events, so it survives reloads.
@@ -692,6 +694,23 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         },
       };
 
+    case 'safety.notice': {
+      const items = own(state.items);
+      const item: Item = {
+        kind: 'notice',
+        id: localId(),
+        tone: e.kind === 'blocked' ? 'error' : 'info',
+        text: e.message,
+        safety: {kind: e.kind, ...(e.reason ? {reason: e.reason} : {})},
+      };
+
+      const idx = items.length;
+      items.push(item);
+      if (batch) trackBatchItem(batch, idx, item);
+
+      return {...state, modelStatus: undefined, items};
+    }
+
     case 'assistant.delta': {
       const last = state.items.at(-1);
 
@@ -1074,7 +1093,7 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
         if (batch) trackBatchItem(batch, idx, item);
       };
 
-      if (e.status === 'failed') {
+      if (e.status === 'failed' && e.errorSource !== 'safety') {
         const text = e.error ?? 'The turn failed.';
         pushItem({
           kind: 'notice',

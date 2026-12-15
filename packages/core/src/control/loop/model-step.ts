@@ -25,6 +25,7 @@ import {
   SLOW_WAIT_MS,
 } from './model-retry.ts';
 import {createRepairToolCall} from './repair-tool-call.ts';
+import {hasSafetyLimitMarker, isSafetyFinishReason} from './safety.ts';
 import type {SessionOptions} from './session-options.ts';
 import type {PendingCall} from './tool-runner.ts';
 
@@ -97,6 +98,10 @@ export interface ModelStepResult {
   hadReasoning: boolean;
   /** Why the model stopped, as its provider said it. */
   finishReason?: string;
+  /** Model id reported by the provider in response metadata, when present. */
+  servedModelId?: string;
+  /** Whether the visible reply started with the `Safety limit:` marker. */
+  safetyMarker?: boolean;
 }
 
 interface ModelStepState {
@@ -225,6 +230,7 @@ export async function runModelStep(
   // When the reply last moved, so a failed call can say whether the model ever answered.
   let lastPartAt: number | undefined;
   let finishReason: string | undefined;
+  let servedModelId: string | undefined;
   // What the call cost, as the meter priced it at the model's rates (see `meteringMiddleware`).
   let cost: Metered['cost'] = null;
   // Usage reported on `finish`, applied to `ctx.budget` once `ctx.messages` reflects what was kept.
@@ -288,10 +294,15 @@ export async function runModelStep(
 
         case 'finish-step':
           cost = metered(part.providerMetadata)?.cost ?? null;
+          if (part.response?.modelId) servedModelId = part.response.modelId;
           break;
 
         case 'finish': {
-          finishReason = part.rawFinishReason ?? part.finishReason;
+          finishReason = isSafetyFinishReason(part.finishReason)
+            ? part.rawFinishReason && isSafetyFinishReason(part.rawFinishReason)
+              ? part.rawFinishReason
+              : part.finishReason
+            : (part.rawFinishReason ?? part.finishReason);
 
           if ((part.totalUsage.outputTokenDetails?.reasoningTokens ?? 0) > 0) {
             hadReasoning = true;
@@ -530,7 +541,14 @@ export async function runModelStep(
         ctx.opts.readAttachment ? ctx.state.lastSent.images : undefined,
       );
 
-    return {calls, answered: false, empty: true, hadReasoning, finishReason};
+    return {
+      calls,
+      answered: false,
+      empty: true,
+      hadReasoning,
+      finishReason,
+      ...(servedModelId ? {servedModelId} : {}),
+    };
   }
 
   ctx.messages.push(...responseMessages);
@@ -578,5 +596,7 @@ export async function runModelStep(
     empty: false,
     hadReasoning,
     finishReason,
+    ...(servedModelId ? {servedModelId} : {}),
+    ...(hasSafetyLimitMarker(written) ? {safetyMarker: true} : {}),
   };
 }

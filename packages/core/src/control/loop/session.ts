@@ -84,6 +84,7 @@ import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
+  classifyEmptyReply,
   decideEmptyRetry,
   emptyReplyMessage,
   sleepAbortable,
@@ -94,6 +95,12 @@ import {
   refusalLimits,
   turnErrorMessage,
 } from './errors.ts';
+import {
+  detectModelReroute,
+  HELD_BACK_MESSAGE,
+  reroutedMessage,
+  safetyPolicyError,
+} from './safety.ts';
 
 /** Max consecutive steps where the SDK rejected every tool call before failing the turn. */
 const MAX_INVALID_STEPS = 4;
@@ -635,7 +642,7 @@ export class Session {
       status: TurnStatus,
       error?: string,
       withdrawn?: boolean,
-      errorSource?: 'sandbox',
+      errorSource?: 'sandbox' | 'safety',
     ): Promise<TurnResult> => {
       // Before the turn reports finishing, which can start the next one right away.
       await this.watch?.snapshot();
@@ -743,6 +750,7 @@ export class Session {
       let retryHint: string | undefined;
       /** One-shot in-turn recovery when the provider reports context overflow despite our budget estimate. */
       let overflowRecovered = false;
+      let rerouteNotified = false;
       const readLoop =
         this.opts.readLoopGuard === false
           ? undefined
@@ -780,6 +788,8 @@ export class Session {
         let empty = false;
         let hadReasoning = false;
         let finishReason: string | undefined;
+        let servedModelId: string | undefined;
+        let safetyMarker: boolean | undefined;
 
         try {
           await chain(
@@ -787,15 +797,22 @@ export class Session {
             m => m.model,
             {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
             async () => {
-              ({calls, answered, empty, hadReasoning, finishReason} =
-                await this.modelStep(
-                  abort.signal,
-                  usage,
-                  step,
-                  false,
-                  0,
-                  retryHint,
-                ));
+              ({
+                calls,
+                answered,
+                empty,
+                hadReasoning,
+                finishReason,
+                servedModelId,
+                safetyMarker,
+              } = await this.modelStep(
+                abort.signal,
+                usage,
+                step,
+                false,
+                0,
+                retryHint,
+              ));
             },
           );
         } catch (err) {
@@ -820,6 +837,26 @@ export class Session {
         }
 
         this.checkpoint();
+
+        const requestedModelId =
+          typeof this.opts.model === 'string'
+            ? this.opts.model
+            : this.opts.model.modelId;
+
+        if (
+          !rerouteNotified &&
+          servedModelId &&
+          detectModelReroute(requestedModelId, servedModelId)
+        ) {
+          rerouteNotified = true;
+          this.emit({
+            type: 'safety.notice',
+            kind: 'rerouted',
+            message: reroutedMessage(requestedModelId, servedModelId),
+            requestedModel: requestedModelId,
+            servedModel: servedModelId,
+          });
+        }
 
         // The model ended its reply without a word or a call (e.g. Gemini `MALFORMED_FUNCTION_CALL`, a transient
         // provider error, or a thinking-only stop): ending the turn there would leave the user with nothing. A message
@@ -847,10 +884,20 @@ export class Session {
             continue;
           }
 
-          return finish(
-            'failed',
-            emptyReplyMessage(finishReason, emptyRetries + 1),
-          );
+          const msg = emptyReplyMessage(finishReason, emptyRetries + 1);
+
+          if (classifyEmptyReply(finishReason) === 'safety') {
+            this.emit({
+              type: 'safety.notice',
+              kind: 'blocked',
+              message: msg,
+              ...(finishReason ? {reason: finishReason} : {}),
+            });
+
+            return finish('failed', msg, false, 'safety');
+          }
+
+          return finish('failed', msg);
         }
 
         emptyRetries = 0;
@@ -881,6 +928,14 @@ export class Session {
         if (calls.length === 0) {
           // The user steered while the agent was giving its final reply: it answers that before finishing.
           if (await this.takeSteers()) continue;
+
+          if (safetyMarker) {
+            this.emit({
+              type: 'safety.notice',
+              kind: 'held-back',
+              message: HELD_BACK_MESSAGE,
+            });
+          }
 
           return finish('completed');
         }
@@ -1051,6 +1106,19 @@ export class Session {
         this.budget.unmeasure();
 
         return finish('context-full', turnErrorMessage(err));
+      }
+
+      const policy = safetyPolicyError(err);
+
+      if (policy) {
+        this.emit({
+          type: 'safety.notice',
+          kind: 'blocked',
+          message: policy.message,
+          reason: policy.code,
+        });
+
+        return finish('failed', policy.message, false, 'safety');
       }
 
       return finish('failed', turnErrorMessage(err), false, errorSource(err));

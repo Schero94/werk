@@ -62,6 +62,7 @@ export function ModelEffortPicker({
   mobileFooter,
   align = 'start',
   className,
+  openSignal,
 }: {
   models: readonly ModelSummary[];
   /** The model a null `modelId` follows. */
@@ -82,6 +83,8 @@ export function ModelEffortPicker({
   /** Which edge of the trigger the menu lines up with: "end" for a picker at the right of a settings row. */
   align?: 'start' | 'end';
   className?: string;
+  /** Incrementing this opens the picker programmatically (e.g. from a safety notice's Switch model button). */
+  openSignal?: number;
 }) {
   const isMobile = useIsMobile();
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -93,6 +96,17 @@ export function ModelEffortPicker({
     onChange({modelId: id, effort: l && m && l !== m.effort ? l : null});
 
   const [open, setOpen] = useState(false);
+  const [prevOpenSignal, setPrevOpenSignal] = useState(openSignal);
+
+  if (openSignal !== prevOpenSignal) {
+    setPrevOpenSignal(openSignal);
+
+    if (openSignal) {
+      if (isMobile) setSheetOpen(true);
+      else setOpen(true);
+    }
+  }
+
   const [query, setQuery] = useState('');
   // The highlighted row, by pointer or keys; -1 once the pointer leaves the list, so only one row in the menu is lit.
   const [active, setActive] = useState(0);

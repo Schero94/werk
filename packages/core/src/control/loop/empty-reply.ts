@@ -11,7 +11,9 @@
  *   producing output; retry with an ephemeral steering hint so the next request is not byte-identical.
  */
 
-export type EmptyReplyKind = 'malformed' | 'error' | 'empty';
+import {BLOCKED_REPLY_MESSAGE, isSafetyFinishReason} from './safety.ts';
+
+export type EmptyReplyKind = 'malformed' | 'error' | 'safety' | 'empty';
 
 export interface EmptyReplyDecision {
   retry: boolean;
@@ -24,6 +26,7 @@ export interface EmptyReplyDecision {
 const MAX_RETRIES: Record<EmptyReplyKind, number> = {
   malformed: 2,
   error: 2,
+  safety: 0,
   empty: 1,
 };
 
@@ -35,6 +38,7 @@ export function classifyEmptyReply(
 ): EmptyReplyKind {
   if (finishReason === 'MALFORMED_FUNCTION_CALL') return 'malformed';
   if (finishReason?.toLowerCase() === 'error') return 'error';
+  if (isSafetyFinishReason(finishReason)) return 'safety';
 
   return 'empty';
 }
@@ -55,6 +59,10 @@ export function decideEmptyRetry(
 
   const attempt = retriesSoFar + 1;
 
+  if (kind === 'safety') {
+    return {retry: false, delayMs: 0};
+  }
+
   if (kind === 'error') {
     const delays = opts.errorDelaysMs ?? ERROR_RETRY_DELAYS_MS;
     const delayMs = delays[retriesSoFar] ?? delays.at(-1) ?? 0;
@@ -70,7 +78,7 @@ export function decideEmptyRetry(
 }
 
 function emptyRetryHint(
-  kind: Exclude<EmptyReplyKind, 'error'>,
+  kind: Exclude<EmptyReplyKind, 'error' | 'safety'>,
   finishReason: string | undefined,
   attempt: number,
   hadReasoning?: boolean,
@@ -97,6 +105,10 @@ export function emptyReplyMessage(
   finishReason: string | undefined,
   attempts = 2,
 ): string {
+  if (classifyEmptyReply(finishReason) === 'safety') {
+    return BLOCKED_REPLY_MESSAGE;
+  }
+
   const count = attempts === 2 ? 'twice' : `${attempts} times`;
 
   return `The model ended its reply ${count} without writing anything or calling a tool${

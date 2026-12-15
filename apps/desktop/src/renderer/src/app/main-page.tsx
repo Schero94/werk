@@ -156,6 +156,7 @@ interface Props {
   /** The way out for a thread whose worktree can't be used, e.g. its folder was deleted. */
   worktreeCard?: ReactNode;
   keyFix: KeyFix | undefined;
+  onSwitchModel?: () => void;
   composer: ReactNode;
   local: boolean;
   send: Send;
@@ -654,6 +655,7 @@ function Transcript({
   transcriptStore,
   threadContext,
   keyFix,
+  onSwitchModel,
   send,
   answer,
   fork,
@@ -725,6 +727,7 @@ function Transcript({
                     after: 'context-full',
                   })
           }
+          onSwitchModel={frozen || bot ? undefined : onSwitchModel}
           onRetryMemory={
             session.threadId && !frozen
               ? () => void host.send({type: 'memory.retry'})

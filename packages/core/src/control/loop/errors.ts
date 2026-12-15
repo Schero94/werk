@@ -1,12 +1,17 @@
 import {APICallError, RetryError} from 'ai';
 
 import {errorMessage} from '../../shared/errors.ts';
+import {safetyPolicyError} from './safety.ts';
 
-/** Errors a sandbox raises about itself carry `source: 'sandbox'` (see `SandboxError` in @n8n-loop/sandbox). */
-export function errorSource(err: unknown): 'sandbox' | undefined {
-  return (err as {source?: unknown} | null)?.source === 'sandbox'
-    ? 'sandbox'
-    : undefined;
+/** Errors a sandbox raises about itself carry `source: 'sandbox'`; provider safety blocks carry `'safety'`. */
+export function errorSource(err: unknown): 'sandbox' | 'safety' | undefined {
+  if ((err as {source?: unknown} | null)?.source === 'sandbox') {
+    return 'sandbox';
+  }
+
+  if (safetyPolicyError(err)) return 'safety';
+
+  return undefined;
 }
 
 /**
@@ -246,6 +251,9 @@ export function turnErrorMessage(err: unknown): string {
     : (timing?.tries ?? 0);
 
   if (RetryError.isInstance(err)) err = err.lastError;
+
+  const policy = safetyPolicyError(err);
+  if (policy) return policy.message;
 
   if (timing?.firstResponseTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';

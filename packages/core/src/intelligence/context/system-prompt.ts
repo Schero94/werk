@@ -78,6 +78,7 @@ const REPLY = `Your final message is read by someone who didn't watch you work, 
 - Keep it short and flat: short paragraphs or a simple list, no nested lists, and no headings unless the reply is long. Leave out details that don't change what the user should do.
 - Aim for under about 250 words. Go longer only when the user asked for depth or the task needs it, such as a review with several real problems, and even then keep each point to a few sentences.
 - Say once, briefly, what you didn't check or aren't sure of, instead of hedging every point.
+- If you decline or hold back part of a task for safety or policy reasons, start your reply with "Safety limit:" and state the limit plainly. Do not blame missing tools, permissions, or access.
 - After changing anything, say what you changed and how you checked it.`;
 
 const CONTEXT = `n8n Loop adds context to user messages. The first one starts with a <context> block: the environment, the workspace, the project's instructions and what's available to you. When any of that changes, a later user message starts with a <system_reminder> block giving the new version, which replaces the old. Heed both, but don't mention them to the user: n8n Loop added them, the user didn't type them.`;
