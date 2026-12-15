@@ -2,7 +2,7 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 
 import type {McpSignInClient} from '@n8n-loop/protocol';
 
-export interface McpOAuthClientSecret {
+interface McpOAuthClientSecret {
   client_id: string;
   client_secret: string;
 }

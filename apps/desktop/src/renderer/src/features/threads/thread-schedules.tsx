@@ -131,7 +131,7 @@ export function ThreadSchedules({
   );
 }
 
-export function ScheduleRow({
+function ScheduleRow({
   routine,
   now,
   busy,

@@ -129,7 +129,7 @@ export const BUILTIN_CLIENTS: Record<McpSignInClient, BuiltinClient> = {
 };
 
 /** Default server-side OAuth token-exchange broker URL for n8n's built-in apps. */
-export const DEFAULT_OAUTH_BROKER_URL =
+const DEFAULT_OAUTH_BROKER_URL =
   'https://n8n-loop-804240560056.europe-west1.run.app/oauth/mcp';
 
 /**
@@ -151,7 +151,7 @@ export function oauthBrokerUrl(
   return DEFAULT_OAUTH_BROKER_URL;
 }
 
-export function importedClients(store: AuthStore): McpSignInClient[] {
+function importedClients(store: AuthStore): McpSignInClient[] {
   return ALL_CLIENTS.filter(c => importedClient(store, c));
 }
 

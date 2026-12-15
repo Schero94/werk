@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import type {Handlers} from '@n8n-loop/host';
 import {shell} from 'electron';
 
-export const FULL_DISK_ACCESS_URL =
+const FULL_DISK_ACCESS_URL =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles';
 
 type FullDiskAccessHandlers = Pick<
@@ -17,7 +17,7 @@ type FullDiskAccessHandlers = Pick<
  * Checks macOS Full Disk Access by opening the user's TCC database for reading.
  * macOS denies this silently with EPERM when Full Disk Access is not granted, without showing a prompt.
  */
-export function hasFullDiskAccess(
+function hasFullDiskAccess(
   platform: NodeJS.Platform = process.platform,
   tccDbPath: string = join(
     homedir(),

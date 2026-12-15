@@ -10,9 +10,6 @@ export interface HubView {
   draft?: BotInput;
 }
 
-/** Whether the page belongs to Bots, whose column lists the bots. */
-export const isBotsPage = (v: HubView | null): boolean => v?.page === 'bot';
-
 export function isHubView(v: unknown): v is HubView | null {
   if (v === null) return true;
   if (typeof v !== 'object') return false;

@@ -2,7 +2,7 @@ import {usd, usdCents} from '@/lib/cost';
 
 import {formatUnitCostDelta, type UnitCostStat} from './aggregate';
 
-export function formatUsageMoney(n: number): string {
+function formatUsageMoney(n: number): string {
   if (n > 0 && n < 0.01) return usd(n);
 
   return usdCents(n);

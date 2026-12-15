@@ -12,7 +12,7 @@ import {
   PICK_ID,
 } from './file-tabs';
 
-export {type FileTab, isFileTabId, type OpenFileTabOptions, openFileTabInList};
+export {type FileTab, isFileTabId, type OpenFileTabOptions};
 
 const isFileTab = (v: unknown): v is FileTab =>
   isTabOf('file')(v) && typeof (v as FileTab).path === 'string';

@@ -91,7 +91,7 @@ export function dayLabel(key: string, today = new Date()): string {
 }
 
 /** e.g. "Jun 3". */
-export function shortDate(key: string): string {
+function shortDate(key: string): string {
   return dayDate(key).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
@@ -217,14 +217,6 @@ export interface WindowUnitCosts {
 
 export interface DayTotal {
   day: string;
-  cost: number;
-  calls: number;
-  tokens: number;
-  cacheReadTokens: number;
-}
-
-export interface HourlyTotal {
-  hourStartMs: number;
   cost: number;
   calls: number;
   tokens: number;
@@ -379,33 +371,6 @@ export function dailyTotals(
   return [...totals.values()];
 }
 
-/** What each of `hours` cost, in their order; hours without calls cost 0. */
-export function hourlyTotals(
-  entries: readonly UsageHourlyEntry[],
-  hours: readonly number[],
-): HourlyTotal[] {
-  const totals = new Map(
-    hours.map(hourStartMs => [
-      hourStartMs,
-      {hourStartMs, cost: 0, calls: 0, tokens: 0, cacheReadTokens: 0},
-    ]),
-  );
-
-  for (const e of entries) {
-    const t = totals.get(e.hourStartMs);
-    if (!t) continue;
-    t.cost += e.cost?.total ?? 0;
-    t.calls += e.calls;
-
-    if (e.cost) {
-      t.tokens += e.usage.inputTokens + e.usage.outputTokens;
-      t.cacheReadTokens += e.usage.cacheReadTokens;
-    }
-  }
-
-  return [...totals.values()];
-}
-
 export function dailyBuckets(
   entries: readonly PricedEntry[],
   days: readonly string[],
@@ -472,7 +437,7 @@ export function hourlyBuckets(
   });
 }
 
-export const COST_PARTS = [
+const COST_PARTS = [
   {key: 'input', label: 'Input', color: 'bg-[#a39d93] dark:bg-[#c9c4bb]'},
   {key: 'cacheRead', label: 'Cache reads', color: 'bg-[#3c8f55]'},
   {key: 'cacheWrite', label: 'Cache writes', color: 'bg-[#d98a3d]'},

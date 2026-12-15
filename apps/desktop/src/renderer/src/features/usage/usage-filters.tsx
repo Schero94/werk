@@ -12,7 +12,7 @@ import {usdCents} from '@/lib/cost';
 import {hasActiveFilters, type Slice} from './aggregate';
 import {kindInfo, type UsageKind} from './kinds';
 
-export function FilterChip({
+function FilterChip({
   icon,
   label,
   clearLabel,
