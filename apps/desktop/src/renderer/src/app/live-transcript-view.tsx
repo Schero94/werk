@@ -12,7 +12,10 @@ import {type TranscriptStore, useLiveTranscript} from './transcript-store';
 
 type ViewProps = ComponentProps<typeof TranscriptView>;
 
-type Props = Omit<ViewProps, 'items' | 'running' | 'modelStatus'> & {
+type Props = Omit<
+  ViewProps,
+  'items' | 'running' | 'modelStatus' | 'turnStartedAt'
+> & {
   store: TranscriptStore;
 };
 
@@ -25,7 +28,7 @@ type Props = Omit<ViewProps, 'items' | 'running' | 'modelStatus'> & {
  * forwarders, and objects and elements are compared by what's in them.
  */
 export function LiveTranscriptView({store, ...props}: Props) {
-  const {items, running, modelStatus} = useLiveTranscript(store);
+  const {items, running, modelStatus, turnStartedAt} = useLiveTranscript(store);
   const steady = useSteadyCallbacks(props);
 
   return (
@@ -34,6 +37,7 @@ export function LiveTranscriptView({store, ...props}: Props) {
       items={items}
       running={running}
       modelStatus={modelStatus}
+      turnStartedAt={turnStartedAt}
     />
   );
 }

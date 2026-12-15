@@ -189,6 +189,54 @@ function WorkingLabel() {
 
 const SLOW_WAIT_MS = 20_000;
 
+/** A turn shorter than this shows no clock, so quick answers read as they do today. */
+const TURN_CLOCK_AFTER_MS = 60_000;
+
+/** Whole minutes, the way the sidebar counts them: "3m", "1h 5m". */
+function elapsedMinutes(ms: number): string {
+  const m = Math.floor(ms / 60_000);
+  if (m < 60) return `${m}m`;
+
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/**
+ * How long the running turn has worked, after the working line once it passes a minute, in whole minutes so it doesn't
+ * tick. Hovering it gives the exact time and when the turn started.
+ */
+function TurnClock({startedAt}: {startedAt: number}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1_000);
+
+    return () => clearInterval(id);
+  }, []);
+
+  const elapsedMs = Math.max(0, now - startedAt);
+  if (elapsedMs < TURN_CLOCK_AFTER_MS) return null;
+  const started = new Date(startedAt).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="inline-flex cursor-default items-center gap-1.5 text-muted-soft tabular-nums" />
+        }
+      >
+        <span aria-hidden="true">·</span>
+        <span>{elapsedMinutes(elapsedMs)}</span>
+      </TooltipTrigger>
+      <TooltipContent>
+        Working for {formatDuration(elapsedMs)}, since {started}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** Inline note next to `Thinking…` when a model request is slow to answer or retrying. */
 function ModelStatusNote({status}: {status: ModelStatus}) {
   const [now, setNow] = useState(() => Date.now());
@@ -322,6 +370,7 @@ export function TranscriptView({
   items,
   running,
   modelStatus = null,
+  turnStartedAt,
   pricing,
   onShowCost,
   onFork,
@@ -346,6 +395,8 @@ export function TranscriptView({
   running: boolean;
   /** Live wait/retry state for the in-flight model call, shown inline next to Thinking… */
   modelStatus?: ModelStatus | null;
+  /** When the running turn started, in ms since the epoch; shows how long it has worked once that passes a minute. */
+  turnStartedAt?: number;
   /** Prices for showing what each turn cost; null hides costs. */
   pricing: ModelPricing | null;
   /** Opens the cost breakdown of the turn that has `turnsAfter` turns after it. */
@@ -893,6 +944,11 @@ export function TranscriptView({
                                                 expression="thinking"
                                               />
                                               <WorkingLabel />
+                                              {turnStartedAt !== undefined && (
+                                                <TurnClock
+                                                  startedAt={turnStartedAt}
+                                                />
+                                              )}
                                               {modelStatus && (
                                                 <ModelStatusNote
                                                   status={modelStatus}
