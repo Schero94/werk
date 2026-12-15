@@ -210,6 +210,34 @@ const FIND_MAX = 1000;
 
 const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 
+/** macOS / OS microphone permission status for realtime voice control. */
+export type VoiceMicStatus =
+  | 'granted'
+  | 'denied'
+  | 'restricted'
+  | 'not-determined'
+  | 'unknown';
+
+export const VoiceRealtimeConnectInput = z.object({
+  sdp: z.string().min(1).max(200_000),
+  model: z.string().min(1).max(120).optional(),
+  outputModalities: z
+    .array(z.enum(['text', 'audio']))
+    .min(1)
+    .max(2)
+    .optional(),
+  voice: z.string().min(1).max(60).optional(),
+});
+
+export type VoiceRealtimeConnectInput = z.infer<
+  typeof VoiceRealtimeConnectInput
+>;
+
+export interface VoiceRealtimeConnectResult {
+  sdp: string;
+  model: string;
+}
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -1174,6 +1202,14 @@ export const invokes = {
   todosUpdateSource: returns<TodoSourceStatus>()(
     z.tuple([TodoSourceUpdateInput]),
   ),
+  /** Exchanges a WebRTC SDP offer for an OpenAI Realtime SDP answer using the host's configured OpenAI API key. */
+  voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(
+    z.tuple([VoiceRealtimeConnectInput]),
+  ),
+  /** Checks macOS microphone permission status without prompting. */
+  voiceMicStatus: returns<VoiceMicStatus>()(none),
+  /** Requests macOS microphone access (or opens Privacy settings when already denied). */
+  voiceRequestMicPermission: returns<VoiceMicStatus>()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 export interface Pushes {
@@ -1270,6 +1306,8 @@ export interface Pushes {
   scriptsChanged: {projectId: string};
   /** Tasks or source sync state changed; Tasks views should fetch the snapshot again. */
   todosChanged: null;
+  /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
+  voiceToggle: null;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */

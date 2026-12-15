@@ -1,3 +1,4 @@
+import {MicIcon} from 'lucide-react';
 import {
   type ComponentProps,
   createContext,
@@ -51,6 +52,8 @@ export function WindowBar({
   panelOpen,
   onTogglePanel,
   panelNeed,
+  voiceActive,
+  onToggleVoice,
   children,
 }: {
   sidebarOpen: boolean;
@@ -58,6 +61,10 @@ export function WindowBar({
   panelOpen: boolean;
   /** Absent when the page has no right panel. */
   onTogglePanel?: () => void;
+  /** Whether realtime voice control is active. */
+  voiceActive?: boolean;
+  /** Toggles realtime voice control. */
+  onToggleVoice?: () => void;
   /**
    * The dot of the most urgent other thread needing you (waiting, interrupted, or finished and unread), and how many
    * do. With the panel closed its toggle wears the dot, so the Threads tab's signal isn't hidden with it.
@@ -112,7 +119,40 @@ export function WindowBar({
         </BarButton>
       </div>
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
-      <div className="flex h-full shrink-0 items-center">
+      <div className="flex h-full shrink-0 items-center gap-0.5">
+        {onToggleVoice ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <BarButton
+                  onClick={onToggleVoice}
+                  aria-label={
+                    voiceActive ? 'Stop voice control' : 'Start voice control'
+                  }
+                  aria-pressed={voiceActive}
+                />
+              }
+            >
+              <span className="relative flex">
+                <MicIcon
+                  className={cn(
+                    'size-[15px]',
+                    voiceActive ? 'text-cta' : undefined,
+                  )}
+                />
+                {voiceActive ? (
+                  <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-cta animate-pulse" />
+                ) : null}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" align="end">
+              {voiceActive ? 'Stop voice control' : 'Voice control'}{' '}
+              <span className="ml-1 text-muted-ink">
+                {MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space'}
+              </span>
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
         <Tooltip>
           <TooltipTrigger
             render={

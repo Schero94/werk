@@ -59,6 +59,7 @@ import {readTerminalAppearanceCatalog} from './terminal-appearance';
 import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
 import {Updater} from './updater';
+import {registerVoiceShortcut, voiceHandlers} from './voice';
 import {APP_ICON, MainWindow} from './window';
 
 mark('main-loaded');
@@ -304,6 +305,7 @@ function bootApp(): void {
     ...devDataHandlers(devData, restart),
     ...updater.handlers(),
     ...fullDiskAccessHandlers(),
+    ...voiceHandlers(),
     ...accountHandlers(account, {
       beforeExportLocal: async () => {
         // Flush and stop the local host before opening local storage directly to export a consistent snapshot.
@@ -354,6 +356,7 @@ function safeDispose(step: () => void): void {
 
 async function shutdown(): Promise<void> {
   await account.stopBackgroundSync().catch(() => {});
+  safeDispose(() => unregisterVoiceShortcut?.());
   safeDispose(() => terminals?.shutdown());
 
   if (quitting) {
@@ -367,6 +370,7 @@ async function shutdown(): Promise<void> {
 
 /** The data folder this copy of the app holds; no other copy may use it meanwhile. */
 let dataLock: DataLock | undefined;
+let unregisterVoiceShortcut: (() => void) | undefined;
 
 /** Dev build: stops everything, rebuilds it on the newly chosen data folder and reloads the page. */
 async function restart(): Promise<void> {
@@ -542,6 +546,36 @@ app.whenReady().then(async () => {
   // Main-process time spent answering the renderer's first calls (thread, usage) shows up as stalls here.
   finishAfterLoopProbe(6000);
   updater.start();
+
+  const syncVoiceShortcut = (enabled: boolean) => {
+    if (enabled && !unregisterVoiceShortcut) {
+      unregisterVoiceShortcut = registerVoiceShortcut(() => {
+        const bw = window.browserWindow;
+
+        if (bw && !bw.isDestroyed()) {
+          if (bw.isMinimized()) bw.restore();
+          bw.show();
+          bw.focus();
+        }
+
+        window.push('voiceToggle', null);
+      });
+    } else if (!enabled && unregisterVoiceShortcut) {
+      unregisterVoiceShortcut();
+      unregisterVoiceShortcut = undefined;
+    }
+  };
+
+  syncVoiceShortcut(savedFeatureFlags(app.getPath('userData')).voiceControl);
+  events.subscribe((name, payload) => {
+    if (name !== 'settingsChanged') return;
+    const flags = (payload as {featureFlags?: {voiceControl?: boolean}} | null)
+      ?.featureFlags;
+
+    if (typeof flags?.voiceControl === 'boolean') {
+      syncVoiceShortcut(flags.voiceControl);
+    }
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) window.open();

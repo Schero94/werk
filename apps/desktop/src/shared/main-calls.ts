@@ -56,6 +56,8 @@ export const MAIN_CALLS = [
   'accountStorageUsage',
   'accountOptimizeStorage',
   'syncGhToken',
+  'voiceMicStatus',
+  'voiceRequestMicPermission',
 ] as const;
 
 export type MainCall = (typeof MAIN_CALLS)[number];

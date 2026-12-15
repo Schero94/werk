@@ -13,6 +13,7 @@ import {
   LifeBuoyIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
+  MicIcon,
   PanelLeftIcon,
   PlugIcon,
   PlusIcon,
@@ -126,6 +127,10 @@ export interface AppCommandsInput {
   reportProblem?: () => void;
   /** Set when threads can be imported from a file here. */
   importThread?: () => void;
+  /** Whether realtime voice control is active. */
+  voiceActive?: boolean;
+  /** Toggles realtime voice control. */
+  toggleVoice?: () => void;
 }
 
 /** A row that lists a model's reasoning efforts; none when the model has no levels. */
@@ -169,6 +174,19 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
   const actions: PaletteCommand[] = [];
   // Each project, found from the top level once something is typed (it's also under "Switch project").
   const projects: PaletteCommand[] = [];
+
+  if (a.toggleVoice)
+    actions.push({
+      id: 'voice-control',
+      group: 'Actions',
+      label: a.voiceActive ? 'Stop voice control' : 'Start voice control',
+      icon: <MicIcon />,
+      keywords: 'voice mic microphone speak realtime audio talk',
+      meta: navigator.platform.startsWith('Mac')
+        ? '⇧⌘Space'
+        : 'Ctrl+Shift+Space',
+      run: a.toggleVoice,
+    });
 
   if (a.newThread)
     actions.push({

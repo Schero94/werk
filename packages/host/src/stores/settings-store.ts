@@ -1417,6 +1417,26 @@ export class SettingsStore {
     };
   }
 
+  /**
+   * Returns an OpenAI API key and optional base URL for realtime voice control: prefers a saved OpenAI credential
+   * in settings, then falls back to `OPENAI_API_KEY` in the host environment.
+   */
+  openaiConnection(): {apiKey: string; baseURL?: string} | null {
+    for (const credential of this.data.credentials) {
+      if (credential.providerId !== 'openai' && credential.adapter !== 'openai')
+        continue;
+      const apiKey = this.decrypt(
+        this.auth.credentials?.[credential.id],
+      )?.trim();
+      if (apiKey) return {apiKey, baseURL: credential.baseURL};
+    }
+
+    const envKey = process.env.OPENAI_API_KEY?.trim();
+    if (envKey) return {apiKey: envKey};
+
+    return null;
+  }
+
   /** Returns the decrypted gateway target for live model discovery (e.g. Bifrost). */
   credentialDiscoveryTarget(id: string):
     | {

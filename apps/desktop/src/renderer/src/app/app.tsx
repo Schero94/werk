@@ -176,6 +176,13 @@ import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
+import {useVoiceControl} from '@/features/voice/use-voice-control';
+import {VoiceHud} from '@/features/voice/voice-hud';
+import type {
+  VoiceAppBridge,
+  VoiceAppSnapshot,
+  VoicePendingApproval,
+} from '@/features/voice/voice-types';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
@@ -335,6 +342,7 @@ export function App() {
   );
 
   const boardOn = useFeatureFlag('board');
+  const voiceControlOn = useFeatureFlag('voiceControl');
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
@@ -1576,6 +1584,8 @@ export function App() {
     scheduleThreadArchived: Boolean(scheduleThread?.archivedAt),
   });
 
+  const voice = useVoiceControl(voiceControlOn);
+
   if (!settings || !workspace || !session)
     return (
       <AppLoading
@@ -2365,8 +2375,371 @@ export function App() {
   const toThread = () => dispatch({type: 'to-thread'});
 
   const openThreadId = session.threadId;
+  const voiceSnapshot: VoiceAppSnapshot = (() => {
+    const projectMap = new Map(workspace.projects.map(p => [p.id, p.name]));
+    const pendingItem = [...transcript.items]
+      .reverse()
+      .find(
+        (
+          item,
+        ): item is Extract<
+          (typeof transcript.items)[number],
+          {kind: 'approval'}
+        > => item.kind === 'approval' && item.status === 'pending',
+      );
+
+    let pendingApproval: VoicePendingApproval | null = null;
+
+    if (pendingItem) {
+      const action = pendingItem.action;
+
+      if (action.kind === 'question') {
+        pendingApproval = {
+          id: pendingItem.id,
+          kind: 'question',
+          summary: action.questions.map(q => q.prompt).join(' | '),
+          questions: action.questions.map(q => ({
+            prompt: q.prompt,
+            type: q.type,
+            options:
+              q.type === 'choice' ? q.options?.map(o => o.label) : undefined,
+            multiple: q.type === 'choice' ? q.multiple : undefined,
+          })),
+        };
+      } else if (action.kind === 'app') {
+        pendingApproval = {
+          id: pendingItem.id,
+          kind: 'app',
+          summary: `App proposal (${action.proposal.domain})`,
+        };
+      } else {
+        pendingApproval = {
+          id: pendingItem.id,
+          kind: 'tool',
+          summary:
+            'command' in action && typeof action.command === 'string'
+              ? `Run command: ${action.command}`
+              : `Tool approval: ${action.kind}`,
+        };
+      }
+    }
+
+    const activeModel = settings?.models.find(m => m.id === session.modelId);
+    const activeViewName = showSettings
+      ? showingMemory
+        ? 'memory'
+        : `settings:${settingsTab}`
+      : showUsage
+        ? 'usage'
+        : boardOpen
+          ? 'board'
+          : overviewOpen
+            ? 'overview'
+            : showChanges
+              ? 'changes'
+              : showContext
+                ? 'context'
+                : 'conversation';
+
+    return {
+      activeProjectId: project?.id ?? null,
+      activeProjectName: project?.name ?? null,
+      activeThreadId: session.threadId ?? null,
+      activeThreadTitle: thread?.title ?? null,
+      activeThreadRunning: transcript.running || sending,
+      activeView: activeViewName,
+      sidebarOpen: columnShown,
+      panelOpen: rightOpen,
+      panelTab:
+        panelTab === 'changes' ||
+        panelTab === 'files' ||
+        panelTab === 'agents' ||
+        panelTab === 'ports' ||
+        panelTab === 'scripts' ||
+        panelTab === 'schedules'
+          ? panelTab
+          : 'changes',
+      modelId: session.modelId ?? null,
+      modelName: activeModel?.name ?? activeModel?.modelId ?? null,
+      effort:
+        (openThreadId ? session.threadEffort : activeModel?.effort) ?? null,
+      pendingApproval,
+      projects: workspace.projects
+        .filter(p => !botProjectIds.has(p.id))
+        .map(p => ({id: p.id, name: p.name})),
+      threads: workspace.threads
+        .filter(t => !t.archivedAt && !botProjectIds.has(t.projectId))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 30)
+        .map(t => ({
+          id: t.id,
+          title: t.title || 'New thread',
+          projectId: t.projectId,
+          projectName: projectMap.get(t.projectId) ?? 'Workspace',
+          status: t.status,
+          unread: Boolean(t.unread),
+          failed: Boolean(t.failed),
+          updatedAt: t.updatedAt,
+        })),
+      bots: (botsView?.bots ?? []).map(b => {
+        const bt = workspace.threads.find(t => t.id === b.threadId);
+
+        return {
+          id: b.id,
+          name: b.name,
+          threadId: b.threadId,
+          status: bt?.status ?? 'idle',
+        };
+      }),
+      models: (settings?.models ?? []).map(m => ({
+        id: m.id,
+        name: m.name || m.modelId,
+        efforts: m.reasoning?.levels,
+      })),
+    };
+  })();
+
+  const voiceBridge: VoiceAppBridge = {
+    getSnapshot: () => voiceSnapshot,
+    openThread: async id => {
+      toThread();
+      await host.openThread(id);
+    },
+    newThread: async ({projectId, freshWorktree, prompt}) => {
+      toThread();
+      const targetId = projectId ?? project?.id;
+
+      if (targetId) {
+        await host.newThread(targetId);
+      } else {
+        newThread();
+      }
+
+      if (prompt) {
+        if (freshWorktree) {
+          await host.sendMessage({
+            text: prompt,
+            attachments: [],
+            freshWorktree: true,
+          });
+        } else {
+          await send(prompt, []);
+        }
+      }
+    },
+    newWorktree: projectId => {
+      const targetId = projectId ?? project?.id;
+      if (!targetId) return;
+      toThread();
+      requestNewWorktree(targetId);
+    },
+    switchProject: async projectId => {
+      toThread();
+      await host.newThread(projectId);
+    },
+    sendMessage: async ({text, threadId, mode}) => {
+      if (threadId && threadId !== session.threadId) {
+        await send(text, [], undefined, threadId);
+
+        return;
+      }
+
+      if (transcript.running || sending) {
+        await queue(text, [], undefined, mode === 'steer' ? 'steer' : 'queue');
+      } else {
+        await send(text, []);
+      }
+    },
+    stopTurn: () => {
+      stop();
+    },
+    respondToApproval: ({requestId, approved, note, remember}) => {
+      const pending = transcript.items.find(
+        (
+          it,
+        ): it is Extract<
+          (typeof transcript.items)[number],
+          {kind: 'approval'}
+        > => it.kind === 'approval' && it.id === requestId,
+      );
+
+      answer(
+        requestId,
+        approved,
+        note,
+        undefined,
+        remember && pending?.suggest?.length ? pending.suggest : undefined,
+      );
+    },
+    answerQuestion: ({requestId, answers, skipped}) => {
+      const item = transcript.items.find(
+        (
+          it,
+        ): it is Extract<
+          (typeof transcript.items)[number],
+          {kind: 'approval'}
+        > => it.kind === 'approval' && it.id === requestId,
+      );
+
+      if (!item || item.action.kind !== 'question') return;
+
+      if (skipped) {
+        answer(requestId, true, undefined, {
+          kind: 'question',
+          questions: item.action.questions,
+          skipped: true,
+        });
+
+        return;
+      }
+
+      answer(requestId, true, undefined, {
+        kind: 'question',
+        questions: item.action.questions,
+        answers: (answers ?? []) as never[],
+      });
+    },
+    navigateView: async ({view: targetView, settingsTab: sTab, projectId}) => {
+      switch (targetView) {
+        case 'conversation':
+          toThread();
+          toChat();
+          break;
+        case 'changes':
+          toThread();
+          openChanges();
+          break;
+        case 'context':
+          toThread();
+          openPage({kind: 'context'});
+          break;
+
+        case 'board': {
+          const pid = projectId ?? project?.id;
+
+          if (pid) {
+            toThread();
+            await host.openBoard(pid);
+          }
+
+          break;
+        }
+
+        case 'overview': {
+          const pid = projectId ?? project?.id;
+
+          if (pid) {
+            toThread();
+            await host.openOverview(pid);
+          }
+
+          break;
+        }
+
+        case 'bots':
+          openBots?.();
+          break;
+        case 'memory':
+          openMemory();
+          break;
+        case 'settings':
+          openSettings(sTab as SettingsTabId | undefined);
+          break;
+        case 'usage':
+          dispatch({type: 'cover', cover: {kind: 'usage'}});
+          break;
+      }
+    },
+    controlUi: async ({action, url, path, panelTab: nextPanelTab}) => {
+      switch (action) {
+        case 'toggle_sidebar':
+          toggleSidebar();
+          break;
+        case 'toggle_terminal':
+          keys.current.toggleTerminal();
+          break;
+        case 'open_terminal':
+          if (place && shells && explorerKey) {
+            const tab = await shells.openTerminalTab(place, explorerKey);
+            selectTab(tab.id);
+          }
+
+          break;
+        case 'open_browser':
+          if (url) {
+            const fullUrl = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+
+            await openInBrowserTab(fullUrl);
+          } else {
+            const id = await openBrowserTab();
+            if (id) selectTab(id);
+          }
+
+          break;
+        case 'close_tab':
+          if (view.tab) closeTabNow(view.tab);
+          break;
+        case 'toggle_panel':
+          setPanelOpen(open => !open);
+          break;
+        case 'set_panel_tab':
+          if (nextPanelTab) {
+            setPanelTab(nextPanelTab);
+            setPanelOpen(true);
+          }
+
+          break;
+        case 'open_file':
+          if (path) {
+            toThread();
+            setActiveTabId(openProjectFile(path));
+          }
+
+          break;
+        case 'open_command_palette':
+          palette.current?.open();
+          break;
+      }
+    },
+    openBot: async (botId, message) => {
+      const bot = botsView?.bots.find(b => b.id === botId);
+      if (!bot) return;
+      openBot(bot);
+
+      if (message) {
+        await send(message, [], undefined, bot.threadId);
+      }
+    },
+    setModel: async ({modelId: nextModelId, effort}) => {
+      const resolvedModelId = nextModelId ?? session.modelId;
+
+      if (nextModelId) {
+        const updated = await host.selectModel(nextModelId);
+        setSettings(updated);
+      }
+
+      if (effort && resolvedModelId) {
+        const updated = openThreadId
+          ? await host.settings({
+              type: 'settings.setThreadAccess',
+              threadId: openThreadId,
+              effort,
+            })
+          : await host.updateModel(resolvedModelId, {effort});
+
+        setSettings(updated);
+      }
+    },
+    endVoiceSession: () => {
+      // Handled inside useVoiceControl wrapper.
+    },
+  };
+
   const paletteCommands = () =>
     appCommands({
+      ...(voiceControlOn
+        ? {voiceActive: voice.active, toggleVoice: voice.toggle}
+        : {}),
       settings,
       modelId: session.modelId,
       threadEffort: openThreadId ? session.threadEffort : null,
@@ -3288,6 +3661,8 @@ export function App() {
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
                   panelOpen={rightOpen}
+                  voiceActive={voiceControlOn ? voice.active : undefined}
+                  onToggleVoice={voiceControlOn ? voice.toggle : undefined}
                   onTogglePanel={
                     panelAllowed
                       ? () => setPanelOpen(open => !open)
@@ -3643,6 +4018,14 @@ export function App() {
               </div>
             )}
             <CommandPalette ref={palette} commands={paletteCommands} />
+            {voiceControlOn && (
+              <VoiceHud
+                voice={voice}
+                bridge={voiceBridge}
+                snapshot={voiceSnapshot}
+                onOpenModelsSettings={() => openSettings('models')}
+              />
+            )}
             <QuickOpen
               open={quickOpen && canQuickOpen}
               onOpenChange={setQuickOpen}

@@ -133,6 +133,19 @@ export class MainWindow {
       },
     });
 
+    // Allow microphone access for Loop's own renderer page (realtime voice control); deny other origins.
+    win.webContents.session.setPermissionRequestHandler(
+      (webContents, permission, callback) => {
+        if (permission === 'media' && isRendererUrl(webContents.getURL())) {
+          callback(true);
+
+          return;
+        }
+
+        callback(false);
+      },
+    );
+
     // Web links not handled by the renderer open in the system browser.
     win.webContents.setWindowOpenHandler(({url}) => {
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);

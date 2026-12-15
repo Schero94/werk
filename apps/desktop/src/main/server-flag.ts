@@ -12,6 +12,7 @@ export const DESKTOP_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   board: false,
   scriptMode: false,
   todos: false,
+  voiceControl: false,
 };
 
 /**
