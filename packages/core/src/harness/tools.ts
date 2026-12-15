@@ -30,6 +30,7 @@ export interface HarnessToolsOptions {
     learned?: LearnedSkillsOptions;
     sandbox?: SkillArgs[4];
     callbacks?: SkillArgs[5];
+    remote?: SkillArgs[6];
   };
   /** Connected services: their tools (an MCP provider), and the namespaces subagents and scripts may call. */
   services?: {
@@ -56,6 +57,7 @@ export async function harnessTools(
     s.learned,
     s.sandbox,
     s.callbacks,
+    s.remote,
   );
 
   const namespaces = services?.namespaces ?? [];

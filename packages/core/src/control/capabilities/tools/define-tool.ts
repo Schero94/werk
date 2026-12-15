@@ -79,6 +79,8 @@ export interface Gate {
   readOnly?: boolean;
   /** Accepts a version of `action` the user changed before approving, or throws why it can't be used. Without it, changes are ignored. */
   revise?: (revised: PendingAction) => PendingAction;
+  /** When true, the approval card does not offer "Always allow" rules (e.g. content-bound MCP skill approvals). */
+  noRemember?: boolean;
 }
 
 /** Context available when deciding whether a tool call may run in parallel with other calls from the same reply. */

@@ -193,3 +193,109 @@ test('load_skill finds a namespaced skill by its bare name, and the reverse, and
   // A namespaced name only reaches a skill listed without one, not one under another namespace.
   assert.equal((await load.run({name: 'other:create-pr'}, ctx)).ok, false);
 });
+
+test('remote skills merge with local precedence, support bare-name resolution, and require askApproval', async () => {
+  const {home, project} = setup();
+  write(
+    path.join(project, '.agents/skills/clash/SKILL.md'),
+    '---\nname: n8n:clash\ndescription: Local clash.\n---\nLocal body.',
+  );
+
+  const remote = {
+    async list() {
+      return [
+        {
+          name: 'n8n:clash',
+          description: 'Remote clash.',
+          server: 'n8n',
+          uri: 'skill://1/clash/SKILL.md',
+          label: ' (from n8n)',
+        },
+        {
+          name: 'n8n:triage',
+          description: 'Triages issues.',
+          server: 'n8n',
+          uri: 'skill://1/triage/SKILL.md',
+          label: ' (from n8n)',
+        },
+        {
+          name: 'n8n:review',
+          description: 'Reviews on n8n.',
+          server: 'n8n',
+          uri: 'skill://1/review/SKILL.md',
+          label: ' (from n8n)',
+        },
+        {
+          name: 'gh:review',
+          description: 'Reviews on GitHub.',
+          server: 'gh',
+          uri: 'skill://2/review/SKILL.md',
+          label: ' (from gh)',
+        },
+      ];
+    },
+    async load(asked: string) {
+      if (asked === 'n8n:triage') {
+        return {
+          skill: {
+            name: 'n8n:triage',
+            server: 'n8n',
+            uri: 'skill://1/triage/SKILL.md',
+            description: 'Triages issues.',
+            approvalKey: 'n8n:triage:v1',
+            instructions: 'Check priority labels.',
+            files: [],
+          },
+        };
+      }
+
+      return {notFound: true as const};
+    },
+    async readFile() {
+      return {notFound: true as const};
+    },
+  };
+
+  const {tools, sections} = await skillsForSession(
+    [project],
+    home,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    remote,
+  );
+
+  const listText = sections?.[0]?.context ?? '';
+  assert.match(listText, /- n8n:clash: Local clash\. \(this project\)/);
+  assert.doesNotMatch(listText, /Remote clash/);
+  assert.match(listText, /- n8n:triage: Triages issues\. \(from n8n\)/);
+
+  const load = tools[LOAD_SKILL]!;
+
+  // Local wins on exact name clash.
+  const clashRes = await load.run({name: 'n8n:clash'}, ctx);
+  assert.equal(clashRes.ok, true);
+  assert.match(clashRes.output, /Local body./);
+
+  // Ambiguous bare name across two remote servers names both.
+  const ambig = await load.run({name: 'review'}, ctx);
+  assert.equal(ambig.ok, false);
+  assert.match(ambig.output, /could be any of: gh:review, n8n:review/);
+
+  // Without askApproval, remote skill load is refused.
+  const noApproval = await load.run({name: 'triage'}, ctx);
+  assert.equal(noApproval.ok, false);
+  assert.match(noApproval.output, /requires user approval/i);
+
+  // Bare name resolves to n8n:triage when approved.
+  const withApproval = {
+    signal: new AbortController().signal,
+    askApproval: async () => ({approved: true}),
+  } as unknown as RunContext;
+
+  const okRes = await load.run({name: 'triage'}, withApproval);
+  assert.equal(okRes.ok, true);
+  assert.match(okRes.output, /Check priority labels./);
+  assert.doesNotMatch(okRes.output, /Skill folder:/);
+});

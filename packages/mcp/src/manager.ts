@@ -18,6 +18,7 @@ import {
   decideMcp,
   fail,
   ok,
+  type RemoteSkillContext,
   type Tool,
   type ToolImage,
   type ToolResult,
@@ -36,6 +37,12 @@ import {
   TemporaryToolError,
   withReadRetries,
 } from './read-retry.ts';
+import {
+  listAllSkills,
+  type McpSkillEntry,
+  SKILLS_EXTENSION_ID,
+  supportsSkillsExtension,
+} from './skills.ts';
 
 const CONNECT_TIMEOUT_MS = 60_000;
 const CALL_TIMEOUT_MS = 10 * 60_000;
@@ -60,6 +67,14 @@ export interface Connection {
   >;
   error?: string;
   tools: McpToolInfo[];
+  /** True when the server declared both `resources` and `io.modelcontextprotocol/skills`. */
+  skillsExtension: boolean;
+  /** Skills discovered from `skills/list` when `skillsExtension` is true. */
+  skills: McpSkillEntry[];
+  /** Cache TTL in ms reported by `skills/list`, when given. */
+  skillsTtlMs?: number;
+  /** Timestamp (ms) when `skills` was last fetched from `skills/list`. */
+  skillsFetchedAt?: number;
   /** How to use the server's tools, as the server described it when it connected. */
   instructions?: string;
   /** What the server is, from its own description or title. */
@@ -120,6 +135,8 @@ export class McpManager {
       hash: launchHash,
       state: 'starting',
       tools: [],
+      skillsExtension: false,
+      skills: [],
       ready: new Promise(resolve => {
         resolveReady = resolve;
       }),
@@ -314,6 +331,21 @@ export class McpManager {
 
       conn.client = client;
       conn.tools = await listAllTools(client);
+      conn.skillsExtension = supportsSkillsExtension(client);
+
+      if (conn.skillsExtension) {
+        try {
+          const listed = await listAllSkills(client);
+          conn.skills = listed.skills;
+          conn.skillsTtlMs = listed.ttlMs;
+          conn.skillsFetchedAt = Date.now();
+        } catch {
+          conn.skills = [];
+        }
+      } else {
+        conn.skills = [];
+      }
+
       conn.instructions = client.getInstructions()?.trim() || undefined;
       const info = client.getServerVersion();
       conn.description =
@@ -350,7 +382,11 @@ export class McpManager {
 }
 
 async function connectClient(transport: Transport): Promise<Client> {
-  const client = new Client({name: 'rokura', version: '0.1.0'});
+  const client = new Client(
+    {name: 'rokura', version: '0.1.0'},
+    {capabilities: {extensions: {[SKILLS_EXTENSION_ID]: {}}}},
+  );
+
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -555,6 +591,130 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         steered,
       ),
   };
+}
+
+/**
+ * Runs an MCP client request on `conn` with the same session-reconnect and OAuth sign-in
+ * recovery used by `callTool`, returning `{ok: true, value}` or `{ok: false, error}`.
+ */
+export async function runWithConnectionClient<T>(
+  conn: Connection,
+  ctx: RemoteSkillContext,
+  fn: (client: Client) => Promise<T>,
+): Promise<{ok: true; value: T} | {ok: false; error: string}> {
+  const active = conn.current?.() ?? conn;
+  let client = active.client;
+  if (!client && active.reconnecting) client = await active.reconnecting;
+
+  const signInError = (turnedAway: boolean, note?: string): string => {
+    if (ctx.askApproval && active.signIn) {
+      const reason = note ? ` (${note})` : '';
+
+      return `The ${active.server} MCP server needs a sign-in, and sign-in wasn't completed${reason}.`;
+    }
+
+    return needsSignInMessage(active.server, ctx.subagent, turnedAway);
+  };
+
+  if (active.state === 'needs-auth') {
+    if (!active.signIn || !ctx.askApproval) {
+      return {ok: false, error: signInError(false)};
+    }
+
+    const signedIn = await active.signIn(
+      ctx.askApproval,
+      ctx.signal,
+      ctx.approvalScope,
+    );
+
+    if (!signedIn.client) {
+      return {ok: false, error: signInError(false, signedIn.note)};
+    }
+
+    client = signedIn.client;
+  } else if (active.state !== 'connected' || !client) {
+    return {
+      ok: false,
+      error: `The ${active.server} MCP server isn't connected.`,
+    };
+  }
+
+  const signInAndRetry = async (
+    turnedAway: boolean,
+  ): Promise<{ok: true; value: T} | {ok: false; error: string}> => {
+    if (!active.signIn || !ctx.askApproval) {
+      return {ok: false, error: signInError(turnedAway)};
+    }
+
+    const signedIn = await active.signIn(
+      ctx.askApproval,
+      ctx.signal,
+      ctx.approvalScope,
+    );
+
+    if (!signedIn.client) {
+      return {ok: false, error: signInError(turnedAway, signedIn.note)};
+    }
+
+    try {
+      return {ok: true, value: await fn(signedIn.client)};
+    } catch (retryErr) {
+      if (isUnauthorized(retryErr)) {
+        (conn.current?.() ?? active).lostSignIn?.();
+
+        return {ok: false, error: signInError(true)};
+      }
+
+      return {ok: false, error: describeError(retryErr)};
+    }
+  };
+
+  try {
+    return {ok: true, value: await fn(client)};
+  } catch (err) {
+    if (ctx.signal.aborted) {
+      return {ok: false, error: describeError(err)};
+    }
+
+    if ((active.state as Connection['state']) === 'needs-auth') {
+      return signInAndRetry(true);
+    }
+
+    if (
+      (isSessionExpired(err) || active.client !== client) &&
+      active.reconnect
+    ) {
+      const fresh = await active.reconnect(client);
+
+      if (!fresh) {
+        if ((active.state as Connection['state']) === 'needs-auth') {
+          return signInAndRetry(true);
+        }
+
+        return {ok: false, error: describeError(err)};
+      }
+
+      try {
+        return {ok: true, value: await fn(fresh)};
+      } catch (retryErr) {
+        if (isUnauthorized(retryErr) && active.lostSignIn) {
+          active.lostSignIn();
+
+          return signInAndRetry(true);
+        }
+
+        return {ok: false, error: describeError(retryErr)};
+      }
+    }
+
+    if (isUnauthorized(err) && active.lostSignIn) {
+      active.lostSignIn();
+
+      return signInAndRetry(true);
+    }
+
+    return {ok: false, error: describeError(err)};
+  }
 }
 
 /**

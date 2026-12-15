@@ -399,7 +399,11 @@ export class ApprovalFlow {
     if (question && this.host.steered?.())
       return Promise.resolve({approved: false, replied: true});
     const requestId = randomUUID();
-    const suggest = opts.permissions?.remember ? suggestRules(gate.action) : [];
+    const suggest =
+      opts.permissions?.remember && !gate.noRemember
+        ? suggestRules(gate.action)
+        : [];
+
     const emit = (event: CoreEventInput) => this.host.emit(event);
 
     const expireAfter = this.host.expireAfterMs?.();

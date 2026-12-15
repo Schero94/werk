@@ -1,7 +1,11 @@
 import os from 'node:os';
 
 import {auth} from '@modelcontextprotocol/sdk/client/auth.js';
-import type {ToolNamespace, ToolProvider} from '@n8n-loop/core';
+import type {
+  RemoteSkillSource,
+  ToolNamespace,
+  ToolProvider,
+} from '@n8n-loop/core';
 import type {
   McpCatalog,
   McpCatalogEntry,
@@ -44,6 +48,7 @@ import {
   type Launch,
   McpManager,
   type RawToolResult,
+  runWithConnectionClient,
 } from './manager.ts';
 import {
   abortableFetch,
@@ -61,6 +66,7 @@ import {
   tokenProxyFetch,
 } from './oauth.ts';
 import {noSecrets, type SecretStore} from './secrets.ts';
+import {McpSkillSource} from './skills.ts';
 
 /** A project: its id and its folders. */
 export interface McpProject {
@@ -566,6 +572,25 @@ export class McpService {
         {slot: 'mcp', title: 'MCP servers', context: lines.join('\n')},
       ],
     };
+  }
+
+  /**
+   * Live remote skill source for a session, scoped to `only` (a bot's allowed servers) when given.
+   * Reads live connections on each call so servers that finish connecting or sign in mid-turn appear right away.
+   */
+  skillsForSession(only?: readonly string[]): RemoteSkillSource {
+    const picked = (name: string) => !only || only.includes(name);
+
+    return new McpSkillSource(() => {
+      const out: Connection[] = [];
+
+      for (const key of this.manager.keys()) {
+        const conn = this.manager.get(key);
+        if (conn && picked(conn.server)) out.push(conn);
+      }
+
+      return out;
+    }, runWithConnectionClient);
   }
 
   /**

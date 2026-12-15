@@ -203,6 +203,10 @@ export {
   type ToolProvider,
 } from './control/capabilities/providers.ts';
 export {
+  type LoadedRemoteSkill,
+  type RemoteSkillContext,
+  type RemoteSkillSource,
+  type RemoteSkillSummary,
   scanSkills,
   skillsForSession,
 } from './control/capabilities/skills/skill-tools.ts';

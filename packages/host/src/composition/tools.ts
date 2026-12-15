@@ -70,7 +70,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 ? 'built-in'
                 : scope === 'learned'
                   ? 'learned'
-                  : 'project',
+                  : scope === 'mcp'
+                    ? 'mcp'
+                    : 'project',
           }),
         onChanged: (action: 'create' | 'update') =>
           ctx.telemetry.track(
@@ -78,6 +80,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             {source: 'agent'},
           ),
       },
+      remote: reviewer
+        ? undefined
+        : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
     };
 
     const [mcp, memory] = await Promise.all([

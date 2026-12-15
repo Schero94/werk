@@ -21,3 +21,11 @@ export {
   type McpServiceOptions,
 } from './service.ts';
 export type {SecretStore} from './secrets.ts';
+export {
+  listAllSkills,
+  type McpSkillEntry,
+  type McpSkillResource,
+  McpSkillSource,
+  SKILLS_EXTENSION_ID,
+  supportsSkillsExtension,
+} from './skills.ts';
