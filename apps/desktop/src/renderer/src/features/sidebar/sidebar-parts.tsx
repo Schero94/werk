@@ -1,5 +1,6 @@
 import type {ComponentProps, ReactNode} from 'react';
 
+import {ChevronDownIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
@@ -135,6 +136,59 @@ function SidebarSection({
 }
 
 /**
+ * The sidebar's spacing, which every part follows: boxes (rows, buttons, the Local/Cloud switch) sit 8px in from each
+ * side, so text and leading icons line up 16px in; trailing icon actions end 12px in, like the header's; and a section
+ * starts with a full-strength hairline, 4px of space and a 28px caption row (`SidebarFoldRow`).
+ */
+
+/** A foldable section's caption row: the fold on the left, actions on the right, 16px and 12px in. */
+function SidebarFoldRow({className, ...props}: ComponentProps<'div'>) {
+  return (
+    <div
+      className={cn(
+        'flex h-7 items-center justify-between pr-1 pl-2',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+/** A section's caption that folds it: its name, a count, and a chevron that turns as it opens (Closed, Bots). */
+function SidebarFold({
+  open,
+  count,
+  className,
+  children,
+  ...props
+}: ComponentProps<'button'> & {open: boolean; count?: number}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      className={cn(
+        'flex cursor-pointer items-center gap-1 type-caption font-medium tracking-wide text-muted-soft uppercase hover:text-ink',
+        className,
+      )}
+      {...props}
+    >
+      {children}
+      {count !== undefined && (
+        <span className="font-normal tabular-nums">{count}</span>
+      )}
+      <ChevronDownIcon
+        size={12}
+        aria-hidden
+        className={cn(
+          'transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+          !open && '-rotate-90',
+        )}
+      />
+    </button>
+  );
+}
+
+/**
  * A project or thread row. Its actions show on hover or focus, over the timestamp. A `header` row (a project, branch or
  * worktree) is never filled, so a fill always means a thread: the selected one, or the one under the pointer.
  */
@@ -248,6 +302,8 @@ function SidebarMeta({className, ...props}: ComponentProps<'span'>) {
 
 export {
   SidebarAction,
+  SidebarFold,
+  SidebarFoldRow,
   SidebarFrame,
   SidebarLabel,
   SidebarMeta,

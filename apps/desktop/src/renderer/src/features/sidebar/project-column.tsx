@@ -303,7 +303,7 @@ export function ProjectColumn({
       {/* The workspace's own pages: compact 2-up row above the scrolling threads list. */}
       <div
         className={cn(
-          'grid shrink-0 gap-1 border-b border-hairline-soft/70 px-2.5 pb-2',
+          'grid shrink-0 gap-1 border-b border-hairline-soft px-2 pb-2',
           boardOn ? 'grid-cols-2' : 'grid-cols-1',
         )}
       >
@@ -349,13 +349,13 @@ export function ProjectColumn({
           </button>
         )}
       </div>
-      <SidebarScroll className="pt-2">
+      <SidebarScroll className="pt-1">
         {showToolbar && (
-          <div className="mb-1.5 flex items-center justify-between px-1.5">
+          <div className="flex h-7 items-center justify-between pr-1">
             {showMachineSwitch ? (
               <MachineSwitch value={side} onChange={setSide} threads={own} />
             ) : (
-              <span className="px-0.5 type-caption font-medium uppercase tracking-wide text-muted-soft">
+              <span className="pl-2 type-caption font-medium uppercase tracking-wide text-muted-soft">
                 Threads
               </span>
             )}

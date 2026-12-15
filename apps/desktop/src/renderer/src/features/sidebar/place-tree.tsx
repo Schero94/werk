@@ -12,12 +12,7 @@ import type {
 import {CloudIcon, GitBranchIcon} from 'lucide-react';
 import type {ReactNode} from 'react';
 
-import {
-  ChevronDownIcon,
-  MoreIcon,
-  SpinnerIcon,
-  TrashIcon,
-} from '@/components/icons';
+import {MoreIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -46,7 +41,7 @@ import {
 import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
 import {showMainPlaceHeader} from './project-places';
-import {SidebarAction} from './sidebar-parts';
+import {SidebarAction, SidebarFold, SidebarFoldRow} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
 import {useProjectSort} from './use-project-sort';
 import {mainMenu, worktreeMenu} from './worktree-menu';
@@ -726,58 +721,52 @@ export function PlaceTree({
       {activeWorktreeGroups}
       {pending}
       {finishedEntries.length > 0 && (
-        <div className="mt-2 border-t border-hairline-soft pt-2 opacity-[0.72] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none dark:opacity-[0.52] dark:hover:opacity-[0.92] dark:focus-within:opacity-[0.92]">
-          <div className="mb-1 flex items-center justify-between px-2">
-            <button
-              type="button"
-              aria-expanded={finishedOpen}
-              onClick={() => setFolded(finishedKey, !finishedOpen)}
-              className="flex cursor-pointer items-center gap-1 type-caption font-medium tracking-wide text-muted-soft uppercase hover:text-ink"
-            >
-              <span>Closed</span>
-              <span className="font-normal tabular-nums">
-                {finishedEntries.length}
-              </span>
-              <ChevronDownIcon
-                size={12}
-                aria-hidden
-                className={cn(
-                  'transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
-                  !finishedOpen && '-rotate-90',
-                )}
-              />
-            </button>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <SidebarAction
-                    title="Closed worktrees actions"
-                    aria-label="Closed worktrees actions"
-                  />
-                }
+        // The hairline stays at full strength; only what's under it fades, so it matches the sidebar's other dividers. It
+        // runs out to the column's left edge like theirs, but stops at the list's scrollbar lane on the right.
+        <div className="mt-2 -ml-2 border-t border-hairline-soft pt-1 pl-2">
+          <div className="opacity-[0.72] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none dark:opacity-[0.52] dark:hover:opacity-[0.92] dark:focus-within:opacity-[0.92]">
+            <SidebarFoldRow>
+              <SidebarFold
+                open={finishedOpen}
+                count={finishedEntries.length}
+                onClick={() => setFolded(finishedKey, !finishedOpen)}
               >
-                <MoreIcon size={14} />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                sideOffset={6}
-                className="min-w-44"
-              >
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={cleanupAllFinished}
+                Closed
+              </SidebarFold>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <SidebarAction
+                      title="Closed worktrees actions"
+                      aria-label="Closed worktrees actions"
+                    />
+                  }
                 >
-                  <TrashIcon size={13} />
-                  Delete all
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                  <MoreIcon size={14} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  sideOffset={6}
+                  className="min-w-44"
+                >
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={cleanupAllFinished}
+                  >
+                    <TrashIcon size={13} />
+                    Delete all
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </SidebarFoldRow>
+            {shownFinishedEntries.length > 0 && (
+              <div>
+                {shownFinishedEntries.map(({w, info}) =>
+                  renderWorktree(w, info),
+                )}
+              </div>
+            )}
           </div>
-          {shownFinishedEntries.length > 0 && (
-            <div>
-              {shownFinishedEntries.map(({w, info}) => renderWorktree(w, info))}
-            </div>
-          )}
         </div>
       )}
     </>

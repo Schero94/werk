@@ -9,8 +9,6 @@ import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   BellIcon,
   BellOffIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   ClockIcon,
   PlayIcon,
   Settings2Icon,
@@ -41,6 +39,8 @@ import {cn} from '@/lib/utils';
 
 import {
   SidebarAction,
+  SidebarFold,
+  SidebarFoldRow,
   SidebarLabel,
   SidebarRow,
   SidebarRowActions,
@@ -249,7 +249,7 @@ export function BotsSection({
   const threadById = new Map(threads.map(t => [t.id, t]));
 
   return (
-    <div className="relative shrink-0 border-t border-hairline-soft">
+    <div className="relative shrink-0 border-t border-hairline-soft px-2 pt-1">
       {open && bots.length > 0 && (
         <div
           role="separator"
@@ -274,44 +274,37 @@ export function BotsSection({
         </div>
       )}
 
-      <div className="flex h-7 items-center justify-between px-2.5">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={toggleOpen}
-          className="flex cursor-pointer items-center gap-1 type-caption font-medium tracking-wide text-muted-soft uppercase hover:text-ink"
-        >
-          {open ? (
-            <ChevronDownIcon size={12} />
-          ) : (
-            <ChevronRightIcon size={12} />
-          )}
-          <span>Bots</span>
-          {bots.length > 0 && (
-            <span className="ml-0.5 text-[10px] opacity-60">{bots.length}</span>
-          )}
+      <SidebarFoldRow>
+        <span className="flex items-center gap-1.5">
+          <SidebarFold
+            open={open}
+            count={bots.length > 0 ? bots.length : undefined}
+            onClick={toggleOpen}
+          >
+            Bots
+          </SidebarFold>
           {collapsedNeed && (
             <span
               aria-label={collapsedNeed.text}
               title={collapsedNeed.text}
-              className={cn('ml-1', collapsedNeed.dot)}
+              className={collapsedNeed.dot}
             />
           )}
-        </button>
+        </span>
         <SidebarAction
           title="New bot"
           aria-label="New bot"
           onClick={() => onNewBot()}
         >
-          <PlusIcon size={12} />
+          <PlusIcon size={13} />
         </SidebarAction>
-      </div>
+      </SidebarFoldRow>
 
       {open && bots.length > 0 && (
         <div
           ref={listRef}
           style={{maxHeight: height}}
-          className="space-y-0.5 overflow-y-auto px-1.5 pb-1.5 [scrollbar-width:thin]"
+          className="flex flex-col gap-px overflow-y-auto pb-2 [scrollbar-width:thin]"
         >
           {bots.map(bot => {
             const thread = threadById.get(bot.threadId);
@@ -418,7 +411,7 @@ export function BotsSection({
       )}
 
       {open && bots.length === 0 && (
-        <div className="px-2.5 pt-1 pb-2.5">
+        <div className="pt-1 pb-2">
           <div className="rounded-[10px] border border-hairline-soft bg-gradient-to-b from-floor-hover/60 to-floor-hover/20 p-3">
             <div className="flex items-center gap-1.5">
               {HERO_FACES.map(b => (

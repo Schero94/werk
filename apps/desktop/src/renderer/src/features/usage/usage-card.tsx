@@ -41,14 +41,17 @@ export function UsageCard({
           : "Usage: what n8n Loop's model calls cost, day by day"
       }
       className={cn(
-        'flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 text-left type-small font-medium text-body-strong',
+        'flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-(--radius-sm) px-2 text-left type-small font-medium text-body-strong',
         'transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out)',
         'hover:bg-floor-hover hover:text-ink focus-visible:outline-3 focus-visible:outline-focus-ring focus-visible:outline-solid [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
         active &&
           'selected bg-selected text-ink hover:bg-selected [&_svg]:text-ink',
       )}
     >
-      <DollarIcon size={14} className="shrink-0" />
+      {/* A 16px slot like a row's icon, so "Usage" lines up with the rows' names. */}
+      <span className="flex w-4 shrink-0 justify-center">
+        <DollarIcon size={14} />
+      </span>
       Usage
       <span className="ml-auto flex min-w-0 items-center gap-2">
         {/* Mounted once data arrives, so the bars grow in with it. */}
