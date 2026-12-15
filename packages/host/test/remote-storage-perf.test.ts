@@ -199,8 +199,8 @@ describe('RemoteStorage caching, coalescing, retries, and SSE push', () => {
     }
   });
 
-  it('PGlite worker storage meets throughput and memory bounds under bursty thread reads/writes', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'loop-pglite-perf-'));
+  it('Local Postgres storage meets throughput and memory bounds under bursty thread reads/writes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'loop-pg-perf-'));
 
     try {
       const opened = await openStorage(dir, true);

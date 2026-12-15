@@ -572,7 +572,7 @@ export class AccountSyncTransfer {
   }
 
   /**
-   * Incremental, chunked copy-down of the remote account into local PGlite + blobs (merge mode so local-only
+   * Incremental, chunked copy-down of the remote account into local Postgres + blobs (merge mode so local-only
    * threads and projects are never wiped when sign-in upload was skipped or disabled).
    */
   async copyAccountToLocal(

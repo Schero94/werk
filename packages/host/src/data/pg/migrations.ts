@@ -2,7 +2,7 @@ import type {Sql} from './sql';
 
 /**
  * The schema, as numbered plain-SQL steps run once each, in order, each in its own transaction. They're written for
- * both PGlite and Cloud SQL, so they use nothing either lacks. Add, never edit: a new column comes in a new step before
+ * both local Postgres and Cloud SQL, so they use nothing either lacks. Add, never edit: a new column comes in a new step before
  * anything stops writing the old one, and a column is only dropped a release after nothing reads it, so an older server
  * still runs against a newer schema and a deploy can be rolled back.
  *
@@ -106,7 +106,7 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
     id: 3,
     name: 'shared_tenant_tables',
     sql: `
-      -- Scope all storage tables by account_id (default 'local' for single-user PGlite) so cloud accounts share one
+      -- Scope all storage tables by account_id (default 'local' for single-user local Postgres) so cloud accounts share one
       -- schema and one Postgres connection pool with Row-Level Security enforcing tenant isolation.
 
       update records set account_id = 'local' where account_id is null or account_id = '';

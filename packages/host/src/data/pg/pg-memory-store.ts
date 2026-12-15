@@ -67,7 +67,7 @@ function memorySearchText(entry: MemoryEntry): string {
 }
 
 /**
- * Postgres/PGlite-backed `MemoryStore`: stores explicit long-term memories as individual rows in `memories` and
+ * Postgres-backed `MemoryStore`: stores explicit long-term memories as individual rows in `memories` and
  * proposals in `memory_proposals` (both scoped by `account_id` + RLS), with a GIN `tsvector` index for full-text
  * search. On first access for an account, idempotently migrates any existing entries/proposals from
  * `documents['memory/memory.json']` into the tables.
@@ -86,7 +86,7 @@ export class PgMemoryStore implements MemoryStore {
 
   /**
    * One-time idempotent migration from `documents['memory/memory.json']` into `memories` & `memory_proposals`.
-   * Runs under the tenant's `Sql` (so RLS applies cleanly on both PGlite and Cloud SQL) and records completion in
+   * Runs under the tenant's `Sql` (so RLS applies cleanly on both local Postgres and Cloud SQL) and records completion in
    * `meta['memories_table_migrated']`. Existing `documents['memory/memory.json']` is left intact for rollback safety.
    */
   async ensureMigrated(): Promise<void> {

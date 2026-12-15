@@ -83,11 +83,11 @@ function makeEvents(threadId: string, count: number): CoreEvent[] {
 }
 
 describe('End-to-end overhaul verification: simple & complex seeds', () => {
-  it('Simple seed: PGlite relaxedDurability persists across CHECKPOINT close/reopen, RemoteStorage + RemoteSyncWatcher sync cleanly', async () => {
+  it('Simple seed: local Postgres persists across close/reopen, RemoteStorage + RemoteSyncWatcher sync cleanly', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'loop-e2e-simple-'));
     const dbDir = join(dir, 'pg');
 
-    // 1. Open PGlite, write simple seed, close (runs CHECKPOINT), reopen and verify durability.
+    // 1. Open local Postgres, write simple seed, close, reopen and verify durability.
     const pg1 = await openLocalPostgres(dbDir);
     await migrate(pg1);
 
@@ -272,7 +272,7 @@ describe('End-to-end overhaul verification: simple & complex seeds', () => {
     }
   });
 
-  it('Complex seed: 10 projects, 120 threads, 3,600+ events — PGlite throughput, defensive cache cloning, clock_timestamp leases, and multi-device sync', async () => {
+  it('Complex seed: 10 projects, 120 threads, 3,600+ events: local Postgres throughput, defensive cache cloning, clock_timestamp leases, and multi-device sync', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'loop-e2e-complex-'));
     const dbDir = join(dir, 'pg');
     const pg = await openLocalPostgres(dbDir);

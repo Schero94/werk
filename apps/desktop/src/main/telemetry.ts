@@ -22,7 +22,7 @@ let handlersAttached = false;
 /**
  * Checks local opt-out state synchronously so opted-out desktop installs never
  * emit startup events (`app_opened`, `cloud_signed_in`, errors) before the host
- * or PGlite finishes booting.
+ * or local Postgres finishes booting.
  */
 function isLocallyOptedOut(userDataDir: string): boolean {
   try {

@@ -205,7 +205,7 @@ export class DataStore {
   /**
    * Runs `fn`, coalescing any `commit()` calls inside it into a single batch when the outermost `batch` exits.
    * When `after` returns a promise, backend persistence waits for it before writing so interactive reads (like opening
-   * a thread) aren't queued behind metadata writes on single-connection backends like PGlite.
+   * a thread) aren't queued behind metadata writes on the local database.
    */
   batch<T>(
     fn: () => T,

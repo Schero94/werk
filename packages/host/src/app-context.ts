@@ -1358,7 +1358,7 @@ export class AppContext {
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
     parentId: string | null = null,
   ): void {
-    // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it on PGlite.
+    // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
     let release!: () => void;
     const sessionReady = new Promise<void>(resolve => {
       release = resolve;
@@ -1515,8 +1515,8 @@ export class AppContext {
 }
 
 /**
- * Single source of truth for MCP server configs: `mcp/servers.json` in `storage.documents` (Postgres when signed in,
- * local PGlite when offline). On a local host, if the database has no document yet and a legacy `~/.n8n-loop/mcp.json`
+ * Single source of truth for MCP server configs: `mcp/servers.json` in `storage.documents` (cloud Postgres when signed in,
+ * local Postgres when offline). On a local host, if the database has no document yet and a legacy `~/.n8n-loop/mcp.json`
  * exists on disk, its servers are imported once into the database and the file is never read or written again.
  */
 async function openMcpConfig(

@@ -337,7 +337,7 @@ export class SettingsStore {
 
   /**
    * Mirrors `telemetryEnabled === false` to a lightweight marker file in `dataDir`
-   * so Electron main can honor opt-out synchronously before PGlite/host startup.
+   * so Electron main can honor opt-out synchronously before Postgres/host startup.
    */
   private syncTelemetryOptOutMarker(): void {
     if (this.cloudOnly) return;

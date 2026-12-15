@@ -15,7 +15,6 @@ import {join, resolve} from 'node:path';
 
 import EmbeddedPostgresImport from 'embedded-postgres';
 
-import {migratePgliteCluster, needsPgliteMigration} from './migrate-pglite';
 import {ServerSql} from './server-sql';
 import type {Sql, SqlValue} from './sql';
 
@@ -342,6 +341,30 @@ class EmbeddedPostgresSql implements Sql {
   }
 }
 
+/** The PostgreSQL major version bundled by `embedded-postgres`. */
+const EMBEDDED_PG_MAJOR = '17';
+
+/**
+ * Refuses a database this Postgres can't open, with words the user can act on. Releases before 0.1.56 kept data in
+ * PGlite (Postgres 18 files), and later ones moved it into Postgres 17 on first launch. That step is gone, so a folder
+ * no newer version has opened has to go through one of those first.
+ */
+export function assertSupportedCluster(pgDir: string): void {
+  let version: string;
+
+  try {
+    version = readFileSync(join(pgDir, 'PG_VERSION'), 'utf8').trim();
+  } catch {
+    return;
+  }
+
+  if (!version || version === EMBEDDED_PG_MAJOR) return;
+
+  throw new Error(
+    `Your data at ${pgDir} is from an older n8n Loop (database version ${version}) that this version can't open. Install any n8n Loop from 0.1.56 to 0.1.78, open it once to upgrade your data, then update again.`,
+  );
+}
+
 /**
  * Opens a local native Postgres database:
  * - When `N8N_LOOP_LOCAL_PG_URL` is set and `dir` does NOT already contain its own on-disk Postgres cluster
@@ -367,11 +390,7 @@ export async function openLocalPostgres(dir?: string): Promise<Sql> {
   const persistent = Boolean(dir);
   const databaseDir = dir ?? mkdtempSync(join(tmpdir(), 'n8n-loop-pg-'));
 
-  if (persistent && needsPgliteMigration(databaseDir)) {
-    await migratePgliteCluster(databaseDir, stagingDir =>
-      startEmbeddedPostgres({databaseDir: stagingDir, persistent: true}),
-    );
-  }
+  if (persistent) assertSupportedCluster(databaseDir);
 
   const cluster = await startEmbeddedPostgres({databaseDir, persistent});
 

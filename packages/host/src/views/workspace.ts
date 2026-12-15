@@ -138,7 +138,7 @@ export async function sessionView(
     }
   }
 
-  // Don't block opening a thread on loading months of usage logs from PGlite; warm once in the background and refresh the cost badge.
+  // Don't block opening a thread on loading months of usage logs from the database; warm once in the background and refresh the cost badge.
   if (threadId && !ctx.usage.isLoaded && !warmingUsage.has(ctx.usage)) {
     warmingUsage.add(ctx.usage);
     void ctx.usage.load().then(

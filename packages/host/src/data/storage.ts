@@ -52,7 +52,7 @@ export interface Storage {
   /** Removes sync tombstones older than `olderThanMs` (epoch ms). Returns the number pruned. */
   pruneTombstones?(olderThanMs: number): Promise<number>;
   /**
-   * Reclaims space after deletions. `'full'` rewrites tables to shrink disk files (only on single-user local PGlite);
+   * Reclaims space after deletions. `'full'` rewrites tables to shrink disk files (only on single-user local Postgres);
    * `'standard'` runs plain `VACUUM` (best-effort).
    */
   compact?(mode?: 'standard' | 'full'): Promise<void>;
