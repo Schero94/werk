@@ -16,6 +16,13 @@ import {
 import {type ReactElement, type ReactNode, useState} from 'react';
 
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -451,6 +458,98 @@ function SmallSelect({
   );
 }
 
+/** A pill under the message, Linear-style: an icon and the current value, opening a menu. */
+const PILL =
+  'flex h-7 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-2 text-[11.5px] text-muted-ink ring-1 ring-hairline-soft hover:bg-floor-hover hover:text-ink data-[popup-open]:bg-floor-hover data-[popup-open]:text-ink';
+
+function Pill({
+  icon,
+  label,
+  ariaLabel,
+  children,
+}: {
+  icon: ReactNode;
+  label: string;
+  ariaLabel: string;
+  children: ReactNode;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            aria-label={`${ariaLabel}: ${label}`}
+            className={cn(PILL, 'min-w-0')}
+          />
+        }
+      >
+        <span className="shrink-0">{icon}</span>
+        <span className="truncate">{label}</span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-48">
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** A clock time like 9 AM or 11:25 PM, in the user's locale. */
+function clockLabel(time: string) {
+  const [h, m] = time.split(':').map(Number);
+
+  return new Date(2000, 0, 1, h ?? 0, m ?? 0).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: m ? '2-digit' : undefined,
+  });
+}
+
+/** Today, Tomorrow, or a short date for a one-off draft. */
+function dayLabel(date: string) {
+  const [y, mo, d] = date.split('-').map(Number);
+  const at = new Date(y ?? 0, (mo ?? 1) - 1, d ?? 1);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.round((at.getTime() - today.getTime()) / 86_400_000);
+
+  if (days === 0) return 'Today';
+
+  if (days === 1) return 'Tomorrow';
+
+  return at.toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+/** What the When pill says for the draft. */
+function whenPillLabel(d: Draft) {
+  if (d.kind === 'once') return `${dayLabel(d.date)} ${clockLabel(d.time)}`;
+
+  if (d.kind === 'hourly')
+    return `:${String(d.minute).padStart(2, '0')} past the hour`;
+
+  return clockLabel(d.time);
+}
+
+const REPEAT_LABEL: Record<Kind, string> = {
+  once: 'Once',
+  hourly: 'Hourly',
+  daily: 'Daily',
+  weekdays: 'Weekdays',
+  weekly: 'Weekly',
+};
+
+/** Next Monday at 9 AM, a week out when it's Monday already. */
+function nextMondayNine(now = Date.now()) {
+  const d = new Date(now);
+  d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
+  d.setHours(9, 0, 0, 0);
+
+  return onceScheduleAt(d.getTime());
+}
+
 function ScheduleForm({
   draft,
   saving,
@@ -466,8 +565,13 @@ function ScheduleForm({
   onSave: () => void;
   onCancel: () => void;
 }) {
-  const pick = (at: {date: string; time: string}) =>
-    onChange({date: at.date, time: at.time});
+  // A one-off shows its date and time fields only once the user asks to pick them; the presets cover the rest.
+  const [custom, setCustom] = useState(false);
+
+  const pick = (at: {date: string; time: string}) => {
+    onChange({kind: 'once', date: at.date, time: at.time});
+    setCustom(false);
+  };
 
   const time = (
     <input
@@ -504,25 +608,63 @@ function ScheduleForm({
         }}
         className="block w-full resize-none bg-transparent text-[12.5px] text-ink placeholder:text-muted-soft/70 focus:outline-none"
       />
-      <SmallSelect
-        label="Repeat"
-        value={draft.kind}
-        options={KINDS}
-        onChange={v => onChange({kind: v as Kind})}
-        className="w-full"
-      />
-      {draft.kind === 'once' && (
-        <div className="grid grid-cols-[1fr_auto] gap-1.5">
-          <input
-            type="date"
-            aria-label="Date"
-            value={draft.date}
-            onChange={e => e.target.value && onChange({date: e.target.value})}
-            className={cn(FIELD, 'min-w-0')}
+      {/* A one-off says when in its own pill; a repeating one puts its fields beside the Repeat pill instead. */}
+      <div className="flex items-center gap-1">
+        {draft.kind === 'once' && (
+          <Pill
+            icon={<BellIcon size={11} />}
+            label={whenPillLabel(draft)}
+            ariaLabel="When"
+          >
+            {(
+              [
+                ['In 30 minutes', () => inMinutes(30)],
+                ['In 1 hour', () => inMinutes(60)],
+                ['In 3 hours', () => inMinutes(180)],
+                ['Tomorrow, 9 AM', () => tomorrowNine()],
+                ['Next Monday, 9 AM', () => nextMondayNine()],
+              ] as const
+            ).map(([label, at]) => (
+              <DropdownMenuItem key={label} onClick={() => pick(at())}>
+                {label}
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setCustom(true)}>
+              Pick a date and time…
+            </DropdownMenuItem>
+          </Pill>
+        )}
+        <span className="shrink-0">
+          <Pill
+            icon={<RepeatIcon size={11} />}
+            label={REPEAT_LABEL[draft.kind]}
+            ariaLabel="Repeat"
+          >
+            {KINDS.map(k => (
+              <DropdownMenuItem
+                key={k.value}
+                onClick={() => onChange({kind: k.value})}
+              >
+                {k.value === 'once' ? "Don't repeat" : k.label}
+              </DropdownMenuItem>
+            ))}
+          </Pill>
+        </span>
+        {(draft.kind === 'daily' || draft.kind === 'weekdays') && time}
+        {draft.kind === 'hourly' && (
+          <SmallSelect
+            label="Minute"
+            value={String(draft.minute)}
+            options={MINUTES.map(m => ({
+              value: String(m),
+              label: `At :${String(m).padStart(2, '0')}`,
+            }))}
+            onChange={v => onChange({minute: Number(v)})}
+            className="min-w-0 flex-1"
           />
-          {time}
-        </div>
-      )}
+        )}
+      </div>
       {draft.kind === 'weekly' && (
         <div className="grid grid-cols-[1fr_auto] gap-1.5">
           <SmallSelect
@@ -535,37 +677,16 @@ function ScheduleForm({
           {time}
         </div>
       )}
-      {(draft.kind === 'daily' || draft.kind === 'weekdays') && time}
-      {draft.kind === 'hourly' && (
-        <SmallSelect
-          label="Minute"
-          value={String(draft.minute)}
-          options={MINUTES.map(m => ({
-            value: String(m),
-            label: `At :${String(m).padStart(2, '0')} past the hour`,
-          }))}
-          onChange={v => onChange({minute: Number(v)})}
-          className="w-full"
-        />
-      )}
-      {draft.kind === 'once' && (
-        <div className="flex flex-wrap items-center gap-1">
-          {(
-            [
-              ['In 30m', () => inMinutes(30)],
-              ['In 1h', () => inMinutes(60)],
-              ['Tomorrow 9 AM', () => tomorrowNine()],
-            ] as const
-          ).map(([label, at]) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => pick(at())}
-              className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 text-[11px] text-muted-soft ring-1 ring-hairline-soft hover:bg-floor-hover hover:text-ink"
-            >
-              {label}
-            </button>
-          ))}
+      {draft.kind === 'once' && custom && (
+        <div className="grid grid-cols-[1fr_auto] gap-1.5">
+          <input
+            type="date"
+            aria-label="Date"
+            value={draft.date}
+            onChange={e => e.target.value && onChange({date: e.target.value})}
+            className={cn(FIELD, 'min-w-0')}
+          />
+          {time}
         </div>
       )}
       {error && (
@@ -573,7 +694,10 @@ function ScheduleForm({
           {error}
         </p>
       )}
-      <div className="flex items-center justify-end gap-1.5 pt-0.5">
+      <div className="flex items-center gap-1.5 pt-0.5">
+        <span className="min-w-0 flex-1 truncate text-[11px] text-muted-soft">
+          ⌘↵ to add
+        </span>
         <button
           type="button"
           onClick={onCancel}
