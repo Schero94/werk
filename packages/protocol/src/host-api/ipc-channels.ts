@@ -274,6 +274,9 @@ export const invokeChannels = {
   todosUnlinkThread: 'todos:unlink-thread',
   todosPostComment: 'todos:post-comment',
   todosUpdateSource: 'todos:update-source',
+  voiceRealtimeConnect: 'voice:realtime-connect',
+  voiceMicStatus: 'voice:mic-status',
+  voiceRequestMicPermission: 'voice:request-mic-permission',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -315,4 +318,5 @@ export const pushChannels = {
   accountChanged: 'account:changed',
   scriptsChanged: 'scripts:changed',
   todosChanged: 'todos:changed',
+  voiceToggle: 'voice:toggle',
 } as const;

@@ -89,6 +89,8 @@ const LOCAL_ONLY_INVOKES = [
   'accountStorageUsage',
   'accountOptimizeStorage',
   'syncGhToken',
+  'voiceMicStatus',
+  'voiceRequestMicPermission',
 ] as const satisfies readonly InvokeName[];
 
 /**
@@ -113,6 +115,7 @@ const LOCAL_ONLY_PUSHES = [
   'themesChanged',
   'accountChanged',
   'scriptsChanged',
+  'voiceToggle',
 ] as const satisfies readonly PushName[];
 
 export type LocalInvokeName = (typeof LOCAL_ONLY_INVOKES)[number];

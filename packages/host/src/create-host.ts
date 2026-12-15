@@ -30,6 +30,7 @@ import {threadRoutineHandlers} from './handlers/thread-routine-handlers';
 import {todoHandlers} from './handlers/todo-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
+import {voiceHandlers} from './handlers/voice-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
 import {startCredentialCheck} from './settings-apply';
@@ -70,6 +71,7 @@ function hostHandlers(ctx: AppContext) {
     ...agentSessionsHandlers(ctx),
     ...commitMessageHandlers(ctx),
     ...terminalHandlers(ctx),
+    ...voiceHandlers(ctx),
   };
 }
 
