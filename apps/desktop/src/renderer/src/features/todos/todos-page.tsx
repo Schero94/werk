@@ -189,9 +189,9 @@ function TaskRow({
       />
 
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
+        <div className="flex h-5 items-center gap-2">
           <span
-            className={`truncate text-[13.5px] leading-snug ${
+            className={`truncate text-[13.5px] leading-5 ${
               task.completed || task.dismissed
                 ? 'text-muted-soft line-through'
                 : 'text-ink'
@@ -226,8 +226,10 @@ function TaskRow({
         )}
       </div>
 
-      {/* Right side: subtle metadata & hover Run button */}
-      <div className="flex shrink-0 items-center gap-2 pt-0.5">
+      {/* Right side: subtle metadata & hover Run button. The button always takes its space and only fades in, so
+          hovering never changes the row's size: a row that grew on hover pushed the rows below it out from under the
+          pointer, which un-hovered it, which shrank it again. */}
+      <div className="flex h-5 shrink-0 items-center gap-2">
         {!task.thread && !task.completed && !task.dismissed && (
           <button
             type="button"
@@ -235,7 +237,7 @@ function TaskRow({
               e.stopPropagation();
               onRunInLoop();
             }}
-            className="hidden rounded-md border border-hairline bg-surface px-2 py-0.5 text-[11px] font-medium text-muted-ink transition-colors hover:border-hairline-strong hover:text-ink group-hover:inline-flex"
+            className="inline-flex h-5 items-center rounded-md border border-hairline bg-surface px-2 text-[11px] font-medium leading-none text-muted-ink opacity-0 transition-[color,border-color,opacity] hover:border-hairline-strong hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
           >
             Run
           </button>
@@ -561,7 +563,7 @@ export function TodosPage({
                 title="Sync connected task sources"
               >
                 {snapshot?.syncing ? (
-                  <SpinnerIcon size={12} />
+                  <SpinnerIcon size={13} />
                 ) : (
                   <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
                     <path
@@ -690,7 +692,7 @@ export function TodosPage({
                   <h2 className="mb-1.5 px-3 text-[11px] font-medium uppercase tracking-wide text-amber-400/90">
                     Needs your attention
                   </h2>
-                  <div className="space-y-0.5">
+                  <div>
                     {attentionTasks.map(task => (
                       <TaskRow
                         key={task.id}
@@ -715,7 +717,7 @@ export function TodosPage({
                       To do
                     </h2>
                   )}
-                  <div className="space-y-0.5">
+                  <div>
                     {regularTasks.map(task => (
                       <TaskRow
                         key={task.id}

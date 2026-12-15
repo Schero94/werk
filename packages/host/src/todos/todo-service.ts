@@ -353,7 +353,9 @@ export class TodoService {
       }
     }
 
-    items.sort((a, b) => b.updatedAt - a.updatedAt);
+    // Newest first by when the task appeared, not when it last changed: sorting by updatedAt moved a task to the top
+    // of the list every time it was edited, ticked or planned, so rows jumped under the pointer.
+    items.sort((a, b) => b.createdAt - a.createdAt);
 
     return {
       tasks: items,
