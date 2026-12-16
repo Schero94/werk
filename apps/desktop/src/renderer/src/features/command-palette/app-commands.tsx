@@ -8,6 +8,7 @@ import {
   CpuIcon,
   FileDiffIcon,
   FileInputIcon,
+  FolderGit2Icon,
   FolderIcon,
   GitBranchPlusIcon,
   LifeBuoyIcon,
@@ -109,6 +110,8 @@ export interface AppCommandsInput {
   newThread?: () => void;
   /** Set when the open project is a git repository: picks or names a branch for a new worktree. */
   newWorktree?: () => void;
+  /** Set when the open project has git or worktrees: opens the worktree manager. */
+  manageWorktrees?: () => void;
   openThread: (id: string) => void;
   toggleSidebar: () => void;
   /** Absent while the Tasks feature flag is off. */
@@ -205,6 +208,16 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <GitBranchPlusIcon />,
       keywords: 'git branch checkout',
       run: a.newWorktree,
+    });
+
+  if (a.manageWorktrees)
+    actions.push({
+      id: 'manage-worktrees',
+      group: 'Actions',
+      label: 'Manage worktrees…',
+      icon: <FolderGit2Icon />,
+      keywords: 'git branch checkout outside import delete clean',
+      run: a.manageWorktrees,
     });
 
   if (a.switchProject && (a.projects?.length ?? 0) > 1) {

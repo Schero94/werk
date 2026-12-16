@@ -140,8 +140,10 @@ import {tabToOpen} from '@/features/settings/shown-tabs';
 import {
   BotsSection,
   cachedWorktreeStatus,
+  canManageWorktrees,
   canNewWorktree,
   fitSidebarWidth,
+  requestManageWorktrees,
   requestNewWorktree,
   Sidebar,
   SidebarResizeHandle,
@@ -2794,6 +2796,13 @@ export function App() {
           ? () => {
               toThread();
               requestNewWorktree(project.id);
+            }
+          : undefined,
+      manageWorktrees:
+        project && canManageWorktrees(project.id)
+          ? () => {
+              toThread();
+              requestManageWorktrees(project.id);
             }
           : undefined,
       openThread: id => {
