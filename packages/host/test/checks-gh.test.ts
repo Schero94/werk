@@ -17,8 +17,89 @@ import {
   parsePrComments,
   parsePrView,
   parseReviewThreads,
+  parseStack,
   postCommentArgs,
+  stackPrsQuery,
+  withStackPrs,
 } from '../src/handlers/checks-gh.ts';
+
+test('parseStack reads gh stack view --json, and withStackPrs fills in what GitHub says of its pull requests', () => {
+  const stack = parseStack(
+    JSON.stringify({
+      trunk: 'main',
+      currentBranch: 's2',
+      branches: [
+        {name: 's1', isMerged: true, pr: {number: 1, url: 'https://x/1'}},
+        {name: 's2', isCurrent: true, pr: {number: 2}},
+        {name: 's3', needsRebase: true},
+      ],
+    }),
+    'acme/app',
+  )!;
+
+  assert.deepEqual(
+    stack.branches.map(b => [b.name, b.current, b.merged, b.needsRebase]),
+    [
+      ['s1', false, true, false],
+      ['s2', true, false, false],
+      ['s3', false, false, true],
+    ],
+  );
+
+  assert.equal(stack.branches[0]!.pr!.url, 'https://x/1');
+  assert.equal(
+    stack.branches[1]!.pr!.url,
+    'https://github.com/acme/app/pull/2',
+  );
+
+  assert.equal(stack.branches[2]!.pr, null);
+  assert.match(stackPrsQuery([1, 2]), /pr1: pullRequest\(number: 1\).*pr2:/);
+
+  const rollup = (state: string) => ({
+    nodes: [{commit: {statusCheckRollup: {state}}}],
+  });
+
+  const filled = withStackPrs(
+    stack,
+    JSON.stringify({
+      data: {
+        repository: {
+          pr1: {title: 'One', isDraft: false, commits: rollup('SUCCESS')},
+          pr2: {
+            title: 'Two',
+            isDraft: true,
+            state: 'CLOSED',
+            url: 'https://ghe.acme.dev/acme/app/pull/2',
+            commits: rollup('ERROR'),
+          },
+        },
+      },
+    }),
+  );
+
+  assert.deepEqual(
+    filled.branches.map(
+      b => b.pr && [b.pr.title, b.pr.draft, b.pr.closed, b.pr.checks],
+    ),
+    [['One', false, false, 'success'], ['Two', true, true, 'failure'], null],
+  );
+
+  assert.equal(
+    filled.branches[1]!.pr!.url,
+    'https://ghe.acme.dev/acme/app/pull/2',
+  );
+
+  assert.equal(withStackPrs(stack, 'not json'), stack);
+});
+
+test('parseStack takes anything that is not a stack as none', () => {
+  assert.equal(
+    parseStack('✗ current branch "x" is not part of a stack', 'a/b'),
+    null,
+  );
+
+  assert.equal(parseStack('{"branches":[]}', 'a/b'), null);
+});
 
 test('parsePrView reads gh pr view --json into PullRequestInfo', () => {
   const pr = parsePrView(

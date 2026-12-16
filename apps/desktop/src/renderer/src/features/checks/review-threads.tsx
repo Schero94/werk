@@ -4,7 +4,8 @@ import type {
   PrThread,
 } from '@n8n-loop/protocol/host-api/checks';
 import type {Place} from '@n8n-loop/protocol/host-api/inputs';
-import {CheckIcon, ExternalLinkIcon} from 'lucide-react';
+import {CheckIcon, ChevronRightIcon, ExternalLinkIcon} from 'lucide-react';
+import {useState} from 'react';
 
 import {oneOf, useStoredState} from '@/app/use-stored-state';
 import {useArtifacts} from '@/features/artifacts/context';
@@ -161,6 +162,8 @@ export function ReviewThreads({
     oneOf(THREAD_FILTERS),
   );
 
+  const [open, setOpen] = useState(true);
+
   if (threads.length === 0) return null;
 
   const counts = {
@@ -180,9 +183,18 @@ export function ReviewThreads({
   return (
     <div className="flex flex-col gap-2 px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-muted-soft">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(o => !o)}
+          className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-muted-soft hover:text-ink"
+        >
+          <ChevronRightIcon
+            size={12}
+            className={cn('shrink-0 transition-transform', open && 'rotate-90')}
+          />
           Review threads
-        </span>
+        </button>
         <div className="flex items-center gap-1">
           {tabs.map(t => (
             <button
@@ -202,7 +214,7 @@ export function ReviewThreads({
         </div>
       </div>
 
-      {visible.length === 0 ? (
+      {!open ? null : visible.length === 0 ? (
         <p className="py-1 text-[12px] text-muted-soft">
           No {filter === 'all' ? '' : `${filter} `}threads.
         </p>

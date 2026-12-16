@@ -47,6 +47,7 @@ if (a === 'repo' && b === 'view') {
   process.stdout.write(JSON.stringify({number: 7, title: 'T', state: 'OPEN', url: 'https://github.com/acme/app/pull/7',
     isDraft: false, reviewDecision: null, mergeStateStatus: null, mergeable: null, baseRefName: 'main', headRefName: head}));
 } else if (a === 'pr' && b === 'checks') process.stdout.write('[]');
+else if (a === 'stack' && mode === 'stack') process.stdout.write('{"trunk":"main","branches":[{"name":"feat","isCurrent":true,"pr":{"number":7}}]}');
 else if (a === 'api' && b === 'user') process.stdout.write('octocat\\n');
 else if (a === 'api' && b === 'graphql' && args.some(x => x.startsWith('query=query'))) process.stdout.write('{"data":{}}');
 else if (mode === 'fail') fail('HTTP 404\\n');
@@ -270,6 +271,40 @@ test('getChecks tells the default branch from a branch with no pull request yet,
     assert.deepEqual(await host.handlers.getChecks(feat), {
       kind: 'unavailable',
       reason: 'no-auth',
+    });
+  } finally {
+    delete process.env.FAKE_GH_MODE;
+  }
+
+  await host.dispose(0);
+});
+
+test('getChecks carries the gh stack the branch is in, and none outside a stack', async () => {
+  const {host, feat} = await setup();
+  const outside = await host.handlers.getChecks(feat);
+  assert.equal(outside.kind === 'pr' && outside.stack, undefined);
+  process.env.FAKE_GH_MODE = 'stack';
+
+  try {
+    const view = await host.handlers.getChecks(feat);
+    assert.deepEqual(view.kind === 'pr' && view.stack, {
+      trunk: 'main',
+      branches: [
+        {
+          name: 'feat',
+          current: true,
+          merged: false,
+          needsRebase: false,
+          pr: {
+            number: 7,
+            url: 'https://github.com/acme/app/pull/7',
+            title: null,
+            draft: false,
+            closed: false,
+            checks: null,
+          },
+        },
+      ],
     });
   } finally {
     delete process.env.FAKE_GH_MODE;

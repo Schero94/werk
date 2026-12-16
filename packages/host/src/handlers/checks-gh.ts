@@ -1,6 +1,7 @@
 import {
   CheckRun,
   type PrComment,
+  type PrStack,
   type PrThread,
   PullRequestInfo,
 } from '@n8n-loop/protocol/host-api/checks';
@@ -35,6 +36,128 @@ export function parsePrView(json: string): PullRequestInfo {
 /** `gh pr checks --json ...`'s stdout, as our `CheckRun`s. */
 export function parseChecks(json: string): CheckRun[] {
   return z.array(CheckRun).parse(JSON.parse(json));
+}
+
+/** `gh stack view --json`'s shape, trimmed to what we read. */
+const GhStack = z.object({
+  trunk: z.string(),
+  branches: z.array(
+    z.object({
+      name: z.string(),
+      isCurrent: z.boolean().optional(),
+      isMerged: z.boolean().optional(),
+      needsRebase: z.boolean().optional(),
+      pr: z.object({number: z.number(), url: z.string().optional()}).nullish(),
+    }),
+  ),
+});
+
+/**
+ * `gh stack view --json`'s stdout, as our `PrStack` with each pull request's title and checks still unknown; null
+ * when it isn't a stack, e.g. the extension's own message that the branch is in none.
+ */
+export function parseStack(stdout: string, repo: string): PrStack | null {
+  let json: unknown;
+
+  try {
+    json = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+
+  const stack = GhStack.safeParse(json);
+  if (!stack.success) return null;
+
+  return {
+    trunk: stack.data.trunk,
+    branches: stack.data.branches.map(b => ({
+      name: b.name,
+      current: b.isCurrent ?? false,
+      merged: b.isMerged ?? false,
+      needsRebase: b.needsRebase ?? false,
+      pr: b.pr
+        ? {
+            number: b.pr.number,
+            url: b.pr.url ?? `https://github.com/${repo}/pull/${b.pr.number}`,
+            title: null,
+            draft: false,
+            closed: false,
+            checks: null,
+          }
+        : null,
+    })),
+  };
+}
+
+/** One GraphQL query for the title, state, address and checks of each of these pull requests. */
+export function stackPrsQuery(numbers: number[]): string {
+  const prs = numbers.map(
+    n =>
+      `pr${n}: pullRequest(number: ${n}) { title isDraft state url commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`,
+  );
+
+  return `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${prs.join(' ')} } }`;
+}
+
+/** A `stackPrsQuery` response's shape. */
+interface StackPrsResponse {
+  data?: {
+    repository?: Record<
+      string,
+      {
+        title: string;
+        isDraft: boolean;
+        state?: string;
+        url?: string;
+        commits?: {
+          nodes?: {commit?: {statusCheckRollup?: {state: string} | null}}[];
+        };
+      } | null
+    >;
+  };
+}
+
+const ROLLUP: Record<string, 'success' | 'failure' | 'pending'> = {
+  SUCCESS: 'success',
+  FAILURE: 'failure',
+  ERROR: 'failure',
+  PENDING: 'pending',
+  EXPECTED: 'pending',
+};
+
+/** The stack with what a `stackPrsQuery` response says of its pull requests; one it doesn't name stays as it was. */
+export function withStackPrs(stack: PrStack, json: string): PrStack {
+  let prs: NonNullable<StackPrsResponse['data']>['repository'];
+
+  try {
+    prs = (JSON.parse(json) as StackPrsResponse).data?.repository;
+  } catch {
+    return stack;
+  }
+
+  if (!prs) return stack;
+
+  return {
+    ...stack,
+    branches: stack.branches.map(b => {
+      const found = b.pr && prs[`pr${b.pr.number}`];
+      if (!b.pr || !found) return b;
+      const rollup = found.commits?.nodes?.[0]?.commit?.statusCheckRollup;
+
+      return {
+        ...b,
+        pr: {
+          ...b.pr,
+          // GitHub's own address is right on any host; the one made up without it assumes github.com.
+          url: found.url ?? b.pr.url,
+          title: found.title,
+          draft: found.isDraft,
+          closed: found.state === 'CLOSED',
+          checks: (rollup && ROLLUP[rollup.state]) ?? null,
+        },
+      };
+    }),
+  };
 }
 
 /** A GraphQL comment node's shape, trimmed to what we read. */

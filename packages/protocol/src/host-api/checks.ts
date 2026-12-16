@@ -74,13 +74,51 @@ export const PullRequestInfo = z.object({
 });
 export type PullRequestInfo = z.infer<typeof PullRequestInfo>;
 
+/** The chain of branches `gh stack` keeps for a checkout's branch, each building on the one before. */
+export const PrStack = z.object({
+  /** The branch the stack lands on, e.g. `main`. */
+  trunk: z.string(),
+  /** From the trunk up. */
+  branches: z.array(
+    z.object({
+      name: z.string(),
+      /** It's the branch the place has checked out. */
+      current: z.boolean(),
+      merged: z.boolean(),
+      /** The branch below it moved, so it has to be rebased onto it. */
+      needsRebase: z.boolean(),
+      /** Null until the branch has a pull request. */
+      pr: z
+        .object({
+          number: z.number(),
+          url: z.string(),
+          /** Null when GitHub couldn't be asked for it. */
+          title: z.string().nullable(),
+          draft: z.boolean(),
+          /** Closed without a merge. */
+          closed: z.boolean(),
+          /** How its checks stand as a whole; null when it has none, or GitHub couldn't be asked. */
+          checks: z.enum(['success', 'failure', 'pending']).nullable(),
+        })
+        .nullable(),
+    }),
+  ),
+});
+export type PrStack = z.infer<typeof PrStack>;
+
 /** The Checks tab's state for a place: nothing to show, a branch with no pull request yet, or one with its checks. */
 export const ChecksView = z.discriminatedUnion('kind', [
   z.strictObject({kind: z.literal('unavailable'), reason: ChecksUnavailable}),
-  z.strictObject({kind: z.literal('no-pr')}),
+  z.strictObject({
+    kind: z.literal('no-pr'),
+    /** Set when the branch is part of a `gh stack` stack. */
+    stack: PrStack.optional(),
+  }),
   z.strictObject({
     kind: z.literal('pr'),
     pr: PullRequestInfo,
+    /** Set when the branch is part of a `gh stack` stack. */
+    stack: PrStack.optional(),
     checks: z.array(CheckRun),
     threads: z.array(PrThread),
     /** The pull request's top-level (issue) comments, not on a line of the diff. */
