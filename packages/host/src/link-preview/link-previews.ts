@@ -45,10 +45,15 @@ export class LinkPreviews {
     if (!match || !resolver) return {state: 'unsupported'};
 
     const status = this.mcp().server(resolver.server);
-    // No card for an app the user hasn't connected: the link stays a plain link.
-    if (!status || status.state === 'disabled') return {state: 'unsupported'};
-    if (status.state === 'needs-auth' || status.state === 'authorizing')
-      return {state: 'needs-auth', ...match};
+
+    // No card for an app the user hasn't connected or signed in to: the link stays a plain link.
+    if (
+      !status ||
+      status.state === 'disabled' ||
+      status.state === 'needs-auth' ||
+      status.state === 'authorizing'
+    )
+      return {state: 'unsupported'};
 
     const id = `${match.source}:${match.key}`;
     const hit = this.cache.get(id);
@@ -87,6 +92,9 @@ export class LinkPreviews {
         error: err instanceof Error ? err.message : String(err),
       };
     }
+
+    // A sign-in that ran out during the call gets no card either, as if the app had been signed out already.
+    if (outcome.state === 'needs-auth') return {state: 'unsupported'};
 
     const result: LinkPreviewResult =
       outcome.state === 'ok' ? outcome : {...outcome, ...match};

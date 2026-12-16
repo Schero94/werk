@@ -31,12 +31,11 @@ export type LinkPreview = LinkPreviewIssue;
 
 /**
  * What a preview lookup found. `unsupported` means no card at all: the link isn't one we preview, or its app isn't
- * connected, so the link stays a plain link.
+ * connected or signed in, so the link stays a plain link.
  */
 export type LinkPreviewResult =
   | {state: 'ok'; preview: LinkPreview}
   | {state: 'unsupported'}
-  | ({state: 'needs-auth'} & LinkPreviewMatch)
   | ({state: 'not-found'} & LinkPreviewMatch)
   | ({state: 'error'; error?: string} & LinkPreviewMatch);
 

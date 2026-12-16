@@ -51,8 +51,9 @@ const OPEN_DELAY_MS = 400;
 const QUICK_ANSWER_MS = 150;
 
 /**
- * A link to an item in a connected app (a Linear issue, a GitHub issue or pull request) that shows the item's details on hover. The details are only
- * fetched once the card opens. When the app isn't connected no card shows, and the link works as any other.
+ * A link to an item in a connected app (a Linear issue, a GitHub issue or pull request) that shows the item's details
+ * on hover. The details are only fetched once the card opens. When the app isn't connected or signed in no card shows,
+ * and the link works as any other.
  *
  * `open` always follows Base UI's own choice, so its hover-out and Escape handling stay in charge; the card is held
  * back while the answer loads by hiding it, not by keeping it closed.
@@ -75,10 +76,15 @@ export function PreviewLink({
   const onOpenChange = (next: boolean) => {
     setOpen(next);
     clearTimeout(reveal.current);
-    if (!next || result?.state === 'unsupported') return;
+    if (!next) return;
 
-    // An issue shown last time shows at once, and is refreshed when the answer comes; a failure is tried afresh.
-    if (result?.state !== 'ok' && result?.state !== 'not-found') {
+    // An issue shown last time shows at once, and is refreshed when the answer comes; a failure is tried afresh. A link
+    // with no card stays without one unless the answer brings one, so signing in to its app later shows its card.
+    if (
+      result?.state !== 'ok' &&
+      result?.state !== 'not-found' &&
+      result?.state !== 'unsupported'
+    ) {
       setResult(undefined);
       setHeld(true);
       reveal.current = setTimeout(() => setHeld(false), QUICK_ANSWER_MS);
@@ -132,12 +138,6 @@ function PreviewBody({
       );
     case 'ok':
       return <IssueCard issue={result.preview} />;
-    case 'needs-auth':
-      return (
-        <Note match={match}>
-          Sign in to {app} to see this {noun} here.
-        </Note>
-      );
     case 'not-found':
       return (
         <Note match={match}>

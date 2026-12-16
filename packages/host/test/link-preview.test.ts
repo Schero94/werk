@@ -369,16 +369,30 @@ describe('LinkPreviews', () => {
     );
   });
 
-  test('asks for sign-in without calling a server that needs it', async () => {
-    const {mcp, calls} = fakeMcp(() => ok(GOV_616), 'needs-auth');
-    assert.deepEqual(await new LinkPreviews(() => mcp).get(URL_GOV), {
-      state: 'needs-auth',
-      source: 'linear',
-      key: 'GOV-616',
-      kind: 'issue',
-    });
+  test('shows no card for an app that needs sign-in, without calling it', async () => {
+    for (const state of ['needs-auth', 'authorizing']) {
+      const {mcp, calls} = fakeMcp(() => ok(GOV_616), state);
+      assert.deepEqual(await new LinkPreviews(() => mcp).get(URL_GOV), {
+        state: 'unsupported',
+      });
 
-    assert.equal(calls.length, 0);
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  test('a sign-in that runs out during the call shows no card, and is asked again', async () => {
+    let signedIn = false;
+    const {mcp, calls} = fakeMcp(() =>
+      signedIn
+        ? ok(GOV_616)
+        : Promise.resolve({ok: false, text: '', needsAuth: true}),
+    );
+
+    const previews = new LinkPreviews(() => mcp);
+    assert.deepEqual(await previews.get(URL_GOV), {state: 'unsupported'});
+    signedIn = true;
+    assert.equal((await previews.get(URL_GOV)).state, 'ok');
+    assert.equal(calls.length, 2);
   });
 
   test('tells a missing issue from a failure', async () => {
@@ -393,15 +407,6 @@ describe('LinkPreviews', () => {
     assert.equal(
       (await new LinkPreviews(() => missing.mcp).get(URL_GOV)).state,
       'not-found',
-    );
-
-    const lostSignIn = fakeMcp(() =>
-      Promise.resolve({ok: false, text: '', needsAuth: true}),
-    );
-
-    assert.equal(
-      (await new LinkPreviews(() => lostSignIn.mcp).get(URL_GOV)).state,
-      'needs-auth',
     );
 
     const down = fakeMcp(() =>
