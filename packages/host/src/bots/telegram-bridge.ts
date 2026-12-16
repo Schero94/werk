@@ -50,6 +50,7 @@ import {
   escapeTelegramHtml,
   extractTelegramLinkButtons,
   markdownToTelegramHtml,
+  telegramHtmlToText,
 } from './telegram-format';
 import {
   extractTelegramTurnMedia,
@@ -601,7 +602,9 @@ export class TelegramBridge {
   private session = 0;
   private mediaAbort = new AbortController();
   private readonly staleTurns = new Set<string>();
-  private readonly requireQueuedReply = new Set<string>();
+  // Routing metadata can expire before the host's FIFO starts the corresponding turn.
+  private readonly prunedReplies = new Map<string, number>();
+  private readonly staleReplies = new Map<string, number>();
 
   private resetSession(): void {
     this.session++;
@@ -610,8 +613,19 @@ export class TelegramBridge {
     for (const botId of this.typingTimers.keys()) this.stopTyping(botId);
     // Thread execution outlives the pairing. Don't fall back to General for old turns.
     for (const botId of this.activeTurnReply.keys()) this.staleTurns.add(botId);
-    for (const botId of this.queuedReplies.keys())
-      this.requireQueuedReply.add(botId);
+
+    for (const [botId, queue] of this.queuedReplies) {
+      this.staleReplies.set(
+        botId,
+        (this.staleReplies.get(botId) ?? 0) + queue.length,
+      );
+    }
+
+    for (const [botId, count] of this.prunedReplies) {
+      this.staleReplies.set(botId, (this.staleReplies.get(botId) ?? 0) + count);
+    }
+
+    this.prunedReplies.clear();
     this.activeTurnReply.clear();
     this.queuedReplies.clear();
     this.outboundQueues.clear();
@@ -901,7 +915,8 @@ export class TelegramBridge {
   removeBot(botId: string): void {
     this.stopTyping(botId);
     this.queuedReplies.delete(botId);
-    this.requireQueuedReply.delete(botId);
+    this.prunedReplies.delete(botId);
+    this.staleReplies.delete(botId);
     this.staleTurns.delete(botId);
     this.activeTurnReply.delete(botId);
     this.outboundQueues.delete(botId);
@@ -1074,6 +1089,8 @@ export class TelegramBridge {
         });
 
         if (session !== this.session) return undefined;
+        if (!this.deps.getBot(bot.id)?.showInTelegram) return undefined;
+
         this.deps.updateSettings(current => {
           const base = current ?? {enabled: true};
 
@@ -1253,6 +1270,10 @@ export class TelegramBridge {
 
     if (firstFresh > 0) {
       queue.splice(0, firstFresh);
+      this.prunedReplies.set(
+        botId,
+        (this.prunedReplies.get(botId) ?? 0) + firstFresh,
+      );
     }
 
     if (queue.length === 0) {
@@ -1264,11 +1285,24 @@ export class TelegramBridge {
     return queue;
   }
 
+  private consumeReplyCount(
+    counts: Map<string, number>,
+    botId: string,
+  ): boolean {
+    const count = counts.get(botId);
+    if (!count) return false;
+    if (count === 1) counts.delete(botId);
+    else counts.set(botId, count - 1);
+
+    return true;
+  }
+
   private shiftQueuedReply(
     botId: string,
     turnText: string,
   ): QueuedTelegramReply | undefined {
     const queue = this.pruneQueuedReplies(botId);
+    if (this.consumeReplyCount(this.prunedReplies, botId)) return undefined;
     if (!queue?.length) return undefined;
 
     const exactIdx = queue.findIndex(entry => entry.text === turnText);
@@ -1412,11 +1446,8 @@ export class TelegramBridge {
     if (event.type === 'turn.started') {
       if (directBot) {
         if (
-          this.requireQueuedReply.has(directBot.id) &&
           isTelegramInbound(event.text) &&
-          !this.pruneQueuedReplies(directBot.id)?.some(
-            entry => entry.text === event.text,
-          )
+          this.consumeReplyCount(this.staleReplies, directBot.id)
         ) {
           this.staleTurns.add(directBot.id);
 
@@ -1479,18 +1510,16 @@ export class TelegramBridge {
       const route = this.resolveApprovalRoute(owner.bot, threadId);
       if (!route.deliver) return;
 
-      this.enqueueOutbound(owner.bot.id, () =>
-        this.sendApprovalCard({
-          bot: owner.bot,
-          threadId,
-          ...(owner.threadTitle && {threadTitle: owner.threadTitle}),
-          target,
-          event,
-          ...(route.messageThreadId !== undefined && {
-            messageThreadId: route.messageThreadId,
-          }),
+      this.queueApprovalCard({
+        bot: owner.bot,
+        threadId,
+        ...(owner.threadTitle && {threadTitle: owner.threadTitle}),
+        target,
+        event,
+        ...(route.messageThreadId !== undefined && {
+          messageThreadId: route.messageThreadId,
         }),
-      );
+      });
 
       return;
     }
@@ -1600,14 +1629,14 @@ export class TelegramBridge {
     return {deliver: false};
   }
 
-  private async sendApprovalCard(params: {
+  private queueApprovalCard(params: {
     bot: StoredBot;
     threadId: string;
     threadTitle?: string;
     target: {token: string; chatId: number};
     event: Extract<CoreEvent, {type: 'approval.request'}>;
     messageThreadId?: number;
-  }): Promise<void> {
+  }): void {
     const {bot, threadId, threadTitle, target, event, messageThreadId} = params;
     const reqToken = randomBytes(6).toString('hex');
     const card = formatTelegramApprovalCard({
@@ -1646,30 +1675,34 @@ export class TelegramBridge {
         reply_markup: {inline_keyboard: card.buttons},
       });
 
-    try {
-      let sent: TelegramMessage;
+    this.enqueueOutbound(bot.id, async () => {
+      if (pending.resolved || !this.pendingApprovals.has(reqToken)) return;
 
       try {
-        sent = await sendCard(messageThreadId);
-      } catch (err) {
-        if (!this.pendingApprovals.has(reqToken)) return;
+        let sent: TelegramMessage;
 
-        if (messageThreadId !== undefined && isTopicUnavailableError(err)) {
-          this.handleUnavailableTopic(messageThreadId);
-          pending.messageThreadId = undefined;
-          sent = await sendCard(undefined);
-        } else {
-          throw err;
+        try {
+          sent = await sendCard(messageThreadId);
+        } catch (err) {
+          if (pending.resolved || !this.pendingApprovals.has(reqToken)) return;
+
+          if (messageThreadId !== undefined && isTopicUnavailableError(err)) {
+            this.handleUnavailableTopic(messageThreadId);
+            pending.messageThreadId = undefined;
+            sent = await sendCard(undefined);
+          } else {
+            throw err;
+          }
         }
-      }
 
-      pending.messageId = sent.message_id;
-    } catch (err) {
-      console.error(
-        '[telegram] failed to send approval card:',
-        sanitizeTelegramError(err, target.token),
-      );
-    }
+        pending.messageId = sent.message_id;
+      } catch (err) {
+        console.error(
+          '[telegram] failed to send approval card:',
+          sanitizeTelegramError(err, target.token),
+        );
+      }
+    });
   }
 
   private prunePendingApprovals(): void {
@@ -2040,6 +2073,28 @@ export class TelegramBridge {
         ? extractTelegramLinkButtons(markdown)
         : undefined);
 
+    const signal = this.poller?.abort.signal;
+
+    const send = async (params: TelegramSendMessageParams) => {
+      try {
+        await this.client.sendMessage(token, params, signal);
+      } catch (err) {
+        if (
+          !(err instanceof TelegramApiError) ||
+          err.statusCode !== 429 ||
+          err.retryAfter === undefined ||
+          !signal
+        )
+          throw err;
+        // Retry only the rejected chunk, once, and never across pairings.
+        await sleep(err.retryAfter * 1000, signal);
+
+        if (!signal.aborted && session === this.session) {
+          await this.client.sendMessage(token, params, signal);
+        }
+      }
+    };
+
     const buildParams = (
       chunk: string,
       index: number,
@@ -2058,7 +2113,8 @@ export class TelegramBridge {
             allow_sending_without_reply: true,
           },
         }),
-      ...(index === total - 1 &&
+      ...(parseMode &&
+        index === total - 1 &&
         keyboard && {reply_markup: {inline_keyboard: keyboard}}),
     });
 
@@ -2068,10 +2124,7 @@ export class TelegramBridge {
       if (!chunk) continue;
 
       try {
-        await this.client.sendMessage(
-          token,
-          buildParams(chunk, i, htmlChunks.length, 'HTML'),
-        );
+        await send(buildParams(chunk, i, htmlChunks.length, 'HTML'));
       } catch (err) {
         if (session !== this.session) return;
         let sendErr: unknown = err;
@@ -2081,10 +2134,7 @@ export class TelegramBridge {
           activeThreadId = undefined;
 
           try {
-            await this.client.sendMessage(
-              token,
-              buildParams(chunk, i, htmlChunks.length, 'HTML'),
-            );
+            await send(buildParams(chunk, i, htmlChunks.length, 'HTML'));
 
             continue;
           } catch (retryErr) {
@@ -2093,7 +2143,7 @@ export class TelegramBridge {
         }
 
         if (sendErr instanceof TelegramApiError && sendErr.statusCode === 400) {
-          const plainChunks = chunkTelegramMessage(markdown);
+          const plainChunks = chunkTelegramMessage(telegramHtmlToText(chunk));
 
           for (let j = 0; j < plainChunks.length; j += 1) {
             if (session !== this.session) return;
@@ -2101,10 +2151,7 @@ export class TelegramBridge {
             if (!plain) continue;
 
             try {
-              await this.client.sendMessage(
-                token,
-                buildParams(plain, j, plainChunks.length),
-              );
+              await send(buildParams(plain, i + j, htmlChunks.length));
             } catch (fallbackErr) {
               console.error(
                 '[telegram] failed to send plain-text fallback message:',
@@ -2115,7 +2162,7 @@ export class TelegramBridge {
             }
           }
 
-          return activeThreadId;
+          continue;
         }
 
         console.error(
@@ -2571,7 +2618,7 @@ export class TelegramBridge {
       await this.sendText(
         token,
         msg.chat.id,
-        'This Loop bot is not paired yet. Send `/start <pairing-code>` using the code shown in Loop Settings → General → Telegram.',
+        'This Loop bot is not paired yet. Send `/start <pairing-code>` using the code shown in Loop Settings → Editor → Telegram.',
         {
           replyToMessageId: msg.message_id,
           ...(incomingTopicId !== undefined && {
@@ -2618,7 +2665,7 @@ export class TelegramBridge {
 
       const greeting = generalBot
         ? `Connected to Loop. General messages go to ${generalBot.name}. Send any message to chat.`
-        : 'Connected to Loop. Assign a General bot in Settings → General → Telegram to start chatting.';
+        : 'Connected to Loop. Assign a General bot in Settings → Editor → Telegram to start chatting.';
 
       await this.sendText(token, msg.chat.id, greeting, replyOpts);
 
@@ -2632,7 +2679,7 @@ export class TelegramBridge {
       await this.sendText(
         token,
         msg.chat.id,
-        'No bot is currently assigned to control General. Choose a bot in Loop Settings → General → Telegram.',
+        'No bot is currently assigned to control General. Choose a bot in Loop Settings → Editor → Telegram.',
         replyOpts,
       );
 
@@ -2954,6 +3001,7 @@ export class TelegramBridge {
 
     while (queue.length >= MAX_QUEUED_REPLIES_PER_BOT) {
       queue.shift();
+      this.prunedReplies.set(bot.id, (this.prunedReplies.get(bot.id) ?? 0) + 1);
     }
 
     const queuedEntry: QueuedTelegramReply = {
@@ -2964,9 +3012,8 @@ export class TelegramBridge {
     queue.push(queuedEntry);
     this.queuedReplies.set(bot.id, queue);
 
-    if (!this.deps.running(bot.threadId)) {
-      this.startTyping(bot.id, entry.messageThreadId);
-    }
+    const session = this.session;
+    const wasRunning = this.deps.running(bot.threadId);
 
     try {
       this.deps.deliver(bot.threadId, {
@@ -2977,9 +3024,25 @@ export class TelegramBridge {
       const idx = queue.indexOf(queuedEntry);
       if (idx >= 0) queue.splice(idx, 1);
       if (queue.length === 0) this.queuedReplies.delete(bot.id);
-      this.stopTyping(bot.id);
       throw err;
     }
+
+    // Give an immediate start a chance to consume the entry before announcing a wait.
+    setImmediate(() => {
+      if (session !== this.session || !queue.includes(queuedEntry)) return;
+      if (!wasRunning && this.deps.running(bot.threadId)) return;
+
+      const target = this.pairedTarget();
+      if (!target) return;
+      this.enqueueOutbound(bot.id, async () => {
+        if (!this.queuedReplies.get(bot.id)?.includes(queuedEntry)) return;
+
+        await this.sendText(target.token, target.chatId, 'Message queued.', {
+          replyToMessageId: entry.replyToMessageId,
+          messageThreadId: entry.messageThreadId,
+        });
+      });
+    });
   }
 
   private enqueueOutbound(

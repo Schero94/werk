@@ -258,6 +258,7 @@ interface TelegramApiFailure {
   ok: false;
   error_code?: number;
   description?: string;
+  parameters?: {retry_after?: number};
 }
 
 type TelegramApiResponse<T> = TelegramApiSuccess<T> | TelegramApiFailure;
@@ -265,7 +266,11 @@ type TelegramApiResponse<T> = TelegramApiSuccess<T> | TelegramApiFailure;
 export class TelegramApiError extends Error {
   readonly statusCode?: number;
 
-  constructor(message: string, statusCode?: number) {
+  constructor(
+    message: string,
+    statusCode?: number,
+    readonly retryAfter?: number,
+  ) {
     super(message);
     this.name = 'TelegramApiError';
     this.statusCode = statusCode;
@@ -493,7 +498,11 @@ export class TelegramClient {
           ? sanitizeTelegramError(data.description, token)
           : `HTTP ${res.status}`;
 
-      throw new TelegramApiError(`Telegram API error (${code}): ${desc}`, code);
+      throw new TelegramApiError(
+        `Telegram API error (${code}): ${desc}`,
+        code,
+        !data.ok ? data.parameters?.retry_after : undefined,
+      );
     }
 
     return data.result;

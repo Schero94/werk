@@ -619,6 +619,11 @@ test('connect stores token encrypted, never exposes it in publicSettings, and pa
 
     assert.equal(h.delivered.length, 0);
 
+    assert.match(
+      String(h.calls.find(c => c.method === 'sendMessage')?.body?.text),
+      /Settings → Editor → Telegram/,
+    );
+
     // Owner pairs with /start <code>.
     await h.bridge.handleUpdate(BOT_TOKEN, {
       update_id: 2,
@@ -755,11 +760,109 @@ test('owner changes discard topics, profile, queued replies and approvals; a new
       'Private reply',
     );
 
-    assert.equal(h.calls.filter(c => c.method === 'sendMessage').length, 1);
+    assert.equal(
+      h.calls.filter(c => c.method === 'sendMessage' && c.body?.chat_id === 888)
+        .length,
+      0,
+    );
+
     const fresh = await h.bridge.connect({token: BOT_TOKEN + 'new'});
     assert.equal(fresh.ownerUserId, undefined);
     assert.equal(fresh.ownerChatId, undefined);
     assert.ok(fresh.pairingCode);
+  } finally {
+    h.bridge.stop();
+  }
+});
+
+test('desktop resolution before the outbound task runs skips the approval card', async () => {
+  const h = await makeHarness();
+
+  try {
+    const bot = h.bots.save(null, BASE_BOT);
+    await h.bridge.connect({token: BOT_TOKEN, ownerUserId: 777});
+    h.bridge.setGeneralBot(bot.id);
+    h.bridge.onThreadEvent(bot.threadId, {
+      type: 'approval.request',
+      sessionId: bot.threadId,
+      seq: 1,
+      requestId: 'resolved',
+      action: {kind: 'exec', command: 'echo hi'},
+    });
+
+    h.bridge.onThreadEvent(bot.threadId, {
+      type: 'approval.resolved',
+      sessionId: bot.threadId,
+      seq: 2,
+      requestId: 'resolved',
+      approved: false,
+    });
+
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!h.calls.some(c => c.method === 'sendMessage'));
+  } finally {
+    h.bridge.stop();
+  }
+});
+
+test('held messages get a queued notice without typing; only pre-reset replies are suppressed', async () => {
+  let now = Date.now();
+  const h = await makeHarness(undefined, {now: () => now});
+  const send = (id: number, owner: number) =>
+    h.bridge.handleUpdate(BOT_TOKEN, {
+      update_id: id,
+      message: {
+        message_id: id,
+        date: 1,
+        chat: {id: owner, type: 'private'},
+        from: {id: owner, is_bot: false, first_name: 'Owner'},
+        text: 'Same question',
+      },
+    });
+
+  try {
+    const bot = h.bots.save(null, BASE_BOT);
+    await h.bridge.connect({token: BOT_TOKEN, ownerUserId: 777});
+    h.bridge.setGeneralBot(bot.id);
+    await send(1, 777);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!h.calls.some(c => c.method === 'sendChatAction'));
+    assert.match(
+      String(h.calls.find(c => c.method === 'sendMessage')?.body?.text),
+      /queued/i,
+    );
+
+    now += 31 * 60_000;
+    await send(2, 777);
+    h.bridge.setOwner(888);
+    await send(3, 888);
+    const text = h.delivered[0]!.message.text;
+    await h.pushUserAndAssistantTurn(bot.threadId, text, 'Old reply 1');
+    await h.pushUserAndAssistantTurn(bot.threadId, text, 'Old reply 2');
+    now += 31 * 60_000;
+    await h.pushUserAndAssistantTurn(bot.threadId, text, 'New reply');
+    const sent = h.calls.filter(
+      c => c.method === 'sendMessage' && c.body?.chat_id === 888,
+    );
+
+    assert.ok(!sent.some(c => String(c.body?.text).includes('Old reply')));
+    assert.equal(sent.at(-1)?.body?.text, 'New reply');
+  } finally {
+    h.bridge.stop();
+  }
+});
+
+test('disabling Show in Telegram during topic creation prevents a stale mapping', async () => {
+  const h = await makeHarness();
+
+  try {
+    const bot = h.bots.save(null, BASE_BOT);
+    await h.bridge.connect({token: BOT_TOKEN, ownerUserId: 777});
+    const creating = h.bridge.setBotShowInTelegram(bot.id, true);
+    assert.ok(h.calls.some(c => c.method === 'createForumTopic'));
+    await h.bridge.setBotShowInTelegram(bot.id, false);
+    await creating;
+    assert.equal(h.settings.telegram?.botTopics?.[bot.id], undefined);
   } finally {
     h.bridge.stop();
   }
@@ -896,6 +999,51 @@ test('Show in Telegram creates a persistent topic, renames it when bot is rename
     assert.equal(h.bots.get(eng.id)?.showInTelegram, undefined);
     assert.ok(h.bots.get(eng.id));
     assert.equal(h.settings.publicTelegram().generalBotId, chief.id);
+  } finally {
+    h.bridge.stop();
+  }
+});
+
+test('retry only a throttled chunk and fall back without rejected buttons or replaying text', async () => {
+  let throttled = false;
+  const delivered: string[] = [];
+  const h = await makeHarness({
+    onSendMessage: body => {
+      if (!throttled) {
+        throttled = true;
+
+        return {
+          status: 429,
+          body: {ok: false, error_code: 429, parameters: {retry_after: 0}},
+        };
+      }
+
+      if (body.reply_markup) {
+        return {
+          status: 400,
+          body: {ok: false, error_code: 400, description: 'BUTTON_URL_INVALID'},
+        };
+      }
+
+      delivered.push(String(body.text));
+
+      return {status: 200, body: {ok: true, result: {message_id: 1}}};
+    },
+  });
+
+  try {
+    const bot = h.bots.save(null, BASE_BOT);
+    await h.bridge.connect({token: BOT_TOKEN, ownerUserId: 777});
+    h.bridge.setGeneralBot(bot.id);
+    await h.pushUserAndAssistantTurn(
+      bot.threadId,
+      'test',
+      `first ${'x'.repeat(4100)} [site](https://example.org)`,
+    );
+
+    assert.equal(delivered.join('').match(/first/g)?.length, 1);
+    assert.match(delivered.at(-1) ?? '', /site \(https:\/\/example.org\)/);
+    assert.equal(h.calls.filter(c => c.body?.reply_markup).length, 1);
   } finally {
     h.bridge.stop();
   }

@@ -388,7 +388,7 @@ export function externalResolutionLabel(
       return '⏭ Skipped in n8n Loop';
     }
 
-    return '✅ Answered in n8n Loop';
+    return resolved.approved ? '✅ Answered in n8n Loop' : 'Closed';
   }
 
   return resolved.approved
