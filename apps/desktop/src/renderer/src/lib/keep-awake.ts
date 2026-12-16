@@ -8,6 +8,27 @@ import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 
+/** The choices, in the order the rail's coffee menu and Settings → Agent list them. */
+export const KEEP_AWAKE_MODES: {
+  value: KeepAwakeMode;
+  label: string;
+  description: string;
+}[] = [
+  {value: 'off', label: 'Off', description: 'It sleeps as usual.'},
+  {
+    value: 'agents',
+    label: 'While agents work',
+    description:
+      'Awake while a turn runs in any thread. It can sleep while an agent waits on you.',
+  },
+  {
+    value: 'always',
+    label: 'Always',
+    description:
+      'Awake for as long as the app runs, background commands included.',
+  },
+];
+
 /**
  * When this computer is kept from sleeping, shared by the rail's coffee button and Settings → Agent. Null on web
  * (where `local()` is absent) and before the first read.

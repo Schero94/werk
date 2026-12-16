@@ -33,7 +33,7 @@ import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {host, local as localApi} from '@/lib/host';
-import {setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
+import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 
 import {NETWORK_OPTIONS, POLICIES} from './policies';
 import {useProjects} from './use-projects';
@@ -51,26 +51,6 @@ const START_IN = [
     description:
       'Its own worktree from the default branch, named from what you ask.',
     icon: <GitForkIcon size={12} />,
-  },
-];
-
-const KEEP_AWAKE_MODES: {
-  value: KeepAwakeMode;
-  label: string;
-  description: string;
-}[] = [
-  {value: 'off', label: 'Off', description: 'It sleeps as usual.'},
-  {
-    value: 'agents',
-    label: 'While agents work',
-    description:
-      'Awake while a turn runs in any thread. It can sleep while an agent waits on you.',
-  },
-  {
-    value: 'always',
-    label: 'Always',
-    description:
-      'Awake for as long as the app runs, background commands included.',
   },
 ];
 

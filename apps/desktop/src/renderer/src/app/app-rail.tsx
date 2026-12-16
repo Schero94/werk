@@ -1,9 +1,11 @@
-import type {KeepAwakeState} from '@n8n-loop/protocol/host-api/ipc';
+import type {
+  KeepAwakeMode,
+  KeepAwakeState,
+} from '@n8n-loop/protocol/host-api/ipc';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   ClockIcon,
-  CoffeeIcon,
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
@@ -13,6 +15,7 @@ import type {ComponentProps, ReactNode} from 'react';
 
 import {
   BrainIcon,
+  CoffeeIcon,
   ComposeIcon,
   PlusIcon,
   SettingsIcon,
@@ -29,6 +32,15 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
@@ -41,7 +53,7 @@ import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
+import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {cn} from '@/lib/utils';
@@ -415,12 +427,12 @@ function keepAwakeStatus({mode, active}: KeepAwakeState): string {
   if (mode === 'off') return 'Off';
   if (mode === 'always') return 'Always on';
 
-  return active ? 'Awake: agents are working' : 'On while agents work';
+  return active ? 'Awake now: an agent is working' : 'On while agents work';
 }
 
 /**
- * Keeps this computer from sleeping while agents work: a click turns it on or off. "Always" is chosen in Settings →
- * Agent, and a click turns that off too. The dot shows it's keeping the computer awake right now. Hidden on web.
+ * Keeps this computer from sleeping: a click opens a menu of the choices, the same ones as Settings → Agent. The cup
+ * steams while it's on, and the dot shows it's keeping the computer awake right now. Hidden on web.
  */
 function KeepAwakeButton({
   showLabel,
@@ -431,20 +443,54 @@ function KeepAwakeButton({
 }) {
   const keepAwake = useKeepAwake();
   if (!keepAwake) return null;
-  const on = keepAwake.mode !== 'off';
 
   return (
-    <RailButton
-      label="Keep awake"
-      showLabel={showLabel}
-      status={keepAwakeStatus(keepAwake)}
-      active={false}
-      pressed={on}
-      dot={keepAwake.active ? NEED_DOT.running : null}
-      onClick={() => setKeepAwake(on ? 'off' : 'agents')}
-    >
-      <CoffeeIcon size={iconSize} />
-    </RailButton>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <RailButton
+            label="Keep computer awake"
+            caption="Keep awake"
+            showLabel={showLabel}
+            status={keepAwakeStatus(keepAwake)}
+            active={false}
+            dot={keepAwake.active ? NEED_DOT.running : null}
+          >
+            <CoffeeIcon size={iconSize} steam={keepAwake.mode !== 'off'} />
+          </RailButton>
+        }
+      />
+      <DropdownMenuContent
+        side="right"
+        align="end"
+        sideOffset={12}
+        className="w-72"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Keep this computer awake</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={keepAwake.mode}
+            onValueChange={(mode: KeepAwakeMode) => setKeepAwake(mode)}
+          >
+            {KEEP_AWAKE_MODES.map(m => (
+              <DropdownMenuRadioItem
+                key={m.value}
+                value={m.value}
+                closeOnClick
+                className="h-auto items-start py-1.5"
+              >
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span>{m.label}</span>
+                  <span className="type-caption text-muted-ink">
+                    {m.description}
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -464,7 +510,6 @@ function ActiveBar() {
  */
 function RailButton({
   active,
-  pressed,
   tile = false,
   label,
   caption,
@@ -478,8 +523,6 @@ function RailButton({
   ...props
 }: Omit<ComponentProps<'button'>, 'children'> & {
   active: boolean;
-  /** A toggle's state, when the item is one: on draws the icon in ink, without the current page's tile. */
-  pressed?: boolean;
   /** The child already draws its own elevated tile and active highlight, so skip the button's outer halo. */
   tile?: boolean;
   label: string;
@@ -511,7 +554,10 @@ function RailButton({
     : cn(
         'size-9 justify-center',
         hover,
-        pressed && 'text-ink',
+        // A menu's trigger lifts like the current place while its menu is open.
+        showLabel
+          ? 'group-data-popup-open/rail-item:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] group-data-popup-open/rail-item:text-ink group-data-popup-open/rail-item:shadow-(--shadow-card-edge)'
+          : 'data-popup-open:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] data-popup-open:text-ink data-popup-open:shadow-(--shadow-card-edge)',
         active &&
           'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge)',
       );
@@ -542,7 +588,6 @@ function RailButton({
             type="button"
             aria-label={ariaLabel}
             aria-current={active ? 'page' : undefined}
-            aria-pressed={pressed}
             className={cn(
               showLabel
                 ? cn(
@@ -567,7 +612,7 @@ function RailButton({
                 'line-clamp-2 w-full text-center text-[11px] leading-[13px] font-medium break-words transition-colors duration-(--duration-fast)',
                 active
                   ? 'text-ink'
-                  : 'text-muted-ink group-hover/rail-item:text-ink',
+                  : 'text-muted-ink group-hover/rail-item:text-ink group-data-popup-open/rail-item:text-ink',
               )}
             >
               {caption ?? label}
