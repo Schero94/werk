@@ -5,6 +5,7 @@ import {generatePullRequest} from '@n8n-loop/core';
 import type {
   ChecksUnavailable,
   ChecksView,
+  PrStack,
 } from '@n8n-loop/protocol/host-api/checks';
 import type {Place} from '@n8n-loop/protocol/host-api/inputs';
 import type {Placement} from '@n8n-loop/protocol/host-api/types';
@@ -23,7 +24,10 @@ import {
   parsePrComments,
   parsePrView,
   parseReviewThreads,
+  parseStack,
   postCommentArgs,
+  stackPrsQuery,
+  withStackPrs,
 } from './checks-gh';
 
 const run = promisify(execFile);
@@ -185,6 +189,37 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
     return {dir, repo};
   }
 
+  /**
+   * The `gh stack` stack the checkout's branch is in; undefined without the extension or outside a stack. Its pull
+   * requests' titles and checks are best-effort, like review threads.
+   */
+  async function stackOf(
+    dir: string,
+    repo: string,
+  ): Promise<PrStack | undefined> {
+    const view = await gh(['stack', 'view', '--json'], dir);
+    const stack = view.ok ? parseStack(view.stdout, repo) : null;
+    if (!stack) return undefined;
+    const numbers = stack.branches.flatMap(b => (b.pr ? [b.pr.number] : []));
+    if (numbers.length === 0) return stack;
+    const [owner, name] = repo.split('/');
+    const prs = await gh(
+      [
+        'api',
+        'graphql',
+        '-f',
+        `query=${stackPrsQuery(numbers)}`,
+        '-f',
+        `owner=${owner}`,
+        '-f',
+        `name=${name}`,
+      ],
+      dir,
+    );
+
+    return prs.ok ? withStackPrs(stack, prs.stdout) : stack;
+  }
+
   /** The full Checks view for an already-resolved repository folder. */
   async function viewOf(dir: string, repo: string): Promise<ChecksView> {
     const pr = await gh(['pr', 'view', '--json', PR_FIELDS], dir);
@@ -198,9 +233,11 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
           defaultBranch(dir),
         ]);
 
-        return current && current === base
-          ? {kind: 'unavailable', reason: 'default-branch'}
-          : {kind: 'no-pr'};
+        if (current && current === base)
+          return {kind: 'unavailable', reason: 'default-branch'};
+        const stack = await stackOf(dir, repo);
+
+        return {kind: 'no-pr', ...(stack && {stack})};
       }
 
       // The repository lookup that would catch these is skipped once it's known.
@@ -214,7 +251,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
 
     const info = parsePrView(pr.stdout);
     const [owner, name] = repo.split('/');
-    const [checksResult, threadsResult, viewer] = await Promise.all([
+    const [checksResult, threadsResult, viewer, stack] = await Promise.all([
       gh(['pr', 'checks', String(info.number), '--json', CHECK_FIELDS], dir),
       gh(
         [
@@ -232,11 +269,13 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
         dir,
       ),
       viewerLogin(dir),
+      stackOf(dir, repo),
     ]);
 
     return {
       kind: 'pr',
       pr: info,
+      ...(stack && {stack}),
       checks: checksResult.ok ? parseChecks(checksResult.stdout) : [],
       threads: threadsResult.ok ? parseReviewThreads(threadsResult.stdout) : [],
       comments: threadsResult.ok ? parsePrComments(threadsResult.stdout) : [],
