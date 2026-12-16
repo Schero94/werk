@@ -17,6 +17,7 @@ import {
   memoryScopeKey,
   MemorySecretError,
   type MemoryStore,
+  memoryWriter,
   PROPOSAL_TTL_MS,
 } from '@n8n-loop/protocol';
 
@@ -438,6 +439,7 @@ export class JsonMemoryStore implements MemoryStore {
         scope,
         source,
         origin,
+        writer: memoryWriter(change.fields, actor, now),
         status: 'active',
         createdAt: now,
         updatedAt: now,
@@ -462,6 +464,7 @@ export class JsonMemoryStore implements MemoryStore {
     const after: MemoryEntry = {
       ...before,
       ...change.fields,
+      writer: memoryWriter(change.fields, actor, now, before),
       topic: change.fields.topic ?? before.topic,
       status: change.status ?? before.status,
       updatedAt: now,

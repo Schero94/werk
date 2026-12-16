@@ -15,6 +15,7 @@ import {
   WRITE_FILE,
 } from '../../shared/tool-names.ts';
 import type {NoteCall} from '../context/notes.ts';
+import {memoryAttribution} from './long-term.ts';
 
 /**
  * Recall: which long-term memory entries bear on what is happening right now. The context block every session starts
@@ -700,11 +701,9 @@ export function recallNote(entries: readonly MemoryEntry[]): string {
       : '';
 
     const file = e.artifact ? ` (file: ${e.artifact.name})` : '';
-    const meta = [
-      recalledFrom(e),
-      `id: ${e.id}`,
-      ...(e.confidence === 'inferred' ? ['inferred'] : []),
-    ].join('; ');
+    const meta = [recalledFrom(e), `id: ${e.id}`, memoryAttribution(e)]
+      .filter(Boolean)
+      .join('; ');
 
     return `- ${e.text.replace(/\s+/g, ' ')}${details}${file} [${meta}]`;
   });

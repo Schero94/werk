@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {MemoryEntry, MemoryStore} from '@n8n-loop/protocol';
+import {
+  type MemoryEntry,
+  type MemoryStore,
+  memoryWriter,
+} from '@n8n-loop/protocol';
 
 import {
   memoryLine,
@@ -11,6 +15,7 @@ import {
   renderMemory,
 } from '../../src/index.ts';
 import {parseOutput} from '../../src/intelligence/memory/index.ts';
+import {recallNote} from '../../src/intelligence/memory/recall.ts';
 
 const entry = (id: string, text: string, topic = 'general'): MemoryEntry => ({
   id,
@@ -24,6 +29,47 @@ const entry = (id: string, text: string, topic = 'general'): MemoryEntry => ({
   createdAt: Date.UTC(2026, 9, 1),
   updatedAt: Date.UTC(2026, 9, 1),
   version: 1,
+});
+
+test('the index, search and recall distinguish the writer from the cited source', () => {
+  const e: MemoryEntry = {
+    ...entry('a', 'Use blue diagrams'),
+    writer: {actor: 'thread:t1', at: 10, cited: 'user'},
+    confidence: 'inferred',
+  };
+
+  const index = renderMemory([{title: 'Yours', entries: [e]}]);
+
+  for (const text of [index, memoryLine(e), recallNote([e])])
+    assert.match(text, /agent, cites user, inferred/);
+
+  assert.doesNotMatch(memoryLine({...e, writer: undefined}), /agent/);
+});
+
+test('a citation can change without a change to the text', () => {
+  const e: MemoryEntry = {
+    ...entry('a', 'Use blue diagrams'),
+    evidence: {kind: 'user-said', from: 'user'},
+    writer: {actor: 'thread:t1', at: 10, cited: 'user'},
+  };
+
+  const evidence = {kind: 'other' as const, from: 'web:example.org'};
+  const writer = memoryWriter({evidence}, 'thread:t2', 12, e);
+  const line = memoryLine({...e, evidence, writer});
+
+  assert.match(line, /agent, cites web/);
+  assert.doesNotMatch(line, /cites user/);
+});
+
+test('a check on earlier text does not validate a rewrite or a moved copy', () => {
+  const fields = {text: 'Use green diagrams', checkedAt: 10};
+
+  for (const actor of ['user', 'dream:d'] as const) {
+    const writer = memoryWriter(fields, actor, 20);
+    const e = {...entry('a', fields.text), ...fields, writer};
+
+    assert.doesNotMatch(memoryLine(e), /checked|verified/);
+  }
 });
 
 test('durable lines become tagged candidates', () => {

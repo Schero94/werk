@@ -29,6 +29,24 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const fileNote = (e: MemoryEntry) =>
   e.artifact ? ` (file: ${e.artifact.name})` : '';
 
+/** The store records the writer. A citation is only the source the writer gave. */
+export function memoryAttribution(e: MemoryEntry): string {
+  const actor = e.writer?.actor;
+  let writer = '';
+  if (actor === 'user') writer = 'user';
+  if (actor?.startsWith('thread:')) writer = 'agent';
+  if (actor?.startsWith('dream:')) writer = 'dream';
+  const source = e.writer?.cited ?? memorySourceKind(e.evidence?.from);
+
+  return [
+    writer,
+    source !== 'other' && `cites ${source}`,
+    e.confidence === 'inferred' && 'inferred',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
 /** An entry's saved file in full, fenced, for when the entry is read rather than listed. */
 function memoryArtifact(e: MemoryEntry): string {
   if (!e.artifact) return '';
@@ -47,8 +65,10 @@ export function memoryLine(e: MemoryEntry, full = false): string {
     `id: ${e.id}`,
     `source: ${e.source}`,
     `added: ${day(e.createdAt)}`,
-    ...(e.confidence === 'inferred' ? ['inferred'] : []),
-  ].join('; ');
+    memoryAttribution(e),
+  ]
+    .filter(Boolean)
+    .join('; ');
 
   const details = e.details?.length
     ? ` {${e.details.map(d => `${d.key}: ${d.value.replace(/\s+/g, ' ')}`).join('; ')}}`
@@ -59,9 +79,9 @@ export function memoryLine(e: MemoryEntry, full = false): string {
   return full && e.artifact ? `${line}\n${memoryArtifact(e)}` : line;
 }
 
-/** An entry in the index: its summary and id only; the memory tool's search gives the rest. */
+/** Keep the writer and id together in the short index. */
 function memoryIndexLine(e: MemoryEntry): string {
-  return `- ${e.text.replace(/\s+/g, ' ')}${fileNote(e)} [id: ${e.id}]`;
+  return `- ${e.text.replace(/\s+/g, ' ')}${fileNote(e)} [${memoryAttribution(e) || 'id:'} ${e.id}]`;
 }
 
 const isGoal = (e: MemoryEntry, now: number) =>
