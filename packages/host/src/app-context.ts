@@ -56,6 +56,7 @@ import {composeUsage, createTelemetryAiObserver} from './composition/usage';
 import {fileStorage} from './data/file-storage';
 import {PgOrgEventStore} from './data/pg/pg-org-events';
 import {isPgStorage} from './data/pg/pg-storage';
+import {DocumentScratchpadStorage} from './data/scratchpad-storage';
 import type {Storage} from './data/storage';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
@@ -77,6 +78,7 @@ import {resolveRuntime} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
 import {sandboxMounts, type StoredWorktree} from './sources';
+import {ScratchpadStore} from './stores/scratchpad-store';
 import type {SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
@@ -166,6 +168,8 @@ export class AppContext {
   readonly memoryWatch!: MemoryWatch;
   /** Every model call memory makes, for what it costs and how it fails. */
   readonly memoryCalls!: MemoryCallLog;
+  /** Shared scratchpad / ledger store backed by `storage.scratchpad`. */
+  readonly scratchpad: ScratchpadStore;
   /** Every model call the app makes, priced when it ends; the usage page and threads' spend read from here. */
   readonly usage: UsageLedger;
   /** Provider-agnostic product analytics and error tracking client. */
@@ -295,6 +299,11 @@ export class AppContext {
     this.telemetry.setSuperProperties({feature_flags: settings.featureFlags});
     // First, so every model call from here on is recorded.
     this.usage = composeUsage(this, () => this);
+    this.scratchpad = new ScratchpadStore(
+      storage.scratchpad ?? new DocumentScratchpadStorage(storage.documents),
+      padId => push('scratchpadChanged', padId ? {padId} : {}),
+    );
+
     this.themeChoices = new ThemeChoices(
       join(env.dataDir, 'canvas-themes.json'),
     );
@@ -1022,6 +1031,7 @@ export class AppContext {
     ctx.todos.start();
     ctx.triggers.start();
     ctx.commitWatch.start();
+    ctx.scratchpad.start();
 
     return ctx;
   }

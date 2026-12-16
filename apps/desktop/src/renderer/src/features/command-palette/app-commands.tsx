@@ -15,6 +15,7 @@ import {
   MessageSquareIcon,
   MessagesSquareIcon,
   MicIcon,
+  NotebookTextIcon,
   PanelLeftIcon,
   PlugIcon,
   PlusIcon,
@@ -117,6 +118,7 @@ export interface AppCommandsInput {
   /** Absent while the Tasks feature flag is off. */
   openTodos?: () => void;
   openMemory: () => void;
+  openScratchpad: () => void;
   /** Absent while the Bots feature flag is off. */
   openBots?: () => void;
   openSettings: (tab?: SettingsTabId) => void;
@@ -558,6 +560,14 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       label: 'Memory',
       icon: <BrainIcon />,
       run: a.openMemory,
+    },
+    {
+      id: 'scratchpad',
+      group: 'Go to',
+      label: 'Scratchpad',
+      icon: <NotebookTextIcon />,
+      keywords: 'ledger status audit notes pads',
+      run: a.openScratchpad,
     },
     {
       id: 'mcp',
