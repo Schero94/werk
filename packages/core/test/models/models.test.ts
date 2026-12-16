@@ -320,7 +320,7 @@ test('the catalog cache keeps only the parsed catalog, and an old raw cache is t
 
   assert.deepEqual(JSON.parse(readFileSync(cacheFile, 'utf8')), {
     'rokura:parsed': fetched,
-    version: 4,
+    version: 5,
   });
 
   assert.deepEqual(await loadCatalog({cacheFile, offline: true}), fetched);
@@ -405,6 +405,42 @@ test('keys only travel over https, or plain http to this machine', () => {
   assert.match(baseURLProblem('file:///etc/passwd')!, /https/);
   assert.match(baseURLProblem('https://user:pw@example.com')!, /key/);
   assert.match(baseURLProblem('not a url')!, /valid/);
+});
+
+test('fast mode from models.dev experimental.modes flows through catalog and providerOptions', () => {
+  const snap = snapshotCatalog();
+  const fastAnthropic = snap.anthropic?.models.find(m => m.fastMode);
+  assert.ok(
+    fastAnthropic,
+    'bundled snapshot has an Anthropic model with fastMode',
+  );
+  const anthropicCfg = configFromCatalog(snap, 'anthropic', fastAnthropic.id)!;
+  assert.deepEqual(
+    resolveModel({...anthropicCfg, fast: true}, {model: 'sk-ant-test'}, {})
+      .providerOptions?.anthropic?.speed,
+    'fast',
+  );
+
+  assert.equal(
+    resolveModel({...anthropicCfg, fast: false}, {model: 'sk-ant-test'}, {})
+      .providerOptions?.anthropic?.speed,
+    undefined,
+  );
+
+  const fastOpenai = snap.openai?.models.find(m => m.fastMode);
+  assert.ok(fastOpenai, 'bundled snapshot has an OpenAI model with fastMode');
+  const openaiCfg = configFromCatalog(snap, 'openai', fastOpenai.id)!;
+  assert.equal(
+    resolveModel({...openaiCfg, fast: true}, {model: 'sk-openai-test'}, {})
+      .providerOptions?.openai?.serviceTier,
+    'priority',
+  );
+
+  assert.equal(
+    resolveModel({...openaiCfg, fast: false}, {model: 'sk-openai-test'}, {})
+      .providerOptions?.openai?.serviceTier,
+    undefined,
+  );
 });
 
 test('google and google-vertex models resolve with API keys or Vertex ADC', () => {

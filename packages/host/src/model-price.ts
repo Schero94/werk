@@ -13,7 +13,10 @@ import {CustomModelPrice, type ModelPrice} from '@n8n-loop/protocol';
  */
 export function modelPrice(
   catalog: Catalog,
-  config: Pick<ModelConfig, 'source' | 'providerId' | 'modelId' | 'price'>,
+  config: Pick<
+    ModelConfig,
+    'source' | 'providerId' | 'modelId' | 'price' | 'fast'
+  >,
 ): ModelPrice | null {
   if (config.source === 'custom') {
     const parsed = CustomModelPrice.safeParse(config.price);
@@ -21,11 +24,15 @@ export function modelPrice(
     return parsed.success ? parsed.data : null;
   }
 
-  return (
-    catalog[config.providerId]?.models.find(m => m.id === config.modelId)
-      ?.cost ??
+  const catalogModel =
+    catalog[config.providerId]?.models.find(m => m.id === config.modelId) ??
     (config.providerId === BIFROST_PROVIDER_ID
-      ? (bifrostModelLookup(catalog, config.modelId).model?.cost ?? null)
-      : null)
-  );
+      ? bifrostModelLookup(catalog, config.modelId).model
+      : undefined);
+
+  if (config.fast && catalogModel?.fastMode?.cost) {
+    return catalogModel.fastMode.cost;
+  }
+
+  return catalogModel?.cost ?? null;
 }

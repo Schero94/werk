@@ -44,6 +44,7 @@ export {
   type CatalogModel,
   listProviders,
   loadCatalog,
+  type ModelMode,
   parsePrice,
   snapshotCatalog,
   validEffort,
@@ -69,6 +70,7 @@ export {
   findApiKey,
   type ModelConfig,
   type ModelKeys,
+  modelFastMode,
   modelFromSpec,
   modelInputs,
 } from './intelligence/models/model-config.ts';

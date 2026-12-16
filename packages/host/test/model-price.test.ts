@@ -197,3 +197,14 @@ test('livePrice reads the refreshed catalog after launch rather than the initial
   current = catalog;
   assert.deepEqual(priceOf(sonnet), first!.cost);
 });
+
+test('modelPrice uses fastMode cost from models.dev when fast is enabled', () => {
+  const fastEntry = catalog.openai?.models.find(m => m.fastMode?.cost);
+  assert.ok(fastEntry, 'snapshot has an OpenAI model with fastMode cost');
+  const cfg = configFromCatalog(catalog, 'openai', fastEntry.id)!;
+  assert.deepEqual(modelPrice(catalog, {...cfg, fast: false}), fastEntry.cost);
+  assert.deepEqual(
+    modelPrice(catalog, {...cfg, fast: true}),
+    fastEntry.fastMode!.cost,
+  );
+});

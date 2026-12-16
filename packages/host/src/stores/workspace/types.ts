@@ -94,6 +94,8 @@ export interface ThreadMeta {
   mcpServers?: string[];
   /** Its model's reasoning effort, kept like `policy`; ignored on a model that doesn't offer it. */
   effort?: string;
+  /** Whether fast mode is enabled for this thread; ignored on a model that doesn't offer it. */
+  fast?: boolean;
   /** Internet access for its commands, kept like `policy`. */
   network?: NetworkAccess;
   /** Started where nobody answers questions (`loop -p`): it isn't offered `ask_user`, and decides for itself. */

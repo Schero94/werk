@@ -133,8 +133,11 @@ export function applySettings(
       return;
   }
 
-  // In a thread, a model and its effort are that thread's; outside one, a new effort is the model's, for new threads.
-  if (req.type === 'settings.selectModel' && (req.threadId || !req.effort)) {
+  // In a thread, a model and its effort/fast are that thread's; outside one, a new effort/fast is the model's, for new threads.
+  if (
+    req.type === 'settings.selectModel' &&
+    (req.threadId || (!req.effort && req.fast === undefined))
+  ) {
     if (req.threadId) threads.invalidate(req.threadId);
   } else if (
     req.type === 'settings.setThreadContext' ||
@@ -171,8 +174,11 @@ function selectModel(
   settings.update({defaultModelId: req.modelId});
 
   if (!thread) {
-    if (req.effort !== undefined)
-      settings.updateModel(req.modelId, {effort: req.effort});
+    if (req.effort !== undefined || req.fast !== undefined)
+      settings.updateModel(req.modelId, {
+        ...(req.effort !== undefined && {effort: req.effort}),
+        ...(req.fast !== undefined && {fast: req.fast}),
+      });
 
     return;
   }
@@ -182,6 +188,7 @@ function selectModel(
     modelId: req.modelId,
     ...(switched && modelOwnSettings(model)),
     ...(req.effort !== undefined && {effort: req.effort}),
+    ...(req.fast !== undefined && {fast: req.fast}),
   });
 }
 
@@ -198,6 +205,7 @@ function setThreadAccess(
     ...(req.policy && {policy: req.policy}),
     ...(req.network && {network: req.network}),
     ...(req.effort && {effort: req.effort}),
+    ...(req.fast !== undefined && {fast: req.fast}),
   });
 
   // The policy reaches the live session at once, so a waiting turn's next action follows it.

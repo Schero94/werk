@@ -87,10 +87,11 @@ export function resolveRuntime(
   if (!config) throw new Error('No models are enabled. Add one in Settings.');
   const {config: connected, keys, env} = settings.connection(config.id)!;
   const effort = threadEffort(connected, thread?.effort);
+  const fast = threadFast(connected, thread?.fast);
   // Calls on it are the thread's in the usage ledger: the agent's unless a scope says otherwise (subagents, memory).
   const tags = threadId ? {threadId, projectId} : {projectId};
   const resolved = resolveModel(
-    {...connected, effort},
+    {...connected, effort, fast},
     keys,
     env,
     {},
@@ -108,6 +109,8 @@ export function resolveRuntime(
     modelId: config.id,
     /** The reasoning effort its calls use: the thread's own, when it has one the model offers, else the model's. */
     effort,
+    /** Whether fast mode is active for its calls: the thread's own when the model supports it, else the model's. */
+    fast,
     /** The model's name on its own, e.g. "Claude Sonnet 4.5", where `label` also names the provider. */
     modelName: config.name,
     inputs: modelInputs(catalog, config),
@@ -128,6 +131,12 @@ function threadEffort(
   own: string | undefined,
 ): string | null {
   return own && config.reasoning?.levels.includes(own) ? own : config.effort;
+}
+
+function threadFast(config: ModelConfig, own: boolean | undefined): boolean {
+  if (!config.fastMode) return false;
+
+  return own !== undefined ? own : Boolean(config.fast);
 }
 
 /** The thread's sandbox on this computer, in its worktree or the project's own folders, or why it can't have one. */

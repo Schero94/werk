@@ -102,6 +102,10 @@ export const ModelSummary = z.object({
   reasoning: ModelReasoning.nullable(),
   /** The chosen level, or null when the model has no reasoning control. */
   effort: z.string().nullable(),
+  /** True when models.dev lists a fast / priority mode for this model. */
+  supportsFast: z.boolean().optional(),
+  /** Whether fast mode is enabled for this model by default. */
+  fast: z.boolean().optional(),
   /** The credential this model connects with, or null when none is chosen. */
   credentialId: z.string().nullable(),
   /** Custom models: the price the user entered, or null when none was. Catalog models are priced from models.dev. */
@@ -218,6 +222,7 @@ export const FavoriteModel = z.strictObject({
   modelId: z.string().min(1).max(200),
   effort: z.string().min(1).max(64).nullable().optional(),
   contextLimit: z.number().int().min(1000).nullable().optional(),
+  fast: z.boolean().nullable().optional(),
 });
 export type FavoriteModel = z.infer<typeof FavoriteModel>;
 
@@ -367,6 +372,8 @@ export const ContextLimit = z.number().int().min(1000).max(100_000_000);
 
 export const ModelUpdate = z.strictObject({
   effort: text(40).optional(),
+  /** Enables or disables fast mode for this model (when supported by models.dev). */
+  fast: z.boolean().optional(),
   /** Caps the context window threads on this model use; null lifts the cap. Can't exceed the model's window. */
   contextLimit: ContextLimit.nullable().optional(),
   /** The credential to connect with; null disconnects it. */
@@ -397,6 +404,7 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     modelId: Id,
     threadId: Id.optional(),
     effort: text(40).optional(),
+    fast: z.boolean().optional(),
   }),
   /** Caps the thread's context window below its model's setting; null goes back to the model's. */
   z.object({
@@ -429,6 +437,7 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     policy: ApprovalPolicy.optional(),
     network: NetworkAccess.optional(),
     effort: text(40).optional(),
+    fast: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('settings.addModels'),

@@ -159,7 +159,11 @@ export function livePrice(
   catalog: () => Catalog,
   settings: Pick<SettingsStore, 'model'>,
 ): UsageMeter['priceOf'] {
-  return config => modelPrice(catalog(), settings.model(config.id) ?? config);
+  return config => {
+    const live = settings.model(config.id) ?? config;
+
+    return modelPrice(catalog(), {...live, fast: config.fast});
+  };
 }
 
 /**

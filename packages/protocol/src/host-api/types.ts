@@ -883,6 +883,8 @@ export interface SessionInfo {
   threadNetwork: NetworkAccess | null;
   /** The reasoning effort this thread runs at when it has its own, or null when it follows its model's setting. */
   threadEffort: string | null;
+  /** Whether fast mode is enabled on this thread when it has its own setting, or null when it follows its model's. */
+  threadFast?: boolean | null;
   /** The model this thread's subagents run on, or null when it follows the app's subagent model. */
   threadSubagentModelId: string | null;
   /** The reasoning effort this thread's subagents run at, or null when they use their model's setting. */
