@@ -308,6 +308,86 @@ test('fileChanges and touchesFiles include fileEdits from run_script calls', () 
   assert.equal(changes[1]!.hunks.length, 1);
 });
 
+test('fileChanges and touchesFiles include subagent fileEdits live and without duplication on finish', () => {
+  const liveEvents: CoreEvent[] = [
+    ev({type: 'turn.started', text: 'delegate', at: 1}),
+    ev({
+      type: 'tool.started',
+      callId: 'a1',
+      tool: 'spawn_agent',
+      input: {description: 'Phase 1', task: 'Implement phase 1'},
+    }),
+    ev({
+      type: 'agent.started',
+      callId: 'a1',
+      agentId: 'a1',
+      agent: 'general',
+      description: 'Phase 1',
+      task: 'Implement phase 1',
+    }),
+    ev({
+      type: 'agent.tool',
+      callId: 'a1',
+      agentId: 'a1',
+      toolCallId: 'sub-1',
+      tool: 'edit_file',
+      subject: 'src/a.ts',
+      status: 'ok',
+      summary: 'edited src/a.ts',
+      fileEdits: [
+        {
+          kind: 'edit',
+          path: 'src/a.ts',
+          oldString: 'old',
+          newString: 'new\nline',
+        },
+      ],
+    }),
+  ];
+
+  // Live while the subagent is still running
+  const live = fileChanges(run(liveEvents).items);
+  assert.equal(live.length, 1);
+  assert.equal(live[0]!.path, 'src/a.ts');
+  assert.equal(live[0]!.additions, 2);
+  assert.equal(live[0]!.deletions, 1);
+
+  // Finished: tool.finished replaces the live list rather than duplicating edits
+  const doneEvents: CoreEvent[] = [
+    ...liveEvents,
+    ev({
+      type: 'agent.finished',
+      callId: 'a1',
+      agentId: 'a1',
+      status: 'completed',
+      usage: {inputTokens: 10, outputTokens: 5},
+      durationMs: 100,
+    }),
+    ev({
+      type: 'tool.finished',
+      callId: 'a1',
+      ok: true,
+      summary: 'Phase 1',
+      fileEdits: [
+        {
+          kind: 'edit',
+          path: 'src/a.ts',
+          oldString: 'old',
+          newString: 'new\nline',
+        },
+      ],
+    }),
+  ];
+
+  const {items} = run(doneEvents);
+  const done = fileChanges(items);
+  assert.deepEqual(fileChanges(items.filter(touchesFiles)), done);
+  assert.equal(done.length, 1);
+  assert.equal(done[0]!.hunks.length, 1);
+  assert.equal(done[0]!.additions, 2);
+  assert.equal(done[0]!.deletions, 1);
+});
+
 test('ignores late tool.output after a non-job tool finishes, while still streaming detached jobs', () => {
   const events: CoreEvent[] = [
     ev({type: 'turn.started', text: 'go', at: 1}),

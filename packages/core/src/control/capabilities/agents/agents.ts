@@ -6,6 +6,7 @@ import {
   type CoreEvent,
   displayText,
   SPAWN_AGENT,
+  type ToolFileEdit,
   type TurnStatus,
   toolCallSubject,
   type Usage,
@@ -231,10 +232,91 @@ export interface AgentToolsOptions {
 
 const MAX_REPORT_CHARS = 20_000;
 
+const countLines = (s: string) =>
+  s === '' ? 0 : s.replace(/\n$/, '').split('\n').length;
+
+/** File edits made by one finished child tool call, in order. */
+function extractCallFileEdits(
+  tool: string,
+  input: unknown,
+  event: Extract<CoreEvent, {type: 'tool.finished'}>,
+): ToolFileEdit[] {
+  if (event.fileEdits?.length) return event.fileEdits;
+  if (!event.ok || !input || typeof input !== 'object') return [];
+  const rec = input as Record<string, unknown>;
+  if (typeof rec.path !== 'string') return [];
+
+  if (tool === WRITE_FILE) {
+    return typeof rec.content === 'string'
+      ? [{kind: 'write', path: rec.path, lines: countLines(rec.content)}]
+      : [];
+  }
+
+  if (tool === EDIT_FILE) {
+    if (
+      typeof rec.old_string !== 'string' ||
+      typeof rec.new_string !== 'string'
+    )
+      return [];
+
+    return [
+      {
+        kind: 'edit',
+        path: rec.path,
+        oldString: rec.old_string,
+        newString: rec.new_string,
+        ...(rec.replace_all === true ? {replaceAll: true} : {}),
+      },
+    ];
+  }
+
+  if (tool === MULTI_EDIT && Array.isArray(rec.edits)) {
+    const out: ToolFileEdit[] = [];
+
+    for (const edit of rec.edits) {
+      if (!edit || typeof edit !== 'object') continue;
+      const e = edit as Record<string, unknown>;
+      if (typeof e.old_string !== 'string' || typeof e.new_string !== 'string')
+        continue;
+      out.push({
+        kind: 'edit',
+        path: rec.path,
+        oldString: e.old_string,
+        newString: e.new_string,
+        ...(e.replace_all === true ? {replaceAll: true} : {}),
+      });
+    }
+
+    return out;
+  }
+
+  return [];
+}
+
+/** File edits recorded across a saved subagent's events, in order. */
+function fileEditsFromEvents(events: readonly CoreEvent[]): ToolFileEdit[] {
+  const started = new Map<string, {tool: string; input?: unknown}>();
+  const out: ToolFileEdit[] = [];
+
+  for (const e of events) {
+    if (e.type === 'tool.started' && 'input' in e) {
+      started.set(e.callId, {tool: e.tool, input: e.input});
+    } else if (e.type === 'tool.finished') {
+      const call = started.get(e.callId);
+      started.delete(e.callId);
+      const edits = extractCallFileEdits(call?.tool ?? '', call?.input, e);
+      if (edits.length) out.push(...edits);
+    }
+  }
+
+  return out;
+}
+
 function completedReport(
   id: string,
   text: string,
   summary: string,
+  fileEdits?: ToolFileEdit[],
 ): ToolResult {
   return {
     ...ok(
@@ -244,6 +326,7 @@ function completedReport(
       ),
       summary,
     ),
+    ...(fileEdits?.length ? {meta: {fileEdits}} : {}),
     modelPrefix: `For follow-ups, use resume: "${id}".\n\n`,
   };
 }
@@ -506,6 +589,7 @@ export function agentTools(opts: AgentToolsOptions): ToolProvider {
           id,
           saved.report,
           `${saved.description} (saved report)`,
+          fileEditsFromEvents(saved.events),
         );
       }
 
@@ -721,14 +805,15 @@ async function runAgent(
   });
 
   // The parent sees the child's tool calls and token use, not its text.
-  const tools = new Map<string, string>();
+  const tools = new Map<string, {tool: string; input?: unknown}>();
+  const fileEdits: ToolFileEdit[] = [];
 
   function forward(e: CoreEvent): void {
     // A call still being written is reported once it runs, with what it acts on.
     if (e.type === 'tool.started' && !('input' in e)) return;
 
     if (e.type === 'tool.started') {
-      tools.set(e.callId, e.tool);
+      tools.set(e.callId, {tool: e.tool, input: e.input});
       const subject = toolCallSubject(e.input);
       report({
         type: 'agent.tool',
@@ -739,13 +824,23 @@ async function runAgent(
         status: 'running',
       });
     } else if (e.type === 'tool.finished') {
+      const started = tools.get(e.callId);
+      tools.delete(e.callId);
+      const callEdits = extractCallFileEdits(
+        started?.tool ?? '',
+        started?.input,
+        e,
+      );
+
+      if (callEdits.length) fileEdits.push(...callEdits);
       report({
         type: 'agent.tool',
         agentId: id,
         toolCallId: e.callId,
-        tool: tools.get(e.callId) ?? '',
+        tool: started?.tool ?? '',
         status: e.ok ? 'ok' : 'error',
         summary: e.summary,
+        ...(callEdits.length ? {fileEdits: callEdits} : {}),
       });
     } else if (e.type === 'context.updated' && e.step) {
       report({type: 'agent.step', agentId: id, step: e.step});
@@ -816,7 +911,7 @@ async function runAgent(
   });
 
   if (result.status === 'completed') {
-    return completedReport(id, result.text, record.description);
+    return completedReport(id, result.text, record.description, fileEdits);
   }
 
   const why = timedOut
@@ -834,6 +929,7 @@ async function runAgent(
       `Its last notes:\n${result.text ? clip(result.text, MAX_REPORT_CHARS) : '(none)'}`,
     ].join('\n\n'),
     summary: `${record.description}: stopped, ${why}`,
+    ...(fileEdits.length ? {meta: {fileEdits}} : {}),
   };
 }
 

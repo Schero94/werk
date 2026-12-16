@@ -458,7 +458,7 @@ export const TurnRuntime = z.object({
 });
 export type TurnRuntime = z.infer<typeof TurnRuntime>;
 
-/** A file edit performed inside a compound tool such as `run_script`, recorded on `tool.finished`. */
+/** A file edit performed inside a compound tool such as `run_script` or `spawn_agent`, recorded on `tool.finished`. */
 export const ToolFileEdit = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('edit'),
@@ -611,7 +611,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     summary: z.string(),
     /** The result the model saw, possibly truncated. Absent when the tool never ran. */
     output: z.string().optional(),
-    /** File edits made inside a compound tool such as `run_script`, in order. */
+    /** File edits made inside a compound tool such as `run_script` or `spawn_agent`, in order. */
     fileEdits: z.array(ToolFileEdit).optional(),
     scriptSteps: z.array(ScriptStep).optional(),
   }),
@@ -742,6 +742,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     subject: z.string().optional(),
     status: z.enum(['running', 'ok', 'error']),
     summary: z.string().optional(),
+    /** File edits made by this call when it finished. */
+    fileEdits: z.array(ToolFileEdit).optional(),
   }),
   /** One of a subagent's model calls, so its tokens count towards the thread's cost. Not part of the thread's context. */
   z.object({...agentBase, type: z.literal('agent.step'), step: StepUsage}),

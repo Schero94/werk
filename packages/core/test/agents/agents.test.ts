@@ -44,6 +44,7 @@ function setup(
     longRunning?: boolean;
     chooseModel?: AgentToolsOptions['chooseModel'];
     modelHarness?: AgentToolsOptions['modelHarness'];
+    scriptMode?: boolean;
   } = {},
 ) {
   const {dir, sandbox: baseSandbox} = tempSandbox();
@@ -1298,6 +1299,156 @@ test('spawn_agent has a single general subagent with no agent type selector, and
   assert.ok(!('agent' in props));
   assert.equal(store.load('legacy-1')?.status, 'completed');
   assert.equal(store.load('legacy-1')?.report, 'auth.ts:1');
+});
+
+test('subagent file edits propagate to agent.tool and parent tool.finished', async () => {
+  const {events, session} = setup(
+    [
+      spawn('call-1', {
+        description: 'Edit and write files',
+        task: 'Update auth.ts and create notes.txt',
+      }),
+      callsStep([
+        'edit_file',
+        {
+          path: 'auth.ts',
+          old_string: 'export function login() {}',
+          new_string: 'export function login() { return true; }',
+        },
+        'sub-1',
+      ]),
+      callsStep([
+        'multi_edit',
+        {
+          path: 'auth.ts',
+          edits: [{old_string: 'return true;', new_string: 'return 1;'}],
+        },
+        'sub-2',
+      ]),
+      callsStep([
+        'write_file',
+        {path: 'notes.txt', content: 'line 1\nline 2\n'},
+        'sub-3',
+      ]),
+      textStep('Updated auth.ts and created notes.txt.'),
+      textStep('Done.'),
+    ],
+    undefined,
+    undefined,
+    {fullAgents: true, policy: 'yolo'},
+  );
+
+  await session.handle({type: 'session.message', text: 'do the edits'});
+
+  const expectedEdits = [
+    {
+      kind: 'edit',
+      path: 'auth.ts',
+      oldString: 'export function login() {}',
+      newString: 'export function login() { return true; }',
+    },
+    {
+      kind: 'edit',
+      path: 'auth.ts',
+      oldString: 'return true;',
+      newString: 'return 1;',
+    },
+    {kind: 'write', path: 'notes.txt', lines: 2},
+  ];
+
+  const agentToolEdits = events
+    .filter(
+      (e): e is Extract<CoreEvent, {type: 'agent.tool'}> =>
+        e.type === 'agent.tool' && Boolean(e.fileEdits?.length),
+    )
+    .flatMap(e => e.fileEdits ?? []);
+
+  assert.deepEqual(agentToolEdits, expectedEdits);
+
+  const parentFinished = events.find(
+    (e): e is Extract<CoreEvent, {type: 'tool.finished'}> =>
+      e.type === 'tool.finished' && e.callId === 'call-1',
+  );
+
+  assert.equal(parentFinished?.ok, true);
+  assert.deepEqual(parentFinished?.fileEdits, expectedEdits);
+});
+
+test('subagent in scriptMode propagates run_script fileEdits to parent tool.finished', async () => {
+  const {events, session} = setup(
+    [
+      spawn('call-1', {
+        description: 'Batch edit in script',
+        task: 'Edit auth.ts via run_script',
+      }),
+      callsStep([
+        'run_script',
+        {
+          title: 'edit auth',
+          code: `await fs.edit('auth.ts', 'login()', 'login(user)');
+await fs.write('created.txt', 'a\\nb\\nc\\n');`,
+        },
+        'sub-1',
+      ]),
+      textStep('Done in script.'),
+      textStep('All set.'),
+    ],
+    undefined,
+    undefined,
+    {fullAgents: true, policy: 'yolo', scriptMode: true},
+  );
+
+  await session.handle({type: 'session.message', text: 'run script edits'});
+
+  const expectedEdits = [
+    {
+      kind: 'edit',
+      path: 'auth.ts',
+      oldString: 'login()',
+      newString: 'login(user)',
+    },
+    {kind: 'write', path: 'created.txt', lines: 3},
+  ];
+
+  const parentFinished = events.find(
+    (e): e is Extract<CoreEvent, {type: 'tool.finished'}> =>
+      e.type === 'tool.finished' && e.callId === 'call-1',
+  );
+
+  assert.equal(parentFinished?.ok, true);
+  assert.deepEqual(parentFinished?.fileEdits, expectedEdits);
+});
+
+test('stopped subagent still reports fileEdits it made before stopping', async () => {
+  const {events, session} = setup(
+    [
+      spawn('call-1', {
+        description: 'Partial edit',
+        task: 'Edit auth.ts',
+      }),
+      callsStep([
+        'write_file',
+        {path: 'partial.txt', content: 'hello\n'},
+        'sub-1',
+      ]),
+      textStep('Parent saw step limit.'),
+    ],
+    undefined,
+    undefined,
+    {fullAgents: true, policy: 'yolo', maxSteps: 1},
+  );
+
+  await session.handle({type: 'session.message', text: 'edit partially'});
+
+  const parentFinished = events.find(
+    (e): e is Extract<CoreEvent, {type: 'tool.finished'}> =>
+      e.type === 'tool.finished' && e.callId === 'call-1',
+  );
+
+  assert.equal(parentFinished?.ok, false);
+  assert.deepEqual(parentFinished?.fileEdits, [
+    {kind: 'write', path: 'partial.txt', lines: 1},
+  ]);
 });
 
 function record(patch: Partial<AgentRecord>): AgentRecord {

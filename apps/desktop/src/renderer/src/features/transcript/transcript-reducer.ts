@@ -946,7 +946,9 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
       );
 
     case 'agent.tool':
-      return updateAgent(state, e.callId, agent => {
+      return update(state, e.callId, item => {
+        if (item.kind !== 'tool' || !item.agent) return item;
+        const {agent} = item;
         const at = agent.tools.findIndex(t => t.id === e.toolCallId);
         const call = {
           id: e.toolCallId,
@@ -961,7 +963,13 @@ function applyEvent(state: Transcript, e: CoreEvent): Transcript {
             ? [...agent.tools, call]
             : agent.tools.map((t, i) => (i === at ? call : t));
 
-        return {...agent, tools};
+        return {
+          ...item,
+          agent: {...agent, tools},
+          ...(e.fileEdits?.length
+            ? {fileEdits: [...(item.fileEdits ?? []), ...e.fileEdits]}
+            : {}),
+        };
       });
 
     case 'agent.step':
