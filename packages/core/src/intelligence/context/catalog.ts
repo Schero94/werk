@@ -26,7 +26,7 @@ function compareToolNames(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-function compactType(prop: Record<string, unknown>): string {
+function compactType(prop: Record<string, unknown>, depth = 0): string {
   if (
     Array.isArray(prop.enum) &&
     prop.enum.length > 0 &&
@@ -40,7 +40,30 @@ function compactType(prop: Record<string, unknown>): string {
   if (t === 'array') {
     const items = prop.items as Record<string, unknown> | undefined;
 
-    return `${items ? compactType(items) : 'any'}[]`;
+    return `${items ? compactType(items, depth) : 'any'}[]`;
+  }
+
+  if (t === 'object' && depth === 0) {
+    const props = prop.properties as
+      | Record<string, Record<string, unknown>>
+      | undefined;
+
+    if (props && typeof props === 'object') {
+      const keys = Object.keys(props);
+
+      if (keys.length > 0 && keys.length <= 5) {
+        const req = new Set(
+          Array.isArray(prop.required) ? (prop.required as string[]) : [],
+        );
+
+        const fields = keys.map(
+          k =>
+            `${k}${req.has(k) ? '' : '?'}: ${compactType(props[k] ?? {}, depth + 1)}`,
+        );
+
+        return `{${fields.join(', ')}}`;
+      }
+    }
   }
 
   if (typeof t === 'string') return t;
@@ -111,11 +134,11 @@ export function catalogContext(
   });
 
   if (hasSignatures && hasRunScript) {
-    return `${body}\n\nIf the parameter signature is shown above, you can skip ${FIND_TOOLS}.`;
+    return `${body}\n\nIf a tool's full parameter signature is shown above, you can skip ${FIND_TOOLS}; still call ${FIND_TOOLS} when parameters are truncated (...+N) or typed as object, or before using a tool with its own script/DSL API.`;
   }
 
   if (hasSignatures) {
-    return `${body}\n\nNote: When a tool's parameter signature is already shown above, call it directly with ${CALL_TOOL} without calling ${FIND_TOOLS} first.`;
+    return `${body}\n\nNote: When a tool's full parameter signature is shown above, call it directly with ${CALL_TOOL} without calling ${FIND_TOOLS} first; still call ${FIND_TOOLS} when parameters are truncated (...+N) or typed as object, or before using a tool with its own script/DSL API.`;
   }
 
   return body;

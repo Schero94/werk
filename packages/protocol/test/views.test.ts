@@ -106,16 +106,37 @@ test('rejects unknown components', () => {
   assert.equal(r.ok, false);
 });
 
-test('rejects an unknown header icon', () => {
-  assert.equal(
-    ShowViewInput.safeParse({title: 'x', icon: 'rocket', spec: {}}).success,
-    false,
-  );
+test('falls back cleanly on unknown header and row mark icons while keeping known icons', () => {
+  const unknown = ShowViewInput.safeParse({
+    title: 'x',
+    icon: 'rocket',
+    spec: {},
+  });
 
-  assert.equal(
-    ShowViewInput.safeParse({title: 'x', icon: 'plane', spec: {}}).success,
-    true,
-  );
+  assert.equal(unknown.success, true);
+  if (unknown.success) assert.equal(unknown.data.icon, undefined);
+
+  const known = ShowViewInput.safeParse({
+    title: 'x',
+    icon: 'plane',
+    spec: {},
+  });
+
+  assert.equal(known.success, true);
+  if (known.success) assert.equal(known.data.icon, 'plane');
+
+  const markFallback = checkView({
+    root: 'r',
+    elements: {
+      r: {type: 'Rows', children: ['row']},
+      row: {
+        type: 'Row',
+        props: {title: 'Deploy', mark: {icon: 'rocket', tone: 'good'}},
+      },
+    },
+  });
+
+  assert.equal(markFallback.ok, true);
 });
 
 test('prompt lists the components only', () => {

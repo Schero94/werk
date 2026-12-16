@@ -322,3 +322,99 @@ test('the browser section tells the model to batch with browser_run and mentions
   assert.match(body, /full: true/);
   assert.match(body, /direct URL/);
 });
+
+test('browser_run supports page.url(), page.title(), and page.clickText()', async () => {
+  const {browser, calls} = fakeBrowser();
+  let clickedLabel = '';
+  let currentUrl = 'https://example.com/settings';
+  const currentTitle = 'Settings';
+
+  browser.evaluate = async code => {
+    calls.push(['eval', code]);
+    const buttons = [
+      {
+        innerText: 'Save   changes',
+        textContent: 'Save   changes',
+        value: '',
+        offsetParent: {},
+        getAttribute: () => null,
+        getClientRects: () => [{width: 80, height: 30}],
+        scrollIntoView: () => {},
+        click: () => {
+          clickedLabel = 'Save changes';
+          currentUrl = 'https://example.com/saved';
+        },
+      },
+    ];
+
+    const fakeDoc = {
+      title: currentTitle,
+      querySelectorAll: () => buttons,
+    };
+
+    const fakeLoc = {
+      get href() {
+        return currentUrl;
+      },
+    };
+
+    const fakeWin = {
+      getComputedStyle: () => ({
+        display: 'block',
+        visibility: 'visible',
+        opacity: '1',
+      }),
+    };
+
+    const fn = new Function(
+      'document',
+      'location',
+      'window',
+      `return (${code});`,
+    );
+
+    const res = await fn(fakeDoc, fakeLoc, fakeWin);
+
+    return res === undefined ? 'undefined' : JSON.stringify(res);
+  };
+
+  const run = tool(browser, 'browser_run');
+  const res = await runTool(run, {
+    title: 'Check url, title, and clickText',
+    script: `
+      await page.open('https://example.com/settings');
+      const beforeUrl = await page.url();
+      const title = await page.title();
+      await page.type('#name', 'Ada');
+      const afterClick = await page.clickText('Save changes');
+      const afterUrl = await page.eval(() => location.href);
+      return {beforeUrl, title, afterClick, afterUrl};
+    `,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(clickedLabel, 'Save changes');
+  const parsed = JSON.parse(outputText(res)) as {
+    beforeUrl: string;
+    title: string;
+    afterClick: {url: string; title: string};
+    afterUrl: string;
+  };
+
+  assert.equal(parsed.beforeUrl, 'https://example.com/settings');
+  assert.equal(parsed.title, 'Settings');
+  assert.equal(parsed.afterClick.url, 'https://example.com/saved');
+  assert.equal(parsed.afterUrl, 'https://example.com/saved');
+
+  // Missing text throws a clear error instead of returning silently.
+  const missing = await runTool(run, {
+    title: 'Click missing button',
+    script: `await page.clickText('Does not exist');`,
+  });
+
+  assert.equal(missing.ok, false);
+  assert.match(
+    outputText(missing),
+    /No clickable element found matching text "Does not exist"/,
+  );
+});
