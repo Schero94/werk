@@ -1,0 +1,445 @@
+/**
+ * Converts assistant Markdown into Telegram-safe HTML (`parse_mode: 'HTML'`),
+ * splits long HTML messages under Telegram's 4096-character limit without breaking
+ * open HTML tags or code blocks, and extracts compact inline keyboard URL buttons.
+ */
+
+const TELEGRAM_HTML_MAX_LENGTH = 4096;
+const MAX_INLINE_LINK_BUTTONS = 3;
+const MAX_BUTTON_LABEL_LENGTH = 40;
+
+export type TelegramInlineKeyboardButton =
+  | {text: string; url: string}
+  | {text: string; callback_data: string};
+
+/** Escapes HTML special characters for safe inclusion in Telegram HTML text or attributes. */
+export function escapeTelegramHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeHtmlAttr(url: string): string {
+  return escapeTelegramHtml(url).replace(/"/g, '&quot;');
+}
+
+function isSafeLinkUrl(url: string): boolean {
+  return /^(?:https?:|tg:|mailto:)/i.test(url.trim());
+}
+
+function isHttpUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url.trim());
+}
+
+/**
+ * Extracts up to 3 deduplicated external `http(s)` links from Markdown `[label](url)` syntax
+ * so replies with named links can optionally offer quick-open inline keyboard URL buttons.
+ */
+export function extractTelegramLinkButtons(
+  markdown: string,
+): TelegramInlineKeyboardButton[][] | undefined {
+  // Strip fenced code blocks and inline code so code examples never become buttons.
+  const withoutCode = markdown
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/`[^`\n]+`/g, '');
+
+  const seen = new Set<string>();
+  const buttons: TelegramInlineKeyboardButton[] = [];
+  const linkRe = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+
+  for (const match of withoutCode.matchAll(linkRe)) {
+    const rawLabel = match[1]?.trim();
+    const rawUrl = match[2]?.trim();
+    if (!rawLabel || !rawUrl || !isHttpUrl(rawUrl)) continue;
+    if (seen.has(rawUrl)) continue;
+
+    seen.add(rawUrl);
+
+    const cleanLabel = rawLabel.replace(/[*_`~|]/g, '').trim();
+    if (!cleanLabel) continue;
+
+    const text =
+      cleanLabel.length > MAX_BUTTON_LABEL_LENGTH
+        ? `${cleanLabel.slice(0, MAX_BUTTON_LABEL_LENGTH - 1)}…`
+        : cleanLabel;
+
+    buttons.push({text, url: rawUrl});
+    if (buttons.length >= MAX_INLINE_LINK_BUTTONS) break;
+  }
+
+  if (buttons.length === 0) return undefined;
+
+  // Arrange up to 2 buttons per row for comfortable mobile tapping.
+  const rows: TelegramInlineKeyboardButton[][] = [];
+
+  for (let i = 0; i < buttons.length; i += 2) {
+    rows.push(buttons.slice(i, i + 2));
+  }
+
+  return rows;
+}
+
+/** Formats inline Markdown (code, links, bold, underline, italic, strikethrough, spoilers) to Telegram HTML. */
+function formatInline(text: string): string {
+  const placeholders: string[] = [];
+
+  const stash = (html: string): string => {
+    const idx = placeholders.length;
+    placeholders.push(html);
+
+    return `\uE000TGPH${idx}\uE001`;
+  };
+
+  // 1. Stash inline code spans first so their contents are never formatted.
+  let out = text.replace(/`([^`\n]+)`/g, (_m, code: string) =>
+    stash(`<code>${escapeTelegramHtml(code)}</code>`),
+  );
+
+  // 2. Stash Markdown links `[label](url)` before escaping or emphasis parsing.
+  out = out.replace(
+    /\[([^\]]+)\]\(([^)\s]+)\)/g,
+    (_m, label: string, url: string) => {
+      const cleanUrl = url.trim();
+
+      if (!isSafeLinkUrl(cleanUrl)) {
+        return stash(formatInlinePlain(label));
+      }
+
+      return stash(
+        `<a href="${escapeHtmlAttr(cleanUrl)}">${formatInlinePlain(label)}</a>`,
+      );
+    },
+  );
+
+  // 3. Preserve explicit `<u>...</u>` underline tags written directly in Markdown.
+  out = out.replace(/<u>([\s\S]*?)<\/u>/gi, (_m, inner: string) =>
+    stash(`<u>${formatInlinePlain(inner)}</u>`),
+  );
+
+  // 4. Escape all remaining raw HTML characters.
+  out = escapeTelegramHtml(out);
+
+  // 5. Apply inline formatting on escaped text.
+  out = applyInlineMarks(out);
+
+  // 6. Restore stashed HTML fragments.
+  return out.replace(
+    /\uE000TGPH(\d+)\uE001/g,
+    (_m, idx: string) => placeholders[Number(idx)] ?? '',
+  );
+}
+
+function formatInlinePlain(text: string): string {
+  return applyInlineMarks(escapeTelegramHtml(text));
+}
+
+function applyInlineMarks(escaped: string): string {
+  let out = escaped;
+
+  // Spoilers: ||secret||
+  out = out.replace(/\|\|([^\n|]+?)\|\|/g, '<tg-spoiler>$1</tg-spoiler>');
+
+  // Bold: **text**
+  out = out.replace(/\*\*([^\n*]+?)\*\*/g, '<b>$1</b>');
+
+  // Underline: __text__
+  out = out.replace(/__([^\n_]+?)__/g, '<u>$1</u>');
+
+  // Strikethrough: ~~text~~
+  out = out.replace(/~~([^\n~]+?)~~/g, '<s>$1</s>');
+
+  // Italic: *text* (avoid matching stray spaces)
+  out = out.replace(
+    /(^|[\s([{"'])(\*)([^\s*](?:[^\n*]*?[^\s*])?)\2(?=[\s)\]}.,!?;:'"<>]|$)/g,
+    '$1<i>$3</i>',
+  );
+
+  // Italic: _text_ (word-boundary guarded so snake_case identifiers stay intact)
+  out = out.replace(
+    /(^|[\s([{"'])_([^\s_](?:[^\n_]*?[^\s_])?)_(?=[\s)\]}.,!?;:'"<>]|$)/g,
+    '$1<i>$2</i>',
+  );
+
+  return out;
+}
+
+/**
+ * Converts Markdown into Telegram-compatible HTML (`parse_mode: 'HTML'`).
+ * Supports headings, bold, italic, underline, strikethrough, spoilers, inline code,
+ * fenced code blocks with optional language class, links, blockquotes, and bullet lists.
+ */
+export function markdownToTelegramHtml(markdown: string): string {
+  const normalized = markdown.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return '';
+
+  const lines = normalized.split('\n');
+  const blocks: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i] ?? '';
+
+    // Fenced code block: ```lang ... ```
+    const fenceMatch = /^```([A-Za-z0-9_+-]*)\s*$/.exec(line.trim());
+
+    if (fenceMatch) {
+      const lang = fenceMatch[1] ?? '';
+      const codeLines: string[] = [];
+      i += 1;
+
+      while (i < lines.length && !/^```\s*$/.test((lines[i] ?? '').trim())) {
+        codeLines.push(lines[i] ?? '');
+        i += 1;
+      }
+
+      if (i < lines.length) i += 1; // skip closing fence
+
+      const escapedCode = escapeTelegramHtml(codeLines.join('\n'));
+      const block = lang
+        ? `<pre><code class="language-${escapeHtmlAttr(lang)}">${escapedCode}</code></pre>`
+        : `<pre>${escapedCode}</pre>`;
+
+      blocks.push(block);
+      continue;
+    }
+
+    // Blockquote: consecutive lines starting with `>`
+    if (/^\s*>\s?/.test(line)) {
+      const quoteLines: string[] = [];
+
+      while (i < lines.length && /^\s*>\s?/.test(lines[i] ?? '')) {
+        const content = (lines[i] ?? '').replace(/^\s*>\s?/, '');
+        quoteLines.push(formatInline(content));
+        i += 1;
+      }
+
+      blocks.push(`<blockquote>${quoteLines.join('\n')}</blockquote>`);
+      continue;
+    }
+
+    // Headings: # Title -> <b>Title</b>
+    const headingMatch = /^\s*#{1,6}\s+(.+?)\s*#*$/.exec(line);
+
+    if (headingMatch) {
+      blocks.push(`<b>${formatInline(headingMatch[1] ?? '')}</b>`);
+      i += 1;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+      blocks.push('———');
+      i += 1;
+      continue;
+    }
+
+    // Unordered list item -> clean mobile bullet
+    const bulletMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
+
+    if (bulletMatch) {
+      const indent = (bulletMatch[1] ?? '').length >= 2 ? '  ' : '';
+      blocks.push(`${indent}• ${formatInline(bulletMatch[2] ?? '')}`);
+      i += 1;
+      continue;
+    }
+
+    // Regular line (including blank lines and ordered lists)
+    blocks.push(line.trim() === '' ? '' : formatInline(line));
+    i += 1;
+  }
+
+  return blocks.join('\n');
+}
+
+interface OpenTag {
+  name: string;
+  openTag: string;
+}
+
+type HtmlToken =
+  | {kind: 'open'; raw: string; name: string}
+  | {kind: 'close'; raw: string; name: string}
+  | {kind: 'text'; raw: string};
+
+function tokenizeTelegramHtml(html: string): HtmlToken[] {
+  const tokens: HtmlToken[] = [];
+  const tagRe = /<\/?([a-z][a-z0-9-]*)(?:\s[^>]*)?>/gi;
+  let lastIndex = 0;
+
+  for (const match of html.matchAll(tagRe)) {
+    const idx = match.index ?? 0;
+
+    if (idx > lastIndex) {
+      tokens.push({kind: 'text', raw: html.slice(lastIndex, idx)});
+    }
+
+    const raw = match[0];
+    const name = (match[1] ?? '').toLowerCase();
+
+    if (raw.startsWith('</')) {
+      tokens.push({kind: 'close', raw, name});
+    } else {
+      tokens.push({kind: 'open', raw, name});
+    }
+
+    lastIndex = idx + raw.length;
+  }
+
+  if (lastIndex < html.length) {
+    tokens.push({kind: 'text', raw: html.slice(lastIndex)});
+  }
+
+  return tokens;
+}
+
+/** Splits a plain HTML-escaped text token into atomic units (entities stay whole). */
+function splitTextAtoms(text: string): string[] {
+  const atoms: string[] = [];
+  const entityRe = /&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi;
+  let last = 0;
+
+  for (const match of text.matchAll(entityRe)) {
+    const idx = match.index ?? 0;
+
+    for (let j = last; j < idx; j += 1) {
+      atoms.push(text[j] ?? '');
+    }
+
+    atoms.push(match[0]);
+    last = idx + match[0].length;
+  }
+
+  for (let j = last; j < text.length; j += 1) {
+    atoms.push(text[j] ?? '');
+  }
+
+  return atoms;
+}
+
+function closingTagsFor(stack: readonly OpenTag[]): string {
+  let out = '';
+
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    out += `</${stack[i]?.name ?? ''}>`;
+  }
+
+  return out;
+}
+
+function openingTagsFor(stack: readonly OpenTag[]): string {
+  return stack.map(t => t.openTag).join('');
+}
+
+function popMatchingTag(stack: OpenTag[], name: string): void {
+  for (let i = stack.length - 1; i >= 0; i -= 1) {
+    if (stack[i]?.name === name) {
+      stack.splice(i, 1);
+
+      return;
+    }
+  }
+}
+
+/**
+ * Splits a Telegram HTML string into chunks of at most `maxLen` characters while keeping
+ * every HTML tag, entity, and `<pre><code>` block properly closed and reopened across chunks.
+ */
+export function chunkTelegramHtml(
+  html: string,
+  maxLen = TELEGRAM_HTML_MAX_LENGTH,
+): string[] {
+  const trimmed = html.trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxLen) return [trimmed];
+
+  const tokens = tokenizeTelegramHtml(trimmed);
+  const chunks: string[] = [];
+  const stack: OpenTag[] = [];
+  let current = '';
+  let lastBreakIdx = -1;
+  let lastBreakStack: OpenTag[] = [];
+
+  const flush = (useBreakPoint: boolean): void => {
+    if (useBreakPoint && lastBreakIdx > 0) {
+      const head = current.slice(0, lastBreakIdx).trimEnd();
+      const tail = current.slice(lastBreakIdx).trimStart();
+
+      if (head) {
+        chunks.push(head + closingTagsFor(lastBreakStack));
+      }
+
+      current = openingTagsFor(lastBreakStack) + tail;
+      lastBreakIdx = -1;
+      lastBreakStack = [];
+
+      return;
+    }
+
+    const closing = closingTagsFor(stack);
+    const finalized = current.trimEnd();
+
+    if (finalized) {
+      chunks.push(finalized + closing);
+    }
+
+    current = openingTagsFor(stack);
+    lastBreakIdx = -1;
+    lastBreakStack = [];
+  };
+
+  for (const token of tokens) {
+    if (token.kind === 'open') {
+      const nextStack = [...stack, {name: token.name, openTag: token.raw}];
+      const projected =
+        current.length + token.raw.length + closingTagsFor(nextStack).length;
+
+      if (projected > maxLen && current.length > openingTagsFor(stack).length) {
+        flush(lastBreakIdx >= Math.floor(maxLen * 0.4));
+      }
+
+      current += token.raw;
+      stack.push({name: token.name, openTag: token.raw});
+      continue;
+    }
+
+    if (token.kind === 'close') {
+      current += token.raw;
+      popMatchingTag(stack, token.name);
+      continue;
+    }
+
+    // Text token: append atom by atom (keeping HTML entities intact)
+    const atoms = splitTextAtoms(token.raw);
+
+    for (const atom of atoms) {
+      const closeLen = closingTagsFor(stack).length;
+
+      if (
+        current.length + atom.length + closeLen > maxLen &&
+        current.length > openingTagsFor(stack).length
+      ) {
+        flush(lastBreakIdx >= Math.floor(maxLen * 0.4));
+
+        // After flushing, avoid leading whitespace on a fresh line outside <pre>.
+        const inPre = stack.some(t => t.name === 'pre');
+
+        if (!inPre && (atom === ' ' || atom === '\n')) {
+          continue;
+        }
+      }
+
+      current += atom;
+
+      if (atom === '\n' || atom === ' ') {
+        lastBreakIdx = current.length;
+        lastBreakStack = [...stack];
+      }
+    }
+  }
+
+  const remaining = current.trim();
+  if (remaining) chunks.push(remaining + closingTagsFor(stack));
+
+  return chunks;
+}

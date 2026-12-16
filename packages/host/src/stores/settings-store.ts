@@ -46,6 +46,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/inputs';
 import {
   type AppSettings,
+  type AppTelegramSettings,
   type CredentialSummary,
   DEFAULT_WORKTREE_COPY,
   type ModelSummary,
@@ -64,6 +65,41 @@ export const PRESET_PROVIDERS = [
   'google',
   'google-vertex',
 ] as const;
+
+interface StoredUnmappedTopicTurn {
+  role: 'user' | 'assistant';
+  text: string;
+  at: number;
+}
+
+export interface StoredUnmappedTopic {
+  topicId: number;
+  title?: string;
+  recentTurns?: StoredUnmappedTopicTurn[];
+  updatedAt: number;
+}
+
+export interface StoredTelegramSettings {
+  enabled: boolean;
+  botUsername?: string;
+  ownerUserId?: number;
+  ownerChatId?: number;
+  pairedUsername?: string;
+  pairedName?: string;
+  pairingCode?: string;
+  pairingCodeCreatedAt?: number;
+  messagingPrompt?: string;
+  generalBotId?: string | null;
+  /** Persistent botId -> Telegram message_thread_id mapping for bots with "Show in Telegram". */
+  botTopics?: Record<string, number>;
+  /** Manually created / unmapped Telegram topics routed to generalBotId. */
+  unmappedTopics?: Record<string, StoredUnmappedTopic>;
+}
+
+export interface TelegramLiveStatus {
+  connectionState: 'disconnected' | 'connecting' | 'connected' | 'error';
+  lastError?: string;
+}
 
 /** A saved endpoint. Its key is in `auth.json`, under the credential's id. */
 interface StoredCredential {
@@ -150,6 +186,8 @@ interface StoredSettings {
     defaultPlacement?: 'local' | 'cloud';
     machineSize?: 'small' | 'medium' | 'large';
   };
+  /** App-level Telegram bot configuration (shared across Loop). Token lives encrypted in `auth.json`. */
+  telegram?: StoredTelegramSettings;
   /** Older fields, dropped once migrated: secrets moved to `auth.json` in version 4. */
   mcpSecrets?: Record<string, string>;
   mcpAuth?: Record<string, string>;
@@ -171,6 +209,8 @@ interface StoredAuth {
   mcpSecrets?: Record<string, string>;
   /** OAuth registrations and tokens for MCP servers, by server URL. */
   mcpAuth?: Record<string, string>;
+  /** Encrypted app-level Telegram BotFather token. Never exposed in public snapshots or settings.json. */
+  telegramToken?: string;
 }
 
 /** 4: secrets live in `auth.json`. */
@@ -639,6 +679,36 @@ export class SettingsStore {
 
   get credentials(): readonly StoredCredential[] {
     return this.data.credentials;
+  }
+
+  /** A credential's adapter and decrypted key, for direct provider calls such as Telegram voice transcription. */
+  credentialAuth(id: string):
+    | {
+        adapter: AdapterId;
+        providerId: string;
+        apiKey?: string;
+        baseURL?: string;
+        project?: string;
+        location?: string;
+      }
+    | undefined {
+    const credential = this.data.credentials.find(c => c.id === id);
+    if (!credential) return undefined;
+    const apiKey = this.decrypt(this.auth.credentials?.[id]);
+    const hasAdc =
+      credential.adapter === 'google-vertex' &&
+      Boolean(credential.project && credential.location);
+
+    if (!apiKey && !hasAdc) return undefined;
+
+    return {
+      adapter: credential.adapter,
+      providerId: credential.providerId,
+      ...(apiKey && {apiKey}),
+      ...(credential.baseURL && {baseURL: credential.baseURL}),
+      ...(credential.project && {project: credential.project}),
+      ...(credential.location && {location: credential.location}),
+    };
   }
 
   model(id: string | null | undefined): ModelConfig | undefined {
@@ -1263,6 +1333,65 @@ export class SettingsStore {
     },
   };
 
+  /** Live Telegram bridge connection state, supplied by TelegramBridge so snapshots stay current. */
+  private telegramStatusProvider?: () => TelegramLiveStatus;
+
+  setTelegramStatusProvider(
+    provider: (() => TelegramLiveStatus) | undefined,
+  ): void {
+    this.telegramStatusProvider = provider;
+  }
+
+  /** App-level Telegram settings, persisted in `settings.json`. */
+  get telegram(): StoredTelegramSettings | undefined {
+    this.refresh();
+
+    return this.data.telegram;
+  }
+
+  /** Replaces the persisted app-level Telegram settings. */
+  setTelegram(next: StoredTelegramSettings | undefined): void {
+    this.refresh();
+    if (next) this.data.telegram = next;
+    else delete this.data.telegram;
+    this.save();
+  }
+
+  /** Atomically updates the persisted app-level Telegram settings and returns the new value. */
+  updateTelegram(
+    updater: (
+      current: StoredTelegramSettings | undefined,
+    ) => StoredTelegramSettings | undefined,
+  ): StoredTelegramSettings | undefined {
+    this.refresh();
+    const next = updater(this.data.telegram);
+    if (next) this.data.telegram = next;
+    else delete this.data.telegram;
+    this.save();
+
+    return next;
+  }
+
+  /** App-level Telegram BotFather token, encrypted at rest in `auth.json` and never exposed in IPC snapshots. */
+  readonly telegramToken = {
+    has: (): boolean => {
+      this.refresh();
+
+      return Boolean(this.decrypt(this.auth.telegramToken));
+    },
+    get: (): string | undefined => {
+      this.refresh();
+
+      return this.decrypt(this.auth.telegramToken);
+    },
+    set: (token: string | null): void => {
+      this.refresh();
+      if (token) this.auth.telegramToken = this.encrypt(token)!;
+      else delete this.auth.telegramToken;
+      this.save();
+    },
+  };
+
   toPublic(catalog: Catalog): AppSettings {
     const available = this.models;
     const supplied = new Map(
@@ -1373,6 +1502,37 @@ export class SettingsStore {
         defaultPlacement: this.defaultPlacement,
         machineSize: this.machineSize,
       },
+      telegram: this.publicTelegram(),
+    };
+  }
+
+  /** Public view of app-level Telegram settings, combining persisted config and live connection state. */
+  publicTelegram(): AppTelegramSettings {
+    const tg = this.data.telegram;
+    const live = this.telegramStatusProvider?.();
+    const hasToken = Boolean(this.decrypt(this.auth.telegramToken));
+
+    return {
+      enabled: tg?.enabled ?? false,
+      hasToken,
+      ...(tg?.botUsername ? {botUsername: tg.botUsername} : {}),
+      ...(tg?.ownerUserId !== undefined ? {ownerUserId: tg.ownerUserId} : {}),
+      ...(tg?.ownerChatId !== undefined ? {ownerChatId: tg.ownerChatId} : {}),
+      ...(tg?.pairedUsername ? {pairedUsername: tg.pairedUsername} : {}),
+      ...(tg?.pairedName ? {pairedName: tg.pairedName} : {}),
+      ...(tg?.pairingCode ? {pairingCode: tg.pairingCode} : {}),
+      ...(tg?.pairingCodeCreatedAt !== undefined
+        ? {pairingCodeCreatedAt: tg.pairingCodeCreatedAt}
+        : {}),
+      ...(tg?.messagingPrompt ? {messagingPrompt: tg.messagingPrompt} : {}),
+      ...(tg?.generalBotId !== undefined
+        ? {generalBotId: tg.generalBotId}
+        : {}),
+      ...(tg?.botTopics && Object.keys(tg.botTopics).length > 0
+        ? {botTopics: {...tg.botTopics}}
+        : {}),
+      connectionState: live?.connectionState ?? 'disconnected',
+      ...(live?.lastError ? {lastError: live.lastError} : {}),
     };
   }
 
@@ -1428,6 +1588,7 @@ export class SettingsStore {
       const apiKey = this.decrypt(
         this.auth.credentials?.[credential.id],
       )?.trim();
+
       if (apiKey) return {apiKey, baseURL: credential.baseURL};
     }
 

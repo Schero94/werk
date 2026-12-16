@@ -498,6 +498,8 @@ export function threadStarterHost(
           }),
         };
 
+        if (bot) ctx.telegram?.recordThreadDelegation(bot.id, thread.id);
+
         // A git change waiting to run in its place goes first; the message waits for it.
         if (ctx.gitQueue.holds(thread.id)) ctx.queue.add(thread.id, message);
         else await ctx.startTurn(thread.id, message);
@@ -640,6 +642,7 @@ export function threadStarterHost(
       const from = sender?.title ?? 'Untitled';
 
       if (bot) {
+        ctx.telegram?.recordThreadDelegation(bot.id, threadId);
         const queuedId = ctx.queue.addBotMessage(threadId, {
           text,
           attachments: [],

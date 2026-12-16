@@ -17,12 +17,26 @@ type BotHandlers = Pick<
   | 'draftBot'
   | 'botActivity'
   | 'botPace'
+  | 'connectTelegram'
+  | 'testTelegram'
+  | 'disconnectTelegram'
+  | 'refreshTelegramPairingCode'
+  | 'setTelegramOwner'
+  | 'setTelegramPrompt'
+  | 'setTelegramGeneralBot'
+  | 'setBotShowInTelegram'
 >;
 
 export function botHandlers(
   ctx: Pick<
     AppContext,
-    'bots' | 'settings' | 'catalog' | 'mcp' | 'threads' | 'telemetry'
+    | 'bots'
+    | 'telegram'
+    | 'settings'
+    | 'catalog'
+    | 'mcp'
+    | 'threads'
+    | 'telemetry'
   >,
 ): BotHandlers {
   return {
@@ -61,6 +75,15 @@ export function botHandlers(
 
       return botPace(await ctx.threads.peekEvents(bot.threadId));
     },
+    connectTelegram: input => ctx.telegram.connect(input),
+    testTelegram: token => ctx.telegram.test(token),
+    disconnectTelegram: removeToken => ctx.telegram.disconnect(removeToken),
+    refreshTelegramPairingCode: () => ctx.telegram.refreshPairingCode(),
+    setTelegramOwner: ownerUserId => ctx.telegram.setOwner(ownerUserId),
+    setTelegramPrompt: prompt => ctx.telegram.setMessagingPrompt(prompt),
+    setTelegramGeneralBot: botId => ctx.telegram.setGeneralBot(botId),
+    setBotShowInTelegram: (botId, showInTelegram) =>
+      ctx.telegram.setBotShowInTelegram(botId, showInTelegram),
   };
 }
 

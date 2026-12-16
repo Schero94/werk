@@ -211,6 +211,7 @@ export async function createHost({
           .map(t => t.id);
 
         context.triggers.stop();
+        context.telegram.stop();
         context.commitWatch.stop();
         context.bots.stop();
         context.threadRoutines.stop();

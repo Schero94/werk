@@ -1,4 +1,5 @@
 import type {ExtraTools} from '@n8n-loop/core';
+import {DEFAULT_TELEGRAM_MESSAGING_PROMPT} from '@n8n-loop/protocol/host-api/bots';
 import type {Schedule} from '@n8n-loop/protocol/host-api/schedule';
 import {
   TRIGGER_EVENTS,
@@ -7,6 +8,7 @@ import {
 } from '@n8n-loop/protocol/host-api/triggers';
 import type {QueuedMessage} from '@n8n-loop/protocol/host-api/types';
 
+import type {StoredTelegramSettings} from '../stores/settings-store';
 import type {StoredBot} from './bots';
 
 /** A snapshot of bot messages currently queued on a thread, for bots to avoid conflicts or duplicates. */
@@ -53,7 +55,7 @@ const SCHEDULE_KINDS: Record<Schedule['kind'], string> = {
  * What a bot can't do, so it doesn't promise it. One line per missing capability: when one ships (routines that run
  * with the app closed, a way to reach the user outside the app, event triggers), delete its line.
  */
-function limitsFor(boardEnabled: boolean): string[] {
+function limitsFor(boardEnabled: boolean, usesTelegram = false): string[] {
   const triggerEvents = boardEnabled
     ? TRIGGER_EVENTS
     : TRIGGER_EVENTS.filter(e => e.subject !== 'board');
@@ -61,8 +63,12 @@ function limitsFor(boardEnabled: boolean): string[] {
   return [
     // Routines are timers in the host process (`Bots.tick`); a due routine fires once on the next tick after launch.
     'Routines run only while n8n Loop is open on this computer; one missed while it was closed runs once when it next opens.',
-    // Answers land in the bot's conversation; there's no push, mail or SMS channel of the app's own.
-    "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
+    // Answers land in the bot's conversation, or in Telegram for a bot connected there.
+    ...(usesTelegram
+      ? []
+      : [
+          "Your replies show only in this app: you can't ping the user on Slack, phone or email yourself, though a connected app's tools may let you post or send there.",
+        ]),
     `Routines run on a schedule only (${Object.values(SCHEDULE_KINDS).join(', ')}).`,
     // Triggers come from sources the host runs (`TriggerHub`); only n8n Loop's own events have one so far.
     `Triggers fire only on n8n Loop's own events (${triggerEvents.map(e => e.label.toLowerCase()).join(', ')}), while it's open; there are no webhook or outside-app triggers yet, so to watch a service for changes, check on a routine.`,
@@ -125,6 +131,42 @@ function formatQueuedBotMessages(
   ].join('\n');
 }
 
+function botUsesTelegram(
+  bot: StoredBot,
+  appTelegram?: StoredTelegramSettings,
+): boolean {
+  if (!appTelegram?.enabled) return false;
+  if (appTelegram.generalBotId === bot.id) return true;
+  if (bot.showInTelegram) return true;
+
+  return appTelegram.botTopics?.[bot.id] !== undefined;
+}
+
+function telegramContext(
+  bot: StoredBot,
+  appTelegram?: StoredTelegramSettings,
+): string {
+  if (!botUsesTelegram(bot, appTelegram) || !appTelegram) return '';
+
+  const handle = appTelegram.botUsername
+    ? ` (@${appTelegram.botUsername})`
+    : '';
+
+  const pairingNote =
+    appTelegram.ownerUserId !== undefined
+      ? 'Paired with the owner: your final replies, routine and trigger updates, and approval requests are also sent to their Telegram DM.'
+      : 'Waiting for the owner to pair in Telegram.';
+
+  const messagingPrompt =
+    appTelegram.messagingPrompt?.trim() || DEFAULT_TELEGRAM_MESSAGING_PROMPT;
+
+  return [
+    `Telegram${handle}: ${pairingNote}`,
+    'Telegram messaging instructions:',
+    messagingPrompt,
+  ].join('\n');
+}
+
 /** What a bot's conversation is told about who it is. Empty for any other thread. */
 export function botContext(
   bot: StoredBot | undefined,
@@ -133,6 +175,8 @@ export function botContext(
   /** Currently queued bot messages on threads visible to this bot. */
   botQueues?: () => readonly QueuedBotThreadSummary[],
   boardEnabled = false,
+  /** App-level Telegram settings, when enabled. */
+  appTelegram?: StoredTelegramSettings,
 ): string {
   if (!bot) return '';
   const routines = bot.routines.filter(r => r.enabled);
@@ -153,10 +197,14 @@ export function botContext(
       ? `Its triggers:\n${triggers.map(t => `- ${describeTrigger(t.when, project)}${t.gather ? ` (gathered for ${gatherWords(t.gather)})` : ''}: ${t.prompt.split('\n')[0]}`).join('\n')}`
       : '',
     queuedSection,
+    telegramContext(bot, appTelegram),
     bot.canCreateBots
       ? 'Its settings let it make other bots when its job calls for one.'
       : 'It makes other bots only when the user asks for one.',
-    `What it can't do:\n${limitsFor(boardEnabled)
+    `What it can't do:\n${limitsFor(
+      boardEnabled,
+      botUsesTelegram(bot, appTelegram),
+    )
       .map(l => `- ${l}`)
       .join(
         '\n',
@@ -173,6 +221,7 @@ export function botGuidance(
   project?: (id: string) => string | undefined,
   botQueues?: () => readonly QueuedBotThreadSummary[],
   boardEnabled = false,
+  appTelegram?: () => StoredTelegramSettings | undefined,
 ): ExtraTools {
   /** When the running turn started, as of its first note check. */
   let started: number | undefined;
@@ -209,7 +258,13 @@ export function botGuidance(
         title: 'Bots',
         body: SECTION,
         refreshContext: async () =>
-          botContext(botOf(), project, botQueues, boardEnabled),
+          botContext(
+            botOf(),
+            project,
+            botQueues,
+            boardEnabled,
+            appTelegram?.(),
+          ),
       },
     ],
   };

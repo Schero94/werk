@@ -34,6 +34,7 @@ import {boardService} from './board/board-service';
 import {botGate} from './bots/bot-gate';
 import {isOpenRequest} from './bots/bot-handoff';
 import type {Bots} from './bots/bots';
+import type {TelegramBridge} from './bots/telegram-bridge';
 import {
   BotNotices,
   startedByRoutine,
@@ -46,6 +47,7 @@ import {
   botFolder,
   botQuickReply,
   composeBots,
+  composeTelegramBridge,
   moveOldAutomations,
 } from './composition/bots';
 import {composeMemory} from './composition/memory';
@@ -181,6 +183,8 @@ export class AppContext {
   readonly threadRoutines!: ThreadRoutines;
   /** Unified Tasks across Loop Local and connected apps. */
   readonly todos!: TodoService;
+  /** The shared Telegram Bot API long-polling bridge. */
+  readonly telegram!: TelegramBridge;
   /** Where the events bots' triggers wait for come from; they go to the bots. */
   readonly triggers: TriggerHub = new TriggerHub(event =>
     this.bots.onTrigger(event),
@@ -570,6 +574,7 @@ export class AppContext {
 
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
+        this.telegram?.onThreadEvent(threadId, event);
         this.botNotices.onThreadEvent(threadId, event);
         this.loopEvents.threadEvent(threadId, event);
 
@@ -828,6 +833,7 @@ export class AppContext {
         // A bot that finished work another bot handed it sends the answer back.
         void this.bots.onTurnFinished(threadId);
         void this.botNotices.onTurnFinished(threadId);
+        this.telegram?.onTurnFinished(threadId);
         this.loopEvents.turnFinished(threadId);
         void boardService(this)
           .onTurnFinished(threadId)
@@ -1010,6 +1016,7 @@ export class AppContext {
     (ctx as {memoryWatch: MemoryWatch}).memoryWatch = mem.memoryWatch;
 
     (ctx as {bots: Bots}).bots = await composeBots(ctx);
+    (ctx as {telegram: TelegramBridge}).telegram = composeTelegramBridge(ctx);
     const todos = new TodoService(ctx);
     await todos.open();
     (ctx as {todos: TodoService}).todos = todos;
@@ -1020,6 +1027,7 @@ export class AppContext {
 
     ctx.threadRoutines.start();
     ctx.todos.start();
+    ctx.telegram.start();
     ctx.triggers.start();
     ctx.commitWatch.start();
 

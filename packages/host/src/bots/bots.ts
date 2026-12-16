@@ -103,6 +103,8 @@ export interface BotsDeps {
   thread(threadId: string): {title: string; startedBy?: string} | undefined;
   /** Tells clients the bots changed. */
   changed(): void;
+  /** Called after a brand-new bot is created (e.g. to sync its Telegram topic). */
+  onBotCreated?(bot: StoredBot): void;
   /** A few words on what a message asks for ("Checking Friday's work"), for the line under the bot while it works. */
   describeWork?(
     message: string,
@@ -419,6 +421,28 @@ export class Bots {
       });
   }
 
+  /** The bot with this id, if any. */
+  get(id: string): StoredBot | undefined {
+    return this.read().bots.find(b => b.id === id);
+  }
+
+  /** Updates whether a bot maintains its own persistent Telegram topic ("Show in Telegram"). */
+  setShowInTelegram(botId: string, showInTelegram: boolean): StoredBot {
+    const updated = this.update(data => {
+      const bot = data.bots.find(b => b.id === botId);
+      if (!bot) throw new Error('Bot not found.');
+      if (showInTelegram) bot.showInTelegram = true;
+      else delete bot.showInTelegram;
+      bot.updatedAt = this.now();
+
+      return bot;
+    });
+
+    this.deps.changed();
+
+    return updated;
+  }
+
   /** The bot whose conversation this is, if any. */
   ofThread(threadId: string): StoredBot | undefined {
     return this.read().bots.find(b => b.threadId === threadId);
@@ -522,6 +546,7 @@ export class Bots {
       routines: _,
       triggers: ___,
       model: __,
+      showInTelegram: requestedTelegramTopic,
       ...rest
     } = input;
 
@@ -534,12 +559,15 @@ export class Bots {
 
     // An edit without one keeps its model; a new bot records the one its conversation started on.
     const model = input.model ?? place.model;
+    const showInTelegram = requestedTelegramTopic ?? old?.showInTelegram;
+
     const bot: StoredBot = {
       ...rest,
       ...((icon ?? place.icon) && {icon: icon ?? place.icon}),
       face,
       ...(shape && {shape}),
       ...(model && {model}),
+      ...(showInTelegram ? {showInTelegram: true} : {}),
       id: botId,
       projectId: place.projectId,
       threadId: place.threadId,
@@ -556,6 +584,8 @@ export class Bots {
     });
 
     if (old) this.deps.syncPlace(bot, old);
+    else this.deps.onBotCreated?.(bot);
+
     this.deps.changed();
 
     return bot;

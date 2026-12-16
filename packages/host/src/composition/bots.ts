@@ -14,6 +14,9 @@ import type {AppContext} from '../app-context';
 import {smallModel} from '../bots/bot-gate';
 import {Bots, type StoredBot} from '../bots/bots';
 import {moveAutomationsToBots} from '../bots/move-automations';
+import {TelegramBridge} from '../bots/telegram-bridge';
+import {createTelegramTranscriber} from '../bots/telegram-transcribe';
+import {saveAttachment} from '../threads/attachments';
 import {modelOwnSettings, threadOwnSettings} from '../threads/thread-defaults';
 
 /** Where a bot's own files are: its folder, which is all its place has. */
@@ -132,6 +135,7 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
         propagateBotPolicy(ctx, bot.threadId, bot.policy);
       }
 
+      void ctx.telegram?.onBotUpdated(bot, previous?.name);
       ctx.broadcastWorkspace();
       if (policyChanged) ctx.broadcastSession(false);
     },
@@ -152,6 +156,12 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
       );
 
       ctx.broadcastWorkspace();
+
+      try {
+        ctx.telegram?.removeBot(bot.id);
+      } catch (err) {
+        console.warn('[bots] Telegram cleanup failed:', err);
+      }
     },
     busy: threadId => ctx.threads.status(threadId) !== 'idle',
     contextFull: threadId =>
@@ -164,6 +174,17 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
     },
     post: (threadId, message) => {
+      if (message.intent?.kind === 'bot') {
+        const targetBot = ctx.bots.ofThread(threadId);
+
+        if (targetBot) {
+          ctx.telegram?.recordBotDelegation(
+            message.intent.fromId,
+            targetBot.id,
+          );
+        }
+      }
+
       ctx.queue.add(threadId, message, {
         hold: ctx.threads.lastTurnStatus(threadId) === 'context-full',
       });
@@ -199,6 +220,9 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
     changed: () => {
       ctx.events.push('botsChanged', null);
       void ctx.commitWatch?.refresh();
+    },
+    onBotCreated: bot => {
+      if (bot.showInTelegram) void ctx.telegram?.onBotUpdated(bot);
     },
     describeWork: async (message, signal, bot) => {
       const small = smallModel(ctx);
@@ -320,4 +344,71 @@ export function moveOldAutomations(ctx: AppContext): void {
   } catch (err) {
     console.error("[bots] couldn't move automations into bots:", err);
   }
+}
+
+/** Wires the shared app-level Telegram long-polling bridge onto settings, bots, threads, and encrypted token store. */
+export function composeTelegramBridge(ctx: AppContext): TelegramBridge {
+  const bridge = new TelegramBridge({
+    token: ctx.settings.telegramToken,
+    getSettings: () => ctx.settings.telegram,
+    updateSettings: updater => ctx.settings.updateTelegram(updater),
+    publicSettings: () => ctx.settings.publicTelegram(),
+    allBots: () => ctx.bots.all(),
+    getBot: id => ctx.bots.get(id),
+    botOfThread: threadId => ctx.bots.ofThread(threadId),
+    setBotShowInTelegram: (botId, showInTelegram) =>
+      ctx.bots.setShowInTelegram(botId, showInTelegram),
+    threadOwner: threadId => {
+      const direct = ctx.bots.ofThread(threadId);
+      if (direct) return {bot: direct};
+      const thread = ctx.store.thread(threadId);
+      if (!thread) return undefined;
+
+      if (thread.privateTo) {
+        const bot = ctx.bots.get(thread.privateTo);
+        if (bot) return {bot, threadTitle: thread.title};
+      }
+
+      if (thread.startedBy) {
+        const bot = ctx.bots.ofThread(thread.startedBy);
+        if (bot) return {bot, threadTitle: thread.title};
+      }
+
+      return undefined;
+    },
+    respondApproval: (threadId, msg) => {
+      const session = ctx.threads.liveSession(threadId);
+      if (!session) throw new Error('Approval is no longer active.');
+
+      return session.handle(msg);
+    },
+    deliver: (threadId, message) => ctx.bots.deliver(threadId, message),
+    saveAttachment: (threadId, input) =>
+      saveAttachment(ctx.store.attachmentsDir(threadId), input, ctx.env.images),
+    // The bridge reads events in synchronous callbacks for live threads, so the in-memory copy is enough.
+    events: threadId => ctx.threads.cachedEvents(threadId),
+    running: threadId => ctx.threads.running(threadId),
+    settingsChanged: () => ctx.broadcastSettings(),
+    botsChanged: () => ctx.events.push('botsChanged', null),
+    transcribe: createTelegramTranscriber({settings: ctx.settings}),
+    ...(ctx.env.desktop?.renderHtmlToPng && {
+      renderHtmlToPng: ctx.env.desktop.renderHtmlToPng,
+    }),
+    workspaceDirs: threadId => {
+      const bot = ctx.bots.ofThread(threadId);
+      if (!bot) return [];
+      const project = ctx.store.project(bot.projectId);
+      if (!project) return [botFolder(ctx.env.dataDir, bot.id)];
+
+      return project.sources.flatMap(s =>
+        s.kind === 'folder' ? [s.path] : [],
+      );
+    },
+    previewsDir: threadId =>
+      join(ctx.store.attachmentsDir(threadId), 'previews'),
+  });
+
+  ctx.settings.setTelegramStatusProvider(() => bridge.liveStatus());
+
+  return bridge;
 }

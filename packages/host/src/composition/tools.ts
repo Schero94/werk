@@ -256,6 +256,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }));
         },
         boardOn,
+        () => ctx.settings.telegram,
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
