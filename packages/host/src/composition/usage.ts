@@ -145,7 +145,9 @@ export function composeUsage(
 
   setUsageMeter(ledger.meter(livePrice(() => ctx.catalog, ctx.settings)));
   setAiObserver(createTelemetryAiObserver(ctx.telemetry));
-  ledger.onSpend(spend => ctx.events.push('threadSpendChanged', spend));
+  ledger.onSpend((spend, call) => {
+    ctx.events.push('threadSpendChanged', {...spend, call});
+  });
 
   return ledger;
 }

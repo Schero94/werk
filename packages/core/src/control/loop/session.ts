@@ -115,7 +115,7 @@ import {MemoryScheduler} from './memory-scheduler.ts';
 import {chain} from './middleware.ts';
 import {type ModelStepResult, runModelStep} from './model-step.ts';
 import {ReadLoopGuard} from './read-loop-guard.ts';
-import type {SessionOptions} from './session-options.ts';
+import type {SessionOptions, TurnOptions} from './session-options.ts';
 import {type PendingCall, ToolRunner} from './tool-runner.ts';
 import type {ChildOptions, ChildRun, TurnResult} from './types.ts';
 
@@ -176,6 +176,7 @@ export class Session {
    * half of what was sent, so the step made again carries less.
    */
   private turnLimits: Partial<ImageLimits> = {};
+  private stepBudget?: NoteSource;
   /** What the last request carried, so a refusal can be met with less. */
   private lastSent = {images: 0, bytes: 0};
   /**
@@ -262,7 +263,6 @@ export class Session {
         compactAt: this.memory.compactsAt(),
         compactions: this.memory.compactions(),
       })),
-      stepBudgetNotes(this.opts.maxSteps),
       ...(this.jobs ? [jobNotes(this.jobs)] : []),
       ...(this.opts.notes ?? []),
     ];
@@ -313,7 +313,7 @@ export class Session {
   }
 
   /** Entry point for all client messages, regardless of transport. */
-  async handle(raw: unknown): Promise<void> {
+  async handle(raw: unknown, options?: TurnOptions): Promise<void> {
     const msg = ClientMsg.parse(raw);
 
     switch (msg.type) {
@@ -323,6 +323,7 @@ export class Session {
           msg.attachments ?? [],
           msg.intent,
           msg.edited,
+          options,
         );
 
         return;
@@ -619,6 +620,7 @@ export class Session {
     attachments: Attachment[],
     intent?: MessageIntent,
     edited?: true,
+    options?: TurnOptions,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -632,12 +634,18 @@ export class Session {
     const startedAt = Date.now();
     const turnStart = this.messages.length;
     this.turnLimits = {};
+    const maxSteps = options?.maxSteps ?? this.opts.maxSteps;
+    this.stepBudget = stepBudgetNotes(maxSteps);
     /** Results of the current step's calls, before they join the history as one tool message. */
     const pending: ToolResultPart[] = [];
     this.pendingResults = pending;
 
     let condenseFailed = false;
 
+    const observeOnFinish =
+      options?.observeOnFinish ?? this.memory.settings?.observeOnFinish ?? true;
+
+    // Await finish before finally clears this.abort so cancellation still interrupts draining an in-flight observation.
     const finish = async (
       status: TurnStatus,
       error?: string,
@@ -646,6 +654,15 @@ export class Session {
     ): Promise<TurnResult> => {
       // Before the turn reports finishing, which can start the next one right away.
       await this.watch?.snapshot();
+
+      // When post-turn observation is skipped, wait for any in-flight mid-turn observation before reporting finished.
+      if (!observeOnFinish && status !== 'failed' && !abort.signal.aborted) {
+        await this.memory.drain(abort.signal);
+      }
+
+      if (!observeOnFinish && abort.signal.aborted && status !== 'failed')
+        status = 'cancelled';
+
       const result: TurnResult = {
         status,
         text: lastAssistantText(this.messages.slice(turnStart)),
@@ -667,8 +684,9 @@ export class Session {
       // A full window needs observations to continue from, however small the last measured call was.
       // Skip if `condense` already tried and failed this turn: its retry timer is already scheduled.
       if (
-        status === 'completed' ||
-        (status === 'context-full' && !condenseFailed)
+        observeOnFinish &&
+        (status === 'completed' ||
+          (status === 'context-full' && !condenseFailed))
       )
         this.memory.observe(status === 'context-full');
 
@@ -760,7 +778,7 @@ export class Session {
                 : undefined,
             );
 
-      for (let step = 0; step < this.opts.maxSteps; step++) {
+      for (let step = 0; step < maxSteps; step++) {
         if (step > 0) await this.memory.keepFitting(turnStart);
         const over = this.budget.overLimit();
 
@@ -773,14 +791,17 @@ export class Session {
             this.changedFrom(turnStart);
             this.checkpoint();
 
-            return finish(
+            return await finish(
               'context-full',
               this.budget.contextFullMessage(over),
               true,
             );
           }
 
-          return finish('context-full', this.budget.contextFullMessage(over));
+          return await finish(
+            'context-full',
+            this.budget.contextFullMessage(over),
+          );
         }
 
         let calls: PendingCall[] = [];
@@ -894,10 +915,10 @@ export class Session {
               ...(finishReason ? {reason: finishReason} : {}),
             });
 
-            return finish('failed', msg, false, 'safety');
+            return await finish('failed', msg, false, 'safety');
           }
 
-          return finish('failed', msg);
+          return await finish('failed', msg);
         }
 
         emptyRetries = 0;
@@ -914,7 +935,7 @@ export class Session {
           invalidSteps++;
 
           if (invalidSteps >= MAX_INVALID_STEPS) {
-            return finish(
+            return await finish(
               'failed',
               `The model produced ${invalidSteps} consecutive invalid tool calls that could not be executed.`,
             );
@@ -937,7 +958,7 @@ export class Session {
             });
           }
 
-          return finish('completed');
+          return await finish('completed');
         }
 
         // Quick replies that came in while the agent was writing show now, before its calls run.
@@ -1070,11 +1091,11 @@ export class Session {
         if (steered) {
           readLoop?.reset();
         } else if (loopAction?.kind === 'stop') {
-          return finish('step-limit', loopAction.reason);
+          return await finish('step-limit', loopAction.reason);
         }
       }
 
-      return finish('step-limit');
+      return await finish('step-limit');
     } catch (err) {
       // Stopped before the agent said or did anything: take the turn back, so the user can edit and resend the message.
       // Messages the app wrote (e.g. continuing an interrupted turn) aren't the user's to edit, so those stay.
@@ -1084,7 +1105,7 @@ export class Session {
         this.changedFrom(turnStart);
         this.checkpoint();
 
-        return finish('cancelled', undefined, true);
+        return await finish('cancelled', undefined, true);
       }
 
       // Keep the results already in, and tell the model what happened to the rest.
@@ -1097,7 +1118,7 @@ export class Session {
       this.keepShownSteers();
 
       this.checkpoint();
-      if (abort.signal.aborted) return finish('cancelled');
+      if (abort.signal.aborted) return await finish('cancelled');
 
       // Still too large with fewer images (see `modelStep`): what's left is the conversation itself. Ending as context-full
       // has memory observe it, and the next turn continues from the observations.
@@ -1105,7 +1126,7 @@ export class Session {
         this.overflowed = true;
         this.budget.unmeasure();
 
-        return finish('context-full', turnErrorMessage(err));
+        return await finish('context-full', turnErrorMessage(err));
       }
 
       const policy = safetyPolicyError(err);
@@ -1118,10 +1139,15 @@ export class Session {
           reason: policy.code,
         });
 
-        return finish('failed', policy.message, false, 'safety');
+        return await finish('failed', policy.message, false, 'safety');
       }
 
-      return finish('failed', turnErrorMessage(err), false, errorSource(err));
+      return await finish(
+        'failed',
+        turnErrorMessage(err),
+        false,
+        errorSource(err),
+      );
     } finally {
       this.abort = undefined;
       this.pendingResults = [];
@@ -1263,6 +1289,7 @@ export class Session {
     // The providers' sources come and go with their tools, so the ledger is put together when it's asked.
     return new NoteLedger([
       ...this.noteSources,
+      ...(this.stepBudget ? [this.stepBudget] : []),
       ...(this.extra.notes ?? []),
     ]).collect(moment, baseTold ?? toldIn(this.messages), step, subject, whole);
   }

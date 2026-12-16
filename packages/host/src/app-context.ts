@@ -75,6 +75,7 @@ import {
   projectMemoryScopes,
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
+import {modelPrice} from './model-price';
 import {resolveRuntime} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
@@ -136,8 +137,10 @@ export class AppContext {
   catalog: Catalog = snapshotCatalog();
   /** In-flight catalog refresh, shared by concurrent callers. */
   private catalogRefresh: Promise<Catalog> | null = null;
-  /** Whether this host is allowed to fetch models.dev (tests disable it to stay offline). */
-  catalogFetchEnabled = true;
+  /** Whether this host refreshes models.dev in the background, on-demand for unpriced models, or never. */
+  catalogPolicy: 'background' | 'on-demand' | 'offline' = 'background';
+  /** Tracks whether an on-demand catalog lookup has already run in this host. */
+  private catalogOnDemandDone = false;
   readonly threads: ThreadRegistry;
   /** A workspace push for a status change is already on its way. */
   private statusPushPending = false;
@@ -1106,7 +1109,7 @@ export class AppContext {
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
-    {text, attachments, intent, edited}: OutgoingMessage,
+    {text, attachments, intent, edited, firstTurn}: OutgoingMessage,
   ): Promise<void> {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
@@ -1126,6 +1129,7 @@ export class AppContext {
     let session;
 
     try {
+      await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
       session = await this.threads.session(threadId);
       if (session.running) throw new Error('The agent is still working.');
 
@@ -1173,13 +1177,16 @@ export class AppContext {
         observer: createTelemetryAiObserver(this.telemetry),
       },
       () =>
-        session.handle({
-          type: 'session.message',
-          text,
-          attachments,
-          ...(intent ? {intent} : {}),
-          ...(edited ? {edited: true} : {}),
-        }),
+        session.handle(
+          {
+            type: 'session.message',
+            text,
+            attachments,
+            ...(intent ? {intent} : {}),
+            ...(edited ? {edited: true} : {}),
+          },
+          firstTurn,
+        ),
     )
       // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
       .catch((err: Error) => {
@@ -1329,16 +1336,54 @@ export class AppContext {
     if (await this.settings.refresh()) this.threads.invalidateAll();
   }
 
+  private get catalogFile(): string {
+    return join(this.env.dataDir, 'models-catalog.json');
+  }
+
+  /** Loads an existing on-disk catalog cache (with its usual expiry) without fetching when absent. */
+  async loadCachedCatalog(): Promise<void> {
+    if (!existsSync(this.catalogFile)) return;
+    await this.refreshCatalog({onDemand: true});
+  }
+
+  /** In `on-demand` mode, fetches the catalog once if the model has no price in the snapshot or loaded cache. */
+  async ensureCatalogForModel(modelId?: string): Promise<void> {
+    if (
+      this.catalogPolicy !== 'on-demand' ||
+      this.catalogOnDemandDone ||
+      !modelId
+    )
+      return;
+
+    const configured = this.settings.model(modelId);
+    const [providerId = '', ...parts] = modelId.split('/');
+    const target = configured ?? {
+      source: 'catalog' as const,
+      providerId,
+      modelId: parts.join('/'),
+    };
+
+    if (modelPrice(this.catalog, target)) return;
+    this.catalogOnDemandDone = true;
+    await this.refreshCatalog({onDemand: true});
+  }
+
   /**
    * Loads the models.dev catalog from cache or network and updates `this.catalog`.
    * With `force: true`, bypasses a fresh on-disk cache. Concurrent calls share one request.
    */
-  refreshCatalog(opts: {force?: boolean} = {}): Promise<Catalog> {
-    if (!this.catalogFetchEnabled) return Promise.resolve(this.catalog);
+  refreshCatalog(
+    opts: {force?: boolean; onDemand?: boolean} = {},
+  ): Promise<Catalog> {
+    if (
+      this.catalogPolicy === 'offline' ||
+      (this.catalogPolicy === 'on-demand' && !opts.force && !opts.onDemand)
+    )
+      return Promise.resolve(this.catalog);
     if (this.catalogRefresh && !opts.force) return this.catalogRefresh;
 
     const run = loadCatalog({
-      cacheFile: join(this.env.dataDir, 'models-catalog.json'),
+      cacheFile: this.catalogFile,
       force: opts.force,
     }).then(c => {
       this.catalog = c;

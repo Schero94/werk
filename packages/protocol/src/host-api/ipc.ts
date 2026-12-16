@@ -28,6 +28,7 @@ import {
   SkillOpen,
   SkillsQuery,
   type SkillsView,
+  type UsageRecord,
 } from '../index.ts';
 import {
   type AgentSession,
@@ -338,6 +339,8 @@ export const invokes = {
   saveThreadExport: returns<string | null>()(
     z.tuple([Id, z.string().max(10_000)]),
   ),
+  /** Returns the redacted `.loopthread` zip bytes for a prepared export token. */
+  readThreadExport: returns<Uint8Array>()(z.tuple([Id])),
   discardThreadExport: returns()(z.tuple([Id])),
   /** Asks for a `.loopthread` file and reads it, holding it to import by the preview's token; null when they cancel. */
   openThreadImport: returns<ThreadImportPreview | null>()(none),
@@ -1272,7 +1275,7 @@ export interface Pushes {
   /** Streamed output or completion of an ephemeral `/btw` side question on a thread. */
   btwEvent: BtwEvent;
   /** A model call for a thread was recorded in the usage ledger: what the thread has cost so far. */
-  threadSpendChanged: ThreadSpend;
+  threadSpendChanged: ThreadSpend & {call?: UsageRecord};
   /** The host changed a thread's review: an agent review started, found something, or ended. */
   reviewChanged: {threadId: string; review: ReviewState};
   /** A queued git job ran (or failed): its result, to show like any git action's. */

@@ -38,7 +38,7 @@ function importMarker(text: string | undefined): {version?: number} | null {
 }
 
 /** Bump when the monthly usage cache format changes. */
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 
 interface MonthCache {
   v: number;
@@ -155,14 +155,16 @@ function mergeSpendInto(
   const existing = target.get(src.threadId);
 
   if (!existing) {
-    target.set(src.threadId, {...src});
+    target.set(src.threadId, {...src, usage: {...src.usage}});
 
     return;
   }
 
+  addUsage(existing.usage, src.usage);
   existing.calls += src.calls;
   existing.cost += src.cost;
   existing.unpriced += src.unpriced;
+  existing.unreported += src.unreported;
   existing.estimated ||= src.estimated;
   existing.approximate ||= src.approximate;
 }
@@ -190,7 +192,9 @@ export class UsageLedger {
   private readonly divergedStreams = new Set<string>();
   private readonly dirtyStreams = new Set<string>();
   private flushTimer: NodeJS.Timeout | undefined;
-  private readonly listeners = new Set<(spend: ThreadSpend) => void>();
+  private readonly listeners = new Set<
+    (spend: ThreadSpend, call: UsageRecord) => void
+  >();
 
   constructor(
     dataDir: string,
@@ -211,7 +215,9 @@ export class UsageLedger {
   }
 
   /** Called with a thread's spend whenever a call of its is recorded. */
-  onSpend(listener: (spend: ThreadSpend) => void): () => void {
+  onSpend(
+    listener: (spend: ThreadSpend, call: UsageRecord) => void,
+  ): () => void {
     this.listeners.add(listener);
 
     return () => this.listeners.delete(listener);
@@ -226,7 +232,7 @@ export class UsageLedger {
     const bucket = this.streamBucket(stream);
     this.addTo(r, cutoff, bucket.entries, bucket.hourlyEntries, bucket.spends);
     this.pruneHourly(cutoff);
-    if (r.threadId) this.emit(r.threadId);
+    if (r.threadId) this.emit(r.threadId, r);
 
     const next = this.pendingWrite.then(async () => {
       try {
@@ -637,14 +643,28 @@ export class UsageLedger {
     if (r.threadId) {
       const s = spends.get(r.threadId) ?? {
         threadId: r.threadId,
+        usage: emptyUsage(),
         cost: 0,
         calls: 0,
         unpriced: 0,
+        unreported: 0,
         estimated: false,
         approximate: false,
       };
 
       s.calls += calls;
+
+      if (!r.usage) s.unreported += calls;
+      else {
+        addUsage(s.usage, {
+          inputTokens: r.usage.input,
+          outputTokens: r.usage.output,
+          cacheReadTokens: r.usage.cacheRead,
+          cacheWriteTokens: r.usage.cacheWrite,
+          ...(r.usage.reasoning ? {reasoningTokens: r.usage.reasoning} : {}),
+        });
+      }
+
       if (r.cost) s.cost += r.cost.total;
       else if (r.usage) s.unpriced += calls;
       s.estimated ||= r.cost?.estimated ?? false;
@@ -653,13 +673,13 @@ export class UsageLedger {
     }
   }
 
-  private emit(threadId: string): void {
+  private emit(threadId: string, call: UsageRecord): void {
     const s = this.spends.get(threadId);
     if (!s) return;
 
     for (const l of this.listeners) {
       try {
-        l({...s});
+        l({...s, usage: {...s.usage}}, call);
       } catch {}
     }
   }

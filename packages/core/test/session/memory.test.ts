@@ -93,6 +93,215 @@ const userOf = (o: LanguageModelV4CallOptions) =>
 const textOf = (prompt: LanguageModelV4Prompt) =>
   JSON.stringify(prompt.filter(m => m.role !== ROLE.system));
 
+test('one-shot skips only the requested turn’s final observation', async () => {
+  const {sandbox} = tempSandbox();
+  const observer = memoryModel('<observations>Second turn.</observations>');
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [textStep('First.'), textStep('Second.')],
+    }),
+    contextWindow: 1_000_000,
+    memory: {
+      model: {model: observer.model},
+      observeAtShare: 0,
+      observeNewShare: 0,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  await session.handle(
+    {type: 'session.message', text: 'go'},
+    {observeOnFinish: false},
+  );
+
+  await session.settled();
+  assert.equal(observer.calls.length, 0);
+  await session.handle({type: 'session.message', text: 'continue'});
+  await session.settled();
+  assert.equal(observer.calls.length, 1);
+});
+
+test('one-shot keeps mid-turn compaction enabled while skipping the final observation', async () => {
+  const {dir, sandbox} = tempSandbox();
+  writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');
+  const observer = memoryModel(
+    '<observations>Mid-turn summary: read a.txt.</observations>',
+  );
+
+  const events: CoreEvent[] = [];
+  const prompts: LanguageModelV4Prompt[] = [];
+  let step = 0;
+
+  const model = new MockLanguageModelV4({
+    doStream: async options => {
+      prompts.push(options.prompt);
+      step++;
+
+      if (step === 1) {
+        return {
+          stream: simulateReadableStream({
+            chunks: callChunks(['read_file', {path: 'a.txt'}, 'c1']).map(c =>
+              c.type === 'finish'
+                ? {
+                    ...c,
+                    usage: {
+                      ...usage,
+                      inputTokens: {
+                        total: 8_500,
+                        noCache: 8_500,
+                        cacheRead: 0,
+                        cacheWrite: 0,
+                      },
+                    },
+                  }
+                : c,
+            ),
+          }),
+        };
+      }
+
+      return reply('Done after mid-turn compaction.');
+    },
+  });
+
+  const session = new Session({
+    model,
+    contextWindow: 10_000,
+    memory: {
+      model: {model: observer.model},
+      observeAtShare: 0,
+      observeNewShare: 0,
+      observeMidTurnAtShare: 0.6,
+      waitAtShare: 0.8,
+    },
+    sandbox,
+    onEvent: e => events.push(e),
+  });
+
+  await session.handle(
+    {type: 'session.message', text: 'read a.txt'},
+    {observeOnFinish: false},
+  );
+
+  await session.settled();
+  assert.equal(observer.calls.length, 1);
+  assert.ok(
+    events.some(
+      e => e.type === 'memory.updated' && e.phase === 'resumed' && e.midTurn,
+    ),
+  );
+
+  assert.match(textOf(prompts[1]!), /Mid-turn summary: read a\.txt/);
+});
+
+for (const outcome of ['failed', 'cancelled'] as const)
+  test(`one-shot stops waiting for an in-flight observation: ${outcome}`, async () => {
+    const {dir, sandbox} = tempSandbox();
+    writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');
+
+    let releaseObserver!: () => void;
+    let observerStarted!: () => void;
+    const started = new Promise<void>(r => {
+      observerStarted = r;
+    });
+
+    const slowObserver = new MockLanguageModelV4({
+      doStream: async () => {
+        observerStarted();
+        await new Promise<void>(r => {
+          releaseObserver = r;
+        });
+
+        return reply('<observations>Late.</observations>');
+      },
+    });
+
+    let step = 0;
+    const turnModel = new MockLanguageModelV4({
+      doStream: async () => {
+        step++;
+
+        if (step === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: callChunks(['read_file', {path: 'a.txt'}, 'c1']).map(c =>
+                c.type === 'finish'
+                  ? {
+                      ...c,
+                      usage: {
+                        ...usage,
+                        inputTokens: {
+                          total: 6_500,
+                          noCache: 6_500,
+                          cacheRead: 0,
+                          cacheWrite: 0,
+                        },
+                      },
+                    }
+                  : c,
+              ),
+            }),
+          };
+        }
+
+        await started;
+        if (outcome === 'cancelled')
+          return {
+            stream: simulateReadableStream({
+              chunks: textChunks('Done.'),
+              initialDelayInMs: null,
+              chunkDelayInMs: null,
+            }),
+          };
+        throw new Error('provider boom');
+      },
+    });
+
+    const events: CoreEvent[] = [];
+    const session = new Session({
+      model: turnModel,
+      contextWindow: 10_000,
+      memory: {
+        model: {model: slowObserver},
+        observeMidTurnAtShare: 0.6,
+        waitAtShare: 0.8,
+      },
+      sandbox,
+      onEvent: e => {
+        events.push(e);
+
+        if (
+          outcome === 'cancelled' &&
+          e.type === 'assistant.delta' &&
+          e.text === 'Done.'
+        ) {
+          // Let the final reply drain into finish() before cancelling the observer wait.
+          setImmediate(() => {
+            session.cancel();
+            setImmediate(releaseObserver);
+          });
+        }
+      },
+    });
+
+    try {
+      await session.handle(
+        {type: 'session.message', text: 'go'},
+        {observeOnFinish: false},
+      );
+
+      const finished = events.find(e => e.type === 'turn.finished');
+      assert.equal(
+        finished?.type === 'turn.finished' && finished.status,
+        outcome,
+      );
+    } finally {
+      releaseObserver?.();
+      await session.settled();
+    }
+  });
+
 test('the Observer turns each turn into observations, and a turn after the cache expired resumes from them', async () => {
   const {dir, sandbox} = tempSandbox();
   writeFileSync(path.join(dir, 'a.txt'), 'alpha\n');
