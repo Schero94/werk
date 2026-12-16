@@ -84,11 +84,19 @@ export function extractTelegramLinkButtons(
 function formatInline(text: string): string {
   const placeholders: string[] = [];
 
+  // Only expand tokens we generated, even if the input contains literal placeholders.
+  let nonce = 0;
+  while (text.includes(`\uE000TGPH${nonce}:`)) nonce += 1;
+  const prefix = `\uE000TGPH${nonce}:`;
+  const token = new RegExp(`${prefix}(\\d+)\uE001`, 'g');
+  const restore = (value: string): string =>
+    value.replace(token, (_m, idx: string) => placeholders[Number(idx)] ?? '');
+
   const stash = (html: string): string => {
     const idx = placeholders.length;
     placeholders.push(html);
 
-    return `\uE000TGPH${idx}\uE001`;
+    return `${prefix}${idx}\uE001`;
   };
 
   // 1. Stash inline code spans first so their contents are never formatted.
@@ -100,21 +108,25 @@ function formatInline(text: string): string {
   out = out.replace(
     /\[([^\]]+)\]\(([^)\s]+)\)/g,
     (_m, label: string, url: string) => {
-      const cleanUrl = url.trim();
+      const cleanUrl = url
+        .trim()
+        .replace(token, (_match, idx: string) =>
+          telegramHtmlToText(placeholders[Number(idx)] ?? ''),
+        );
+
+      const content = restore(formatInlinePlain(label));
 
       if (!isSafeLinkUrl(cleanUrl)) {
-        return stash(formatInlinePlain(label));
+        return stash(content);
       }
 
-      return stash(
-        `<a href="${escapeHtmlAttr(cleanUrl)}">${formatInlinePlain(label)}</a>`,
-      );
+      return stash(`<a href="${escapeHtmlAttr(cleanUrl)}">${content}</a>`);
     },
   );
 
   // 3. Preserve explicit `<u>...</u>` underline tags written directly in Markdown.
   out = out.replace(/<u>([\s\S]*?)<\/u>/gi, (_m, inner: string) =>
-    stash(`<u>${formatInlinePlain(inner)}</u>`),
+    stash(`<u>${restore(formatInlinePlain(inner))}</u>`),
   );
 
   // 4. Escape all remaining raw HTML characters.
@@ -123,11 +135,8 @@ function formatInline(text: string): string {
   // 5. Apply inline formatting on escaped text.
   out = applyInlineMarks(out);
 
-  // 6. Restore stashed HTML fragments.
-  return out.replace(
-    /\uE000TGPH(\d+)\uE001/g,
-    (_m, idx: string) => placeholders[Number(idx)] ?? '',
-  );
+  // Nested fragments were resolved before stashing, so one pass suffices.
+  return restore(out);
 }
 
 function formatInlinePlain(text: string): string {
@@ -293,6 +302,32 @@ function tokenizeTelegramHtml(html: string): HtmlToken[] {
   return tokens;
 }
 
+/** Convert one rendered chunk to plain text without interpreting escaped code as HTML. */
+export function telegramHtmlToText(html: string): string {
+  let text = '';
+  let href = '';
+  let labelStart = 0;
+
+  for (const token of tokenizeTelegramHtml(html)) {
+    if (token.kind === 'text') {
+      text += token.raw;
+    } else if (token.name === 'a') {
+      if (token.kind === 'open') {
+        href = /href="([^"]*)"/.exec(token.raw)?.[1] ?? '';
+        labelStart = text.length;
+      } else if (href && text.slice(labelStart) !== href) {
+        text += ` (${href})`;
+      }
+    }
+  }
+
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
+}
+
 /** Splits a plain HTML-escaped text token into atomic units (entities stay whole). */
 function splitTextAtoms(text: string): string[] {
   const atoms: string[] = [];
@@ -360,10 +395,15 @@ export function chunkTelegramHtml(
   let lastBreakIdx = -1;
   let lastBreakStack: OpenTag[] = [];
 
+  const inPre = (tags: OpenTag[]): boolean => tags.some(t => t.name === 'pre');
+
   const flush = (useBreakPoint: boolean): void => {
     if (useBreakPoint && lastBreakIdx > 0) {
-      const head = current.slice(0, lastBreakIdx).trimEnd();
-      const tail = current.slice(lastBreakIdx).trimStart();
+      const preserve = inPre(lastBreakStack);
+      const before = current.slice(0, lastBreakIdx);
+      const after = current.slice(lastBreakIdx);
+      const head = preserve ? before : before.trimEnd();
+      const tail = preserve ? after : after.trimStart();
 
       if (head) {
         chunks.push(head + closingTagsFor(lastBreakStack));
@@ -377,7 +417,7 @@ export function chunkTelegramHtml(
     }
 
     const closing = closingTagsFor(stack);
-    const finalized = current.trimEnd();
+    const finalized = inPre(stack) ? current : current.trimEnd();
 
     if (finalized) {
       chunks.push(finalized + closing);
@@ -388,15 +428,24 @@ export function chunkTelegramHtml(
     lastBreakStack = [];
   };
 
+  const makeRoom = (extra: number): boolean => {
+    const needsSplit = (): boolean =>
+      current.length + extra > maxLen &&
+      current.length > openingTagsFor(stack).length;
+
+    if (!needsSplit()) return false;
+
+    // Prefer a complete line in preformatted blocks, even near the start.
+    flush(inPre(lastBreakStack) || lastBreakIdx >= Math.floor(maxLen * 0.4));
+    if (needsSplit()) flush(false);
+
+    return true;
+  };
+
   for (const token of tokens) {
     if (token.kind === 'open') {
       const nextStack = [...stack, {name: token.name, openTag: token.raw}];
-      const projected =
-        current.length + token.raw.length + closingTagsFor(nextStack).length;
-
-      if (projected > maxLen && current.length > openingTagsFor(stack).length) {
-        flush(lastBreakIdx >= Math.floor(maxLen * 0.4));
-      }
+      makeRoom(token.raw.length + closingTagsFor(nextStack).length);
 
       current += token.raw;
       stack.push({name: token.name, openTag: token.raw});
@@ -412,26 +461,16 @@ export function chunkTelegramHtml(
     // Text token: append atom by atom (keeping HTML entities intact)
     const atoms = splitTextAtoms(token.raw);
 
+    const preserve = inPre(stack);
+    const closeLen = closingTagsFor(stack).length;
+
     for (const atom of atoms) {
-      const closeLen = closingTagsFor(stack).length;
-
-      if (
-        current.length + atom.length + closeLen > maxLen &&
-        current.length > openingTagsFor(stack).length
-      ) {
-        flush(lastBreakIdx >= Math.floor(maxLen * 0.4));
-
-        // After flushing, avoid leading whitespace on a fresh line outside <pre>.
-        const inPre = stack.some(t => t.name === 'pre');
-
-        if (!inPre && (atom === ' ' || atom === '\n')) {
-          continue;
-        }
-      }
+      const split = makeRoom(atom.length + closeLen);
+      if (split && !preserve && (atom === ' ' || atom === '\n')) continue;
 
       current += atom;
 
-      if (atom === '\n' || atom === ' ') {
+      if (atom === '\n' || (!preserve && atom === ' ')) {
         lastBreakIdx = current.length;
         lastBreakStack = [...stack];
       }
