@@ -1248,7 +1248,7 @@ export const invokes = {
   todosUpdateSource: returns<TodoSourceStatus>()(
     z.tuple([TodoSourceUpdateInput]),
   ),
-  /** A hover card's details for a link to an item in a connected app (a Linear issue), read from its MCP server. */
+  /** A hover card's details for a link to an item in a connected app (a Linear issue, a GitHub issue or pull request), read from its MCP server. */
   linkPreview: returns<LinkPreviewResult>()(z.tuple([LinkPreviewUrl])),
   /** Exchanges a WebRTC SDP offer for an OpenAI Realtime SDP answer using the host's configured OpenAI API key. */
   voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(

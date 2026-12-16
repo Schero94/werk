@@ -78,7 +78,7 @@ export class LinkPreviews {
     try {
       outcome = await resolver.fetch(
         this.mcp(),
-        {key: match.key, url},
+        {...match, url},
         AbortSignal.timeout(FETCH_TIMEOUT_MS),
       );
     } catch (err) {

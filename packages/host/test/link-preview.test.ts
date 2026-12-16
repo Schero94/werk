@@ -7,6 +7,8 @@ import {matchLinkPreview} from '@n8n-loop/protocol/host-api/link-preview';
 import {LinkPreviews} from '../src/link-preview/link-previews';
 import {
   type LinkPreviewMcp,
+  mapGitHubIssue,
+  mapGitHubPull,
   mapLinearIssue,
 } from '../src/link-preview/resolvers';
 
@@ -26,26 +28,96 @@ const GOV_616 = {
   updatedAt: '2026-12-16T16:21:06.127Z',
 };
 
+const URL_ISSUE = 'https://github.com/n8n-io/n8n/issues/20000';
+const URL_PULL = 'https://github.com/n8n-io/n8n/pull/20001';
+
+// What the GitHub MCP's issue_read and pull_request_read return (December 2026), without the long fields.
+const ISSUE_20000 = {
+  assignees: [],
+  html_url: URL_ISSUE,
+  number: 20000,
+  state: 'closed',
+  state_reason: 'completed',
+  title: 'No project ID on the intranet',
+  updated_at: '2025-11-25T05:20:03Z',
+  user: {login: 'ickyr819'},
+};
+
+const PULL_20001 = {
+  number: 20001,
+  title: 'perf(editor): Omit execution data from executionFinished event',
+  state: 'closed',
+  draft: false,
+  merged: true,
+  html_url: URL_PULL,
+  user: {login: 'autologie'},
+  additions: 51,
+  deletions: 227,
+  updated_at: '2025-10-06T13:35:57Z',
+};
+
+// issue_read on a pull request's number: the issue shape, with the /pull/ link.
+const PULL_AS_ISSUE = {
+  number: 20001,
+  title: PULL_20001.title,
+  state: 'closed',
+  html_url: URL_PULL,
+  user: {login: 'autologie'},
+  assignees: [],
+};
+
 describe('matchLinkPreview', () => {
   test('matches Linear issue links, with or without the slug', () => {
+    const eng12 = {source: 'linear', key: 'ENG-12', kind: 'issue'};
+
     assert.deepEqual(matchLinkPreview(URL_GOV), {
       source: 'linear',
       key: 'GOV-616',
-    });
-
-    assert.deepEqual(matchLinkPreview('https://linear.app/acme/issue/eng-12'), {
-      source: 'linear',
-      key: 'ENG-12',
+      kind: 'issue',
     });
 
     assert.deepEqual(
+      matchLinkPreview('https://linear.app/acme/issue/eng-12'),
+      eng12,
+    );
+
+    assert.deepEqual(
       matchLinkPreview('https://linear.app/acme/issue/ENG-12/'),
-      {source: 'linear', key: 'ENG-12'},
+      eng12,
     );
 
     assert.deepEqual(
       matchLinkPreview('https://linear.app/acme/issue/ENG-12/fix-it?x=1#c'),
-      {source: 'linear', key: 'ENG-12'},
+      eng12,
+    );
+  });
+
+  test('matches GitHub issue and pull request links, and a pull request tab', () => {
+    assert.deepEqual(matchLinkPreview(URL_ISSUE), {
+      source: 'github',
+      key: 'n8n-io/n8n#20000',
+      kind: 'issue',
+    });
+
+    const pull = {
+      source: 'github',
+      key: 'n8n-io/n8n#20001',
+      kind: 'pull-request',
+    };
+
+    for (const href of [
+      URL_PULL,
+      `${URL_PULL}/`,
+      `${URL_PULL}/files`,
+      `${URL_PULL}/commits/fe52876c`,
+      `${URL_PULL}#issuecomment-1`,
+      'https://www.github.com/n8n-io/n8n/pull/20001',
+    ])
+      assert.deepEqual(matchLinkPreview(href), pull, href);
+
+    assert.equal(
+      matchLinkPreview('https://github.com/a/b.js/issues/7?q=1')?.key,
+      'a/b.js#7',
     );
   });
 
@@ -59,7 +131,16 @@ describe('matchLinkPreview', () => {
       'https://linear.app/acme/issue/not-a-key',
       'https://evil.example/linear.app/acme/issue/ENG-12',
       'https://linear.app.evil.example/acme/issue/ENG-12',
-      'https://github.com/o/r/issues/1',
+      'https://github.com/o/r',
+      'https://github.com/o/r/issues',
+      'https://github.com/o/r/pulls',
+      'https://github.com/o/r/issues/new',
+      'https://github.com/o/r/issues/1/comments',
+      'https://github.com/o/r/pull/1/merge',
+      'https://github.com/o/r/blob/main/issues/1',
+      'https://gist.github.com/o/r/issues/1',
+      'https://github.com.evil.example/o/r/issues/1',
+      'http://github.com/o/r/issues/1',
       'loop://thread/abc',
       'not a url',
     ])
@@ -126,14 +207,121 @@ describe('mapLinearIssue', () => {
   });
 });
 
+describe('mapGitHubIssue and mapGitHubPull', () => {
+  const issueTarget = {
+    source: 'github' as const,
+    key: 'n8n-io/n8n#20000',
+    kind: 'issue' as const,
+    url: URL_ISSUE,
+  };
+
+  const pullTarget = {
+    ...issueTarget,
+    key: 'n8n-io/n8n#20001',
+    kind: 'pull-request' as const,
+    url: URL_PULL,
+  };
+
+  test('maps an issue as issue_read returns it', () => {
+    assert.deepEqual(mapGitHubIssue(ISSUE_20000, issueTarget), {
+      kind: 'issue',
+      source: 'github',
+      key: 'n8n-io/n8n#20000',
+      title: 'No project ID on the intranet',
+      url: URL_ISSUE,
+      author: 'ickyr819',
+      updatedAt: Date.parse('2025-11-25T05:20:03Z'),
+      status: {name: 'Closed', type: 'completed'},
+    });
+  });
+
+  test("tells an issue's states apart", () => {
+    const status = (r: Record<string, unknown>) =>
+      mapGitHubIssue({...ISSUE_20000, ...r}, issueTarget)?.status;
+
+    assert.deepEqual(status({state: 'open', state_reason: null}), {
+      name: 'Open',
+      type: 'unstarted',
+    });
+
+    assert.deepEqual(status({state_reason: 'not_planned'}), {
+      name: 'Not planned',
+      type: 'canceled',
+    });
+
+    assert.deepEqual(status({state_reason: 'duplicate'}), {
+      name: 'Duplicate',
+      type: 'canceled',
+    });
+
+    assert.equal(
+      mapGitHubIssue(
+        {...ISSUE_20000, assignees: [{login: 'ana'}, 'bo']},
+        issueTarget,
+      )?.assignee,
+      'ana, bo',
+    );
+  });
+
+  test('maps a pull request, with its state and size', () => {
+    assert.deepEqual(mapGitHubPull(PULL_20001, pullTarget), {
+      kind: 'pull-request',
+      source: 'github',
+      key: 'n8n-io/n8n#20001',
+      title: PULL_20001.title,
+      url: URL_PULL,
+      author: 'autologie',
+      updatedAt: Date.parse('2025-10-06T13:35:57Z'),
+      status: {name: 'Merged', type: 'completed'},
+      diff: {additions: 51, deletions: 227},
+    });
+
+    const status = (r: Record<string, unknown>) =>
+      mapGitHubPull({...PULL_20001, ...r}, pullTarget)?.status?.name;
+
+    assert.equal(status({merged: false}), 'Closed');
+    assert.equal(status({merged: false, state: 'open'}), 'Open');
+    assert.equal(status({merged: false, state: 'open', draft: true}), 'Draft');
+
+    // The MCP leaves out a zero count, as for a pull request that only adds lines.
+    const {deletions: _, ...onlyAdds} = {...PULL_20001, additions: 4};
+    assert.deepEqual(mapGitHubPull(onlyAdds, pullTarget)?.diff, {
+      additions: 4,
+      deletions: 0,
+    });
+
+    assert.equal(
+      mapGitHubPull(
+        {...PULL_20001, additions: undefined, deletions: undefined},
+        pullTarget,
+      )?.diff,
+      undefined,
+    );
+  });
+
+  test("takes the repo's spelling from GitHub, and needs a title", () => {
+    assert.equal(
+      mapGitHubIssue(ISSUE_20000, {...issueTarget, key: 'N8N-IO/N8N#20000'})
+        ?.key,
+      'n8n-io/n8n#20000',
+    );
+
+    assert.equal(mapGitHubIssue({number: 1}, issueTarget), undefined);
+    assert.equal(mapGitHubPull(null, pullTarget), undefined);
+  });
+});
+
 function fakeMcp(
-  respond: (args: Record<string, unknown>) => Promise<RawToolResult>,
+  respond: (
+    args: Record<string, unknown>,
+    tool: string,
+  ) => Promise<RawToolResult>,
   state: string | null = 'connected',
 ) {
   const calls: Array<{tool: string; args: Record<string, unknown>}> = [];
   const mcp = {
     server: (name: string) =>
-      name === 'linear' && state ? {name, state} : undefined,
+      ['linear', 'github'].includes(name) && state ? {name, state} : undefined,
     callToolRaw: (
       _server: string,
       tool: string,
@@ -141,7 +329,7 @@ function fakeMcp(
     ) => {
       calls.push({tool, args});
 
-      return respond(args);
+      return respond(args, tool);
     },
   } as unknown as LinkPreviewMcp;
 
@@ -187,6 +375,7 @@ describe('LinkPreviews', () => {
       state: 'needs-auth',
       source: 'linear',
       key: 'GOV-616',
+      kind: 'issue',
     });
 
     assert.equal(calls.length, 0);
@@ -223,6 +412,7 @@ describe('LinkPreviews', () => {
       state: 'error',
       source: 'linear',
       key: 'GOV-616',
+      kind: 'issue',
       error: 'socket hang up',
     });
 
@@ -307,5 +497,106 @@ describe('LinkPreviews', () => {
     release();
     assert.equal((await waited).state, 'ok');
     assert.equal(calls.length, 1);
+  });
+});
+
+describe('LinkPreviews for GitHub', () => {
+  const missing = (): Promise<RawToolResult> =>
+    Promise.resolve({
+      ok: false,
+      text: '',
+      error:
+        'failed to get pull request: GET https://api.github.com/repos/o/r/pulls/1: 404 Not Found []',
+    });
+
+  test('reads a pull request link with pull_request_read', async () => {
+    const {mcp, calls} = fakeMcp(() => ok(PULL_20001));
+    const result = await new LinkPreviews(() => mcp).get(URL_PULL);
+
+    assert.equal(
+      result.state === 'ok' && result.preview.status?.name,
+      'Merged',
+    );
+
+    assert.deepEqual(calls, [
+      {
+        tool: 'pull_request_read',
+        args: {method: 'get', owner: 'n8n-io', repo: 'n8n', pullNumber: 20001},
+      },
+    ]);
+  });
+
+  test('reads an issue link with issue_read', async () => {
+    const {mcp, calls} = fakeMcp(() => ok(ISSUE_20000));
+    const result = await new LinkPreviews(() => mcp).get(URL_ISSUE);
+
+    assert.equal(result.state === 'ok' && result.preview.kind, 'issue');
+    assert.deepEqual(calls, [
+      {
+        tool: 'issue_read',
+        args: {
+          method: 'get',
+          owner: 'n8n-io',
+          repo: 'n8n',
+          issue_number: 20000,
+        },
+      },
+    ]);
+  });
+
+  test('an /issues/ link to a pull request shows the pull request', async () => {
+    const {mcp, calls} = fakeMcp((_args, tool) =>
+      ok(tool === 'issue_read' ? PULL_AS_ISSUE : PULL_20001),
+    );
+
+    const result = await new LinkPreviews(() => mcp).get(
+      'https://github.com/n8n-io/n8n/issues/20001',
+    );
+
+    assert.equal(result.state === 'ok' && result.preview.kind, 'pull-request');
+    assert.equal(
+      result.state === 'ok' && result.preview.status?.name,
+      'Merged',
+    );
+
+    assert.deepEqual(
+      calls.map(c => c.tool),
+      ['issue_read', 'pull_request_read'],
+    );
+  });
+
+  test('a /pull/ link to an issue shows the issue, as GitHub does', async () => {
+    const {mcp, calls} = fakeMcp((_args, tool) =>
+      tool === 'pull_request_read' ? missing() : ok(ISSUE_20000),
+    );
+
+    const result = await new LinkPreviews(() => mcp).get(
+      'https://github.com/n8n-io/n8n/pull/20000',
+    );
+
+    assert.equal(result.state === 'ok' && result.preview.kind, 'issue');
+    assert.deepEqual(
+      calls.map(c => c.tool),
+      ['pull_request_read', 'issue_read'],
+    );
+  });
+
+  test("says when GitHub can't find it, or a link to it can't load", async () => {
+    const gone = fakeMcp(() => missing());
+    assert.deepEqual(await new LinkPreviews(() => gone.mcp).get(URL_PULL), {
+      state: 'not-found',
+      source: 'github',
+      key: 'n8n-io/n8n#20001',
+      kind: 'pull-request',
+    });
+
+    const down = fakeMcp(() =>
+      Promise.resolve({ok: false, text: '', error: 'API rate limit exceeded'}),
+    );
+
+    const result = await new LinkPreviews(() => down.mcp).get(URL_PULL);
+    assert.equal(result.state, 'error');
+    // A failure stops there: the issue tool isn't asked as well.
+    assert.equal(down.calls.length, 1);
   });
 });

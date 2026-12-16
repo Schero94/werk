@@ -185,7 +185,7 @@ const MarkdownBaseContext = createContext<MarkdownBase | undefined>(undefined);
 // Opening in a new window routes the link through the main process, which hands it to the system browser.
 // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
 // A link to a thread opens it here, even one hidden from the sidebar (a bot's own background thread).
-// A link to an item in a connected app (a Linear issue) shows its details on hover.
+// A link to an item in a connected app (a Linear issue, a GitHub issue or pull request) shows its details on hover.
 function MarkdownLink({
   node: _node,
   className,

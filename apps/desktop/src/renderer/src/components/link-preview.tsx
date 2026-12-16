@@ -1,11 +1,23 @@
 import type {
   LinkPreviewIssue,
+  LinkPreviewKind,
   LinkPreviewMatch,
   LinkPreviewResult,
   LinkPreviewSource,
 } from '@n8n-loop/protocol/host-api/link-preview';
 import {
+  CircleCheckIcon,
+  CircleDotIcon,
+  CircleSlashIcon,
+  GitMergeIcon,
+  GitPullRequestClosedIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
+  type LucideIcon,
+} from 'lucide-react';
+import {
   type ComponentProps,
+  Fragment,
   type ReactElement,
   type ReactNode,
   useRef,
@@ -24,14 +36,22 @@ import {
 } from './ui/preview-card';
 import {WorkflowRing} from './workflow-ring';
 
-const SOURCE_LABEL: Record<LinkPreviewSource, string> = {linear: 'Linear'};
+const SOURCE_LABEL: Record<LinkPreviewSource, string> = {
+  linear: 'Linear',
+  github: 'GitHub',
+};
+
+const NOUN: Record<LinkPreviewKind, string> = {
+  issue: 'issue',
+  'pull-request': 'pull request',
+};
 
 const OPEN_DELAY_MS = 400;
 /** The card waits this long for a quick answer, so a cached issue or an app that isn't connected never flashes "Loading". */
 const QUICK_ANSWER_MS = 150;
 
 /**
- * A link to an item in a connected app (a Linear issue) that shows the item's details on hover. The details are only
+ * A link to an item in a connected app (a Linear issue, a GitHub issue or pull request) that shows the item's details on hover. The details are only
  * fetched once the card opens. When the app isn't connected no card shows, and the link works as any other.
  *
  * `open` always follows Base UI's own choice, so its hover-out and Escape handling stay in charge; the card is held
@@ -100,6 +120,7 @@ function PreviewBody({
   result: LinkPreviewResult | undefined;
 }) {
   const app = SOURCE_LABEL[match.source];
+  const noun = NOUN[match.kind];
 
   switch (result?.state) {
     case undefined:
@@ -113,16 +134,22 @@ function PreviewBody({
       return <IssueCard issue={result.preview} />;
     case 'needs-auth':
       return (
-        <Note match={match}>Sign in to {app} to see this issue here.</Note>
+        <Note match={match}>
+          Sign in to {app} to see this {noun} here.
+        </Note>
       );
     case 'not-found':
       return (
         <Note match={match}>
-          {app} can't find this issue. It may be private or deleted.
+          {app} can't find this {noun}. It may be private or deleted.
         </Note>
       );
     default:
-      return <Note match={match}>Couldn't load this issue from {app}.</Note>;
+      return (
+        <Note match={match}>
+          Couldn't load this {noun} from {app}.
+        </Note>
+      );
   }
 }
 
@@ -138,7 +165,7 @@ function Heading({
   return (
     <div className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink">
       <SourceIcon source={source} size={13} className="shrink-0" />
-      <span className="font-mono">{label}</span>
+      <span className="truncate font-mono">{label}</span>
       {children}
     </div>
   );
@@ -159,11 +186,47 @@ function Note({
   );
 }
 
+/** GitHub's own state icons and colours, as people know them from github.com. */
+const GITHUB_STATE: Record<
+  LinkPreviewKind,
+  Partial<Record<string, [LucideIcon, string]>>
+> = {
+  issue: {
+    unstarted: [CircleDotIcon, 'text-success-ink'],
+    completed: [CircleCheckIcon, 'text-[#8957e5]'],
+    canceled: [CircleSlashIcon, 'text-muted-ink'],
+  },
+  'pull-request': {
+    unstarted: [GitPullRequestDraftIcon, 'text-muted-ink'],
+    started: [GitPullRequestIcon, 'text-success-ink'],
+    completed: [GitMergeIcon, 'text-[#8957e5]'],
+    canceled: [GitPullRequestClosedIcon, 'text-error-ink'],
+  },
+};
+
+function StatusIcon({issue}: {issue: LinkPreviewIssue}) {
+  const type = issue.status?.type;
+  const github =
+    issue.source === 'github' && type && GITHUB_STATE[issue.kind][type];
+
+  if (!github) return <WorkflowRing type={type} size={13} />;
+  const [Icon, colour] = github;
+
+  return <Icon size={13} className={cn('shrink-0', colour)} />;
+}
+
 function IssueCard({issue}: {issue: LinkPreviewIssue}) {
-  const details = [
-    issue.assignee ?? 'Unassigned',
+  const details: ReactNode[] = [
+    issue.assignee ?? (issue.kind === 'issue' ? 'Unassigned' : undefined),
+    issue.author && `opened by ${issue.author}`,
     issue.priority && `${issue.priority} priority`,
     issue.team,
+    issue.diff && (
+      <span key="diff">
+        <span className="text-diff-insert-ink">+{issue.diff.additions}</span>{' '}
+        <span className="text-diff-delete-ink">−{issue.diff.deletions}</span>
+      </span>
+    ),
   ].filter(Boolean);
 
   return (
@@ -171,7 +234,7 @@ function IssueCard({issue}: {issue: LinkPreviewIssue}) {
       <Heading source={issue.source} label={issue.key}>
         {issue.status && (
           <span className="ml-auto flex min-w-0 items-center gap-1 text-body">
-            <WorkflowRing type={issue.status.type} size={13} />
+            <StatusIcon issue={issue} />
             <span className="truncate">{issue.status.name}</span>
           </span>
         )}
@@ -180,7 +243,12 @@ function IssueCard({issue}: {issue: LinkPreviewIssue}) {
         {issue.title}
       </div>
       <div className="truncate type-caption text-muted-ink">
-        {details.join(' · ')}
+        {details.map((detail, i) => (
+          <Fragment key={i}>
+            {i > 0 && ' · '}
+            {detail}
+          </Fragment>
+        ))}
       </div>
     </>
   );

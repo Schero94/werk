@@ -96,9 +96,11 @@ pnpm loopctl wait-settle --task t
 End state: an `alert` with "Turn failed", "The provider had an error (500). Try again in a moment." and
 `button "Continue"`.
 
-Link hover cards (a Linear issue link in a reply shows the issue). Register a stand-in `linear` MCP server with
+Link hover cards (a Linear issue, GitHub issue or pull request link in a reply shows the item). Register a stand-in
+server under the name the app looks for (`linear` answering `get_issue`, `github` answering `issue_read` and
+`pull_request_read`) with
 `call mcp '{"type":"mcp.save","name":"linear","config":{"command":"<node>","args":["<script>"]}}'` (a stdio
-JSON-RPC script answering `get_issue`), script a reply with a `https://linear.app/<ws>/issue/KEY-1` link, then:
+JSON-RPC script), script a reply with a `https://linear.app/<ws>/issue/KEY-1` link, then:
 
 ```sh
 pnpm loopctl hover link KEY-1 --task t        # the card opens after 400 ms
@@ -115,6 +117,8 @@ End state: the card shows key, status, title and assignee; with no `linear` serv
 - The test window is often covered by other windows, and Chromium then runs its timers about once a second and
   paints no frames, though `document.hidden` is false. Sub-second timing (delays, exit animations) stretches; wait
   a few seconds before asserting, or make the step slow enough that throttling can't hide it.
+- The host keeps a link preview for 5 minutes by item, so a second link to the same item (`/issues/5` after
+  `/pull/5`) never reaches the stand-in server. Use a fresh item number for each path you want to see live.
 - The app retries provider errors three times; `error-500.json` has four error turns so the card shows. With
   fewer, a retry eats a later turn.
 - `send` sends into whatever thread is open. Click "New thread" first for a clean transcript; `Meta+N` did not

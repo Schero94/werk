@@ -1,8 +1,10 @@
-import type {McpService} from '@n8n-loop/mcp';
-import type {
-  LinkPreview,
-  LinkPreviewIssue,
-  LinkPreviewSource,
+import type {McpService, RawToolResult} from '@n8n-loop/mcp';
+import {
+  type LinkPreview,
+  type LinkPreviewIssue,
+  type LinkPreviewMatch,
+  type LinkPreviewSource,
+  matchLinkPreview,
 } from '@n8n-loop/protocol/host-api/link-preview';
 import type {WorkflowStatusType} from '@n8n-loop/protocol/host-api/workflow-status';
 
@@ -27,12 +29,36 @@ export interface LinkPreviewResolver {
   server: string;
   fetch(
     mcp: LinkPreviewMcp,
-    target: {key: string; url: string},
+    target: PreviewTarget,
     signal: AbortSignal,
   ): Promise<ResolverOutcome>;
 }
 
+/** The link being previewed: what its URL matched, and the URL itself. */
+export type PreviewTarget = LinkPreviewMatch & {url: string};
+
 const NOT_FOUND = /could not find|not found|\b404\b/i;
+
+/** A tool's answer as an outcome: `map` reads a successful one, and `missing` is said when it can't. */
+function outcome(
+  res: RawToolResult,
+  map: (raw: unknown) => LinkPreview | undefined,
+  missing: string,
+): ResolverOutcome {
+  if (!res.ok) {
+    if (res.needsAuth) return {state: 'needs-auth'};
+    if (NOT_FOUND.test(res.error ?? res.text)) return {state: 'not-found'};
+
+    return {state: 'error', error: res.error};
+  }
+
+  const preview = map(parseJsonLoose(res.text, res.structuredContent));
+  if (preview) return {state: 'ok', preview};
+  // Some servers answer a missing item with an error in a successful result.
+  if (NOT_FOUND.test(res.text)) return {state: 'not-found'};
+
+  return {state: 'error', error: missing};
+}
 
 /** Just what the card shows, so a long description doesn't come over the wire. */
 const LINEAR_FIELDS = [
@@ -116,23 +142,177 @@ const linearResolver: LinkPreviewResolver = {
     )
       res = await call({});
 
-    if (!res.ok) {
-      if (res.needsAuth) return {state: 'needs-auth'};
-      if (NOT_FOUND.test(res.error ?? res.text)) return {state: 'not-found'};
+    return outcome(
+      res,
+      raw => mapLinearIssue(raw, target),
+      'Linear sent an issue with no title.',
+    );
+  },
+};
 
-      return {state: 'error', error: res.error};
+/** GitHub's `owner/repo#123` key, split back into the tools' arguments. */
+function githubRef(
+  key: string,
+): {owner: string; repo: string; number: number} | undefined {
+  const [, owner, repo, number] = /^([^/]+)\/([^#]+)#(\d+)$/.exec(key) ?? [];
+
+  return owner && repo && number
+    ? {owner, repo, number: Number(number)}
+    : undefined;
+}
+
+/** The login of a user field, which the GitHub MCP gives as an object or a bare login. */
+const login = (v: unknown): string | undefined =>
+  asString(v) ?? asString(asRecord(v)?.login);
+
+function githubCommon(
+  r: Record<string, unknown>,
+  title: string,
+  target: PreviewTarget,
+): Omit<LinkPreviewIssue, 'kind'> {
+  const url = asString(r.html_url) ?? target.url;
+  const assignees = Array.isArray(r.assignees)
+    ? r.assignees.map(login).filter(Boolean)
+    : [];
+
+  const updatedAt = Date.parse(asString(r.updated_at) ?? '');
+
+  return {
+    source: 'github',
+    // From GitHub's own link when it sends one, so the key has the repo's real spelling.
+    key: matchLinkPreview(url)?.key ?? target.key,
+    title,
+    url,
+    ...(assignees.length ? {assignee: assignees.join(', ')} : {}),
+    ...(login(r.user) ? {author: login(r.user)} : {}),
+    ...(Number.isFinite(updatedAt) ? {updatedAt} : {}),
+  };
+}
+
+function githubIssueStatus(
+  r: Record<string, unknown>,
+): NonNullable<LinkPreviewIssue['status']> {
+  if (asString(r.state)?.toLowerCase() === 'open')
+    return {name: 'Open', type: 'unstarted'};
+
+  switch (asString(r.state_reason)?.toLowerCase()) {
+    case 'not_planned':
+      return {name: 'Not planned', type: 'canceled'};
+    case 'duplicate':
+      return {name: 'Duplicate', type: 'canceled'};
+    default:
+      return {name: 'Closed', type: 'completed'};
+  }
+}
+
+function githubPullStatus(
+  r: Record<string, unknown>,
+): NonNullable<LinkPreviewIssue['status']> {
+  if (r.merged === true || asString(r.merged_at))
+    return {name: 'Merged', type: 'completed'};
+  if (asString(r.state)?.toLowerCase() !== 'open')
+    return {name: 'Closed', type: 'canceled'};
+
+  return r.draft === true
+    ? {name: 'Draft', type: 'unstarted'}
+    : {name: 'Open', type: 'started'};
+}
+
+/** A GitHub issue as `issue_read` returns it, in the card's shape; undefined when it has no title. */
+export function mapGitHubIssue(
+  raw: unknown,
+  target: PreviewTarget,
+): LinkPreviewIssue | undefined {
+  const r = asRecord(raw);
+  const title = asString(r?.title);
+  if (!r || !title) return undefined;
+
+  return {
+    kind: 'issue',
+    ...githubCommon(r, title, target),
+    status: githubIssueStatus(r),
+  };
+}
+
+/** A GitHub pull request as `pull_request_read` returns it, in the card's shape; undefined when it has no title. */
+export function mapGitHubPull(
+  raw: unknown,
+  target: PreviewTarget,
+): LinkPreviewIssue | undefined {
+  const r = asRecord(raw);
+  const title = asString(r?.title);
+  if (!r || !title) return undefined;
+
+  return {
+    kind: 'pull-request',
+    ...githubCommon(r, title, target),
+    status: githubPullStatus(r),
+    // GitHub's MCP leaves out a count that's zero.
+    ...(typeof r.additions === 'number' || typeof r.deletions === 'number'
+      ? {
+          diff: {
+            additions: typeof r.additions === 'number' ? r.additions : 0,
+            deletions: typeof r.deletions === 'number' ? r.deletions : 0,
+          },
+        }
+      : {}),
+  };
+}
+
+/** `issue_read` answers for pull requests too, with a `/pull/` link, since GitHub counts them as issues. */
+function isPull(raw: unknown): boolean {
+  const r = asRecord(raw);
+
+  return (
+    Boolean(r?.pull_request) || /\/pull\/\d+/.test(asString(r?.html_url) ?? '')
+  );
+}
+
+const githubResolver: LinkPreviewResolver = {
+  server: 'github',
+  async fetch(mcp, target, signal) {
+    const ref = githubRef(target.key);
+    if (!ref) return {state: 'not-found'};
+    const {owner, repo, number} = ref;
+
+    const readPull = async () =>
+      outcome(
+        await mcp.callToolRaw(
+          'github',
+          'pull_request_read',
+          {method: 'get', owner, repo, pullNumber: number},
+          signal,
+        ),
+        raw => mapGitHubPull(raw, target),
+        'GitHub sent a pull request with no title.',
+      );
+
+    if (target.kind === 'pull-request') {
+      const pull = await readPull();
+      // GitHub sends a /pull/ link for an issue on to the issue, so this does too.
+      if (pull.state !== 'not-found') return pull;
     }
 
-    const preview = mapLinearIssue(
-      parseJsonLoose(res.text, res.structuredContent),
-      target,
+    const res = await mcp.callToolRaw(
+      'github',
+      'issue_read',
+      {method: 'get', owner, repo, issue_number: number},
+      signal,
     );
 
-    if (preview) return {state: 'ok', preview};
-    // Some servers answer a missing issue with an error in a successful result.
-    if (NOT_FOUND.test(res.text)) return {state: 'not-found'};
+    // An /issues/ link to a pull request: only the pull request tool says whether it's a draft or merged.
+    if (
+      target.kind === 'issue' &&
+      res.ok &&
+      isPull(parseJsonLoose(res.text, res.structuredContent))
+    )
+      return readPull();
 
-    return {state: 'error', error: 'Linear sent an issue with no title.'};
+    return outcome(
+      res,
+      raw => mapGitHubIssue(raw, target),
+      'GitHub sent an issue with no title.',
+    );
   },
 };
 
@@ -141,4 +321,5 @@ export const LINK_PREVIEW_RESOLVERS: Record<
   LinkPreviewResolver
 > = {
   linear: linearResolver,
+  github: githubResolver,
 };
