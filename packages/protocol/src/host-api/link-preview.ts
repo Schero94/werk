@@ -13,6 +13,11 @@ export interface LinkPreviewIssue {
   key: string;
   title: string;
   url: string;
+  /**
+   * `name` is the team's own label ("In Review"), shown as text. `type` is the fixed category behind it, which picks
+   * the status icon. It reuses Tasks' categories so the card draws the same icon as Tasks does, and so other apps map
+   * into the same five.
+   */
   status?: {name: string; type?: TodoStatusType};
   assignee?: string;
   priority?: string;
