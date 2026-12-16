@@ -245,12 +245,6 @@ export const MAX_ATTACHMENTS = 10;
  * never typed text, so a user's own message never turns into a card by looking like one. The model sees just the text.
  */
 export const MessageIntent = z.discriminatedUnion('kind', [
-  /** Correlate queued Telegram messages across reordering, edits and pairing changes. */
-  z.object({
-    kind: z.literal('telegram'),
-    pairingId: z.string(),
-    messageId: z.number().int(),
-  }),
   z.object({
     kind: z.literal('commit'),
     paths: z.array(z.string().max(4096)).max(10_000),
@@ -373,6 +367,14 @@ export const MessageIntent = z.discriminatedUnion('kind', [
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
 
+/** Reply routing for user-authored Telegram text, independent of app-written intents. */
+const TelegramOrigin = z.object({
+  pairingId: z.string(),
+  messageId: z.number().int(),
+});
+
+export type TelegramOrigin = z.infer<typeof TelegramOrigin>;
+
 // Client -> Core
 
 export const ClientMsg = z.discriminatedUnion('type', [
@@ -382,6 +384,7 @@ export const ClientMsg = z.discriminatedUnion('type', [
       text: z.string(),
       attachments: z.array(Attachment).max(MAX_ATTACHMENTS).optional(),
       intent: MessageIntent.optional(),
+      telegram: TelegramOrigin.optional(),
       /** Set when this message replaced an earlier one via rewind-and-resend. */
       edited: z.literal(true).optional(),
     })
@@ -503,6 +506,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     intent: MessageIntent.optional(),
+    telegram: TelegramOrigin.optional(),
     /** Set when the user edited a past message and rewound the thread from this turn. */
     edited: z.literal(true).optional(),
     /** How this turn ran, when that changed since the thread's previous stamp (see `TurnRuntime`). */

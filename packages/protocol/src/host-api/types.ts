@@ -6,6 +6,7 @@ import type {
   CloudMachineSize,
   CoreEvent,
   MessageIntent,
+  TelegramOrigin,
   ModelReasoning,
   NetworkAccess,
   SettingsView,
@@ -922,6 +923,7 @@ export interface QueuedMessage {
   /** Already saved with the thread, so they're ready when the message goes out. */
   attachments: Attachment[];
   intent?: MessageIntent;
+  telegram?: TelegramOrigin;
   /** Handed to the running turn to steer it; it leaves the queue once the agent takes it in. */
   steering: boolean;
   /** The running turn is being stopped to send it; it leaves the queue when it goes out. */
