@@ -16,6 +16,7 @@ import {Bots, type StoredBot} from '../bots/bots';
 import {moveAutomationsToBots} from '../bots/move-automations';
 import {TelegramBridge} from '../bots/telegram-bridge';
 import {createTelegramTranscriber} from '../bots/telegram-transcribe';
+import {syncedBotMounts} from '../runtime';
 import {saveAttachment} from '../threads/attachments';
 import {modelOwnSettings, threadOwnSettings} from '../threads/thread-defaults';
 
@@ -400,11 +401,15 @@ export function composeTelegramBridge(ctx: AppContext): TelegramBridge {
       const bot = ctx.bots.ofThread(threadId);
       if (!bot) return [];
       const project = ctx.store.project(bot.projectId);
-      if (!project)
-        return [{name: bot.id, path: botFolder(ctx.env.dataDir, bot.id)}];
+      const own = botFolder(ctx.env.dataDir, bot.id);
+      if (!project) return [{name: bot.id, path: own}];
 
-      // Use this thread's worktree mounts, never local project copies for cloud threads.
-      return ctx.store.mounts(bot.projectId, threadId);
+      const mounts = () => ctx.store.mounts(bot.projectId, threadId);
+
+      return (
+        syncedBotMounts(own, ctx.cloud.only, project.sources, mounts) ??
+        mounts()
+      );
     },
     previewsDir: threadId =>
       join(ctx.store.attachmentsDir(threadId), 'previews'),

@@ -32,7 +32,32 @@ import {
   renderViewSpecToHtml,
 } from '../src/bots/telegram-media';
 import {deduplicatePreviewDir} from '../src/canvas/preview-cas';
+import {syncedBotMounts} from '../src/runtime';
 import type {StoredTelegramSettings} from '../src/stores/settings-store';
+
+test('synced bots include scratch once and never use desktop mounts on cloud-only hosts', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'bot-mounts-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const scratch = {name: 'bot1', path: join(root, 'bot1')};
+  await mkdir(scratch.path);
+  const folder = {name: 'work', path: root};
+  const sources = [{id: '1', name: 'work', kind: 'folder' as const, path: ''}];
+  const mounts = () => [folder, {name: 'missing', path: join(root, 'gone')}];
+
+  assert.deepEqual(syncedBotMounts(scratch.path, false, sources, mounts), [
+    folder,
+    scratch,
+  ]);
+
+  assert.deepEqual(
+    syncedBotMounts(scratch.path, false, sources, () => [scratch]),
+    [scratch],
+  );
+
+  assert.deepEqual(syncedBotMounts(scratch.path, true, sources, mounts), [
+    scratch,
+  ]);
+});
 
 // Minimal valid 1x1 PNG (67 bytes)
 const TINY_PNG = Buffer.from(

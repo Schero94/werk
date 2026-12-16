@@ -130,6 +130,22 @@ function threadEffort(
   return own && config.reasoning?.levels.includes(own) ? own : config.effort;
 }
 
+/** Synced bots need the same scratch folder for sandbox tools and Telegram media. */
+export function syncedBotMounts(
+  botDir: string,
+  cloudOnly: boolean,
+  sources: StoredProject['sources'],
+  mounts: () => {name: string; path: string}[],
+): {name: string; path: string}[] | undefined {
+  const scratch = {name: basename(botDir) || 'bot', path: botDir};
+  if (cloudOnly) return [scratch];
+  if (!sources.some(s => s.kind === 'folder' && !s.path)) return undefined;
+
+  const valid = mounts().filter(m => m.path && existsSync(m.path));
+
+  return valid.some(m => m.path === botDir) ? valid : [...valid, scratch];
+}
+
 /** The thread's sandbox on this computer, in its worktree or the project's own folders, or why it can't have one. */
 function localSandbox(
   settings: SettingsStore,
@@ -142,24 +158,13 @@ function localSandbox(
   botDir?: string,
   cloudOnly = false,
 ): Sandbox {
-  let mounts: {name: string; path: string}[];
+  let mounts = botDir
+    ? syncedBotMounts(botDir, cloudOnly, project.sources, () =>
+        store.mounts(project.id, threadId),
+      )
+    : undefined;
 
-  if (botDir && cloudOnly) {
-    // On a cloud-only host, synced bots only mount their own scratch folder on this container, never desktop paths.
-    mounts = [{name: basename(botDir) || 'bot', path: botDir}];
-  } else if (
-    botDir &&
-    project.sources.some(s => s.kind === 'folder' && !s.path)
-  ) {
-    // A bot synced from another host has unbound folder sources (`path: ''`); mount any valid folders plus its scratch dir.
-    const valid = store
-      .mounts(project.id, threadId)
-      .filter(m => m.path && existsSync(m.path));
-
-    mounts = valid.some(m => m.path === botDir)
-      ? valid
-      : [...valid, {name: basename(botDir) || 'bot', path: botDir}];
-  } else {
+  if (!mounts) {
     const problem = project.sources.map(sourceProblem).find(Boolean);
     if (problem)
       throw new ProjectError(
