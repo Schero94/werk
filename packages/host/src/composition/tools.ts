@@ -191,6 +191,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const boardOn = settings.featureFlag('board');
     const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
     const botSettings = botSettingsTools({
+      maxDepth: () => settings.botTeamMaxDepth,
       self: () => ctx.bots.ofThread(threadId),
       bots: () => ctx.bots.all(),
       events: id => ctx.threads.cachedEvents(id),
@@ -261,6 +262,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }));
         },
         boardOn,
+        () => ctx.bots.all(),
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
