@@ -52,6 +52,10 @@ import {
   BotInput,
   type BotPace,
   type BotsView,
+  BotTelegramConnectInput,
+  BotTelegramMessagingPrompt,
+  type BotTelegramTestResult,
+  TelegramUserId,
 } from './bots.ts';
 import type {
   HostCapabilities,
@@ -139,6 +143,7 @@ import type {
   AgentTranscript,
   AppSettings,
   BotQueuePauseReason,
+  AppTelegramSettings,
   BranchChoice,
   OutsideWorktree,
   BranchLog,
@@ -413,6 +418,32 @@ export const invokes = {
   botActivity: returns<BotActivity[]>()(z.tuple([Id])),
   /** How long a bot takes to answer the user, over its recent answers; null before it has answered any. */
   botPace: returns<BotPace | null>()(z.tuple([Id])),
+  /** Connects or updates Loop's shared Telegram bridge: validates the token via getMe, saves it encrypted, and starts polling. */
+  connectTelegram: returns<AppTelegramSettings>()(
+    z.tuple([BotTelegramConnectInput]),
+  ),
+  /** Tests a BotFather token (or the saved encrypted token) via getMe without altering active polling. */
+  testTelegram: returns<BotTelegramTestResult>()(
+    z.tuple([z.string().trim().min(1).max(200).optional()]),
+  ),
+  /** Disconnects Loop's shared Telegram bridge, stopping polling and optionally deleting the saved encrypted token. */
+  disconnectTelegram: returns()(z.tuple([z.boolean().optional()])),
+  /** Generates a fresh one-time pairing code for the unpaired shared Telegram bot. */
+  refreshTelegramPairingCode: returns<AppTelegramSettings>()(none),
+  /** Sets an explicit owner Telegram user ID, or passes null to unpair the current owner. */
+  setTelegramOwner: returns<AppTelegramSettings>()(
+    z.tuple([TelegramUserId.nullable()]),
+  ),
+  /** Sets the default app-level Telegram messaging prompt, or passes null/empty to reset to the default prompt. */
+  setTelegramPrompt: returns<AppTelegramSettings>()(
+    z.tuple([BotTelegramMessagingPrompt.nullable()]),
+  ),
+  /** Sets which bot controls Telegram's General topic (and receives unmapped topics), or null to clear. */
+  setTelegramGeneralBot: returns<AppTelegramSettings>()(
+    z.tuple([Id.nullable()]),
+  ),
+  /** Toggles whether a bot maintains its own persistent Telegram topic ("Show in Telegram"). */
+  setBotShowInTelegram: returns<Bot>()(z.tuple([Id, z.boolean()])),
   /** A small data URL of an attached image in a thread, or null when it can't be shown. */
   attachmentPreview: returns<string | null>()(
     z.tuple([Id, Attachment.shape.id]),

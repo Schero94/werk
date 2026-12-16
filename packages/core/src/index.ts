@@ -112,6 +112,11 @@ export {
 } from './intelligence/models/review-guide.ts';
 export {testModelConnection} from './intelligence/models/test-connection.ts';
 export {
+  GEMINI_TRANSCRIPTION_PROMPT,
+  type GeminiAudioTranscriptionOptions,
+  transcribeAudioWithGemini,
+} from './intelligence/models/transcribe-audio.ts';
+export {
   type BotDraft,
   generateBotDraft,
 } from './intelligence/models/bot-draft.ts';

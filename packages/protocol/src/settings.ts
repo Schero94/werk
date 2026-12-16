@@ -292,8 +292,32 @@ export const SettingsView = z.object({
     /** Account-wide default cloud sandbox machine size. */
     machineSize: CloudMachineSize,
   }),
+  /** App-level Telegram bot configuration and live status (never includes the BotFather token). */
+  telegram: z
+    .object({
+      enabled: z.boolean(),
+      hasToken: z.boolean(),
+      botUsername: z.string().optional(),
+      ownerUserId: z.number().int().positive().optional(),
+      ownerChatId: z.number().int().optional(),
+      pairedUsername: z.string().optional(),
+      pairedName: z.string().optional(),
+      pairingCode: z.string().optional(),
+      pairingCodeCreatedAt: z.number().optional(),
+      messagingPrompt: z.string().optional(),
+      /** The bot that owns Telegram's General topic and receives unmapped/manually created topics. */
+      generalBotId: z.string().nullable().optional(),
+      /** Persistent per-bot Telegram topics keyed by botId -> message_thread_id. */
+      botTopics: z.record(z.string(), z.number().int().positive()).optional(),
+      connectionState: z
+        .enum(['disconnected', 'connecting', 'connected', 'error'])
+        .optional(),
+      lastError: z.string().optional(),
+    })
+    .optional(),
 });
 export type SettingsView = z.infer<typeof SettingsView>;
+export type AppTelegramSettings = NonNullable<SettingsView['telegram']>;
 
 /** Default number of days archived threads are kept before being permanently deleted. */
 export const DEFAULT_ARCHIVE_RETENTION_DAYS = 3;

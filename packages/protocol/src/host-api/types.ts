@@ -16,6 +16,7 @@ import type {
 } from '../index.ts';
 
 export type {
+  AppTelegramSettings,
   CallCost,
   UsageFeature,
   CredentialSummary,

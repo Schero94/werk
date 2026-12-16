@@ -198,6 +198,8 @@ export const BotInput = z.object({
   canCreateBots: z.boolean().optional(),
   /** Suppresses OS notification banners and finish chimes for this bot; unread dots stay. */
   muted: z.boolean().optional(),
+  /** Maintain a dedicated Telegram topic for this bot. */
+  showInTelegram: z.boolean().optional(),
 });
 export type BotInput = z.infer<typeof BotInput>;
 
@@ -206,6 +208,37 @@ export interface BotRoutine extends Omit<BotRoutineInput, 'id'> {
   /** When it runs next, in ms since the epoch; null while it's off. */
   nextRunAt: number | null;
   lastRunAt: number | null;
+}
+
+export type BotTelegramConnectionState =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'error';
+
+export const DEFAULT_TELEGRAM_MESSAGING_PROMPT = [
+  'Write short, scannable replies that read cleanly on a phone screen: lead with the outcome, use short paragraphs or simple bullet points, and avoid wide Markdown tables.',
+  'Telegram cannot display Loop `show_view` cards, so never rely on a card alone to carry your answer: always include the key facts, links, and verdict in your text reply.',
+  'Use Telegram-supported formatting where it helps readability: **bold**, *italic*, __underline__, ~~strike~~, ||spoiler||, `inline code`, fenced code blocks, [label](url) links, and > blockquotes.',
+  'When a message starts with "[From Telegram]", the user is reading on Telegram right now—keep the reply concise, direct, and self-contained in text.',
+].join('\n');
+
+export const BotTelegramMessagingPrompt = z.string().trim().max(4000);
+
+export const TelegramUserId = z.number().int().positive();
+
+export const BotTelegramConnectInput = z.object({
+  /** BotFather token; omit to reuse the already-saved encrypted token. */
+  token: z.string().trim().min(1).max(200).optional(),
+  /** Optional explicit owner Telegram user ID to lock the bot without a pairing code. */
+  ownerUserId: TelegramUserId.optional(),
+});
+export type BotTelegramConnectInput = z.infer<typeof BotTelegramConnectInput>;
+
+export interface BotTelegramTestResult {
+  ok: boolean;
+  botUsername?: string;
+  error?: string;
 }
 
 export interface Bot extends Omit<
@@ -223,6 +256,7 @@ export interface Bot extends Omit<
   routines: BotRoutine[];
   /** Absent on a bot made before triggers, or one without any. */
   triggers?: BotTrigger[];
+
   createdAt: number;
   updatedAt: number;
 }
