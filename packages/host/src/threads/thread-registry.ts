@@ -173,6 +173,18 @@ export class ThreadRegistry {
     return this.live.get(id)?.session?.running ?? false;
   }
 
+  /**
+   * Whether an agent is working in any thread: a turn running and not waiting on the user. Never once the host is
+   * shutting down, since the turns it stops don't report how they end.
+   */
+  working(): boolean {
+    if (this.quitting) return false;
+
+    for (const t of this.live.values()) if (t.status === 'running') return true;
+
+    return false;
+  }
+
   async events(id: string): Promise<CoreEvent[]> {
     return (await this.get(id)).events;
   }
@@ -638,12 +650,15 @@ export class ThreadRegistry {
   }
 
   discard(id: string): void {
+    const busy = (this.live.get(id)?.status ?? 'idle') !== 'idle';
     this.stopJobs(id);
     this.jobs.delete(id);
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
     this.edits.delete(id);
     this.lastStatus.delete(id);
+    // The end of its turn may come after it's gone, and is then ignored: say here that it went quiet.
+    if (busy) this.deps.onStatusChanged();
   }
 
   /**
