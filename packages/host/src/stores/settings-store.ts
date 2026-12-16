@@ -48,6 +48,7 @@ import {
   type AppSettings,
   type CredentialSummary,
   DEFAULT_WORKTREE_COPY,
+  type FavoriteModel,
   type ModelSummary,
   type ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
@@ -97,6 +98,8 @@ interface StoredSettings {
   credentials: StoredCredential[];
   models: ModelConfig[];
   defaultModelId: string | null;
+  /** Models pinned at the top of the composer picker, with their saved effort and context window defaults. */
+  favoriteModels?: FavoriteModel[];
   /** Absent or null: chosen automatically. */
   smallModelId?: string | null;
   subagentModelId?: string | null;
@@ -403,6 +406,20 @@ export class SettingsStore {
 
   get defaultModelId(): string | null {
     return this.data.defaultModelId;
+  }
+
+  /** Models pinned at the top of the composer picker, filtered to models that still exist. */
+  get favoriteModels(): FavoriteModel[] {
+    return (this.data.favoriteModels ?? []).filter(f =>
+      Boolean(this.model(f.modelId)),
+    );
+  }
+
+  /** Saved favorite defaults for a model, when that model is pinned. */
+  favoriteModel(modelId: string | null | undefined): FavoriteModel | undefined {
+    if (!modelId) return undefined;
+
+    return this.favoriteModels.find(f => f.modelId === modelId);
   }
 
   /** The model the user picked for quick background jobs, if it's still enabled. */
@@ -790,6 +807,33 @@ export class SettingsStore {
     if (u.defaultModelId !== undefined && this.model(u.defaultModelId))
       this.data.defaultModelId = u.defaultModelId;
 
+    if (u.favoriteModels !== undefined) {
+      const seen = new Set<string>();
+      const next: FavoriteModel[] = [];
+
+      for (const fav of u.favoriteModels) {
+        if (seen.has(fav.modelId)) continue;
+        const model = this.model(fav.modelId);
+        if (!model) continue;
+        seen.add(fav.modelId);
+        const effort =
+          fav.effort != null ? validEffort(model.reasoning, fav.effort) : null;
+
+        const contextLimit =
+          fav.contextLimit != null && fav.contextLimit < model.contextWindow
+            ? Math.max(1000, Math.min(fav.contextLimit, model.contextWindow))
+            : null;
+
+        next.push({
+          modelId: fav.modelId,
+          ...(effort !== null ? {effort} : {}),
+          ...(contextLimit !== null ? {contextLimit} : {}),
+        });
+      }
+
+      this.data.favoriteModels = next;
+    }
+
     for (const key of [
       'smallModelId',
       'subagentModelId',
@@ -1005,6 +1049,12 @@ export class SettingsStore {
       if (id && removed.has(id) && !this.model(id))
         this.data[field] =
           field === 'defaultModelId' ? (this.models[0]?.id ?? null) : null;
+    }
+
+    if (this.data.favoriteModels?.length) {
+      this.data.favoriteModels = this.data.favoriteModels.filter(
+        f => !removed.has(f.modelId) || Boolean(this.model(f.modelId)),
+      );
     }
   }
 
@@ -1349,6 +1399,7 @@ export class SettingsStore {
       credentials,
       models,
       defaultModelId: this.data.defaultModelId,
+      favoriteModels: this.favoriteModels,
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
       subagentAccess: this.subagentAccess,

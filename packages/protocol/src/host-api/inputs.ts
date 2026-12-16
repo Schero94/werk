@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {
   ApprovalPolicy,
   CloudMachineSize,
+  FavoriteModel,
   FeatureFlagId,
   MAX_ATTACHMENTS,
   MessageIntent,
@@ -60,6 +61,8 @@ export const SettingsUpdate = z.strictObject({
   sandbox: z.boolean().optional(),
   network: NetworkAccess.optional(),
   defaultModelId: Id.optional(),
+  /** Models pinned at the top of the composer picker, with their saved effort and context window defaults. */
+  favoriteModels: z.array(FavoriteModel).max(50).optional(),
   /** null goes back to choosing automatically. */
   smallModelId: Id.nullable().optional(),
   subagentModelId: Id.nullable().optional(),

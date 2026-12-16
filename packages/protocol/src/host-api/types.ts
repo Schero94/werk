@@ -19,6 +19,7 @@ export type {
   CallCost,
   UsageFeature,
   CredentialSummary,
+  FavoriteModel,
   ModelReasoning,
   ModelSummary,
 } from '../index.ts';

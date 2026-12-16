@@ -159,6 +159,7 @@ function memoryHost() {
       model('claude-opus-4-5', 'Claude Opus 4.5'),
     ],
     defaultModelId: 'anthropic/claude-sonnet-5-5',
+    favoriteModels: [],
     smallModelId: null,
     subagentModelId: null,
     subagentAccess: 'read-only',

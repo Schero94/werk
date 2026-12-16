@@ -213,6 +213,14 @@ export type StartThreadsIn = z.infer<typeof StartThreadsIn>;
 export const FeatureFlags = z.record(FeatureFlagId, z.boolean());
 export type FeatureFlags = z.infer<typeof FeatureFlags>;
 
+/** A model pinned at the top of the composer's model picker, with its own default effort and context window. */
+export const FavoriteModel = z.strictObject({
+  modelId: z.string().min(1).max(200),
+  effort: z.string().min(1).max(64).nullable().optional(),
+  contextLimit: z.number().int().min(1000).nullable().optional(),
+});
+export type FavoriteModel = z.infer<typeof FavoriteModel>;
+
 /** Rokura's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
@@ -225,6 +233,8 @@ export const SettingsView = z.object({
   models: z.array(ModelSummary),
   /** The model new threads start with: whichever was picked last. */
   defaultModelId: z.string().nullable(),
+  /** Models pinned at the top of the composer picker, with their saved effort and context window defaults. */
+  favoriteModels: z.array(FavoriteModel),
   /** The model for quick background jobs such as titling threads; null picks the thread provider's small model. */
   smallModelId: z.string().nullable(),
   /** The model subagents run on; null runs them on the thread's own model. */

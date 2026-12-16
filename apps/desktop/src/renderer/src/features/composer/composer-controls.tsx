@@ -31,27 +31,103 @@ export function ComposerControls({
   const threadId = session.threadId;
   const models = settings.models.filter(m => m.keySource !== 'missing');
   const selected = models.find(m => m.id === session.modelId);
+  const favorites = settings.favoriteModels;
+  const favoriteOf = (id: string) => favorites.find(f => f.modelId === id);
+
+  const updateFavoriteDefaults = async (
+    modelId: string,
+    patch: {effort?: string | null; contextLimit?: number | null},
+  ) => {
+    if (!favoriteOf(modelId)) return;
+    const nextFavorites = favorites.map(f =>
+      f.modelId === modelId ? {...f, ...patch} : f,
+    );
+
+    onSettings(await host.updateSettings({favoriteModels: nextFavorites}));
+  };
+
+  const toggleFavorite = async (modelId: string) => {
+    const m = models.find(x => x.id === modelId);
+    if (!m) return;
+    const exists = Boolean(favoriteOf(modelId));
+    const nextFavorites = exists
+      ? favorites.filter(f => f.modelId !== modelId)
+      : (() => {
+          const isCurrent = m.id === selected?.id;
+          const currentEffort = isCurrent
+            ? ((threadId ? session.threadEffort : null) ?? m.effort)
+            : m.effort;
+
+          const currentContext = isCurrent
+            ? ((threadId ? session.threadContextLimit : null) ?? m.contextLimit)
+            : m.contextLimit;
+
+          return [
+            ...favorites,
+            {
+              modelId: m.id,
+              effort: currentEffort ?? null,
+              contextLimit:
+                currentContext != null && currentContext < m.contextWindow
+                  ? currentContext
+                  : null,
+            },
+          ];
+        })();
+
+    onSettings(await host.updateSettings({favoriteModels: nextFavorites}));
+  };
 
   const selectModel = async (model: ModelInfo, effort: string | null) => {
+    const switching = model.id !== selected?.id;
+    const fav = favoriteOf(model.id);
+
     if (threadId) {
       // The picker gives null for the model's own level; the thread keeps that level, not "whatever the model says".
-      const level = effort ?? model.effort;
-      onSettings(
-        await host.settings({
-          type: 'settings.selectModel',
-          modelId: model.id,
+      const level = switching
+        ? (fav?.effort ?? effort ?? model.effort)
+        : (effort ?? model.effort);
+
+      let next = await host.settings({
+        type: 'settings.selectModel',
+        modelId: model.id,
+        threadId,
+        ...(level && {effort: level}),
+      });
+
+      if (switching && fav?.contextLimit != null) {
+        next = await host.settings({
+          type: 'settings.setThreadContext',
           threadId,
-          ...(level && {effort: level}),
-        }),
-      );
+          contextLimit: fav.contextLimit,
+        });
+      }
+
+      onSettings(next);
+
+      if (!switching && fav) {
+        await updateFavoriteDefaults(model.id, {effort: level ?? null});
+      }
 
       return;
     }
 
+    const level = switching
+      ? (fav?.effort ?? effort ?? model.effort)
+      : (effort ?? model.effort);
+
     let next = await host.selectModel(model.id);
-    if (effort && effort !== model.effort)
-      next = await host.updateModel(model.id, {effort});
+    if (level && level !== model.effort)
+      next = await host.updateModel(model.id, {effort: level});
+    if (switching && fav && fav.contextLimit !== undefined)
+      next = await host.updateModel(model.id, {
+        contextLimit: fav.contextLimit,
+      });
     onSettings(next);
+
+    if (!switching && fav) {
+      await updateFavoriteDefaults(model.id, {effort: level ?? null});
+    }
   };
 
   // Older threads follow the app's until changed here, which gives them their own.
@@ -60,6 +136,7 @@ export function ComposerControls({
 
   const setContext = async (m: ModelInfo, value: string) => {
     const n = Number(value);
+    const savedLimit = n >= m.contextWindow ? null : n;
     // Kept as a number even at the model's setting, so a later change to the model in Settings doesn't reach it.
     const next = threadId
       ? await host.settings({
@@ -68,10 +145,14 @@ export function ComposerControls({
           contextLimit: n,
         })
       : await host.updateModel(m.id, {
-          contextLimit: n >= m.contextWindow ? null : n,
+          contextLimit: savedLimit,
         });
 
     onSettings(next);
+
+    if (favoriteOf(m.id)) {
+      await updateFavoriteDefaults(m.id, {contextLimit: savedLimit});
+    }
   };
 
   const contextMenu = (m: ModelInfo) => {
@@ -107,6 +188,8 @@ export function ComposerControls({
           defaultModelId={null}
           modelId={selected?.id ?? null}
           effort={threadId ? session.threadEffort : null}
+          favorites={favorites}
+          onToggleFavorite={id => void toggleFavorite(id)}
           onChange={({modelId, effort}) => {
             const m = models.find(x => x.id === modelId);
             if (m) void selectModel(m, effort);
@@ -155,7 +238,7 @@ export function ComposerControls({
                 onAddModel();
               }}
             >
-              Add model…
+              Manage favorites…
             </Button>
           )}
           mobileFooter={close => (
@@ -167,7 +250,7 @@ export function ComposerControls({
               }}
               className="flex w-full items-center rounded-lg px-3 py-2.5 text-left type-small text-muted-ink hover:bg-floor-hover hover:text-ink"
             >
-              Add model…
+              Manage favorites…
             </button>
           )}
         />

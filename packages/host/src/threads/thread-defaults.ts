@@ -40,11 +40,17 @@ export function threadOwnSettings(
   const model = settings.modelFor(modelId);
   // Effort and context window belong to a model: only carried over when the new thread runs on the same one.
   const sameModel = from && model && settings.modelFor(from.modelId) === model;
+  const fav = !sameModel ? settings.favoriteModel(model?.id) : undefined;
 
   return {
     policy: from?.policy ?? settings.policy,
     network: from?.network ?? settings.network,
     ...modelOwnSettings(model),
+    ...(fav?.effort && {effort: fav.effort}),
+    ...(fav?.contextLimit &&
+      model && {
+        contextLimit: Math.min(fav.contextLimit, model.contextWindow),
+      }),
     ...(sameModel && from.effort && {effort: from.effort}),
     ...(sameModel && from.contextLimit && {contextLimit: from.contextLimit}),
   };
