@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import {type PointerEvent as ReactPointerEvent, useRef, useState} from 'react';
 
-import {PlusIcon, TrashIcon} from '@/components/icons';
+import {MoreIcon, PlusIcon, TrashIcon} from '@/components/icons';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -28,6 +28,18 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
 import {BotFace, moodOf} from '@/features/bots';
 import {
@@ -343,66 +355,49 @@ export function BotsSection({
                         >
                           <Settings2Icon size={12} />
                         </SidebarAction>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <SidebarAction
+                                title={`${bot.name} actions`}
+                                aria-label={`Actions for ${bot.name}`}
+                              />
+                            }
+                          >
+                            <MoreIcon size={14} />
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="end"
+                            sideOffset={6}
+                            className="min-w-48"
+                          >
+                            <BotMenuItems
+                              kind="dropdown"
+                              bot={bot}
+                              routines={routines}
+                              busyReason={busyReason}
+                              onRunBotRoutine={onRunBotRoutine}
+                              onToggleBotMute={onToggleBotMute}
+                              onBotSettings={onBotSettings}
+                              onDeleteBot={onDeleteBot}
+                            />
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </SidebarRowActions>
                     </SidebarRow>
                   }
                 />
                 <ContextMenuContent className="min-w-48">
-                  <ContextMenuGroup>
-                    <ContextMenuLabel>{bot.name}</ContextMenuLabel>
-                    {routines.length > 0 && (
-                      <ContextMenuSub>
-                        <ContextMenuSubTrigger>
-                          <PlayIcon size={13} />
-                          Run routine
-                        </ContextMenuSubTrigger>
-                        <ContextMenuSubContent className="min-w-52">
-                          {routines.map(r => (
-                            <ContextMenuItem
-                              key={r.id}
-                              disabled={Boolean(busyReason)}
-                              title={busyReason}
-                              onClick={() => {
-                                if (!busyReason) onRunBotRoutine(bot, r);
-                              }}
-                            >
-                              <ClockIcon size={13} />
-                              <span className="flex min-w-0 flex-1 flex-col">
-                                <span className="truncate">
-                                  {routineLine(r)}
-                                </span>
-                                <span className="truncate text-[10.5px] text-muted-soft">
-                                  {routineScheduleLabel(r)}
-                                </span>
-                              </span>
-                            </ContextMenuItem>
-                          ))}
-                        </ContextMenuSubContent>
-                      </ContextMenuSub>
-                    )}
-                    <ContextMenuItem onClick={() => onToggleBotMute(bot)}>
-                      {bot.muted ? (
-                        <BellIcon size={13} />
-                      ) : (
-                        <BellOffIcon size={13} />
-                      )}
-                      {bot.muted
-                        ? 'Unmute notifications'
-                        : 'Mute notifications'}
-                    </ContextMenuItem>
-                    <ContextMenuItem onClick={() => onBotSettings(bot)}>
-                      <Settings2Icon size={13} />
-                      Bot settings
-                    </ContextMenuItem>
-                  </ContextMenuGroup>
-                  <ContextMenuSeparator />
-                  <ContextMenuItem
-                    className={menuItemDangerClass}
-                    onClick={() => onDeleteBot(bot)}
-                  >
-                    <TrashIcon size={13} />
-                    Delete bot
-                  </ContextMenuItem>
+                  <BotMenuItems
+                    kind="context"
+                    bot={bot}
+                    routines={routines}
+                    busyReason={busyReason}
+                    onRunBotRoutine={onRunBotRoutine}
+                    onToggleBotMute={onToggleBotMute}
+                    onBotSettings={onBotSettings}
+                    onDeleteBot={onDeleteBot}
+                  />
                 </ContextMenuContent>
               </ContextMenu>
             );
@@ -457,5 +452,100 @@ export function BotsSection({
         </div>
       )}
     </div>
+  );
+}
+
+function BotMenuItems({
+  kind,
+  bot,
+  routines,
+  busyReason,
+  onRunBotRoutine,
+  onToggleBotMute,
+  onBotSettings,
+  onDeleteBot,
+}: {
+  kind: 'context' | 'dropdown';
+  bot: Bot;
+  routines: BotRoutine[];
+  busyReason: string | undefined;
+  onRunBotRoutine: (bot: Bot, routine: BotRoutine) => void;
+  onToggleBotMute: (bot: Bot) => void;
+  onBotSettings: (bot: Bot) => void;
+  onDeleteBot: (bot: Bot) => void;
+}) {
+  const Group = kind === 'context' ? ContextMenuGroup : DropdownMenuGroup;
+  const Label = kind === 'context' ? ContextMenuLabel : DropdownMenuLabel;
+  const Item = kind === 'context' ? ContextMenuItem : DropdownMenuItem;
+  const Separator =
+    kind === 'context' ? ContextMenuSeparator : DropdownMenuSeparator;
+
+  const Sub = kind === 'context' ? ContextMenuSub : DropdownMenuSub;
+
+  const SubTrigger =
+    kind === 'context' ? ContextMenuSubTrigger : DropdownMenuSubTrigger;
+
+  const routineItems = routines.map(r => (
+    <Item
+      key={r.id}
+      disabled={Boolean(busyReason)}
+      title={busyReason}
+      className="h-auto items-start py-1.5"
+      onClick={() => {
+        if (!busyReason) onRunBotRoutine(bot, r);
+      }}
+    >
+      <ClockIcon className="mt-0.5 size-3" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-[12px] leading-[16px]">
+          {routineLine(r)}
+        </span>
+        <span className="truncate text-[11px] leading-[15px] text-muted-soft/70">
+          {routineScheduleLabel(r)}
+        </span>
+      </span>
+    </Item>
+  ));
+
+  return (
+    <>
+      <Group>
+        <Label>{bot.name}</Label>
+        {routines.length > 0 && (
+          <Sub>
+            <SubTrigger>
+              <PlayIcon size={13} />
+              Run routine
+            </SubTrigger>
+            {kind === 'context' ? (
+              <ContextMenuSubContent className="min-w-56 max-w-72">
+                {routineItems}
+              </ContextMenuSubContent>
+            ) : (
+              <DropdownMenuSubContent
+                alignOffset={-5}
+                sideOffset={2}
+                className="min-w-56 max-w-72"
+              >
+                {routineItems}
+              </DropdownMenuSubContent>
+            )}
+          </Sub>
+        )}
+        <Item onClick={() => onToggleBotMute(bot)}>
+          {bot.muted ? <BellIcon size={13} /> : <BellOffIcon size={13} />}
+          {bot.muted ? 'Unmute notifications' : 'Mute notifications'}
+        </Item>
+        <Item onClick={() => onBotSettings(bot)}>
+          <Settings2Icon size={13} />
+          Bot settings
+        </Item>
+      </Group>
+      <Separator />
+      <Item className={menuItemDangerClass} onClick={() => onDeleteBot(bot)}>
+        <TrashIcon size={13} />
+        Delete bot
+      </Item>
+    </>
   );
 }
