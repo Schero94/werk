@@ -519,7 +519,12 @@ export function AgentTab({
                 value={keepAwake.mode}
                 aria-label="Keep this computer awake"
                 onValueChange={value => setKeepAwake(value as KeepAwakeMode)}
-                options={KEEP_AWAKE_MODES}
+                options={KEEP_AWAKE_MODES.map(m => ({
+                  value: m.value,
+                  label: m.label,
+                  description: m.description,
+                  icon: <m.icon size={12} />,
+                }))}
               />
             </SettingsRow>
           )}

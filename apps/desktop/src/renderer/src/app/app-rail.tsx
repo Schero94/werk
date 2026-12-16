@@ -23,6 +23,7 @@ import {
   TrashIcon,
 } from '@/components/icons';
 import {Logo} from '@/components/logo';
+import {OptionIcon} from '@/components/settings-select';
 import {ShareLogo} from '@/components/share-logo';
 import {
   ContextMenu,
@@ -479,31 +480,56 @@ function KeepAwakeButton({
         side="right"
         align="end"
         sideOffset={12}
-        className="w-72"
+        className="w-72 overflow-hidden p-0"
       >
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Keep this computer awake</DropdownMenuLabel>
-          <DropdownMenuRadioGroup
-            value={keepAwake.mode}
-            onValueChange={(mode: KeepAwakeMode) => setKeepAwake(mode)}
-          >
-            {KEEP_AWAKE_MODES.map(m => (
-              <DropdownMenuRadioItem
-                key={m.value}
-                value={m.value}
-                closeOnClick
-                className="h-auto items-start py-1.5"
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span>{m.label}</span>
-                  <span className="type-caption text-muted-ink">
-                    {m.description}
-                  </span>
+        <div className="p-1">
+          <DropdownMenuGroup>
+            <div className="flex items-center justify-between gap-2 px-2 pt-1.5 pb-1">
+              <DropdownMenuLabel className="p-0">
+                Keep computer awake
+              </DropdownMenuLabel>
+              {keepAwake.active && (
+                <span className="inline-flex items-center gap-1.5 type-caption text-muted-ink">
+                  <span className={NEED_DOT.running} />
+                  Awake now
                 </span>
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
+              )}
+              {!keepAwake.active && keepAwake.mode === 'agents' && (
+                <span className="type-caption text-muted-soft">
+                  Standing by
+                </span>
+              )}
+            </div>
+            <DropdownMenuRadioGroup
+              value={keepAwake.mode}
+              onValueChange={(mode: KeepAwakeMode) => setKeepAwake(mode)}
+            >
+              {KEEP_AWAKE_MODES.map(m => (
+                <DropdownMenuRadioItem
+                  key={m.value}
+                  value={m.value}
+                  closeOnClick
+                  className="h-auto items-center gap-2.5 py-1.5"
+                >
+                  <OptionIcon>
+                    <m.icon size={12} />
+                  </OptionIcon>
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate font-medium text-ink">
+                      {m.label}
+                    </span>
+                    <span className="type-caption text-muted-soft">
+                      {m.description}
+                    </span>
+                  </span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+        </div>
+        <div className="border-t border-hairline-soft bg-surface-card px-3 py-1.5 type-caption text-muted-soft">
+          Screen still turns off and locks.
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   );
