@@ -428,9 +428,10 @@ function FavoriteModelsSection({
         </div>
       }
     >
-      <SettingsCard>
+      <SettingsCard className="overflow-hidden px-0">
         {favorites.length === 0 ? (
           <SettingsRow
+            className="px-5 max-md:px-3.5"
             title="No favorite models yet"
             description="Pin models you reach for often so they stay at the top of the composer picker."
           />
@@ -452,7 +453,7 @@ function FavoriteModelsSection({
                 key={m.id}
                 role="button"
                 tabIndex={0}
-                className="min-h-13 cursor-pointer rounded-(--radius-xs) py-2.5 transition-colors hover:bg-floor-hover focus-visible:outline-2 focus-visible:outline-ring"
+                className="min-h-13 cursor-pointer px-5 py-2.5 transition-colors hover:bg-floor-hover/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:px-3.5"
                 onClick={() => {
                   setFocusedId(m.id);
                   setQuery('');

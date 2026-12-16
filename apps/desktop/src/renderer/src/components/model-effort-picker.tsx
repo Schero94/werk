@@ -118,6 +118,7 @@ export function ModelEffortPicker({
   }
 
   const [query, setQuery] = useState('');
+  const [showAll, setShowAll] = useState(false);
   // The highlighted row, by pointer or keys; -1 once the pointer leaves the list, so only one row in the menu is lit.
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -132,15 +133,24 @@ export function ModelEffortPicker({
     .filter((x): x is {fav: FavoriteModel; model: ModelSummary} => Boolean(x));
 
   const hasFavorites = favoriteEntries.length > 0;
+  const favoriteProviders = [
+    ...new Set(favoriteEntries.map(e => e.model.providerName)),
+  ];
+
+  const groupedFavoriteEntries = favoriteProviders.flatMap(provider =>
+    favoriteEntries.filter(e => e.model.providerName === provider),
+  );
+
   const nonFavoriteModels = models.filter(m => !favMap.has(m.id));
 
   const q = query.trim().toLowerCase();
+  const includeRest = !hasFavorites || showAll || Boolean(q);
   const all: Row[] = [
     ...(defaultLabel !== undefined
       ? [{id: null, model: fallback, label: defaultLabel, group: null}]
       : []),
     ...(hasFavorites
-      ? favoriteEntries.map(({fav, model: m}) => ({
+      ? groupedFavoriteEntries.map(({fav, model: m}) => ({
           id: m.id,
           model: m,
           label: m.name,
@@ -148,12 +158,14 @@ export function ModelEffortPicker({
           favorite: fav,
         }))
       : []),
-    ...(hasFavorites ? nonFavoriteModels : models).map(m => ({
-      id: m.id,
-      model: m,
-      label: m.name,
-      group: m.providerName,
-    })),
+    ...(includeRest ? (hasFavorites ? nonFavoriteModels : models) : []).map(
+      m => ({
+        id: m.id,
+        model: m,
+        label: m.name,
+        group: m.providerName,
+      }),
+    ),
   ];
 
   const rows = all.filter(
@@ -342,6 +354,7 @@ export function ModelEffortPicker({
 
         if (next) {
           setQuery('');
+          setShowAll(false);
           setActive(
             Math.max(
               0,
@@ -410,107 +423,166 @@ export function ModelEffortPicker({
               {rows.length === 0 && (
                 <CommandNote>No model by that name</CommandNote>
               )}
-              {groups.map((g, gi) => (
-                <div
-                  key={g.label ?? 'default'}
-                  className={cn(
-                    gi > 0 &&
-                      groups[gi - 1]?.label === 'Favorites' &&
-                      'mt-1 border-t border-hairline-soft pt-1',
-                  )}
-                >
-                  {g.label && <CommandLabel>{g.label}</CommandLabel>}
-                  {g.rows.map(r => {
-                    const at = rows.indexOf(r);
-                    const chosen = r.id === modelId;
-                    const isFav = Boolean(r.id && favMap.has(r.id));
+              {groups.map((g, gi) => {
+                const isFavorites = g.label === 'Favorites';
+                const subGroups = isFavorites
+                  ? [
+                      ...new Set(g.rows.map(r => r.model?.providerName ?? '')),
+                    ].map(provider => ({
+                      provider,
+                      rows: g.rows.filter(
+                        r => (r.model?.providerName ?? '') === provider,
+                      ),
+                    }))
+                  : [{provider: null, rows: g.rows}];
 
-                    return (
-                      <div
-                        key={r.id ?? 'default'}
-                        data-item={at}
-                        className="group/model-row relative flex items-center"
-                        onMouseMove={() => {
-                          if (at !== active) setActive(at);
-                        }}
+                return (
+                  <div
+                    key={g.label ?? 'default'}
+                    className={cn(
+                      gi > 0 &&
+                        groups[gi - 1]?.label === 'Favorites' &&
+                        'mt-1 border-t border-hairline-soft pt-1',
+                    )}
+                  >
+                    {g.label && (
+                      <CommandLabel
+                        className={
+                          isFavorites ? 'pb-0.5 text-muted-ink' : undefined
+                        }
                       >
-                        <CommandItem
-                          active={at === active}
-                          className={cn(
-                            'min-w-0 flex-1',
-                            onToggleFavorite && r.id && 'pr-7',
-                          )}
-                          onClick={() => choose(r)}
-                        >
-                          <span className="min-w-0 truncate">{r.label}</span>
-                          {chosen && <CheckIcon className="text-primary!" />}
-                          {r.model && (
-                            <CommandMeta className="pl-2">
-                              {g.label === 'Favorites'
-                                ? [
-                                    r.model.reasoning &&
-                                    (r.favorite?.effort ?? r.model.effort)
-                                      ? capitalize(
-                                          (r.favorite?.effort ??
-                                            r.model.effort)!,
-                                        )
-                                      : null,
-                                    r.model.supportsFast &&
-                                    (r.favorite?.fast ?? r.model.fast)
-                                      ? 'Fast'
-                                      : null,
-                                    formatTokens(
-                                      r.favorite?.contextLimit ??
-                                        r.model.contextLimit ??
-                                        r.model.contextWindow,
-                                    ),
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' · ')
-                                : formatTokens(
-                                    r.model.contextLimit ??
-                                      r.model.contextWindow,
-                                  )}
-                            </CommandMeta>
-                          )}
-                        </CommandItem>
-                        {onToggleFavorite && r.id && (
-                          <button
-                            type="button"
-                            aria-label={
-                              isFav
-                                ? `Remove ${r.label} from favorites`
-                                : `Add ${r.label} to favorites`
-                            }
-                            title={
-                              isFav
-                                ? 'Remove from favorites'
-                                : 'Add to favorites'
-                            }
-                            onClick={e => {
-                              e.stopPropagation();
-                              onToggleFavorite(r.id!);
-                            }}
+                        {g.label}
+                      </CommandLabel>
+                    )}
+                    {subGroups.map((sg, sgi) => (
+                      <div key={sg.provider ?? 'rows'}>
+                        {sg.provider && (
+                          <CommandLabel
                             className={cn(
-                              'absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm transition-opacity',
-                              isFav
-                                ? 'text-ink opacity-70 hover:opacity-100'
-                                : at === active
-                                  ? 'text-muted-ink opacity-60 hover:text-ink hover:opacity-100!'
-                                  : 'text-muted-ink opacity-0 group-hover/model-row:opacity-70 hover:text-ink hover:opacity-100!',
+                              'pb-0.5 text-[11px] font-medium text-muted-soft/80',
+                              sgi === 0 ? 'pt-1' : 'pt-2',
                             )}
                           >
-                            <StarIcon
-                              size={12}
-                              className={isFav ? 'fill-current' : undefined}
-                            />
-                          </button>
+                            {sg.provider}
+                          </CommandLabel>
                         )}
+                        {sg.rows.map(r => {
+                          const at = rows.indexOf(r);
+                          const chosen = r.id === modelId;
+                          const isFav = Boolean(r.id && favMap.has(r.id));
+
+                          return (
+                            <div
+                              key={r.id ?? 'default'}
+                              data-item={at}
+                              className="group/model-row relative flex items-center"
+                              onMouseMove={() => {
+                                if (at !== active) setActive(at);
+                              }}
+                            >
+                              <CommandItem
+                                active={at === active}
+                                className={cn(
+                                  'min-w-0 flex-1',
+                                  onToggleFavorite && r.id && 'pr-7',
+                                )}
+                                onClick={() => choose(r)}
+                              >
+                                <span className="min-w-0 truncate">
+                                  {r.label}
+                                </span>
+                                {chosen && (
+                                  <CheckIcon className="text-primary!" />
+                                )}
+                                {r.model && (
+                                  <CommandMeta className="pl-2">
+                                    {isFavorites
+                                      ? [
+                                          r.model.reasoning &&
+                                          (r.favorite?.effort ?? r.model.effort)
+                                            ? capitalize(
+                                                (r.favorite?.effort ??
+                                                  r.model.effort)!,
+                                              )
+                                            : null,
+                                          r.model.supportsFast &&
+                                          (r.favorite?.fast ?? r.model.fast)
+                                            ? 'Fast'
+                                            : null,
+                                          formatTokens(
+                                            r.favorite?.contextLimit ??
+                                              r.model.contextLimit ??
+                                              r.model.contextWindow,
+                                          ),
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ')
+                                      : formatTokens(
+                                          r.model.contextLimit ??
+                                            r.model.contextWindow,
+                                        )}
+                                  </CommandMeta>
+                                )}
+                              </CommandItem>
+                              {onToggleFavorite && r.id && (
+                                <button
+                                  type="button"
+                                  aria-label={
+                                    isFav
+                                      ? `Remove ${r.label} from favorites`
+                                      : `Add ${r.label} to favorites`
+                                  }
+                                  title={
+                                    isFav
+                                      ? 'Remove from favorites'
+                                      : 'Add to favorites'
+                                  }
+                                  onClick={e => {
+                                    e.stopPropagation();
+                                    onToggleFavorite(r.id!);
+                                  }}
+                                  className={cn(
+                                    'absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm transition-opacity',
+                                    isFav
+                                      ? 'text-ink opacity-70 hover:opacity-100'
+                                      : at === active
+                                        ? 'text-muted-ink opacity-60 hover:text-ink hover:opacity-100!'
+                                        : 'text-muted-ink opacity-0 group-hover/model-row:opacity-70 hover:text-ink hover:opacity-100!',
+                                  )}
+                                >
+                                  <StarIcon
+                                    size={12}
+                                    className={
+                                      isFav ? 'fill-current' : undefined
+                                    }
+                                  />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    );
-                  })}
-                </div>
-              ))}
+                    ))}
+                  </div>
+                );
+              })}
+              {hasFavorites &&
+                !showAll &&
+                !q &&
+                nonFavoriteModels.length > 0 && (
+                  <div className="mt-1 border-t border-hairline-soft pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowAll(true)}
+                      className="flex h-7.5 w-full cursor-pointer items-center justify-between rounded-(--radius-xs) px-2 text-left type-small text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+                    >
+                      <span>View all models</span>
+                      <span className="type-caption tabular-nums text-muted-soft">
+                        +{nonFavoriteModels.length}
+                      </span>
+                    </button>
+                  </div>
+                )}
             </div>
           </div>
           <div className="flex w-48 shrink-0 flex-col overflow-y-auto p-1">
