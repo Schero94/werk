@@ -133,17 +133,16 @@ export class MainWindow {
       },
     });
 
-    // Allow microphone access for Loop's own renderer page (realtime voice control); deny other origins.
+    // Only Loop's main page may use voice control and copy to the clipboard, not embedded previews.
     win.webContents.session.setPermissionRequestHandler(
-      (webContents, permission, callback) => {
-        if (permission === 'media' && isRendererUrl(webContents.getURL())) {
-          callback(true);
-
-          return;
-        }
-
-        callback(false);
-      },
+      (webContents, permission, callback, details) =>
+        callback(
+          (permission === 'media' ||
+            permission === 'clipboard-sanitized-write') &&
+            webContents === this.win?.webContents &&
+            details.isMainFrame &&
+            isRendererUrl(details.requestingUrl),
+        ),
     );
 
     // Web links not handled by the renderer open in the system browser.
