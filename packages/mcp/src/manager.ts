@@ -1024,7 +1024,7 @@ export async function callToolRaw(
   };
 }
 
-function formatResult(result: CallToolResult): {
+export function formatResult(result: CallToolResult): {
   text: string;
   images: ToolImage[];
 } {

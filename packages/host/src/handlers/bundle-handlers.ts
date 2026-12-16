@@ -54,6 +54,7 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
           settings: ctx.settings,
           catalog: ctx.catalog,
           mcp: ctx.mcp.view(),
+          runSecrets: ctx.mcp.secretValues?.(),
           memory: ctx.memory,
           homeDir: ctx.env.homeDir,
           dataDir: ctx.env.dataDir,
