@@ -2292,6 +2292,11 @@ export function App() {
         awaiting={awaitingUser(transcript.items)}
         whileRunning={settings?.messageWhileRunning}
         sending={sending}
+        suggestion={
+          settings?.promptSuggestions === false
+            ? null
+            : session.promptSuggestion
+        }
         restored={restored}
         onRestored={clearRestored}
         onComposingChange={openBotOf ? undefined : setThreadComposing}
@@ -2345,6 +2350,7 @@ export function App() {
                     onOpen={() => {
                       const showing =
                         requestsOpen && botPanelTab === 'requests';
+
                       setBotPanelTab('requests');
                       setRequestsOpen(!showing);
                     }}
