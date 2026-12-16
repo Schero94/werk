@@ -3,17 +3,17 @@ import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
+import {SourceIcon} from '@/components/source-icons';
 import {Button} from '@/components/ui/button';
 import {NEED_DOT} from '@/features/sidebar';
 
-import {SourceIcon} from './source-icons';
-
 const EMPTY_SOURCES: NonNullable<TodosState['snapshot']>['sources'] = [];
 const EMPTY_TASKS: TodoItem[] = [];
+import {WorkflowRing} from '@/components/workflow-ring';
+
 import {SourcesDialog} from './sources-dialog';
 import {TaskDetailPanel} from './task-detail-panel';
 import type {TodosState} from './use-todos';
-import {WorkflowRing} from './workflow-ring';
 
 function TaskCompletionControl({
   task,

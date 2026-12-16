@@ -1,4 +1,4 @@
-import type {TodoStatusType} from '@n8n-loop/protocol/host-api/todos';
+import type {WorkflowStatusType} from '@n8n-loop/protocol/host-api/workflow-status';
 import type {ReactElement} from 'react';
 
 /** A tracker status as a ring, Linear style: its shape says the stage, so it reads without the colour. */
@@ -6,7 +6,7 @@ export function WorkflowRing({
   type,
   size = 15,
 }: {
-  type: TodoStatusType | undefined;
+  type: WorkflowStatusType | undefined;
   size?: number;
 }): ReactElement {
   switch (type) {

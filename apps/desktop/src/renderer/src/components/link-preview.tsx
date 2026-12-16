@@ -12,17 +12,17 @@ import {
   useState,
 } from 'react';
 
-import {SourceIcon} from '@/features/todos/source-icons';
-import {WorkflowRing} from '@/features/todos/workflow-ring';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {SpinnerIcon} from './icons';
+import {SourceIcon} from './source-icons';
 import {
   PreviewCard,
   PreviewCardContent,
   PreviewCardTrigger,
 } from './ui/preview-card';
+import {WorkflowRing} from './workflow-ring';
 
 const SOURCE_LABEL: Record<LinkPreviewSource, string> = {linear: 'Linear'};
 

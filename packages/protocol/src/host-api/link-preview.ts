@@ -1,6 +1,6 @@
 import {z} from 'zod';
 
-import type {TodoStatusType} from './todos.ts';
+import type {WorkflowStatusType} from './workflow-status.ts';
 
 /** The connectors whose links can be previewed. */
 export type LinkPreviewSource = 'linear';
@@ -13,12 +13,8 @@ export interface LinkPreviewIssue {
   key: string;
   title: string;
   url: string;
-  /**
-   * `name` is the team's own label ("In Review"), shown as text. `type` is the fixed category behind it, which picks
-   * the status icon. It reuses Tasks' categories so the card draws the same icon as Tasks does, and so other apps map
-   * into the same five.
-   */
-  status?: {name: string; type?: TodoStatusType};
+  /** `name` is the team's own label ("In Review"), shown as text; `type` is the category behind it, which picks the icon. */
+  status?: {name: string; type?: WorkflowStatusType};
   assignee?: string;
   priority?: string;
   team?: string;

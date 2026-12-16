@@ -4,7 +4,7 @@ import type {
   LinkPreviewIssue,
   LinkPreviewSource,
 } from '@n8n-loop/protocol/host-api/link-preview';
-import type {TodoStatusType} from '@n8n-loop/protocol/host-api/todos';
+import type {WorkflowStatusType} from '@n8n-loop/protocol/host-api/workflow-status';
 
 import {asRecord, asString, parseJsonLoose} from '../mcp-results';
 
@@ -47,7 +47,7 @@ const LINEAR_FIELDS = [
   'updatedAt',
 ];
 
-const LINEAR_STATUS_TYPES: Record<string, TodoStatusType> = {
+const LINEAR_STATUS_TYPES: Record<string, WorkflowStatusType> = {
   triage: 'backlog',
   backlog: 'backlog',
   unstarted: 'unstarted',

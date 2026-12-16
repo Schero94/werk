@@ -8,11 +8,10 @@ import type {Project} from '@n8n-loop/protocol/host-api/types';
 import {useEffect, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
+import {SourceIcon} from '@/components/source-icons';
 import {Button} from '@/components/ui/button';
 import {ProjectGlyph} from '@/features/projects';
 import {NEED_DOT} from '@/features/sidebar';
-
-import {SourceIcon} from './source-icons';
 
 function sourceName(source: TodoItem['source']): string {
   switch (source) {
