@@ -38,10 +38,29 @@ for (const envPath of [
   }
 }
 
+const hasAppleIdNotary = Boolean(
+  process.env.APPLE_ID &&
+  process.env.APPLE_APP_SPECIFIC_PASSWORD &&
+  process.env.APPLE_TEAM_ID,
+);
+
 const profile = process.env.APPLE_KEYCHAIN_PROFILE || 'rokura-notary';
+const notaryAuthArgs = hasAppleIdNotary
+  ? [
+      '--apple-id',
+      process.env.APPLE_ID,
+      '--password',
+      process.env.APPLE_APP_SPECIFIC_PASSWORD,
+      '--team-id',
+      process.env.APPLE_TEAM_ID,
+    ]
+  : ['--keychain-profile', profile];
+
+const formatArgs = args =>
+  args.map((arg, i) => (args[i - 1] === '--password' ? '***' : arg)).join(' ');
 
 const run = (cmd, args, env = {}) => {
-  console.log(`\n$ ${cmd} ${args.join(' ')}`);
+  console.log(`\n$ ${cmd} ${formatArgs(args)}`);
   execFileSync(cmd, args, {
     cwd: root,
     stdio: 'inherit',
@@ -59,10 +78,12 @@ const works = (cmd, args) => {
   }
 };
 
-if (!works('xcrun', ['notarytool', 'history', '--keychain-profile', profile])) {
+if (!works('xcrun', ['notarytool', 'history', ...notaryAuthArgs])) {
   console.error(
-    `No notary credentials under keychain profile "${profile}". Run once:\n` +
-      `  xcrun notarytool store-credentials ${profile} --apple-id <apple-id> --team-id GRHFXT3RL9`,
+    hasAppleIdNotary
+      ? 'Apple notary credentials (APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID) failed verification.'
+      : `No notary credentials under keychain profile "${profile}". Run once:\n` +
+          `  xcrun notarytool store-credentials ${profile} --apple-id <apple-id> --team-id GRHFXT3RL9`,
   );
 
   process.exit(1);
@@ -217,19 +238,14 @@ if (posthogCliKey) {
   );
 }
 
-run('pnpm', ['exec', 'electron-builder', '--mac', '--publish', 'never'], {
-  APPLE_KEYCHAIN_PROFILE: profile,
-});
+run(
+  'pnpm',
+  ['exec', 'electron-builder', '--mac', '--publish', 'never'],
+  hasAppleIdNotary ? {} : {APPLE_KEYCHAIN_PROFILE: profile},
+);
 
 // The DMG is a separate artifact: notarize and staple it so it passes offline Gatekeeper checks.
-run('xcrun', [
-  'notarytool',
-  'submit',
-  dmg,
-  '--keychain-profile',
-  profile,
-  '--wait',
-]);
+run('xcrun', ['notarytool', 'submit', dmg, ...notaryAuthArgs, '--wait']);
 
 run('xcrun', ['stapler', 'staple', dmg]);
 
