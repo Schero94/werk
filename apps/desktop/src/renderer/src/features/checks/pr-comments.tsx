@@ -1,25 +1,37 @@
 import type {PrComment} from '@n8n-loop/protocol/host-api/checks';
-import {ExternalLinkIcon} from 'lucide-react';
+import {ChevronRightIcon, ExternalLinkIcon} from 'lucide-react';
+import {useState} from 'react';
 
 import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
 import {CommentAvatar, CommentPreview} from './comment-preview';
 
 /** The pull request's top-level comments: compact 3-line previews that open on GitHub. */
 export function PrComments({comments}: {comments: PrComment[]}) {
+  const [open, setOpen] = useState(true);
   if (comments.length === 0) return null;
 
   return (
     <div className="flex flex-col gap-2 px-3.5 py-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-muted-soft">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(o => !o)}
+          className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-muted-soft hover:text-ink"
+        >
+          <ChevronRightIcon
+            size={12}
+            className={cn('shrink-0 transition-transform', open && 'rotate-90')}
+          />
           Comments
-        </span>
+        </button>
         <span className="font-mono text-[11px] text-muted-soft tabular-nums">
           {comments.length}
         </span>
       </div>
-      <ul className="flex flex-col gap-1.5">
+      <ul className={cn('flex flex-col gap-1.5', !open && 'hidden')}>
         {comments.map(c => (
           <li key={c.id}>
             <a
