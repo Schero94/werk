@@ -50,6 +50,7 @@ import {
 } from '@/lib/working-words';
 
 import type {Save} from './agent-tab';
+import {TelegramSettingsSection} from './telegram-settings-section';
 
 const options = [
   {value: 'system', label: 'System', icon: <MonitorIcon size={12} />},
@@ -636,6 +637,8 @@ export function EditorTab({
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+
+      <TelegramSettingsSection settings={settings} />
     </>
   );
 }

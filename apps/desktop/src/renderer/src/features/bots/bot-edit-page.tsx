@@ -74,6 +74,7 @@ import {useLatest} from '@/lib/hooks';
 import {relativeTime} from '@/lib/relative-time';
 
 import {BotFacePicker} from './bot-face';
+import {BotTelegramSection} from './bot-telegram-section';
 
 /** An app's one picker: whether the bot has it at all, and how far it may go there. */
 const ACCESS: {value: BotAccess | 'off'; label: string; description: string}[] =
@@ -1108,6 +1109,8 @@ export function BotEditPage({
             ))}
           </SettingsCard>
         </SettingsSection>
+
+        {!isNew && <BotTelegramSection bot={existing} />}
 
         {!isNew && (
           <SettingsSection

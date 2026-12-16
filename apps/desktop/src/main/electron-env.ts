@@ -20,6 +20,7 @@ import {
   shell,
 } from 'electron';
 
+import {renderHtmlToPng} from './html-renderer';
 import {inspectPage} from './page-inspector';
 import {getMainTelemetry} from './telemetry';
 import type {MainWindow} from './window';
@@ -152,6 +153,7 @@ export function desktopShell(
       note.show();
     },
     inspectPage,
+    renderHtmlToPng,
     async openInBrowser(path) {
       const browser = await app
         .getApplicationInfoForProtocol('https://')

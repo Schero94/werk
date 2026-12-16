@@ -23,9 +23,10 @@ export const SETTINGS_TABS = [
     id: 'editor',
     label: 'Editor',
     icon: MonitorIcon,
-    blurb: 'Set how n8n Loop looks and reads on this device.',
+    blurb:
+      'Set how n8n Loop looks and reads on this device, and your shared Telegram connection.',
     keywords:
-      'appearance theme dark mode light workspace names rail sidebar composer send enter cmd shortcut working status words transcript web links browser privacy telemetry analytics crash reports',
+      'appearance theme dark mode light workspace names rail sidebar composer send enter cmd shortcut working status words transcript web links browser privacy telemetry analytics crash reports telegram bot pairing topics',
   },
   {
     id: 'terminal',

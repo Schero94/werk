@@ -6,6 +6,7 @@
  *
  * Nothing here imports Electron: utility processes only have Node, and `packages/host` never needs more.
  */
+import type {HtmlToPngRenderer} from '@n8n-loop/host';
 import {
   bootHost,
   type BrowserControl,
@@ -101,6 +102,12 @@ function browserFor(threadId: string): BrowserControl {
 
 const inspectPage: PageInspector = opts => ask('inspectPage', opts);
 
+const renderHtmlToPng: HtmlToPngRenderer = async (html, opts) => {
+  const png = await ask<Uint8Array | null>('renderHtmlToPng', html, opts);
+
+  return png ? buffer(png) : null;
+};
+
 const desktop: DesktopShell = {
   openPath: path => ask('openPath', path),
   trashItem: path => ask('trashItem', path),
@@ -114,6 +121,7 @@ const desktop: DesktopShell = {
   agentsWorking: working => tell('agentsWorking', working),
   openInBrowser: path => ask('openInBrowser', path),
   inspectPage,
+  renderHtmlToPng,
   browser: {forThread: browserFor},
 };
 
