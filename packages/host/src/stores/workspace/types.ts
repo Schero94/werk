@@ -127,6 +127,7 @@ export type ThreadRunOptions = Pick<
   | 'policy'
   | 'mcpServers'
   | 'effort'
+  | 'fast'
   | 'network'
   | 'contextLimit'
   | 'board'

@@ -162,7 +162,11 @@ function FavoriteModelsSection({
 
   const addOrUpdate = (
     m: ModelSummary,
-    patch?: {effort?: string | null; contextLimit?: number | null},
+    patch?: {
+      effort?: string | null;
+      contextLimit?: number | null;
+      fast?: boolean | null;
+    },
   ) => {
     const exists = favMap.has(m.id);
 
@@ -177,6 +181,9 @@ function FavoriteModelsSection({
             patch?.contextLimit !== undefined
               ? patch.contextLimit
               : (m.contextLimit ?? null),
+          ...(m.supportsFast
+            ? {fast: patch?.fast !== undefined ? patch.fast : Boolean(m.fast)}
+            : {}),
         },
       ]);
 
@@ -194,6 +201,12 @@ function FavoriteModelsSection({
   };
 
   const choose = (m: ModelSummary) => {
+    if (favMap.has(m.id) && focusedModel?.id === m.id) {
+      removeFavorite(m.id);
+
+      return;
+    }
+
     setFocusedId(m.id);
     addOrUpdate(m);
   };
@@ -341,6 +354,29 @@ function FavoriteModelsSection({
                           />
                         ))
                       )}
+                      {focusedModel.supportsFast && (
+                        <>
+                          <PickerSection>Speed</PickerSection>
+                          <PickerOption
+                            label="Standard"
+                            meta={!focusedModel.fast ? 'Default' : undefined}
+                            checked={!(focusedFav?.fast ?? focusedModel.fast)}
+                            onClick={() =>
+                              addOrUpdate(focusedModel, {fast: false})
+                            }
+                          />
+                          <PickerOption
+                            label="Fast"
+                            meta={focusedModel.fast ? 'Default' : undefined}
+                            checked={Boolean(
+                              focusedFav?.fast ?? focusedModel.fast,
+                            )}
+                            onClick={() =>
+                              addOrUpdate(focusedModel, {fast: true})
+                            }
+                          />
+                        </>
+                      )}
                       {contextSizes.length >= 2 && (
                         <>
                           <PickerSection>Context window</PickerSection>
@@ -370,7 +406,7 @@ function FavoriteModelsSection({
                   className="border-t-0 bg-transparent"
                   keys={[
                     ['↑↓', 'Move'],
-                    ['↵', 'Add'],
+                    ['↵', 'Toggle'],
                     ['esc', 'Close'],
                   ]}
                 />
@@ -405,6 +441,7 @@ function FavoriteModelsSection({
             const detail = [
               m.providerName,
               m.reasoning && eff ? effortLabel(m, eff) : null,
+              m.supportsFast && (fav.fast ?? m.fast) ? 'Fast' : null,
               `${formatTokens(ctx)} context`,
             ]
               .filter(Boolean)

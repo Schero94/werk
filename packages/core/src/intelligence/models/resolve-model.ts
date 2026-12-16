@@ -91,6 +91,15 @@ export function resolveModel(
       ? `models/${effectiveConfig.modelId}`
       : effectiveConfig.modelId;
 
+  // @ai-sdk/openai drops service_tier for gateway-prefixed IDs (e.g. `openai/gpt-5.4`) not in its static table.
+  const extraBody =
+    isBifrost &&
+    effectiveAdapter === 'openai' &&
+    effectiveConfig.fast &&
+    effectiveConfig.fastMode?.body
+      ? effectiveConfig.fastMode.body
+      : undefined;
+
   const model = wrapLanguageModel({
     model: adapter.create(adapterModelId, {
       apiKey: found.key,
@@ -98,6 +107,7 @@ export function resolveModel(
       location: 'location' in found ? found.location : undefined,
       baseURL,
       headers,
+      extraBody,
       providerName: effectiveConfig.providerName,
     }),
     middleware: meteringMiddleware(effectiveConfig, tags),

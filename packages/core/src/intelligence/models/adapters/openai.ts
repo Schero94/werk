@@ -3,7 +3,31 @@ import {createOpenAI} from '@ai-sdk/openai';
 import type {Adapter} from './adapter.ts';
 import {guardedFetch} from './request-guard.ts';
 
+function withExtraBody(extra: Record<string, unknown>): typeof guardedFetch {
+  return (input, init) => {
+    if (typeof init?.body === 'string') {
+      try {
+        const parsed = JSON.parse(init.body) as Record<string, unknown>;
+
+        return guardedFetch(input, {
+          ...init,
+          body: JSON.stringify({...extra, ...parsed}),
+        });
+      } catch {
+        // Non-JSON body; forward unchanged.
+      }
+    }
+
+    return guardedFetch(input, init);
+  };
+}
+
 export const openai: Adapter = {
-  create: (id, {apiKey, baseURL, headers}) =>
-    createOpenAI({apiKey, baseURL, headers, fetch: guardedFetch})(id),
+  create: (id, {apiKey, baseURL, headers, extraBody}) =>
+    createOpenAI({
+      apiKey,
+      baseURL,
+      headers,
+      fetch: extraBody ? withExtraBody(extraBody) : guardedFetch,
+    })(id),
 };

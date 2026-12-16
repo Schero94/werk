@@ -224,3 +224,26 @@ test('a thread from before this change, with none of its own, still follows Sett
   app.apply({type: 'settings.setPolicy', policy: 'yolo'});
   assert.equal(app.runtime(old.id).policy, 'yolo');
 });
+
+test('fast mode is kept on new threads and preserved when forking', async () => {
+  const app = await miasApp();
+  const {store} = app;
+  const project = store.projects[0]!;
+  const thread = store.createThread(
+    project.id,
+    'fast thread',
+    app.modelId,
+    undefined,
+    'local',
+    {fast: true},
+  );
+
+  assert.equal(store.thread(thread.id)?.fast, true);
+
+  const forked = await store.forkThread(thread.id, 0, () => ({
+    history: [],
+    events: [],
+  }));
+
+  assert.equal(store.thread(forked.id)?.fast, true);
+});

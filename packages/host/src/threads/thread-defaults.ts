@@ -41,7 +41,7 @@ export function threadOwnSettings(
   const model = settings.modelFor(modelId);
   // Effort and context window belong to a model: only carried over when the new thread runs on the same one.
   const sameModel = from && model && settings.modelFor(from.modelId) === model;
-  const fav = !sameModel ? settings.favoriteModel(model?.id) : undefined;
+  const fav = !sameModel ? settings.favoriteModel?.(model?.id) : undefined;
 
   return {
     policy: from?.policy ?? settings.policy,
