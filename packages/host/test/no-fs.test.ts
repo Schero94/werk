@@ -54,6 +54,7 @@ const ALLOWED: Record<string, string> = {
   'git/thread-git/local.ts': 'git',
   'triggers/git-commit-watch.ts':
     'git: watches local .git refs for commit triggers',
+  'worktrees/place-machine.ts': 'worktrees',
   'worktrees/thread-project.ts': 'worktrees',
   'worktrees/worktree-service.ts': 'worktrees',
   'stores/workspace-store.ts':

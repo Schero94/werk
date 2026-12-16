@@ -35,7 +35,6 @@
     "apps/cli": {
       "entry": ["src/index.ts", "scripts/*.mjs"],
       "ignoreDependencies": [
-        "@electric-sql/pglite",
         "@vscode/ripgrep",
         "embedded-postgres",
         "playwright-core",

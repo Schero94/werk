@@ -11,6 +11,7 @@ const userResolve = (
 ): Item => ({
   id,
   kind: 'user',
+  threadId: 'thread-1',
   text: 'Resolve conflicts',
   attachments: [],
   intent: operation
@@ -21,7 +22,7 @@ const userResolve = (
 const cmd = (
   id: string,
   command: string,
-  status: 'pending' | 'ok' | 'error',
+  status: 'running' | 'ok' | 'error',
   output = '',
 ): Item => ({
   id,
@@ -92,6 +93,7 @@ test('keeps steered user messages within the active resolve turn', () => {
     {
       id: 'u2',
       kind: 'user',
+      threadId: 'thread-1',
       text: 'Keep incoming on a.ts',
       attachments: [],
       steered: true,

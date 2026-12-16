@@ -13,7 +13,6 @@
     "package": "node scripts/package.mjs"
   },
   "dependencies": {
-    "@electric-sql/pglite": "0.5.17",
     "@n8n-loop/host": "workspace:*",
     "@n8n-loop/protocol": "workspace:*",
     "@vscode/ripgrep": "^1.18.0",

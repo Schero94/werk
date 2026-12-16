@@ -38,12 +38,11 @@ const raw = {
 const hostPackage = createRequire(import.meta.url).resolve('@n8n-loop/host');
 
 /**
- * Packages that find files next to themselves (ripgrep's binary, Postgres', PGlite's wasm, sharp's native module,
+ * Packages that find files next to themselves (ripgrep's binary, Postgres', sharp's native module,
  * Playwright's driver), so they can't be bundled: dependencies of this package, installed with it
  * (scripts/package.mjs).
  */
 export const external = [
-  '@electric-sql/pglite',
   '@vscode/ripgrep',
   'embedded-postgres',
   'playwright-core',
