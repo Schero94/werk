@@ -107,10 +107,12 @@ export interface ThreadRegistryDeps {
     ): void;
   };
   /**
-   * Rules of the project's own, kept apart from the app-wide ones, e.g. a bot's: read with them, and where "always
-   * allow" saves to instead. None for an ordinary project.
+   * The owning bot's rules are read alongside app-wide rules. Its "always allow" answers stay with the bot.
    */
-  ownRules?(projectId: string): {
+  ownRules?(
+    projectId: string,
+    threadId: string,
+  ): {
     rules(): PermissionRule[];
     remember(rules: PermissionRule[]): void;
   } | null;
@@ -388,7 +390,8 @@ export class ThreadRegistry {
     } = this.deps.runtime(meta.projectId, threadId);
 
     t.sandbox = sandbox;
-    const own = this.deps.ownRules?.(meta.projectId) ?? null;
+    // A user can claim a bot's thread while an approval is pending.
+    const ownRules = () => this.deps.ownRules?.(meta.projectId, threadId);
     const middleware = this.deps.middleware?.(meta.projectId, threadId);
 
     // The model, policy, limits, memory and tools every n8n Loop agent runs with, the same as the CLI's.
@@ -440,20 +443,21 @@ export class ThreadRegistry {
       approvalTimeout: this.deps.approvalTimeout?.(threadId),
       permissions: {
         rules: () => [
-          ...(own?.rules() ?? []),
+          ...(ownRules()?.rules() ?? []),
           ...rulesForProject(this.deps.settings.rules, meta.projectId),
         ],
         // A folder outside the workspace is allowed for this project, not every project.
-        remember: rules =>
-          own
-            ? own.remember(rules)
-            : this.deps.settings.addRules(
-                rules.map(r =>
-                  r.match.kind === 'external'
-                    ? {...r, match: {...r.match, project: meta.projectId}}
-                    : r,
-                ),
-              ),
+        remember: rules => {
+          const own = ownRules();
+          if (own) return own.remember(rules);
+          this.deps.settings.addRules(
+            rules.map(r =>
+              r.match.kind === 'external'
+                ? {...r, match: {...r.match, project: meta.projectId}}
+                : r,
+            ),
+          );
+        },
       },
       history: [...(await this.ensureHistory(threadId, t))],
       loadThreadHistory: {

@@ -44,6 +44,7 @@ import {PreviewStage, stagedDir} from './canvas/preview';
 import {CloudThreads} from './cloud/cloud';
 import {
   botFolder,
+  botForThread,
   botQuickReply,
   composeBots,
   moveOldAutomations,
@@ -531,21 +532,20 @@ export class AppContext {
         },
       },
       extraTools: sessionTools(this),
-      ownRules: projectId => {
-        const bot = this.bots.ofProject(projectId);
+      ownRules: (projectId, threadId) => {
+        const bot = botForThread(this, projectId, threadId);
         if (!bot) return null;
 
         return {
-          rules: () => this.bots.ofProject(projectId)?.rules ?? [],
+          rules: () => bot.rules ?? [],
           remember: rules => this.bots.remember(bot.id, rules),
         };
       },
       middleware: (projectId, threadId) => {
         const list = [autoGate(this, projectId, threadId)];
 
-        if (this.bots.ofProject(projectId)) {
-          list.push(botGate(this, () => this.bots.ofProject(projectId)));
-        }
+        const owner = () => botForThread(this, projectId, threadId);
+        if (owner()) list.push(botGate(this, owner));
 
         return list;
       },
