@@ -1,6 +1,7 @@
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 
 import type {
+  Attachment,
   ClientMsg,
   CoreEvent,
   PendingAction,
@@ -31,13 +32,18 @@ import {
 import {
   chunkTelegramMessage,
   sanitizeTelegramError,
+  TELEGRAM_MAX_FILE_SIZE_BYTES,
   TelegramApiError,
+  type TelegramAudio,
   type TelegramCallbackQuery,
   TelegramClient,
+  type TelegramDocument,
   type TelegramInlineKeyboardButton,
   type TelegramMessage,
+  type TelegramPhotoSize,
   type TelegramSendMessageParams,
   type TelegramUpdate,
+  type TelegramVoice,
 } from './telegram-client';
 import {
   chunkTelegramHtml,
@@ -45,6 +51,16 @@ import {
   extractTelegramLinkButtons,
   markdownToTelegramHtml,
 } from './telegram-format';
+import {
+  extractTelegramTurnMedia,
+  type HtmlToPngRenderer,
+  MAX_TELEGRAM_MEDIA_PER_TURN,
+  type OutboundTelegramMedia,
+} from './telegram-media';
+import {
+  NO_TRANSCRIPTION_PROVIDER_ERROR,
+  type TelegramTranscriber,
+} from './telegram-transcribe';
 import {skippedIn} from './unattended';
 
 /** Prefix prepended to inbound Telegram messages so the bot knows the user is reading on Telegram. */
@@ -61,6 +77,160 @@ const MAX_UNMAPPED_TOPICS = 60;
 const MAX_UNMAPPED_RECENT_TURNS = 6;
 const MAX_RECENT_TURN_SNIPPET_LEN = 240;
 const MAX_STICKY_ROUTES = 200;
+
+const SUPPORTED_INBOUND_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
+const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+const IMAGE_EXTENSION_BY_MIME: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+};
+
+function normalizeInboundImageMimeType(mimeType?: string): string | undefined {
+  if (!mimeType) return undefined;
+  const base = mimeType.split(';', 1)[0]?.trim().toLowerCase();
+  if (!base) return undefined;
+  const canonical = base === 'image/jpg' ? 'image/jpeg' : base;
+
+  return SUPPORTED_INBOUND_IMAGE_MIME_TYPES.has(canonical)
+    ? canonical
+    : undefined;
+}
+
+function imageMimeFromPath(filePath?: string): string | undefined {
+  if (!filePath) return undefined;
+  const match = /\.[a-z0-9]+$/i.exec(filePath.trim());
+  if (!match) return undefined;
+
+  return IMAGE_MIME_BY_EXTENSION[match[0].toLowerCase()];
+}
+
+function isInboundImageDocument(
+  doc: TelegramDocument | undefined,
+): doc is TelegramDocument {
+  if (!doc) return false;
+
+  if (doc.mime_type) {
+    return normalizeInboundImageMimeType(doc.mime_type) !== undefined;
+  }
+
+  return imageMimeFromPath(doc.file_name) !== undefined;
+}
+
+function selectTelegramPhoto(
+  photos: readonly TelegramPhotoSize[],
+): {photo: TelegramPhotoSize} | {oversized: true} {
+  const fitting = photos.filter(
+    p =>
+      p.file_size === undefined || p.file_size <= TELEGRAM_MAX_FILE_SIZE_BYTES,
+  );
+
+  if (fitting.length === 0) return {oversized: true};
+
+  let best = fitting[0]!;
+
+  for (let i = 1; i < fitting.length; i += 1) {
+    const candidate = fitting[i]!;
+
+    if (candidate.file_size !== undefined && best.file_size !== undefined) {
+      if (candidate.file_size >= best.file_size) best = candidate;
+    } else if (candidate.width * candidate.height >= best.width * best.height) {
+      best = candidate;
+    }
+  }
+
+  return {photo: best};
+}
+
+function inferInboundImageMimeType(
+  bytes: Uint8Array,
+  filePath?: string,
+  declaredMimeType?: string,
+): string {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return 'image/jpeg';
+  }
+
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return 'image/gif';
+  }
+
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+
+  return (
+    normalizeInboundImageMimeType(declaredMimeType) ??
+    imageMimeFromPath(filePath) ??
+    'image/jpeg'
+  );
+}
+
+function deriveInboundImageFileName(
+  mediaType: string,
+  declaredFileName?: string,
+  filePath?: string,
+  fallbackBase = 'telegram-image',
+): string {
+  const raw = declaredFileName?.trim() || filePath?.split('/').pop()?.trim();
+  const ext = IMAGE_EXTENSION_BY_MIME[mediaType] ?? '.jpg';
+
+  if (!raw) return `${fallbackBase}${ext}`;
+  if (/\.[a-z0-9]{1,10}$/i.test(raw)) return raw;
+
+  return `${raw}${ext}`;
+}
 
 export interface AppTelegramTokenStore {
   has(): boolean;
@@ -96,6 +266,11 @@ export interface TelegramBridgeDeps {
     msg: Extract<ClientMsg, {type: 'approval.respond'}>,
   ): void | Promise<void>;
   deliver(threadId: string, message: OutgoingMessage): void;
+  /** Saves an inbound attachment (e.g. a Telegram photo) into a thread's attachment store. */
+  saveAttachment?(
+    threadId: string,
+    input: {name: string; mediaType: string; data: Uint8Array<ArrayBuffer>},
+  ): Promise<Attachment>;
   events(threadId: string): readonly CoreEvent[];
   running(threadId: string): boolean;
   /** Pushes updated app settings to connected clients. */
@@ -103,6 +278,15 @@ export interface TelegramBridgeDeps {
   /** Pushes updated bots list to connected clients. */
   botsChanged(): void;
   client?: TelegramClient;
+  transcribe?: TelegramTranscriber;
+  /** Optional headless HTML-to-PNG renderer for `show_page` diagrams and `show_view` visual cards. */
+  renderHtmlToPng?: HtmlToPngRenderer;
+  /** Resolves workspace directories for a thread so relative media paths can be located. */
+  workspaceDirs?(threadId: string): readonly string[];
+  /** Resolves the thread's saved previews directory so `show_page` `dir` mode pages can be located. */
+  previewsDir?(threadId: string): string | undefined;
+  /** Maximum media attachments sent per bot turn (default: 5). */
+  maxMediaPerTurn?: number;
   pollTimeoutSec?: number;
   initialBackoffMs?: number;
   maxBackoffMs?: number;
@@ -143,6 +327,7 @@ interface QueuedTelegramReply {
 interface ActiveTurnReply {
   turnSeq: number;
   fromTelegram: boolean;
+  startedAt?: number;
   sticky?: boolean;
   botHandoff?: boolean;
   finished?: boolean;
@@ -292,6 +477,7 @@ function normalizeIncomingTopicId(msg: TelegramMessage): number | undefined {
 const MAX_QUEUED_REPLIES_PER_BOT = 50;
 const QUEUED_REPLY_TTL_MS = 30 * 60 * 1000;
 const MAX_TURN_ERROR_NOTICE_CHARS = 400;
+const MAX_TRACKED_SENT_MEDIA_PER_BOT = 200;
 
 function formatTurnStatusNotice(
   finished: Extract<CoreEvent, {type: 'turn.finished'}>,
@@ -345,6 +531,8 @@ export class TelegramBridge {
   private readonly outboundQueues = new Map<string, Promise<void>>();
   /** Last turn.started seq whose reply was already sent to Telegram, per bot. */
   private readonly lastSentTurnSeq = new Map<string, number>();
+  /** Resolved path -> mtimeMs of local workspace files already sent per bot, preventing implicit duplicate re-sends. */
+  private readonly sentFileMediaByBot = new Map<string, Map<string, number>>();
   /** Pending Telegram approval cards indexed by callback short token. */
   private readonly pendingApprovals = new Map<
     string,
@@ -420,6 +608,7 @@ export class TelegramBridge {
     this.queuedReplies.clear();
     this.outboundQueues.clear();
     this.pendingBotTopicCreations.clear();
+    this.sentFileMediaByBot.clear();
     this.stickyRoutes.clear();
     this.childThreadOrigin.clear();
     this.botDelegationOrigin.clear();
@@ -709,6 +898,7 @@ export class TelegramBridge {
     this.activeTurnReply.delete(botId);
     this.outboundQueues.delete(botId);
     this.lastSentTurnSeq.delete(botId);
+    this.sentFileMediaByBot.delete(botId);
     this.lastInboundTopicByBot.delete(botId);
     this.botDelegationOrigin.delete(botId);
 
@@ -1091,7 +1281,7 @@ export class TelegramBridge {
     bot: StoredBot,
     event: Extract<CoreEvent, {type: 'turn.started'}>,
   ): ActiveTurnReply {
-    const active = this.resolveTurnReply(bot, event);
+    const active = this.resolveTurnReply(bot, event, 'live');
 
     // Backfill delegations only when the request arrives, not during replay.
     if (!active.fromTelegram && event.intent?.kind === 'bot') {
@@ -1121,22 +1311,27 @@ export class TelegramBridge {
       return active;
     }
 
-    return this.resolveTurnReply(bot, started);
+    return this.resolveTurnReply(bot, started, 'replay');
   }
 
   private resolveTurnReply(
     bot: StoredBot,
     started: Extract<CoreEvent, {type: 'turn.started'}>,
+    mode: 'live' | 'replay',
   ): ActiveTurnReply {
     const fromTelegram = isTelegramInbound(started.text);
     const queued = fromTelegram
       ? this.shiftQueuedReply(bot.id, started.text)
       : undefined;
 
+    const startedAt =
+      started.at ?? (mode === 'live' ? this.now() : queued?.enqueuedAt);
+
     if (fromTelegram) {
       return {
         turnSeq: started.seq,
         fromTelegram: true,
+        ...(startedAt !== undefined && {startedAt}),
         ...(queued?.replyToMessageId !== undefined && {
           replyToMessageId: queued.replyToMessageId,
         }),
@@ -1165,6 +1360,7 @@ export class TelegramBridge {
         return {
           turnSeq: started.seq,
           fromTelegram: false,
+          ...(startedAt !== undefined && {startedAt}),
           sticky: true,
           ...(sticky.topicId !== undefined && {
             messageThreadId: sticky.topicId,
@@ -1181,6 +1377,7 @@ export class TelegramBridge {
     return {
       turnSeq: started.seq,
       fromTelegram: false,
+      ...(startedAt !== undefined && {startedAt}),
       ...(mappedTopicId !== undefined && {messageThreadId: mappedTopicId}),
     };
   }
@@ -1587,7 +1784,7 @@ export class TelegramBridge {
    * Sends a bot's final assistant reply back to the paired Telegram owner when the turn
    * originated from Telegram, arrived via a sticky async route, or belongs to a bot shown in Telegram / General.
    */
-  onTurnFinished(threadId: string): void {
+  onTurnFinished(threadId: string): Promise<void> | void {
     const bot = this.deps.botOfThread(threadId);
     if (!bot || this.staleTurns.has(bot.id)) return;
 
@@ -1643,6 +1840,10 @@ export class TelegramBridge {
     let reply =
       finishedStatus === 'cancelled' ? '' : runDigest(events).answer.trim();
 
+    const hasSuccessfulTool = turn.some(
+      e => e.type === 'tool.finished' && e.ok,
+    );
+
     if (!reply) {
       const skipped = skippedIn(turn);
 
@@ -1650,7 +1851,7 @@ export class TelegramBridge {
         reply = statusNotice;
       } else if (skipped.length > 0) {
         reply = `${bot.name} finished, but skipped unanswered requests: ${skipped.join('; ')}.`;
-      } else {
+      } else if (!hasSuccessfulTool) {
         return;
       }
     }
@@ -1670,19 +1871,68 @@ export class TelegramBridge {
       : undefined;
 
     // Record assistant reply snippet on unmapped topics so future topic switches stay grounded.
-    if (turnReply.unmappedTopicId !== undefined && !statusNotice) {
+    if (turnReply.unmappedTopicId !== undefined && reply && !statusNotice) {
       this.upsertUnmappedTopic(turnReply.unmappedTopicId, {
         turn: {role: 'assistant', text: reply},
       });
     }
 
-    this.enqueueOutbound(bot.id, () =>
-      this.sendText(target.token, target.chatId, reply, {
-        ...(replyToMessageId !== undefined && {replyToMessageId}),
-        ...(messageThreadId !== undefined && {messageThreadId}),
-        includeLinkButtons: !statusNotice,
-      }),
-    );
+    const workspaceDirs = this.deps.workspaceDirs?.(threadId) ?? [];
+    const previewsDir = this.deps.previewsDir?.(threadId);
+    const maxMedia = this.deps.maxMediaPerTurn ?? MAX_TELEGRAM_MEDIA_PER_TURN;
+    const shouldExtractMedia = finishedStatus !== 'cancelled';
+    const turnStartedAtMs = started.at ?? turnReply.startedAt;
+
+    const session = this.session;
+
+    return this.enqueueOutbound(bot.id, async () => {
+      let effectiveThreadId = messageThreadId;
+
+      if (reply) {
+        effectiveThreadId = await this.sendText(
+          target.token,
+          target.chatId,
+          reply,
+          {
+            ...(replyToMessageId !== undefined && {replyToMessageId}),
+            ...(messageThreadId !== undefined && {messageThreadId}),
+            includeLinkButtons: !statusNotice,
+          },
+        );
+      }
+
+      if (!shouldExtractMedia || session !== this.session) return;
+
+      // Extract and deliver outbound visual media without ever blocking or breaking the text reply.
+      try {
+        const previouslySentFiles = this.sentFileMediaByBot.get(bot.id);
+        const media = await extractTelegramTurnMedia(turn, reply, {
+          workspaceDirs,
+          ...(previewsDir && {previewsDir}),
+          ...(this.deps.renderHtmlToPng && {
+            renderHtmlToPng: this.deps.renderHtmlToPng,
+          }),
+          maxItems: maxMedia,
+          ...(turnStartedAtMs !== undefined && {turnStartedAtMs}),
+          ...(previouslySentFiles && {previouslySentFiles}),
+        });
+
+        if (media.length > 0 && session === this.session) {
+          await this.sendMediaItems(target.token, target.chatId, media, {
+            botId: bot.id,
+            ...(effectiveThreadId !== undefined && {
+              messageThreadId: effectiveThreadId,
+            }),
+            ...(!reply && replyToMessageId !== undefined && {replyToMessageId}),
+          });
+        }
+      } catch (err) {
+        console.error(
+          '[telegram] failed to extract or deliver outbound media:',
+          sanitizeTelegramError(err, target.token),
+        );
+      }
+    });
   }
 
   private pairedTarget(): {token: string; chatId: number} | undefined {
@@ -1769,12 +2019,12 @@ export class TelegramBridge {
       includeLinkButtons?: boolean;
       inlineKeyboard?: TelegramInlineKeyboardButton[][];
     },
-  ): Promise<void> {
+  ): Promise<number | undefined> {
     const session = this.session;
     const html = markdownToTelegramHtml(markdown);
     const htmlChunks = chunkTelegramHtml(html);
     let activeThreadId = options?.messageThreadId;
-    if (htmlChunks.length === 0) return;
+    if (htmlChunks.length === 0) return activeThreadId;
 
     const keyboard =
       options?.inlineKeyboard ??
@@ -1853,11 +2103,11 @@ export class TelegramBridge {
                 sanitizeTelegramError(fallbackErr, token),
               );
 
-              return;
+              return activeThreadId;
             }
           }
 
-          return;
+          return activeThreadId;
         }
 
         console.error(
@@ -1865,7 +2115,141 @@ export class TelegramBridge {
           sanitizeTelegramError(sendErr, token),
         );
 
-        return;
+        return activeThreadId;
+      }
+    }
+
+    return activeThreadId;
+  }
+
+  private recordSentFileMedia(
+    botId: string,
+    sourcePath: string,
+    mtimeMs: number,
+  ): void {
+    let sent = this.sentFileMediaByBot.get(botId);
+
+    if (!sent) {
+      sent = new Map<string, number>();
+      this.sentFileMediaByBot.set(botId, sent);
+    }
+
+    sent.delete(sourcePath);
+    sent.set(sourcePath, mtimeMs);
+
+    while (sent.size > MAX_TRACKED_SENT_MEDIA_PER_BOT) {
+      const oldest = sent.keys().next().value;
+      if (oldest === undefined) break;
+      sent.delete(oldest);
+    }
+  }
+
+  private async sendMediaItems(
+    token: string,
+    chatId: number,
+    media: readonly OutboundTelegramMedia[],
+    options?: {
+      botId?: string;
+      replyToMessageId?: number;
+      messageThreadId?: number;
+    },
+  ): Promise<void> {
+    let activeThreadId = options?.messageThreadId;
+
+    const session = this.session;
+
+    for (let i = 0; i < media.length; i += 1) {
+      if (session !== this.session) return;
+      const item = media[i];
+      if (!item) continue;
+
+      const markDelivered = () => {
+        if (session !== this.session) return;
+
+        if (
+          options?.botId &&
+          item.sourcePath !== undefined &&
+          item.sourceMtimeMs !== undefined
+        ) {
+          this.recordSentFileMedia(
+            options.botId,
+            item.sourcePath,
+            item.sourceMtimeMs,
+          );
+        }
+      };
+
+      const captionHtml = item.caption
+        ? markdownToTelegramHtml(item.caption)
+        : undefined;
+
+      const sendOne = (topicId?: number) => {
+        const common = {
+          chat_id: chatId,
+          ...(topicId !== undefined && {message_thread_id: topicId}),
+          ...(captionHtml && {
+            caption: captionHtml,
+            parse_mode: 'HTML' as const,
+          }),
+          ...(i === 0 &&
+            options?.replyToMessageId !== undefined && {
+              reply_parameters: {
+                message_id: options.replyToMessageId,
+                allow_sending_without_reply: true,
+              },
+            }),
+        };
+
+        const file = {
+          bytes: item.bytes,
+          filename: item.filename,
+          contentType: item.contentType,
+        };
+
+        switch (item.kind) {
+          case 'photo':
+            return this.client.sendPhoto(token, {...common, photo: file});
+          case 'video':
+            return this.client.sendVideo(token, {
+              ...common,
+              video: file,
+              supports_streaming: true,
+            });
+          case 'audio':
+            return this.client.sendAudio(token, {...common, audio: file});
+          case 'document':
+            return this.client.sendDocument(token, {...common, document: file});
+        }
+      };
+
+      try {
+        await sendOne(activeThreadId);
+        markDelivered();
+      } catch (err) {
+        if (session !== this.session) return;
+
+        if (activeThreadId !== undefined && isTopicUnavailableError(err)) {
+          this.handleUnavailableTopic(activeThreadId);
+          activeThreadId = undefined;
+
+          try {
+            await sendOne(undefined);
+            markDelivered();
+            continue;
+          } catch (retryErr) {
+            console.error(
+              '[telegram] failed to send media fallback:',
+              sanitizeTelegramError(retryErr, token),
+            );
+
+            continue;
+          }
+        }
+
+        console.error(
+          '[telegram] failed to send media:',
+          sanitizeTelegramError(err, token),
+        );
       }
     }
   }
@@ -2069,7 +2453,7 @@ export class TelegramBridge {
 
   private async handleMessage(
     token: string,
-    msg: TelegramMessage & {caption?: string},
+    msg: TelegramMessage,
   ): Promise<void> {
     if (msg.chat.type !== 'private') return;
     const from = msg.from;
@@ -2120,7 +2504,14 @@ export class TelegramBridge {
 
     const trimmed = msg.text?.trim();
     const caption = msg.caption?.trim();
-    if (!trimmed && !caption) return;
+    const audioMedia = msg.voice ?? msg.audio;
+    const hasPhoto = Boolean(msg.photo && msg.photo.length > 0);
+    const imageDocument = isInboundImageDocument(msg.document)
+      ? msg.document
+      : undefined;
+
+    const hasImage = hasPhoto || Boolean(imageDocument);
+    if (!trimmed && !audioMedia && !hasImage && !caption) return;
 
     // Pairing flow when no owner is set yet.
     if (tg.ownerUserId === undefined) {
@@ -2232,6 +2623,30 @@ export class TelegramBridge {
       return;
     }
 
+    if (audioMedia) {
+      await this.handleVoiceMessage(
+        tg,
+        token,
+        msg,
+        incomingTopicId,
+        audioMedia,
+      );
+
+      return;
+    }
+
+    if (hasImage) {
+      await this.handleImageMessage(
+        tg,
+        token,
+        msg,
+        incomingTopicId,
+        imageDocument,
+      );
+
+      return;
+    }
+
     if (caption) {
       await this.routeInboundContent(tg, token, msg, incomingTopicId, caption);
     }
@@ -2260,6 +2675,7 @@ export class TelegramBridge {
     msg: TelegramMessage,
     incomingTopicId: number | undefined,
     content: string,
+    attachments: Attachment[] = [],
   ): Promise<void> {
     const resolved = this.resolveInboundTargetBot(tg, incomingTopicId);
 
@@ -2282,11 +2698,15 @@ export class TelegramBridge {
     // Route 1: Message in a persistent per-bot topic -> directly to that bot's conversation.
     if (resolved.mapped && incomingTopicId !== undefined) {
       const inboundText = `${TELEGRAM_INBOUND_PREFIX} ${content}`;
-      this.enqueueInboundForBot(resolved.bot, {
-        text: inboundText,
-        replyToMessageId: msg.message_id,
-        messageThreadId: incomingTopicId,
-      });
+      this.enqueueInboundForBot(
+        resolved.bot,
+        {
+          text: inboundText,
+          replyToMessageId: msg.message_id,
+          messageThreadId: incomingTopicId,
+        },
+        attachments,
+      );
 
       this.lastInboundTopicByBot.set(resolved.bot.id, incomingTopicId);
 
@@ -2296,10 +2716,14 @@ export class TelegramBridge {
     // Route 2: General topic -> General bot directly.
     if (incomingTopicId === undefined) {
       const inboundText = `${TELEGRAM_INBOUND_PREFIX} ${content}`;
-      this.enqueueInboundForBot(resolved.bot, {
-        text: inboundText,
-        replyToMessageId: msg.message_id,
-      });
+      this.enqueueInboundForBot(
+        resolved.bot,
+        {
+          text: inboundText,
+          replyToMessageId: msg.message_id,
+        },
+        attachments,
+      );
 
       this.lastInboundTopicByBot.set(resolved.bot.id, 'general');
 
@@ -2333,19 +2757,277 @@ export class TelegramBridge {
       inboundText = `${prefix} ${content}`;
     }
 
-    this.enqueueInboundForBot(resolved.bot, {
-      text: inboundText,
-      replyToMessageId: msg.message_id,
-      messageThreadId: incomingTopicId,
-      unmappedTopicId: incomingTopicId,
-    });
+    this.enqueueInboundForBot(
+      resolved.bot,
+      {
+        text: inboundText,
+        replyToMessageId: msg.message_id,
+        messageThreadId: incomingTopicId,
+        unmappedTopicId: incomingTopicId,
+      },
+      attachments,
+    );
 
     this.lastInboundTopicByBot.set(resolved.bot.id, incomingTopicId);
+  }
+
+  private async handleImageMessage(
+    tg: StoredTelegramSettings,
+    token: string,
+    msg: TelegramMessage,
+    incomingTopicId: number | undefined,
+    imageDocument?: TelegramDocument,
+  ): Promise<void> {
+    const replyOpts = {
+      replyToMessageId: msg.message_id,
+      ...(incomingTopicId !== undefined && {messageThreadId: incomingTopicId}),
+    };
+
+    const resolved = this.resolveInboundTargetBot(tg, incomingTopicId);
+
+    if (!resolved) {
+      await this.sendText(
+        token,
+        msg.chat.id,
+        'No bot is currently assigned to control General. Choose a bot in Loop Settings → General → Telegram.',
+        replyOpts,
+      );
+
+      return;
+    }
+
+    if (!this.deps.saveAttachment) {
+      await this.sendText(
+        token,
+        msg.chat.id,
+        "Couldn't process image: image attachments are unavailable.",
+        replyOpts,
+      );
+
+      return;
+    }
+
+    let fileId: string;
+    let declaredMimeType: string | undefined;
+    let declaredFileName: string | undefined;
+    let fallbackBase: string;
+
+    if (msg.photo && msg.photo.length > 0) {
+      const selected = selectTelegramPhoto(msg.photo);
+
+      if ('oversized' in selected) {
+        await this.sendText(
+          token,
+          msg.chat.id,
+          "Couldn't process image: file exceeds Telegram's 20 MB limit.",
+          replyOpts,
+        );
+
+        return;
+      }
+
+      fileId = selected.photo.file_id;
+      fallbackBase = 'telegram-photo';
+    } else if (imageDocument) {
+      if (
+        imageDocument.file_size !== undefined &&
+        imageDocument.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
+      ) {
+        await this.sendText(
+          token,
+          msg.chat.id,
+          "Couldn't process image: file exceeds Telegram's 20 MB limit.",
+          replyOpts,
+        );
+
+        return;
+      }
+
+      fileId = imageDocument.file_id;
+      declaredMimeType = imageDocument.mime_type;
+      declaredFileName = imageDocument.file_name;
+      fallbackBase = 'telegram-image';
+    } else {
+      return;
+    }
+
+    this.startTyping(resolved.bot.id, incomingTopicId);
+    const session = this.session;
+
+    try {
+      const file = await this.client.getFile(token, fileId);
+
+      if (
+        file.file_size !== undefined &&
+        file.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
+      ) {
+        throw new Error("File exceeds Telegram's 20 MB limit.");
+      }
+
+      if (!file.file_path) {
+        throw new Error('Telegram did not return a downloadable file path.');
+      }
+
+      const bytes = await this.client.downloadFile(token, file.file_path);
+      if (session !== this.session) return;
+      const mediaType = inferInboundImageMimeType(
+        bytes,
+        file.file_path,
+        declaredMimeType,
+      );
+
+      const name = deriveInboundImageFileName(
+        mediaType,
+        declaredFileName,
+        file.file_path,
+        fallbackBase,
+      );
+
+      const attachment = await this.deps.saveAttachment(resolved.bot.threadId, {
+        name,
+        mediaType,
+        data: new Uint8Array(bytes),
+      });
+
+      if (session !== this.session) return;
+      const body = msg.caption?.trim() || '[Image attached]';
+
+      await this.routeInboundContent(tg, token, msg, incomingTopicId, body, [
+        attachment,
+      ]);
+    } catch (err) {
+      if (session !== this.session) return;
+      this.stopTyping(resolved.bot.id);
+      const reason = sanitizeTelegramError(err, token);
+      await this.sendText(
+        token,
+        msg.chat.id,
+        `Couldn't process image: ${reason}`,
+        replyOpts,
+      );
+    }
+  }
+
+  private async handleVoiceMessage(
+    tg: StoredTelegramSettings,
+    token: string,
+    msg: TelegramMessage,
+    incomingTopicId: number | undefined,
+    media: TelegramVoice | TelegramAudio,
+  ): Promise<void> {
+    const replyOpts = {
+      replyToMessageId: msg.message_id,
+      ...(incomingTopicId !== undefined && {messageThreadId: incomingTopicId}),
+    };
+
+    const resolved = this.resolveInboundTargetBot(tg, incomingTopicId);
+
+    if (!resolved) {
+      await this.sendText(
+        token,
+        msg.chat.id,
+        'No bot is currently assigned to control General. Choose a bot in Loop Settings → General → Telegram.',
+        replyOpts,
+      );
+
+      return;
+    }
+
+    if (!this.deps.transcribe) {
+      await this.sendText(
+        token,
+        msg.chat.id,
+        NO_TRANSCRIPTION_PROVIDER_ERROR,
+        replyOpts,
+      );
+
+      return;
+    }
+
+    if (
+      media.file_size !== undefined &&
+      media.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
+    ) {
+      await this.sendText(
+        token,
+        msg.chat.id,
+        "Couldn't transcribe voice message: file exceeds Telegram's 20 MB limit.",
+        replyOpts,
+      );
+
+      return;
+    }
+
+    this.startTyping(resolved.bot.id, incomingTopicId);
+    const session = this.session;
+
+    try {
+      const file = await this.client.getFile(token, media.file_id);
+
+      if (
+        file.file_size !== undefined &&
+        file.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
+      ) {
+        throw new Error("File exceeds Telegram's 20 MB limit.");
+      }
+
+      if (!file.file_path) {
+        throw new Error('Telegram did not return a downloadable file path.');
+      }
+
+      const audio = await this.client.downloadFile(token, file.file_path);
+      if (session !== this.session) return;
+      const mimeType =
+        media.mime_type ?? (msg.voice ? 'audio/ogg' : 'audio/mpeg');
+
+      const fileName =
+        'file_name' in media && media.file_name ? media.file_name : undefined;
+
+      const transcript = (
+        await this.deps.transcribe({
+          audio,
+          mimeType,
+          ...(fileName && {fileName}),
+        })
+      ).trim();
+
+      if (session !== this.session) return;
+
+      if (!transcript) {
+        this.stopTyping(resolved.bot.id);
+        await this.sendText(
+          token,
+          msg.chat.id,
+          "Couldn't transcribe voice message: no speech was detected.",
+          replyOpts,
+        );
+
+        return;
+      }
+
+      const caption = msg.caption?.trim();
+      const body = caption
+        ? `[Voice message] ${transcript}\n\nCaption: ${caption}`
+        : `[Voice message] ${transcript}`;
+
+      await this.routeInboundContent(tg, token, msg, incomingTopicId, body);
+    } catch (err) {
+      if (session !== this.session) return;
+      this.stopTyping(resolved.bot.id);
+      const reason = sanitizeTelegramError(err, token);
+      await this.sendText(
+        token,
+        msg.chat.id,
+        `Couldn't transcribe voice message: ${reason}`,
+        replyOpts,
+      );
+    }
   }
 
   private enqueueInboundForBot(
     bot: StoredBot,
     entry: QueuedTelegramReply,
+    attachments: Attachment[] = [],
   ): void {
     const queue = this.pruneQueuedReplies(bot.id) ?? [];
 
@@ -2368,7 +3050,7 @@ export class TelegramBridge {
     try {
       this.deps.deliver(bot.threadId, {
         text: entry.text,
-        attachments: [],
+        attachments,
       });
     } catch (err) {
       const idx = queue.indexOf(queuedEntry);
@@ -2379,7 +3061,10 @@ export class TelegramBridge {
     }
   }
 
-  private enqueueOutbound(botId: string, task: () => Promise<void>): void {
+  private enqueueOutbound(
+    botId: string,
+    task: () => Promise<void>,
+  ): Promise<void> {
     const prev = this.outboundQueues.get(botId) ?? Promise.resolve();
 
     const session = this.session;
@@ -2395,5 +3080,7 @@ export class TelegramBridge {
       });
 
     this.outboundQueues.set(botId, next);
+
+    return next;
   }
 }

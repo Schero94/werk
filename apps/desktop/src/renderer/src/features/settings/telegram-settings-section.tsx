@@ -315,7 +315,7 @@ export function TelegramSettingsSection({settings}: {settings: AppSettings}) {
   return (
     <SettingsSection
       title="Telegram"
-      hint="Choose a bot for General and unmapped topics, or enable dedicated topics in Bot Settings. Selected bots also send desktop replies and approval requests to the paired Telegram account."
+      hint="Choose a bot for General and unmapped topics, or enable dedicated topics in Bot Settings. Selected bots also send desktop replies, media and approval requests to the paired Telegram account."
     >
       <SettingsCard>
         <SettingsRow

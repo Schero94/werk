@@ -66,6 +66,10 @@ export {
 export {threadAttachmentsDir} from './stores/workspace/thread-files.ts';
 export {hostId} from './host-id.ts';
 export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';
+export type {
+  HtmlToPngOptions,
+  HtmlToPngRenderer,
+} from './bots/telegram-media.ts';
 export {KeyCipher, plainCipher, unwrapPlain} from './key-cipher.ts';
 export {
   cloudBranch,

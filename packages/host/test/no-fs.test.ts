@@ -33,6 +33,8 @@ const ALLOWED: Record<string, string> = {
   'stores/workspace/thread-files.ts': 'blobs',
   'stores/skill-store.ts': "blobs: skills' folders the agent runs scripts from",
   'composition/bots.ts': "blobs: bots' attached files",
+  'bots/telegram-media.ts':
+    'blobs: read previews and user workspace attachments after resolving symlinks',
   'bots/move-automations.ts':
     "host: an older app's automations.json, moved into bots once",
   'canvas/canvas-assets.ts': 'blobs',
