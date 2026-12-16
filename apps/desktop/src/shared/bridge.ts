@@ -36,7 +36,6 @@ const MAIN_BRIDGE_CALLS = [
   'pickOpenFile',
   'openInBrowser',
   'inspectPage',
-  'renderHtmlToPng',
   'downscale',
   'dataUrl',
   /** `(threadId, method, args)`: a `BrowserControl` method on that thread's browser. */

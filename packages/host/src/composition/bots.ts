@@ -15,8 +15,6 @@ import {smallModel} from '../bots/bot-gate';
 import {Bots, type StoredBot} from '../bots/bots';
 import {moveAutomationsToBots} from '../bots/move-automations';
 import {TelegramBridge} from '../bots/telegram-bridge';
-import {createTelegramTranscriber} from '../bots/telegram-transcribe';
-import {saveAttachment} from '../threads/attachments';
 import {modelOwnSettings, threadOwnSettings} from '../threads/thread-defaults';
 
 /** Where a bot's own files are: its folder, which is all its place has. */
@@ -383,29 +381,11 @@ export function composeTelegramBridge(ctx: AppContext): TelegramBridge {
       return session.handle(msg);
     },
     deliver: (threadId, message) => ctx.bots.deliver(threadId, message),
-    saveAttachment: (threadId, input) =>
-      saveAttachment(ctx.store.attachmentsDir(threadId), input, ctx.env.images),
     // The bridge reads events in synchronous callbacks for live threads, so the in-memory copy is enough.
     events: threadId => ctx.threads.cachedEvents(threadId),
     running: threadId => ctx.threads.running(threadId),
     settingsChanged: () => ctx.broadcastSettings(),
     botsChanged: () => ctx.events.push('botsChanged', null),
-    transcribe: createTelegramTranscriber({settings: ctx.settings}),
-    ...(ctx.env.desktop?.renderHtmlToPng && {
-      renderHtmlToPng: ctx.env.desktop.renderHtmlToPng,
-    }),
-    workspaceDirs: threadId => {
-      const bot = ctx.bots.ofThread(threadId);
-      if (!bot) return [];
-      const project = ctx.store.project(bot.projectId);
-      if (!project) return [botFolder(ctx.env.dataDir, bot.id)];
-
-      return project.sources.flatMap(s =>
-        s.kind === 'folder' ? [s.path] : [],
-      );
-    },
-    previewsDir: threadId =>
-      join(ctx.store.attachmentsDir(threadId), 'previews'),
   });
 
   ctx.settings.setTelegramStatusProvider(() => bridge.liveStatus());

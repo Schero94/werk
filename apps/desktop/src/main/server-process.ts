@@ -301,8 +301,6 @@ export class ServerProcess {
         return shell.openInBrowser(a[0]);
       case 'inspectPage':
         return shell.inspectPage?.(a[0]) ?? null;
-      case 'renderHtmlToPng':
-        return shell.renderHtmlToPng?.(a[0], a[1]) ?? null;
       case 'downscale':
         return images.downscale(buffer(a[0]), a[1], a[2]);
       case 'dataUrl':

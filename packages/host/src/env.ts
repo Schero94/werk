@@ -5,7 +5,6 @@ import type {FeatureFlagId} from '@n8n-loop/protocol';
 import type {CloudProvider, SandboxFactory} from '@n8n-loop/sandbox';
 import type {TelemetryClient} from '@n8n-loop/telemetry';
 
-import type {HtmlToPngRenderer} from './bots/telegram-media';
 import type {PageInspector} from './canvas/canvas-check';
 
 /**
@@ -58,8 +57,6 @@ export interface DesktopShell {
   openInBrowser(path: string): Promise<void>;
   /** Draws a page in a hidden window and runs a check in it, so a canvas is checked before the user sees it. */
   inspectPage?: PageInspector;
-  /** Renders a standalone HTML document to a PNG image in an offscreen window (used for Telegram media delivery). */
-  renderHtmlToPng?: HtmlToPngRenderer;
   /**
    * The browser built into the app, which the user sees in tabs and the agent drives with the browser tools. Each
    * thread has its own tabs; the agent drives the one of its thread the user last looked at, or opens one.

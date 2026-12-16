@@ -97,7 +97,7 @@ export function BotTelegramSection({bot}: {bot: Bot}) {
       title="Telegram"
       hint={
         tg?.enabled && tg.botUsername
-          ? `Enabling either option shares this bot’s replies, media and approval requests with the account paired to @${tg.botUsername}, including desktop turns.`
+          ? `Enabling either option shares this bot’s replies and approval requests with the account paired to @${tg.botUsername}, including desktop turns.`
           : 'Connect your shared Telegram bot in Settings → Editor to chat with bots from Telegram.'
       }
     >
