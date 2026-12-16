@@ -294,6 +294,11 @@ export interface TelegramBridgeDeps {
   now?: () => number;
 }
 
+interface InboundTarget {
+  bot: StoredBot;
+  mapped: boolean;
+}
+
 interface PollerRuntime {
   abort: AbortController;
   state: BotTelegramConnectionState;
@@ -594,11 +599,14 @@ export class TelegramBridge {
   }
 
   private session = 0;
+  private mediaAbort = new AbortController();
   private readonly staleTurns = new Set<string>();
   private readonly requireQueuedReply = new Set<string>();
 
   private resetSession(): void {
     this.session++;
+    this.mediaAbort.abort();
+    this.mediaAbort = new AbortController();
     for (const botId of this.typingTimers.keys()) this.stopTyping(botId);
     // Thread execution outlives the pairing. Don't fall back to General for old turns.
     for (const botId of this.activeTurnReply.keys()) this.staleTurns.add(botId);
@@ -2598,57 +2606,112 @@ export class TelegramBridge {
       this.deps.settingsChanged();
     }
 
-    if (trimmed) {
-      if (/^\/start(?:@\S+)?(?:\s+.*)?$/i.test(trimmed)) {
-        const generalBot = tg.generalBotId
-          ? this.deps.getBot(tg.generalBotId)
-          : undefined;
+    const replyOpts = {
+      replyToMessageId: msg.message_id,
+      ...(incomingTopicId !== undefined && {messageThreadId: incomingTopicId}),
+    };
 
-        const greeting = generalBot
-          ? `Connected to Loop. General messages go to ${generalBot.name}. Send any message to chat.`
-          : 'Connected to Loop. Assign a General bot in Settings → General → Telegram to start chatting.';
+    if (trimmed && /^\/start(?:@\S+)?(?:\s+.*)?$/i.test(trimmed)) {
+      const generalBot = tg.generalBotId
+        ? this.deps.getBot(tg.generalBotId)
+        : undefined;
 
-        await this.sendText(token, msg.chat.id, greeting, {
-          replyToMessageId: msg.message_id,
-          ...(incomingTopicId !== undefined && {
-            messageThreadId: incomingTopicId,
-          }),
-        });
+      const greeting = generalBot
+        ? `Connected to Loop. General messages go to ${generalBot.name}. Send any message to chat.`
+        : 'Connected to Loop. Assign a General bot in Settings → General → Telegram to start chatting.';
+
+      await this.sendText(token, msg.chat.id, greeting, replyOpts);
+
+      return;
+    }
+
+    // Pin both the thread and topic routing mode before any media work.
+    const resolved = this.resolveInboundTargetBot(tg, incomingTopicId);
+
+    if (!resolved) {
+      await this.sendText(
+        token,
+        msg.chat.id,
+        'No bot is currently assigned to control General. Choose a bot in Loop Settings → General → Telegram.',
+        replyOpts,
+      );
+
+      return;
+    }
+
+    let content = trimmed || caption;
+    const attachments: Attachment[] = [];
+
+    if (!trimmed && (audioMedia || hasImage)) {
+      const session = this.session;
+      const pollSignal = this.poller?.abort.signal;
+      const signal = AbortSignal.any([
+        this.mediaAbort.signal,
+        ...(pollSignal ? [pollSignal] : []),
+        AbortSignal.timeout(60_000),
+      ]);
+
+      this.startTyping(resolved.bot.id, incomingTopicId);
+
+      try {
+        if (audioMedia) {
+          content = await this.transcribeVoice(token, msg, audioMedia, signal);
+        } else {
+          const attachment = await this.saveImage(
+            token,
+            resolved.bot.threadId,
+            msg,
+            imageDocument,
+            signal,
+          );
+
+          attachments.push(attachment);
+          content = caption || '[Image attached]';
+        }
+
+        signal.throwIfAborted();
+      } catch (err) {
+        if (session !== this.session) return;
+        this.stopTyping(resolved.bot.id);
+        if (pollSignal?.aborted) return;
+        const prefix = audioMedia
+          ? "Couldn't transcribe voice message"
+          : "Couldn't process image";
+
+        const reason = sanitizeTelegramError(err, token);
+
+        if (caption) {
+          const note = audioMedia
+            ? 'Voice message could not be transcribed'
+            : 'Image could not be processed';
+
+          this.routeInboundContent(
+            resolved,
+            msg,
+            incomingTopicId,
+            `${caption}\n\n[${note}]`,
+          );
+        }
+
+        await this.sendText(
+          token,
+          msg.chat.id,
+          `${prefix}: ${reason}`,
+          replyOpts,
+        );
 
         return;
       }
-
-      await this.routeInboundContent(tg, token, msg, incomingTopicId, trimmed);
-
-      return;
     }
 
-    if (audioMedia) {
-      await this.handleVoiceMessage(
-        tg,
-        token,
+    if (content) {
+      this.routeInboundContent(
+        resolved,
         msg,
         incomingTopicId,
-        audioMedia,
+        content,
+        attachments,
       );
-
-      return;
-    }
-
-    if (hasImage) {
-      await this.handleImageMessage(
-        tg,
-        token,
-        msg,
-        incomingTopicId,
-        imageDocument,
-      );
-
-      return;
-    }
-
-    if (caption) {
-      await this.routeInboundContent(tg, token, msg, incomingTopicId, caption);
     }
   }
 
@@ -2656,7 +2719,7 @@ export class TelegramBridge {
   private resolveInboundTargetBot(
     tg: StoredTelegramSettings,
     incomingTopicId: number | undefined,
-  ): {bot: StoredBot; mapped: boolean} | undefined {
+  ): InboundTarget | undefined {
     if (incomingTopicId !== undefined) {
       const mappedBot = this.findBotByTopicId(incomingTopicId);
       if (mappedBot) return {bot: mappedBot, mapped: true};
@@ -2669,32 +2732,13 @@ export class TelegramBridge {
     return generalBot ? {bot: generalBot, mapped: false} : undefined;
   }
 
-  private async routeInboundContent(
-    tg: StoredTelegramSettings,
-    token: string,
+  private routeInboundContent(
+    resolved: InboundTarget,
     msg: TelegramMessage,
     incomingTopicId: number | undefined,
     content: string,
     attachments: Attachment[] = [],
-  ): Promise<void> {
-    const resolved = this.resolveInboundTargetBot(tg, incomingTopicId);
-
-    if (!resolved) {
-      await this.sendText(
-        token,
-        msg.chat.id,
-        'No bot is currently assigned to control General. Choose a bot in Loop Settings → General → Telegram.',
-        {
-          replyToMessageId: msg.message_id,
-          ...(incomingTopicId !== undefined && {
-            messageThreadId: incomingTopicId,
-          }),
-        },
-      );
-
-      return;
-    }
-
+  ): void {
     // Route 1: Message in a persistent per-bot topic -> directly to that bot's conversation.
     if (resolved.mapped && incomingTopicId !== undefined) {
       const inboundText = `${TELEGRAM_INBOUND_PREFIX} ${content}`;
@@ -2771,40 +2815,40 @@ export class TelegramBridge {
     this.lastInboundTopicByBot.set(resolved.bot.id, incomingTopicId);
   }
 
-  private async handleImageMessage(
-    tg: StoredTelegramSettings,
+  private async downloadMedia(
     token: string,
-    msg: TelegramMessage,
-    incomingTopicId: number | undefined,
-    imageDocument?: TelegramDocument,
-  ): Promise<void> {
-    const replyOpts = {
-      replyToMessageId: msg.message_id,
-      ...(incomingTopicId !== undefined && {messageThreadId: incomingTopicId}),
-    };
+    fileId: string,
+    signal: AbortSignal,
+  ) {
+    const file = await this.client.getFile(token, fileId, signal);
+    signal.throwIfAborted();
 
-    const resolved = this.resolveInboundTargetBot(tg, incomingTopicId);
-
-    if (!resolved) {
-      await this.sendText(
-        token,
-        msg.chat.id,
-        'No bot is currently assigned to control General. Choose a bot in Loop Settings → General → Telegram.',
-        replyOpts,
-      );
-
-      return;
+    if (
+      file.file_size !== undefined &&
+      file.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
+    ) {
+      throw new Error("File exceeds Telegram's 20 MB limit.");
     }
 
-    if (!this.deps.saveAttachment) {
-      await this.sendText(
-        token,
-        msg.chat.id,
-        "Couldn't process image: image attachments are unavailable.",
-        replyOpts,
-      );
+    if (!file.file_path) {
+      throw new Error('Telegram did not return a downloadable file path.');
+    }
 
-      return;
+    const bytes = await this.client.downloadFile(token, file.file_path, signal);
+    signal.throwIfAborted();
+
+    return {bytes, filePath: file.file_path};
+  }
+
+  private async saveImage(
+    token: string,
+    threadId: string,
+    msg: TelegramMessage,
+    imageDocument: TelegramDocument | undefined,
+    signal: AbortSignal,
+  ): Promise<Attachment> {
+    if (!this.deps.saveAttachment) {
+      throw new Error('image attachments are unavailable.');
     }
 
     let fileId: string;
@@ -2816,14 +2860,7 @@ export class TelegramBridge {
       const selected = selectTelegramPhoto(msg.photo);
 
       if ('oversized' in selected) {
-        await this.sendText(
-          token,
-          msg.chat.id,
-          "Couldn't process image: file exceeds Telegram's 20 MB limit.",
-          replyOpts,
-        );
-
-        return;
+        throw new Error("file exceeds Telegram's 20 MB limit.");
       }
 
       fileId = selected.photo.file_id;
@@ -2833,14 +2870,7 @@ export class TelegramBridge {
         imageDocument.file_size !== undefined &&
         imageDocument.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
       ) {
-        await this.sendText(
-          token,
-          msg.chat.id,
-          "Couldn't process image: file exceeds Telegram's 20 MB limit.",
-          replyOpts,
-        );
-
-        return;
+        throw new Error("file exceeds Telegram's 20 MB limit.");
       }
 
       fileId = imageDocument.file_id;
@@ -2848,180 +2878,71 @@ export class TelegramBridge {
       declaredFileName = imageDocument.file_name;
       fallbackBase = 'telegram-image';
     } else {
-      return;
+      throw new Error('Missing image file.');
     }
 
-    this.startTyping(resolved.bot.id, incomingTopicId);
-    const session = this.session;
+    const {bytes, filePath} = await this.downloadMedia(token, fileId, signal);
+    const mediaType = inferInboundImageMimeType(
+      bytes,
+      filePath,
+      declaredMimeType,
+    );
 
-    try {
-      const file = await this.client.getFile(token, fileId);
+    const name = deriveInboundImageFileName(
+      mediaType,
+      declaredFileName,
+      filePath,
+      fallbackBase,
+    );
 
-      if (
-        file.file_size !== undefined &&
-        file.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
-      ) {
-        throw new Error("File exceeds Telegram's 20 MB limit.");
-      }
-
-      if (!file.file_path) {
-        throw new Error('Telegram did not return a downloadable file path.');
-      }
-
-      const bytes = await this.client.downloadFile(token, file.file_path);
-      if (session !== this.session) return;
-      const mediaType = inferInboundImageMimeType(
-        bytes,
-        file.file_path,
-        declaredMimeType,
-      );
-
-      const name = deriveInboundImageFileName(
-        mediaType,
-        declaredFileName,
-        file.file_path,
-        fallbackBase,
-      );
-
-      const attachment = await this.deps.saveAttachment(resolved.bot.threadId, {
-        name,
-        mediaType,
-        data: new Uint8Array(bytes),
-      });
-
-      if (session !== this.session) return;
-      const body = msg.caption?.trim() || '[Image attached]';
-
-      await this.routeInboundContent(tg, token, msg, incomingTopicId, body, [
-        attachment,
-      ]);
-    } catch (err) {
-      if (session !== this.session) return;
-      this.stopTyping(resolved.bot.id);
-      const reason = sanitizeTelegramError(err, token);
-      await this.sendText(
-        token,
-        msg.chat.id,
-        `Couldn't process image: ${reason}`,
-        replyOpts,
-      );
-    }
+    return this.deps.saveAttachment(threadId, {
+      name,
+      mediaType,
+      data: new Uint8Array(bytes),
+    });
   }
 
-  private async handleVoiceMessage(
-    tg: StoredTelegramSettings,
+  private async transcribeVoice(
     token: string,
     msg: TelegramMessage,
-    incomingTopicId: number | undefined,
     media: TelegramVoice | TelegramAudio,
-  ): Promise<void> {
-    const replyOpts = {
-      replyToMessageId: msg.message_id,
-      ...(incomingTopicId !== undefined && {messageThreadId: incomingTopicId}),
-    };
-
-    const resolved = this.resolveInboundTargetBot(tg, incomingTopicId);
-
-    if (!resolved) {
-      await this.sendText(
-        token,
-        msg.chat.id,
-        'No bot is currently assigned to control General. Choose a bot in Loop Settings → General → Telegram.',
-        replyOpts,
-      );
-
-      return;
-    }
-
-    if (!this.deps.transcribe) {
-      await this.sendText(
-        token,
-        msg.chat.id,
-        NO_TRANSCRIPTION_PROVIDER_ERROR,
-        replyOpts,
-      );
-
-      return;
-    }
+    signal: AbortSignal,
+  ): Promise<string> {
+    if (!this.deps.transcribe) throw new Error(NO_TRANSCRIPTION_PROVIDER_ERROR);
 
     if (
       media.file_size !== undefined &&
       media.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
     ) {
-      await this.sendText(
-        token,
-        msg.chat.id,
-        "Couldn't transcribe voice message: file exceeds Telegram's 20 MB limit.",
-        replyOpts,
-      );
-
-      return;
+      throw new Error("file exceeds Telegram's 20 MB limit.");
     }
 
-    this.startTyping(resolved.bot.id, incomingTopicId);
-    const session = this.session;
+    const {bytes: audio} = await this.downloadMedia(
+      token,
+      media.file_id,
+      signal,
+    );
 
-    try {
-      const file = await this.client.getFile(token, media.file_id);
+    const mimeType =
+      media.mime_type ?? (msg.voice ? 'audio/ogg' : 'audio/mpeg');
 
-      if (
-        file.file_size !== undefined &&
-        file.file_size > TELEGRAM_MAX_FILE_SIZE_BYTES
-      ) {
-        throw new Error("File exceeds Telegram's 20 MB limit.");
-      }
+    const fileName = 'file_name' in media ? media.file_name : undefined;
+    const transcript = (
+      await this.deps.transcribe({
+        audio,
+        mimeType,
+        signal,
+        ...(fileName && {fileName}),
+      })
+    ).trim();
 
-      if (!file.file_path) {
-        throw new Error('Telegram did not return a downloadable file path.');
-      }
+    if (!transcript) throw new Error('no speech was detected.');
 
-      const audio = await this.client.downloadFile(token, file.file_path);
-      if (session !== this.session) return;
-      const mimeType =
-        media.mime_type ?? (msg.voice ? 'audio/ogg' : 'audio/mpeg');
+    const caption = msg.caption?.trim();
 
-      const fileName =
-        'file_name' in media && media.file_name ? media.file_name : undefined;
-
-      const transcript = (
-        await this.deps.transcribe({
-          audio,
-          mimeType,
-          ...(fileName && {fileName}),
-        })
-      ).trim();
-
-      if (session !== this.session) return;
-
-      if (!transcript) {
-        this.stopTyping(resolved.bot.id);
-        await this.sendText(
-          token,
-          msg.chat.id,
-          "Couldn't transcribe voice message: no speech was detected.",
-          replyOpts,
-        );
-
-        return;
-      }
-
-      const caption = msg.caption?.trim();
-      const body = caption
-        ? `[Voice message] ${transcript}\n\nCaption: ${caption}`
-        : `[Voice message] ${transcript}`;
-
-      await this.routeInboundContent(tg, token, msg, incomingTopicId, body);
-    } catch (err) {
-      if (session !== this.session) return;
-      this.stopTyping(resolved.bot.id);
-      const reason = sanitizeTelegramError(err, token);
-      await this.sendText(
-        token,
-        msg.chat.id,
-        `Couldn't transcribe voice message: ${reason}`,
-        replyOpts,
-      );
-    }
+    return caption
+      ? `[Voice message] ${transcript}\n\nCaption: ${caption}`
+      : `[Voice message] ${transcript}`;
   }
 
   private enqueueInboundForBot(

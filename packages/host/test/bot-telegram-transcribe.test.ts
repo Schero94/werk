@@ -194,7 +194,13 @@ test('createTelegramTranscriber uses OpenAI multipart endpoint with gpt-4o-mini-
     fileBytes: Uint8Array;
   }[] = [];
 
+  let deadline: AbortSignal | undefined;
+
   const mockFetch: typeof fetch = async (input, init) => {
+    assert.ok(init?.signal);
+    deadline ??= init.signal;
+    assert.equal(init.signal, deadline);
+
     const form = init?.body as FormData;
     const file = form.get('file') as File;
     const model = String(form.get('model'));
@@ -317,6 +323,19 @@ test('createTelegramTranscriber uses Google AI Gemini inlineData when OpenAI is 
   );
 
   assert.match(textPart?.text ?? '', /verbatim/i);
+
+  const fromEnv = createTelegramTranscriber({
+    settings: await makeSettings(),
+    env: {
+      GOOGLE_GENERATIVE_AI_API_KEY: '   ',
+      GEMINI_API_KEY: '  gemini-key  ',
+      GOOGLE_API_KEY: 'last-resort',
+    },
+    fetch: mockFetch,
+  });
+
+  await fromEnv({audio: SAMPLE_OGG, mimeType: 'audio/ogg'});
+  assert.equal(capturedApiKey, 'gemini-key');
 });
 
 test('createTelegramTranscriber uses Google Vertex ADC OAuth token and inlineData', async () => {
@@ -795,6 +814,60 @@ test('TelegramBridge transcribes paired voice and audio messages with captions, 
   }
 });
 
+test('stopping the bridge aborts OpenAI without delivering a stale caption or error', async () => {
+  let markStarted!: (signal: AbortSignal) => void;
+  const started = new Promise<AbortSignal>(resolve => {
+    markStarted = resolve;
+  });
+
+  const transcribe = createTelegramTranscriber({
+    settings: await makeSettings(),
+    env: {OPENAI_API_KEY: 'test-key'},
+    fetch: async (_, init) => {
+      const signal = init?.signal;
+      assert.ok(signal);
+      markStarted(signal);
+
+      return new Promise<Response>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        });
+      });
+    },
+  });
+
+  const h = await makeVoiceBridgeHarness({transcribe});
+
+  try {
+    await h.bridge.connect({token: BOT_TOKEN, ownerUserId: 777});
+    await h.bridge.setGeneralBot(h.bot.id);
+    const update = h.bridge.handleUpdate(BOT_TOKEN, {
+      update_id: 19,
+      message: {
+        message_id: 50,
+        from: {id: 777, is_bot: false, first_name: 'Craig'},
+        chat: {id: 777, type: 'private'},
+        date: 1700000019,
+        voice: {file_id: 'v', file_unique_id: 'u', duration: 1},
+        caption: 'Do not forward after shutdown',
+      },
+    });
+
+    const signal = await Promise.race([
+      started,
+      update.then(() => assert.fail('Expected transcription to start')),
+    ]);
+
+    h.bridge.stop();
+    assert.ok(signal.aborted);
+    await update;
+    assert.equal(h.delivered.length, 0);
+    assert.ok(!h.calls.some(c => c.method === 'sendMessage'));
+  } finally {
+    h.bridge.stop();
+  }
+});
+
 test('TelegramBridge replies with a sanitized error in Telegram when transcription or download fails', async () => {
   // 1. Transcription provider throws an error.
   const h1 = await makeVoiceBridgeHarness({
@@ -849,6 +922,7 @@ test('TelegramBridge replies with a sanitized error in Telegram when transcripti
         from: {id: 777, is_bot: false, first_name: 'Craig'},
         chat: {id: 777, type: 'private'},
         date: 1700000021,
+        caption: 'Please follow up',
         voice: {
           file_id: 'voice-52',
           file_unique_id: 'uniq-52',
@@ -857,7 +931,12 @@ test('TelegramBridge replies with a sanitized error in Telegram when transcripti
       },
     });
 
-    assert.equal(h2.delivered.length, 0);
+    assert.equal(h2.delivered.length, 1);
+    assert.equal(
+      h2.delivered[0]?.message.text,
+      `${TELEGRAM_INBOUND_PREFIX} Please follow up\n\n[Voice message could not be transcribed]`,
+    );
+
     const sent2 = h2.calls.filter(c => c.method === 'sendMessage');
     assert.equal(sent2.length, 1);
     assert.match(String(sent2[0]?.body?.text), /no speech was detected/i);

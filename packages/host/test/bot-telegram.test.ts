@@ -1852,7 +1852,12 @@ test('inbound photo with caption picks largest fitting PhotoSize, downloads byte
         },
       },
     }),
-    onDownloadFile: () => ({status: 200, body: SAMPLE_JPEG}),
+    onDownloadFile: () => {
+      // A topic unlink during download must not move the caption to General.
+      h.settings.updateTelegram(prev => prev && {...prev, botTopics: {}});
+
+      return {status: 200, body: SAMPLE_JPEG};
+    },
   });
 
   try {
@@ -2079,7 +2084,13 @@ test('oversized inbound image (>20 MB) replies with error in originating topic w
       },
     });
 
-    assert.equal(h.delivered.length, 0);
+    assert.equal(h.delivered.length, 1);
+    assert.match(
+      h.delivered[0]?.message.text ?? '',
+      /Too big\n\n\[Image could not be processed\]/,
+    );
+
+    assert.deepEqual(h.delivered[0]?.message.attachments, []);
     assert.equal(h.calls.filter(c => c.method === 'getFile').length, 0);
 
     const errSend = h.calls.find(c => c.method === 'sendMessage');
@@ -2161,7 +2172,12 @@ test('caption-only non-image media delivers caption, and image download failure 
       },
     });
 
-    assert.equal(h.delivered.length, 1);
+    assert.equal(h.delivered.length, 2);
+    assert.match(
+      h.delivered[1]?.message.text ?? '',
+      /Broken download\n\n\[Image could not be processed\]/,
+    );
+
     const errSend = h.calls.find(c => c.method === 'sendMessage');
     const errText = String(errSend?.body?.text ?? '');
     assert.ok(errText.includes("Couldn't process image:"));

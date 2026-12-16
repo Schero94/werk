@@ -127,11 +127,10 @@ function resolveTranscriptionProvider(
     }
   }
 
-  const envGoogle = (
-    env.GOOGLE_GENERATIVE_AI_API_KEY ??
-    env.GEMINI_API_KEY ??
-    env.GOOGLE_API_KEY
-  )?.trim();
+  const envGoogle =
+    env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+    env.GEMINI_API_KEY?.trim() ||
+    env.GOOGLE_API_KEY?.trim();
 
   if (envGoogle) return {kind: 'google', apiKey: envGoogle};
 
@@ -204,7 +203,14 @@ async function transcribeWithOpenAI(
   const mimeType = normalizeAudioMimeType(input.mimeType);
   const fileName = input.fileName?.trim() || filenameForMimeType(mimeType);
 
+  // Both models share one deadline, including response body reads.
+  const timeout = AbortSignal.timeout(60_000);
+  const signal = input.signal
+    ? AbortSignal.any([input.signal, timeout])
+    : timeout;
+
   const attempt = async (model: string): Promise<Response> => {
+    signal.throwIfAborted();
     const form = new FormData();
     const copy = new Uint8Array(input.audio);
     form.append('file', new Blob([copy], {type: mimeType}), fileName);
@@ -218,10 +224,10 @@ async function transcribeWithOpenAI(
           Authorization: `Bearer ${provider.apiKey}`,
         },
         body: form,
-        ...(input.signal && {signal: input.signal}),
+        signal,
       });
     } catch (err) {
-      if (input.signal?.aborted) throw err;
+      signal.throwIfAborted();
       const reason = scrubProviderError(
         err instanceof Error ? err.message : String(err),
         provider.apiKey,
