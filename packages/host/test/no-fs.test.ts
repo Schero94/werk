@@ -32,6 +32,8 @@ const ALLOWED: Record<string, string> = {
   'threads/review.ts': 'blobs',
   'stores/workspace/thread-files.ts': 'blobs',
   'stores/skill-store.ts': "blobs: skills' folders the agent runs scripts from",
+  'skills/skill-sources.ts':
+    'git and local folders: clones skill repositories and scans local skill folders on disk',
   'composition/bots.ts': "blobs: bots' attached files",
   'bots/move-automations.ts':
     "host: an older app's automations.json, moved into bots once",

@@ -4,6 +4,7 @@ import {
   FlaskConicalIcon,
   MonitorIcon,
   PlugIcon,
+  SparklesIcon,
   TerminalIcon,
 } from 'lucide-react';
 
@@ -59,6 +60,15 @@ export const SETTINGS_TABS = [
       'Add connections to give the agent more tools. Workspaces can add their own or turn these off.',
     keywords:
       'connect connections integrations tools servers slack notion linear github sentry jira google drive',
+  },
+  {
+    id: 'skills',
+    label: 'Skills',
+    icon: SparklesIcon,
+    blurb:
+      'Connect Git repositories or local folders to give n8n Loop reusable instructions and workflows.',
+    keywords:
+      'skills plugins marketplace git repo repository folder claude codex cursor instructions workflows',
   },
   {
     id: 'cloud',

@@ -14,6 +14,7 @@ import {
   ModelsTab,
 } from './models-tab';
 import {SETTINGS_TABS, type SettingsTabId} from './settings-tabs';
+import {SkillsTab} from './skills-tab';
 import {TerminalTab} from './terminal-tab';
 import {UpdatesTab} from './updates-tab';
 
@@ -76,6 +77,7 @@ export function SettingsPage({
           <AgentTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}
         {tab === 'mcp' && <McpPanel />}
+        {tab === 'skills' && <SkillsTab blurb={current.blurb} />}
         {tab === 'cloud' && (
           <CloudTab settings={settings} blurb={current.blurb} onSave={onSave} />
         )}

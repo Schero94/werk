@@ -81,6 +81,7 @@ import {modelPrice} from './model-price';
 import {resolveRuntime} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
+import {SkillSourcesService} from './skills/skill-sources';
 import {sandboxMounts, type StoredWorktree} from './sources';
 import {ScratchpadStore} from './stores/scratchpad-store';
 import type {SettingsStore} from './stores/settings-store';
@@ -172,6 +173,8 @@ export class AppContext {
   readonly dreamer!: Dreamer;
   /** Skills the agent learned for each project, kept in the data folder rather than the repository. */
   readonly learnedSkills!: SkillStores;
+  /** External skill sources (git repositories and local folders) configured by the user. */
+  readonly skillSources: SkillSourcesService;
   /** Records how each use of a skill went, for the daily pass. */
   readonly skillWatch!: SkillWatch;
   /** The single gate for background memory writes, and the triggers that feed it. */
@@ -319,6 +322,8 @@ export class AppContext {
     this.themeChoices = new ThemeChoices(
       join(env.dataDir, 'canvas-themes.json'),
     );
+
+    this.skillSources = new SkillSourcesService(env.dataDir, env.homeDir);
 
     this.attention = new ThreadAttention(
       store,
@@ -1059,6 +1064,7 @@ export class AppContext {
       memoryModel: (projectId, threadId) =>
         ctx.runtime(projectId, threadId).memoryModel,
       skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
+      extraSkillRoots: () => ctx.skillSources.extraRoots(),
       learnedFor: projectId => ctx.learnedFor(projectId),
     });
 

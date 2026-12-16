@@ -224,6 +224,7 @@ export {
   frontmatter,
   listSkills,
   parseSkill,
+  type SkillRoot,
   skillRoots,
 } from './skills/skills.ts';
 export {

@@ -12,7 +12,12 @@ import {
 import {z} from 'zod';
 
 import type {LearnedSkills} from '../../../skills/learned.ts';
-import {frontmatter, listSkills, skillRoots} from '../../../skills/skills.ts';
+import {
+  frontmatter,
+  listSkills,
+  type SkillRoot,
+  skillRoots,
+} from '../../../skills/skills.ts';
 import type {ToolProvider} from '../providers.ts';
 import {
   clip,
@@ -126,16 +131,26 @@ export async function skillsForSession(
   },
   remote?: RemoteSkillSource,
   extraSkills?: readonly ExtraSkill[],
+  extraGlobalRoots?:
+    | readonly SkillRoot[]
+    | (() => readonly SkillRoot[] | Promise<readonly SkillRoot[]>),
 ): Promise<ToolProvider> {
-  const scanLocal = () =>
-    scanSkills(
+  const scanLocal = async () => {
+    const extra =
+      typeof extraGlobalRoots === 'function'
+        ? await extraGlobalRoots()
+        : extraGlobalRoots;
+
+    return scanSkills(
       projectDirs,
       home,
       appDir,
       learned?.store.dir,
       sandbox,
+      extra,
       extraSkills,
     );
+  };
 
   const scanAll = async () => {
     const [local, remoteList] = await Promise.all([
@@ -531,11 +546,19 @@ export async function scanSkills(
   appDir?: string,
   learnedDir?: string,
   sandbox?: SkillSandbox,
+  extraGlobalRoots?: readonly SkillRoot[],
   extraSkills?: readonly SkillInfo[],
 ): Promise<Map<string, SkillInfo>> {
   const {skills} = await listSkills(
     null,
-    skillRoots(projectDirs, home, appDir, learnedDir, sandbox),
+    skillRoots(
+      projectDirs,
+      home,
+      appDir,
+      learnedDir,
+      sandbox,
+      extraGlobalRoots,
+    ),
   );
 
   const byName = new Map<string, SkillInfo>();

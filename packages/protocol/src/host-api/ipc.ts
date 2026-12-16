@@ -25,9 +25,14 @@ import {
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
   SettingsRequest,
+  AddSkillSourceInput,
+  InspectSkillRepoInput,
+  type InspectSkillRepoResult,
   SkillOpen,
+  type SkillSourcesView,
   SkillsQuery,
   type SkillsView,
+  UpdateSkillSourceInput,
   type UsageRecord,
 } from '../index.ts';
 import {
@@ -727,6 +732,21 @@ export const invokes = {
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
+  skillSources: returns<SkillSourcesView>()(none),
+  inspectSkillRepo: returns<InspectSkillRepoResult>()(
+    z.tuple([InspectSkillRepoInput]),
+  ),
+  addSkillSource: returns<SkillSourcesView>()(z.tuple([AddSkillSourceInput])),
+  updateSkillSource: returns<SkillSourcesView>()(
+    z.tuple([UpdateSkillSourceInput]),
+  ),
+  removeSkillSource: returns<SkillSourcesView>()(z.tuple([z.string().min(1)])),
+  syncSkillSource: returns<SkillSourcesView>()(
+    z.tuple([z.string().min(1).optional()]),
+  ),
+  dismissDetectedSkillSource: returns<SkillSourcesView>()(
+    z.tuple([z.string().min(1)]),
+  ),
   /** Themes the user added: each folder in `~/.n8n-loop/themes` with a `theme.css`, by name. Read-only. */
   themes: returns<UserTheme[]>()(none),
   /** Shows the themes folder in Finder, making it with an example theme the first time. */

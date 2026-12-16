@@ -4,7 +4,10 @@ import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {requireDesktop} from '../env';
 
-type SkillDeps = Pick<AppContext, 'cloud' | 'env' | 'learnedFor' | 'projectAt'>;
+type SkillDeps = Pick<
+  AppContext,
+  'cloud' | 'env' | 'learnedFor' | 'projectAt' | 'skillSources'
+>;
 
 /** The skills a project's threads see; in a worktree, its folders' skills come from the worktree's copies. */
 async function skillsFor(
@@ -29,21 +32,35 @@ async function skillsFor(
     }
   }
 
+  const extraRoots = await ctx.skillSources.extraRoots();
+
   return listSkills(
     project?.id ?? null,
     skillRoots(
       project?.dirs ?? [],
-      undefined,
+      ctx.env.homeDir,
       ctx.env.appSkillsDir,
       projectId ? ctx.learnedFor(projectId)?.dir : undefined,
       sandbox,
+      extraRoots,
     ),
   );
 }
 
 export function skillHandlers(
   ctx: SkillDeps,
-): Pick<Handlers, 'skills' | 'openSkill'> {
+): Pick<
+  Handlers,
+  | 'skills'
+  | 'openSkill'
+  | 'skillSources'
+  | 'inspectSkillRepo'
+  | 'addSkillSource'
+  | 'updateSkillSource'
+  | 'removeSkillSource'
+  | 'syncSkillSource'
+  | 'dismissDetectedSkillSource'
+> {
   return {
     async skills({projectId, worktreeId}) {
       return skillsFor(ctx, projectId, worktreeId);
@@ -57,6 +74,27 @@ export function skillHandlers(
       if (action === 'reveal') return shell.showItemInFolder(file);
       const error = await shell.openPath(file);
       if (error) throw new Error(error);
+    },
+    async skillSources() {
+      return ctx.skillSources.view();
+    },
+    async inspectSkillRepo({url}) {
+      return ctx.skillSources.inspectRepo(url);
+    },
+    async addSkillSource(input) {
+      return ctx.skillSources.addSource(input);
+    },
+    async updateSkillSource(input) {
+      return ctx.skillSources.updateSource(input);
+    },
+    async removeSkillSource(id) {
+      return ctx.skillSources.removeSource(id);
+    },
+    async syncSkillSource(id) {
+      return ctx.skillSources.syncSource(id);
+    },
+    async dismissDetectedSkillSource(id) {
+      return ctx.skillSources.dismissDetected(id);
     },
   };
 }

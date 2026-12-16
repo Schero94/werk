@@ -86,6 +86,7 @@ export function showNotice({
     existing.revision += 1;
     existing.remaining = finiteDuration ?? null;
     existing.startedAt = null;
+    entries = [existing, ...entries.filter(e => e !== existing)];
     scheduleTimer(existing);
     emit();
 

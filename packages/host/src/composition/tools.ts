@@ -104,6 +104,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       remote: reviewer
         ? undefined
         : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
+      extraGlobalRoots: () => ctx.skillSources.extraRoots(),
     };
 
     const [mcp, memory] = await Promise.all([
@@ -180,6 +181,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         s.callbacks,
         undefined,
         s.extraSkills,
+        s.extraGlobalRoots,
       );
 
       return mergeProviders(subagents, skills, review);

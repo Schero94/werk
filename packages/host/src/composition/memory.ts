@@ -1,4 +1,4 @@
-import {scanSkills} from '@n8n-loop/core';
+import {scanSkills, type SkillRoot} from '@n8n-loop/core';
 import {
   type MemoryEntry,
   type MemoryScope,
@@ -37,6 +37,8 @@ export interface MemoryDeps {
   ): ReturnType<AppContext['runtime']>['memoryModel'];
   /** The project's folders, where its skills folders live. */
   skillDirs(projectId: string): readonly string[];
+  /** Extra global skill roots from configured skill sources. */
+  extraSkillRoots?(): Promise<readonly SkillRoot[]>;
   /** The project's learned skills; none while its memory is off. */
   learnedFor(projectId: string): ReturnType<AppContext['learnedFor']>;
 }
@@ -147,8 +149,11 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
         ...(
           await scanSkills(
             deps.skillDirs(project.id),
-            undefined,
+            env.homeDir,
             env.appSkillsDir,
+            undefined,
+            undefined,
+            await deps.extraSkillRoots?.(),
           )
         ).values(),
       ].map(s => ({name: s.name, description: s.description}));

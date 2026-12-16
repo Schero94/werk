@@ -36,6 +36,7 @@ export function skillRoots(
   appDir?: string,
   learnedDir?: string,
   sandbox?: Pick<Sandbox, 'mounts' | 'readDir' | 'readFile'>,
+  extraGlobalRoots?: readonly SkillRoot[],
 ): SkillRoot[] {
   const tilde = (p: string) =>
     home !== null && (p === home || p.startsWith(home + path.sep))
@@ -48,7 +49,10 @@ export function skillRoots(
       ? [{dir: appDir, scope: 'app' as const, label: APP_SKILLS_LABEL}]
       : []),
     ...(home !== null
-      ? [{dir: globalDir, scope: 'global' as const, label: tilde(globalDir)}]
+      ? [
+          {dir: globalDir, scope: 'global' as const, label: tilde(globalDir)},
+          ...(extraGlobalRoots ?? []),
+        ]
       : []),
     ...(learnedDir
       ? [
