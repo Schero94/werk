@@ -6,8 +6,6 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 import {
-  ChevronDownIcon,
-  ChevronRightIcon,
   ClockIcon,
   Columns3Icon,
   FolderGit2Icon,
@@ -16,7 +14,7 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import {type ReactNode, useEffect, useMemo, useRef, useState} from 'react';
+import {type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {ComposeIcon, MoreIcon, TerminalIcon} from '@/components/icons';
 import {
@@ -60,7 +58,13 @@ import {
 } from './project-places';
 import {ProjectMenu} from './project-section';
 import {ProjectThreads} from './project-threads';
-import {SidebarAction, SidebarScroll, SidebarTop} from './sidebar-parts';
+import {
+  SidebarAction,
+  SidebarFold,
+  SidebarFoldRow,
+  SidebarScroll,
+  SidebarTop,
+} from './sidebar-parts';
 import {ThreadGroupItems} from './thread-group-items';
 import {groupContains, groupPlaceThreads} from './thread-groups';
 import {ThreadListRow} from './thread-list-row';
@@ -543,14 +547,8 @@ export function HomeColumn({
   onOpenThread?: () => void;
 }): ReactNode {
   const [limit, setLimit] = useState(RECENT_PAGE);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [mergedOpen, setMergedOpen] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (searchOpen) searchInputRef.current?.focus();
-  }, [searchOpen]);
+  const [closedOpen, setClosedOpen] = useState(false);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -595,10 +593,10 @@ export function HomeColumn({
     return {activeRecent: active, mergedRecent: merged, states};
   }, [recent, projectById, refreshed]);
 
-  const mergedExpanded = mergedOpen || Boolean(normalizedQuery);
+  const closedExpanded = closedOpen || Boolean(normalizedQuery);
   const archiveOrder = useMemo(
-    () => (mergedExpanded ? [...activeRecent, ...mergedRecent] : activeRecent),
-    [activeRecent, mergedRecent, mergedExpanded],
+    () => (closedExpanded ? [...activeRecent, ...mergedRecent] : activeRecent),
+    [activeRecent, mergedRecent, closedExpanded],
   );
 
   useArchiveOrder(archiveOrder);
@@ -718,78 +716,57 @@ export function HomeColumn({
         className="h-10"
         title="Recent"
         icon={
-          <span className="flex size-4 shrink-0 items-center justify-center text-muted-ink">
-            <ClockIcon size={14} />
+          <span
+            aria-hidden
+            className="-mx-px flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-hairline-soft/75 text-body-strong ring-1 ring-inset ring-hairline"
+          >
+            <ClockIcon size={11} strokeWidth={2.1} />
           </span>
         }
         actions={
-          <>
-            <SidebarAction
-              aria-label="Filter threads"
-              title="Filter threads"
-              aria-pressed={searchOpen}
-              onClick={() => {
-                setSearchOpen(v => {
-                  if (v) setQuery('');
-
-                  return !v;
-                });
-              }}
-              className={
-                searchOpen
-                  ? 'bg-selected text-ink hover:bg-selected'
-                  : undefined
+          onNewThread && (
+            // The new thread view keeps the button lit.
+            <NewThreadAction
+              active={
+                workspace.activeProjectId !== null &&
+                workspace.activeThreadId === null &&
+                !workspace.overview &&
+                !workspace.board
               }
-            >
-              <SearchIcon size={13} />
-            </SidebarAction>
-            {onNewThread && (
-              // The new thread view keeps the button lit.
-              <NewThreadAction
-                active={
-                  workspace.activeProjectId !== null &&
-                  workspace.activeThreadId === null &&
-                  !workspace.overview &&
-                  !workspace.board
-                }
-                onClick={onNewThread}
-              />
-            )}
-          </>
+              onClick={onNewThread}
+            />
+          )
         }
       />
-      {searchOpen && (
-        <div className="shrink-0 px-2.5 pb-1.5">
-          <div className="flex h-7 items-center gap-1.5 rounded-(--radius-sm) border border-hairline-soft bg-surface/60 px-2">
-            <SearchIcon size={12} className="shrink-0 text-muted-soft" />
-            <input
-              ref={searchInputRef}
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Escape') {
-                  setQuery('');
-                  setSearchOpen(false);
-                }
-              }}
-              placeholder="Filter threads..."
-              aria-label="Filter threads"
-              className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-muted-soft"
-            />
-            {query && (
-              <button
-                type="button"
-                aria-label="Clear filter"
-                onClick={() => setQuery('')}
-                className="cursor-pointer text-muted-soft hover:text-ink"
-              >
-                <XIcon size={11} />
-              </button>
-            )}
-          </div>
+      <div className="shrink-0 border-b border-hairline-soft px-2 pb-2">
+        <div className="flex h-7 items-center gap-1.5 rounded-(--radius-sm) bg-hairline-soft/40 px-2 transition-colors duration-(--duration-fast) hover:bg-floor-hover/70 focus-within:bg-surface focus-within:ring-1 focus-within:ring-hairline">
+          <SearchIcon size={12} className="shrink-0 text-muted-soft" />
+          <input
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                setQuery('');
+                e.currentTarget.blur();
+              }
+            }}
+            placeholder="Filter threads..."
+            aria-label="Filter threads"
+            className="min-w-0 flex-1 bg-transparent text-[12px] text-ink outline-none placeholder:text-muted-soft"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="Clear filter"
+              onClick={() => setQuery('')}
+              className="cursor-pointer text-muted-soft hover:text-ink"
+            >
+              <XIcon size={11} />
+            </button>
+          )}
         </div>
-      )}
-      <SidebarScroll className="pt-0.5">
+      </div>
+      <SidebarScroll className="pt-1">
         <ul className="flex flex-col gap-px empty:hidden">
           {drafts.map((d, i) => (
             <DraftItem
@@ -829,28 +806,23 @@ export function HomeColumn({
               className="mt-px px-2"
             />
             {mergedRecent.length > 0 && (
-              <div className="mt-2 border-t border-hairline-soft/60 pt-1.5">
-                <button
-                  type="button"
-                  aria-expanded={mergedExpanded}
-                  onClick={() => setMergedOpen(v => !v)}
-                  className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 text-[11px] font-medium text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
-                >
-                  {mergedExpanded ? (
-                    <ChevronDownIcon size={12} />
-                  ) : (
-                    <ChevronRightIcon size={12} />
+              <div className="mt-2 -ml-2 border-t border-hairline-soft pt-1 pl-2">
+                <div className="opacity-[0.72] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none dark:opacity-[0.52] dark:hover:opacity-[0.92] dark:focus-within:opacity-[0.92]">
+                  <SidebarFoldRow>
+                    <SidebarFold
+                      open={closedExpanded}
+                      count={mergedRecent.length}
+                      onClick={() => setClosedOpen(v => !v)}
+                    >
+                      Closed
+                    </SidebarFold>
+                  </SidebarFoldRow>
+                  {closedExpanded && (
+                    <ul className="flex flex-col gap-px">
+                      {mergedRecent.map(renderThreadRow)}
+                    </ul>
                   )}
-                  <span>Merged</span>
-                  <span className="ml-auto tabular-nums">
-                    {mergedRecent.length}
-                  </span>
-                </button>
-                {mergedExpanded && (
-                  <ul className="mt-0.5 flex flex-col gap-px">
-                    {mergedRecent.map(renderThreadRow)}
-                  </ul>
-                )}
+                </div>
               </div>
             )}
           </>
