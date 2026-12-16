@@ -88,7 +88,7 @@ import {
   Composer,
   ComposerControls,
   ComposerDock,
-  ConflictTab,
+  ConflictGate,
   GitQueueBar,
   QueueBar,
   StaleBranchTab,
@@ -203,6 +203,7 @@ import {
   newThreadKey,
   type Place,
   placeKey,
+  resolveConflictsRequest,
   returnToPlace,
   samePlace,
 } from '@/lib/places';
@@ -2137,236 +2138,307 @@ export function App() {
     return message;
   };
 
-  const composer = (docked: boolean) => (
-    <Composer
-      draftKey={draftKey}
-      docked={docked}
-      focusOnMount={!session?.threadId}
-      skills={skillsView?.skills}
-      mentions={{
-        chat: openBotOf ? 'bot' : 'project',
-        projectId: session.projectId,
-        threadId: session.threadId,
-      }}
-      placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
-      // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
-      sameHint={Boolean(openBotOf)}
-      bot={Boolean(openBotOf)}
-      disabled={!ready}
-      running={transcript.running}
-      awaiting={awaitingUser(transcript.items)}
-      whileRunning={settings?.messageWhileRunning}
-      sending={sending}
-      restored={restored}
-      onRestored={clearRestored}
-      onComposingChange={openBotOf ? undefined : setThreadComposing}
-      attachments={attachments}
-      onSend={(text, files) => void send(withComments(text), files)}
-      // A blank thread has no turn to wait for, so only a real one queues.
-      onQueue={
-        session.threadId
-          ? (text, files) => void queue(withComments(text), files)
-          : undefined
+  const workspaceLine =
+    project && !openBotOf ? (
+      <WorkspaceLine
+        project={project}
+        sourceNames={sourceNames}
+        worktreeId={placeWorktreeId}
+        placement={placement}
+        // Only a blank thread can still change where it runs.
+        placements={session.threadId ? undefined : workspace.placements}
+        onPlacement={p => void host.newThread(project.id, undefined, p)}
+        onPlace={
+          session.threadId
+            ? undefined
+            : id => void host.newThread(project.id, id ?? undefined, placement)
+        }
+        onNewWorktree={
+          canNewWorktree(project.id)
+            ? () => requestNewWorktree(project.id)
+            : undefined
+        }
+        onGoToWorktree={id =>
+          void returnToPlace(workspace.threads, {
+            projectId: project.id,
+            worktreeId: id,
+            placement,
+          })
+        }
+        onOpenTerminal={shells ? tabs.showTerminal : undefined}
+        // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
+        // now. A fork's copied turns are its source's spend, not this thread's.
+        cost={threadCost(session.spend)}
+        onShowCost={() => {
+          threadContext.selectFromEnd(0);
+          openPage({kind: 'context'});
+        }}
+      />
+    ) : null;
+
+  const conflictBlocked = Boolean(
+    !readOnlyLocal &&
+    !openBotOf &&
+    conflicts.active &&
+    conflicts.state &&
+    place,
+  );
+
+  // True when this thread's active turn was kicked off specifically to resolve conflicts.
+  const resolvingConflicts =
+    (transcript.running || sending) &&
+    (() => {
+      for (let i = transcript.items.length - 1; i >= 0; i--) {
+        const item = transcript.items[i];
+
+        if (item?.kind === 'user' && !item.steered) {
+          return item.intent?.kind === 'resolve';
+        }
       }
-      onBtw={session.threadId ? askBtw : undefined}
-      tray={
-        threadComments && (
-          <ThreadCommentsContext.Provider value={threadComments}>
-            <CommentsTray />
-          </ThreadCommentsContext.Provider>
-        )
-      }
-      comments={pendingComments}
-      onStop={stop}
-      left={
-        openBotOf ? undefined : (
-          <ComposerControls
-            settings={settings}
-            session={session}
-            onSettings={setSettings}
-            openModelSignal={modelPickerTick}
-            onAddModel={() => {
-              setSettingsTab('models');
-              openSettings();
-            }}
-          />
-        )
-      }
-      above={
-        <>
-          {openBotOf ? (
-            // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
-            // show in the conversation, as sent.
-            <>
-              <BtwCard btw={btw} onDismiss={dismissBtw} />
-              <BotRequestsScope
-                bot={openBotOf}
-                view={botsView}
-                threads={workspace.threads}
-              >
-                <RequestsLine
-                  requests={botRequests}
-                  open={requestsOpen && botPanelTab === 'requests'}
-                  onOpen={() => {
-                    const showing = requestsOpen && botPanelTab === 'requests';
-                    setBotPanelTab('requests');
-                    setRequestsOpen(!showing);
-                  }}
-                />
-              </BotRequestsScope>
-              <QueueBar
-                queued={queued.filter(m => !m.steering)}
-                running={transcript.running}
-                held={false}
-                threads={workspace.threads}
-                projects={workspace.projects}
-                onAction={(id, action) => void actOnQueued(id, action)}
-              />
-            </>
-          ) : (
-            <>
-              <BtwCard btw={btw} onDismiss={dismissBtw} />
-              {/* First, so the commands stack above the queue and changes like the other tabs. */}
-              <JobBar items={transcript.items} />
-              <CloudProgressBar progress={cloudProgress} />
-              <GitQueueBar
-                jobs={where.gitJobs}
-                threads={where.gitThreads}
-                threadId={session.threadId}
-                onAction={(id, action) =>
-                  void host
-                    .gitJob(id, action)
-                    .catch((err: unknown) => console.error(err))
-                }
-              />
-              <QueueBar
-                queued={queued}
-                botQueuePaused={botQueueState.paused}
-                botQueuePauseReason={botQueueState.reason}
-                running={transcript.running}
-                held={where.gitJobs.length > 0}
-                threads={workspace.threads}
-                projects={workspace.projects}
-                onAction={(id, action) => void actOnQueued(id, action)}
-                onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
-              />
-              {placeWorktreeId === null && !readOnlyLocal && currentProject && (
-                <StaleBranchTab
-                  projectId={currentProject.id}
-                  placement={placement}
-                  status={checkoutGit}
-                  busy={where.gitThreads.some(t => t.status !== 'idle')}
-                  pullQueued={where.gitJobs.some(j => j.kind === 'pull')}
-                  integration={
-                    conflicts.state?.checkouts.find(c => c.operation)
-                      ?.operation ?? null
-                  }
-                  autoPull={settings.autoPullDefaultBranch}
-                  onAutoPull={async on => {
-                    setSettings(
-                      await host.updateSettings({autoPullDefaultBranch: on}),
-                    );
-                  }}
-                  onRefresh={checkoutGit?.reload}
-                />
-              )}
-              {!readOnlyLocal &&
-                conflicts.active &&
-                !showingConflicts &&
-                place && (
-                  <ConflictTab
-                    state={conflicts.state}
-                    count={conflicts.count}
-                    onResolve={() => openConflicts(place)}
-                  />
-                )}
-              <ChangesBar
-                // A commit queued behind one thread's run mustn't go off in another thread.
-                key={session.threadId ?? 'new'}
-                changes={changes}
-                diffs={diffs}
-                git={git}
-                running={transcript.running}
-                onOpen={openChanges}
-                // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
-                onAskAgent={({text, intent}) => void askAgent(text, intent)}
-                agentCommitAsked={
-                  agentCommitAsked !== null &&
-                  agentCommitAsked === session.threadId
-                }
-                onAgentCommitSeen={() => setAgentCommitAsked(null)}
-                onCommitted={() => closePage('changes')}
-                threadId={session.threadId}
-              />
-            </>
-          )}
-          {contextOpen && session.contextWindow ? (
-            <ContextPanel
-              contextTokens={transcript.contextTokens}
-              contextWindow={session.contextWindow}
-              breakdown={transcript.contextBreakdown}
-              onNewChat={openBotOf ? undefined : newThread}
-              onShowDetails={() => {
-                setContextOpen(false);
-                openPage({kind: 'context'});
+
+      return false;
+    })();
+
+  const askAgentToResolveConflicts = () => {
+    telemetry.track('conflict_resolved', {resolution: 'agent'});
+    const checkouts = conflicts.state?.checkouts ?? [];
+    const paths = checkouts.flatMap(c => c.files.map(f => f.path));
+    const operation = checkouts.find(c => c.operation)?.operation ?? undefined;
+
+    const req = resolveConflictsRequest(paths, operation);
+    void askAgent(req.text, req.intent);
+  };
+
+  const composer = (docked: boolean) =>
+    conflictBlocked && conflicts.state && place ? (
+      <ConflictGate
+        state={conflicts.state}
+        count={conflicts.count}
+        running={transcript.running || sending}
+        resolving={resolvingConflicts}
+        otherThread={where.activeOtherThread}
+        disabled={!ready}
+        docked={docked}
+        above={
+          <>
+            <JobBar items={transcript.items} />
+            <CloudProgressBar progress={cloudProgress} />
+            <GitQueueBar
+              jobs={where.gitJobs}
+              threads={where.gitThreads}
+              threadId={session.threadId}
+              onAction={(id, action) =>
+                void host
+                  .gitJob(id, action)
+                  .catch((err: unknown) => console.error(err))
+              }
+            />
+            <QueueBar
+              queued={queued}
+              botQueuePaused={botQueueState.paused}
+              botQueuePauseReason={botQueueState.reason}
+              running={transcript.running}
+              held={where.gitJobs.length > 0}
+              threads={workspace.threads}
+              projects={workspace.projects}
+              onAction={(id, action) => void actOnQueued(id, action)}
+              onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
+            />
+          </>
+        }
+        below={workspaceLine}
+        onResolve={() => openConflicts(place)}
+        onAskAgent={askAgentToResolveConflicts}
+        onStop={stop}
+        onOpenOtherThread={id => void host.openThread(id)}
+      />
+    ) : (
+      <Composer
+        draftKey={draftKey}
+        docked={docked}
+        focusOnMount={!session?.threadId}
+        skills={skillsView?.skills}
+        mentions={{
+          chat: openBotOf ? 'bot' : 'project',
+          projectId: session.projectId,
+          threadId: session.threadId,
+        }}
+        placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
+        // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
+        sameHint={Boolean(openBotOf)}
+        bot={Boolean(openBotOf)}
+        disabled={!ready}
+        running={transcript.running}
+        awaiting={awaitingUser(transcript.items)}
+        whileRunning={settings?.messageWhileRunning}
+        sending={sending}
+        restored={restored}
+        onRestored={clearRestored}
+        onComposingChange={openBotOf ? undefined : setThreadComposing}
+        attachments={attachments}
+        onSend={(text, files) => void send(withComments(text), files)}
+        // A blank thread has no turn to wait for, so only a real one queues.
+        onQueue={
+          session.threadId
+            ? (text, files) => void queue(withComments(text), files)
+            : undefined
+        }
+        onBtw={session.threadId ? askBtw : undefined}
+        tray={
+          threadComments && (
+            <ThreadCommentsContext.Provider value={threadComments}>
+              <CommentsTray />
+            </ThreadCommentsContext.Provider>
+          )
+        }
+        comments={pendingComments}
+        onStop={stop}
+        left={
+          openBotOf ? undefined : (
+            <ComposerControls
+              settings={settings}
+              session={session}
+              onSettings={setSettings}
+              openModelSignal={modelPickerTick}
+              onAddModel={() => {
+                setSettingsTab('models');
+                openSettings();
               }}
             />
-          ) : null}
-        </>
-      }
-      right={
-        <>
-          {session.contextWindow ? (
-            <ContextToggle
-              contextTokens={transcript.contextTokens}
-              contextWindow={session.contextWindow}
-              open={contextOpen}
-              onToggle={() => setContextOpen(open => !open)}
-            />
-          ) : null}
-        </>
-      }
-      below={
-        project && !openBotOf ? (
-          <WorkspaceLine
-            project={project}
-            sourceNames={sourceNames}
-            worktreeId={placeWorktreeId}
-            placement={placement}
-            // Only a blank thread can still change where it runs.
-            placements={session.threadId ? undefined : workspace.placements}
-            onPlacement={p => void host.newThread(project.id, undefined, p)}
-            onPlace={
-              session.threadId
-                ? undefined
-                : id =>
-                    void host.newThread(project.id, id ?? undefined, placement)
-            }
-            onNewWorktree={
-              canNewWorktree(project.id)
-                ? () => requestNewWorktree(project.id)
-                : undefined
-            }
-            onGoToWorktree={id =>
-              void returnToPlace(workspace.threads, {
-                projectId: project.id,
-                worktreeId: id,
-                placement,
-              })
-            }
-            onOpenTerminal={shells ? tabs.showTerminal : undefined}
-            // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
-            // now. A fork's copied turns are its source's spend, not this thread's.
-            cost={threadCost(session.spend)}
-            onShowCost={() => {
-              threadContext.selectFromEnd(0);
-              openPage({kind: 'context'});
-            }}
-          />
-        ) : null
-      }
-    />
-  );
+          )
+        }
+        above={
+          <>
+            {openBotOf ? (
+              // Only what the user still has to act on: messages waiting for the bot to finish. Ones handed to it already
+              // show in the conversation, as sent.
+              <>
+                <BtwCard btw={btw} onDismiss={dismissBtw} />
+                <BotRequestsScope
+                  bot={openBotOf}
+                  view={botsView}
+                  threads={workspace.threads}
+                >
+                  <RequestsLine
+                    requests={botRequests}
+                    open={requestsOpen && botPanelTab === 'requests'}
+                    onOpen={() => {
+                      const showing =
+                        requestsOpen && botPanelTab === 'requests';
+                      setBotPanelTab('requests');
+                      setRequestsOpen(!showing);
+                    }}
+                  />
+                </BotRequestsScope>
+                <QueueBar
+                  queued={queued.filter(m => !m.steering)}
+                  running={transcript.running}
+                  held={false}
+                  threads={workspace.threads}
+                  projects={workspace.projects}
+                  onAction={(id, action) => void actOnQueued(id, action)}
+                />
+              </>
+            ) : (
+              <>
+                <BtwCard btw={btw} onDismiss={dismissBtw} />
+                {/* First, so the commands stack above the queue and changes like the other tabs. */}
+                <JobBar items={transcript.items} />
+                <CloudProgressBar progress={cloudProgress} />
+                <GitQueueBar
+                  jobs={where.gitJobs}
+                  threads={where.gitThreads}
+                  threadId={session.threadId}
+                  onAction={(id, action) =>
+                    void host
+                      .gitJob(id, action)
+                      .catch((err: unknown) => console.error(err))
+                  }
+                />
+                <QueueBar
+                  queued={queued}
+                  botQueuePaused={botQueueState.paused}
+                  botQueuePauseReason={botQueueState.reason}
+                  running={transcript.running}
+                  held={where.gitJobs.length > 0}
+                  threads={workspace.threads}
+                  projects={workspace.projects}
+                  onAction={(id, action) => void actOnQueued(id, action)}
+                  onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
+                />
+                {placeWorktreeId === null &&
+                  !readOnlyLocal &&
+                  currentProject && (
+                    <StaleBranchTab
+                      projectId={currentProject.id}
+                      placement={placement}
+                      status={checkoutGit}
+                      busy={where.gitThreads.some(t => t.status !== 'idle')}
+                      pullQueued={where.gitJobs.some(j => j.kind === 'pull')}
+                      integration={
+                        conflicts.state?.checkouts.find(c => c.operation)
+                          ?.operation ?? null
+                      }
+                      autoPull={settings.autoPullDefaultBranch}
+                      onAutoPull={async on => {
+                        setSettings(
+                          await host.updateSettings({
+                            autoPullDefaultBranch: on,
+                          }),
+                        );
+                      }}
+                      onRefresh={checkoutGit?.reload}
+                    />
+                  )}
+                <ChangesBar
+                  // A commit queued behind one thread's run mustn't go off in another thread.
+                  key={session.threadId ?? 'new'}
+                  changes={changes}
+                  diffs={diffs}
+                  git={git}
+                  running={transcript.running}
+                  onOpen={openChanges}
+                  // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+                  onAskAgent={({text, intent}) => void askAgent(text, intent)}
+                  agentCommitAsked={
+                    agentCommitAsked !== null &&
+                    agentCommitAsked === session.threadId
+                  }
+                  onAgentCommitSeen={() => setAgentCommitAsked(null)}
+                  onCommitted={() => closePage('changes')}
+                  threadId={session.threadId}
+                />
+              </>
+            )}
+            {contextOpen && session.contextWindow ? (
+              <ContextPanel
+                contextTokens={transcript.contextTokens}
+                contextWindow={session.contextWindow}
+                breakdown={transcript.contextBreakdown}
+                onNewChat={openBotOf ? undefined : newThread}
+                onShowDetails={() => {
+                  setContextOpen(false);
+                  openPage({kind: 'context'});
+                }}
+              />
+            ) : null}
+          </>
+        }
+        right={
+          <>
+            {session.contextWindow ? (
+              <ContextToggle
+                contextTokens={transcript.contextTokens}
+                contextWindow={session.contextWindow}
+                open={contextOpen}
+                onToggle={() => setContextOpen(open => !open)}
+              />
+            ) : null}
+          </>
+        }
+        below={workspaceLine}
+      />
+    );
 
   /** Opens the right panel (or mobile tools sheet) on the file tree, with the folder ("folder-name/rest") shown when given. */
   const showFiles = (dir?: string) => {
@@ -3385,6 +3457,7 @@ export function App() {
                   }}
                   threadContext={threadContext}
                   running={transcript.running}
+                  resolvingConflicts={resolvingConflicts}
                   opening={opening}
                   readOnly={readOnlyLocal}
                   transcriptStore={transcriptStore}

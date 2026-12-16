@@ -145,6 +145,7 @@ interface Props {
   };
   threadContext: ReturnType<typeof useThreadContext>;
   running: boolean;
+  resolvingConflicts?: boolean;
   /** True while an uncached thread's events are still arriving from the host. */
   opening?: boolean;
   /** True for a synced local thread viewed on a cloud-only host (no edits or sends). */
@@ -306,6 +307,9 @@ export function MainPage(props: Props): ReactNode {
         <ConflictsPage
           conflicts={props.place.conflicts}
           running={props.running}
+          resolving={props.resolvingConflicts}
+          otherThread={props.place.activeOtherThread}
+          onOpenOtherThread={nav.openThread}
           onAskAgent={() => {
             telemetry.track('conflict_resolved', {resolution: 'agent'});
             const checkouts = props.place.conflicts.state?.checkouts ?? [];
@@ -670,12 +674,14 @@ function Transcript({
   nav,
   bots,
   queued,
+  place,
   opening,
   readOnly,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
   const archived = Boolean(thread?.archivedAt);
   const frozen = Boolean(readOnly || archived);
+  const cantSend = Boolean(frozen || (!bot && place.conflicts.active));
 
   return (
     <McpIconsContext.Provider value={mcpIcons}>
@@ -697,17 +703,17 @@ function Transcript({
               : undefined
           }
           onRewind={
-            session.threadId && !frozen
+            session.threadId && !cantSend
               ? (turns, text) => void rewind(turns, text)
               : undefined
           }
           onResume={
-            frozen
+            cantSend
               ? undefined
               : () => void send(RESUME_MESSAGE, [], {kind: 'resume'})
           }
           onContinue={
-            frozen
+            cantSend
               ? undefined
               : () =>
                   void send(CONTINUE_MESSAGE, [], {
@@ -716,7 +722,7 @@ function Transcript({
                   })
           }
           onRetry={
-            frozen
+            cantSend
               ? undefined
               : () =>
                   void send(RETRY_MESSAGE, [], {
@@ -725,7 +731,7 @@ function Transcript({
                   })
           }
           onCondense={
-            frozen
+            cantSend
               ? undefined
               : () =>
                   void send(CONDENSE_MESSAGE, [], {
