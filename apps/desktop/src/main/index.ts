@@ -50,6 +50,7 @@ import {devDataHandlers} from './ipc/dev-data-handlers';
 import {findHandlers} from './ipc/find-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
+import {KeepAwake} from './keep-awake';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
 import {savedFeatureFlags, serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
@@ -192,6 +193,14 @@ const onAccountUnauthorized = () => {
 
 const terminalConfig = new TerminalConfigStore(() => app.getPath('userData'));
 
+// Keeps this computer awake while agents work, when the user asks to; the host says when they do, wherever it runs.
+const keepAwake = new KeepAwake(
+  join(app.getPath('userData'), 'keep-awake.json'),
+  state => events.push('keepAwakeChanged', state),
+);
+
+const onAgentsWorking = (working: boolean) => keepAwake.setWorking(working);
+
 let terminals: Terminals | undefined;
 let tabs: Tabs | undefined;
 /** What main serves: what only the desktop can, and this computer's terminal tabs (the host has the cloud's). */
@@ -202,8 +211,11 @@ let appHandlers: MainHandlers | undefined;
 const server = useServer
   ? new ServerProcess(
       {
-        shell: desktopShell(window, browser.control, threadId =>
-          server?.push('notificationClicked', threadId),
+        shell: desktopShell(
+          window,
+          browser.control,
+          threadId => server?.push('notificationClicked', threadId),
+          onAgentsWorking,
         ),
         images: electronImages,
         closePlace: place => tabs?.closePlace(place as Place),
@@ -225,7 +237,7 @@ const runtime = new HostRuntime({
   leftBehind,
   isWindowFocused: () => window.focused,
   buildInProcessEnv: onNotificationClick =>
-    electronEnv(window, browser.control, onNotificationClick),
+    electronEnv(window, browser.control, onNotificationClick, onAgentsWorking),
   buildServerStartBasics: () => {
     const signedIn = account.current;
 
@@ -308,6 +320,7 @@ function bootApp(): void {
     ...devDataHandlers(devData, restart),
     ...updater.handlers(),
     ...fullDiskAccessHandlers(),
+    ...keepAwake.handlers(),
     ...voiceHandlers(),
     ...accountHandlers(account, {
       beforeExportLocal: async () => {

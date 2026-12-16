@@ -1,7 +1,9 @@
+import type {KeepAwakeState} from '@n8n-loop/protocol/host-api/ipc';
 import type {Project, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   ClockIcon,
+  CoffeeIcon,
   Columns3Icon,
   FolderIcon,
   LayoutGridIcon,
@@ -39,6 +41,7 @@ import {archiveThreads} from '@/lib/archive';
 import {useBranding} from '@/lib/branding';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
 import {cn} from '@/lib/utils';
@@ -382,6 +385,7 @@ export function AppRail({
           >
             <BrainIcon size={iconSize} />
           </RailButton>
+          <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
           <RailButton
             label="Settings"
             showLabel={showNames}
@@ -406,6 +410,44 @@ export function AppRail({
   );
 }
 
+/** What the coffee button's tooltip says under its name. */
+function keepAwakeStatus({mode, active}: KeepAwakeState): string {
+  if (mode === 'off') return 'Off';
+  if (mode === 'always') return 'Always on';
+
+  return active ? 'Awake: agents are working' : 'On while agents work';
+}
+
+/**
+ * Keeps this computer from sleeping while agents work: a click turns it on or off. "Always" is chosen in Settings →
+ * Agent, and a click turns that off too. The dot shows it's keeping the computer awake right now. Hidden on web.
+ */
+function KeepAwakeButton({
+  showLabel,
+  iconSize,
+}: {
+  showLabel: boolean;
+  iconSize: number;
+}) {
+  const keepAwake = useKeepAwake();
+  if (!keepAwake) return null;
+  const on = keepAwake.mode !== 'off';
+
+  return (
+    <RailButton
+      label="Keep awake"
+      showLabel={showLabel}
+      status={keepAwakeStatus(keepAwake)}
+      active={false}
+      pressed={on}
+      dot={keepAwake.active ? NEED_DOT.running : null}
+      onClick={() => setKeepAwake(on ? 'off' : 'agents')}
+    >
+      <CoffeeIcon size={iconSize} />
+    </RailButton>
+  );
+}
+
 /** The open project or bot gets a short bar at the rail's edge, so it reads as the column's subject. */
 function ActiveBar() {
   return (
@@ -422,6 +464,7 @@ function ActiveBar() {
  */
 function RailButton({
   active,
+  pressed,
   tile = false,
   label,
   caption,
@@ -435,6 +478,8 @@ function RailButton({
   ...props
 }: Omit<ComponentProps<'button'>, 'children'> & {
   active: boolean;
+  /** A toggle's state, when the item is one: on draws the icon in ink, without the current page's tile. */
+  pressed?: boolean;
   /** The child already draws its own elevated tile and active highlight, so skip the button's outer halo. */
   tile?: boolean;
   label: string;
@@ -466,6 +511,7 @@ function RailButton({
     : cn(
         'size-9 justify-center',
         hover,
+        pressed && 'text-ink',
         active &&
           'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge)',
       );
@@ -496,6 +542,7 @@ function RailButton({
             type="button"
             aria-label={ariaLabel}
             aria-current={active ? 'page' : undefined}
+            aria-pressed={pressed}
             className={cn(
               showLabel
                 ? cn(
