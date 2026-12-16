@@ -40,7 +40,7 @@ import {
   isNullableString,
   useStoredState,
 } from '@/app/use-stored-state';
-import {PanelAction, PanelEmpty} from '@/components/panel-header';
+import {PanelAction, PanelEmpty, PanelHeader} from '@/components/panel-header';
 import {Button} from '@/components/ui/button';
 import {
   ContextMenu,
@@ -972,19 +972,46 @@ export const SourceControl = memo(function SourceControl({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Top header: the branch stands in the title's place, on the same 40px row as every tab's */}
-      <div className="shrink-0 border-b border-hairline-soft px-3">
-        {!log && (
-          <div className="flex h-10 items-center">
-            <span className="text-[13px] font-semibold text-ink">
-              Source Control
-            </span>
-          </div>
-        )}
+      <PanelHeader
+        title="Source Control"
+        actions={
+          log && place ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <PanelAction
+                    aria-label="Fetch from remote"
+                    disabled={fetching}
+                    onClick={() => void fetchRemote()}
+                  />
+                }
+              >
+                <RefreshCwIcon
+                  size={13}
+                  className={cn(fetching && 'animate-spin')}
+                />
+              </TooltipTrigger>
+              <TooltipContent
+                align="end"
+                className="max-w-56 flex-col items-start gap-1 py-2"
+              >
+                <span>Fetch from remote</span>
+                <span className="text-[11px] leading-3.5 font-normal text-muted-soft">
+                  Checks remotes for new commits. Local branches and files stay
+                  untouched.
+                </span>
+                <code className="mt-0.5 rounded-[3px] border border-hairline-soft bg-surface-card px-1.5 py-0.5 font-mono text-[10.5px] leading-3.5 font-normal text-muted-ink">
+                  git fetch --all
+                </code>
+              </TooltipContent>
+            </Tooltip>
+          ) : undefined
+        }
+      >
         {log && (
           <>
             {/* Branch identity */}
-            <div className="flex h-10 items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 {local && local.worktreeId === null ? (
                   <BranchPicker
@@ -994,7 +1021,7 @@ export const SourceControl = memo(function SourceControl({
                     dirty={dirty}
                     disabled={isBusy}
                     triggerTitle={log.branch ?? 'Detached HEAD'}
-                    triggerClassName="-ml-1 flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-1 py-0.5 font-mono text-[13px] font-semibold text-ink hover:bg-floor-hover data-popup-open:bg-floor-hover"
+                    triggerClassName="-ml-1 flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-1 py-0.5 font-mono text-[12px] font-medium text-ink hover:bg-floor-hover data-popup-open:bg-floor-hover"
                     trigger={
                       <>
                         <GitBranchIcon
@@ -1031,7 +1058,7 @@ export const SourceControl = memo(function SourceControl({
                     name={panelWorktree.name}
                     actions={panelActions}
                     triggerTitle={`Git actions for ${log.branch ?? panelWorktree.name}`}
-                    triggerClassName="-ml-1 flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-1 py-0.5 font-mono text-[13px] font-semibold text-ink hover:bg-floor-hover data-popup-open:bg-floor-hover"
+                    triggerClassName="-ml-1 flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-(--radius-xs) px-1 py-0.5 font-mono text-[12px] font-medium text-ink hover:bg-floor-hover data-popup-open:bg-floor-hover"
                     trigger={
                       <>
                         <GitBranchIcon
@@ -1050,7 +1077,7 @@ export const SourceControl = memo(function SourceControl({
                   />
                 ) : (
                   <span
-                    className="flex min-w-0 items-center gap-1.5 px-1 py-0.5 font-mono text-[13px] font-semibold text-ink"
+                    className="flex min-w-0 items-center gap-1.5 px-1 py-0.5 font-mono text-[12px] font-medium text-ink"
                     title={log.branch ?? 'Detached HEAD'}
                   >
                     <GitBranchIcon
@@ -1063,45 +1090,11 @@ export const SourceControl = memo(function SourceControl({
                   </span>
                 )}
               </div>
-
-              {place && (
-                <div className="-mr-1 flex shrink-0 items-center">
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <PanelAction
-                          aria-label="Fetch from remote"
-                          disabled={fetching}
-                          onClick={() => void fetchRemote()}
-                        />
-                      }
-                    >
-                      <RefreshCwIcon
-                        size={13}
-                        className={cn(fetching && 'animate-spin')}
-                      />
-                    </TooltipTrigger>
-                    <TooltipContent
-                      align="end"
-                      className="max-w-56 flex-col items-start gap-1 py-2"
-                    >
-                      <span>Fetch from remote</span>
-                      <span className="text-[11px] leading-3.5 font-normal text-muted-soft">
-                        Checks remotes for new commits. Local branches and files
-                        stay untouched.
-                      </span>
-                      <code className="mt-0.5 rounded-[3px] border border-hairline-soft bg-surface-card px-1.5 py-0.5 font-mono text-[10.5px] leading-3.5 font-normal text-muted-ink">
-                        git fetch --all
-                      </code>
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-              )}
             </div>
 
             {/* Base branch on its own quiet line */}
             {log.base && log.base !== log.branch && (
-              <div className="-mt-1.5 flex items-center gap-1 text-[11px] text-muted-soft">
+              <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted-soft">
                 <span className="shrink-0">from</span>
                 {place ? (
                   <CompareBase
@@ -1408,7 +1401,7 @@ export const SourceControl = memo(function SourceControl({
             </button>
           ))}
         </div>
-      </div>
+      </PanelHeader>
 
       {/* Single scrollable tab body */}
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
