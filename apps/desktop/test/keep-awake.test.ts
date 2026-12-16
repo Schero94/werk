@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -24,12 +25,46 @@ mock.module('electron', {
   },
 });
 
-// Loaded after the mock, so KeepAwake gets the fake blocker.
+/** A `caffeinate` that runs nothing: how it was started, and whether it was stopped. */
+class FakeChild extends EventEmitter {
+  killed = false;
+
+  constructor(
+    readonly command: string,
+    readonly args: string[],
+  ) {
+    super();
+  }
+
+  kill() {
+    this.killed = true;
+
+    return true;
+  }
+}
+
+const spawned: FakeChild[] = [];
+
+mock.module('node:child_process', {
+  exports: {
+    spawn: (command: string, args: string[]) => {
+      const child = new FakeChild(command, args);
+      spawned.push(child);
+
+      return child;
+    },
+  },
+});
+
+// Loaded after the mocks, so KeepAwake gets the fake blocker and caffeinate.
 const load = () => import('../src/main/keep-awake.ts');
+
+const mac = process.platform === 'darwin';
 
 beforeEach(() => {
   held.clear();
   started.length = 0;
+  spawned.length = 0;
 });
 
 async function keepAwake(saved?: string) {
@@ -106,4 +141,47 @@ test('a broken or unknown saved choice reads as off', async () => {
     const {awake} = await keepAwake(saved);
     assert.equal(awake.state.mode, 'off');
   }
+});
+
+test(
+  'on a Mac, caffeinate -s runs while it holds, tied to the app, and stops when it lets go',
+  {skip: !mac},
+  async () => {
+    const {awake} = await keepAwake();
+
+    awake.setMode('agents');
+    awake.setWorking(true);
+    awake.setWorking(true);
+    const [child, ...more] = spawned;
+    assert.ok(child);
+    assert.equal(more.length, 0);
+    assert.equal(child.command, '/usr/bin/caffeinate');
+    assert.deepEqual(child.args, ['-s', '-w', String(process.pid)]);
+
+    awake.setWorking(false);
+    assert.equal(child.killed, true);
+  },
+);
+
+test(
+  'a caffeinate that fails leaves the blocker holding',
+  {skip: !mac},
+  async () => {
+    const {awake} = await keepAwake();
+
+    awake.setMode('always');
+    const [child] = spawned;
+    assert.ok(child);
+    child.emit('error', new Error('spawn /usr/bin/caffeinate ENOENT'));
+    assert.deepEqual(awake.state, {mode: 'always', active: true});
+    assert.equal(held.size, 1);
+  },
+);
+
+test('elsewhere, only the blocker holds', {skip: mac}, async () => {
+  const {awake} = await keepAwake();
+
+  awake.setMode('always');
+  assert.equal(held.size, 1);
+  assert.equal(spawned.length, 0);
 });

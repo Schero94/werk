@@ -501,7 +501,7 @@ export function AgentTab({
           {keepAwake && (
             <SettingsRow
               title="Keep this computer awake"
-              description="Stops it going to sleep on its own, so agents keep working while you're away. The screen still turns off and locks, and closing a laptop's lid still puts it to sleep."
+              description="Stops it going to sleep on its own, so agents keep working while you're away. The screen still turns off and locks."
             >
               <SettingsSelect
                 title="Keep this computer awake"
