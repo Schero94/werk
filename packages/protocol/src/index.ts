@@ -245,6 +245,12 @@ export const MAX_ATTACHMENTS = 10;
  * never typed text, so a user's own message never turns into a card by looking like one. The model sees just the text.
  */
 export const MessageIntent = z.discriminatedUnion('kind', [
+  /** Correlate queued Telegram messages across reordering, edits and pairing changes. */
+  z.object({
+    kind: z.literal('telegram'),
+    pairingId: z.string(),
+    messageId: z.number().int(),
+  }),
   z.object({
     kind: z.literal('commit'),
     paths: z.array(z.string().max(4096)).max(10_000),

@@ -325,6 +325,8 @@ async function makeHarness(
     },
     deliver: (threadId, message) => {
       delivered.push({threadId, message});
+
+      return runningThreads.has(threadId) ? 'queued-id' : null;
     },
     events: threadId => threadEvents.get(threadId) ?? [],
     running: threadId => runningThreads.has(threadId),
@@ -621,6 +623,7 @@ test('owner changes discard topics, profile, queued replies and approvals; a new
       bot.threadId,
       queued.message.text,
       'Private reply',
+      queued.message.intent,
     );
 
     assert.equal(
@@ -687,6 +690,7 @@ test('held messages get a queued notice without typing; only pre-reset replies a
     const bot = h.bots.save(null, BASE_BOT);
     await h.bridge.connect({token: BOT_TOKEN, ownerUserId: 777});
     h.bridge.setGeneralBot(bot.id);
+    h.runningThreads.add(bot.threadId);
     await send(1, 777);
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(!h.calls.some(c => c.method === 'sendChatAction'));
@@ -699,11 +703,17 @@ test('held messages get a queued notice without typing; only pre-reset replies a
     await send(2, 777);
     h.bridge.setOwner(888);
     await send(3, 888);
-    const text = h.delivered[0]!.message.text;
-    await h.pushUserAndAssistantTurn(bot.threadId, text, 'Old reply 1');
-    await h.pushUserAndAssistantTurn(bot.threadId, text, 'Old reply 2');
-    now += 31 * 60_000;
-    await h.pushUserAndAssistantTurn(bot.threadId, text, 'New reply');
+
+    const finish = (index: number, reply: string) => {
+      const {text, intent} = h.delivered[index]!.message;
+
+      return h.pushUserAndAssistantTurn(bot.threadId, text, reply, intent);
+    };
+
+    // Send now starts the new owner's identical question before either old one.
+    await finish(2, 'New reply');
+    await finish(0, 'Old reply 1');
+    await finish(1, 'Old reply 2');
     const sent = h.calls.filter(
       c => c.method === 'sendMessage' && c.body?.chat_id === 888,
     );
@@ -903,6 +913,7 @@ test('retry only a throttled chunk and fall back without rejected buttons or rep
       'test',
       `first ${'x'.repeat(4100)} [site](https://example.org)`,
     );
+
     assert.equal(delivered.join('').match(/first/g)?.length, 1);
     assert.match(delivered.at(-1) ?? '', /site \(https:\/\/example.org\)/);
     assert.equal(h.calls.filter(c => c.body?.reply_markup).length, 1);
@@ -2063,8 +2074,9 @@ test('failed and interrupted turns with no reply clean up state and notify Teleg
   }
 });
 
-test('orphaned queuedReplies entries do not misroute subsequent Telegram turns', async () => {
-  const h = await makeHarness();
+test('expired orphaned entries do not misroute subsequent Telegram turns', async () => {
+  let now = Date.now();
+  const h = await makeHarness(undefined, {now: () => now});
 
   try {
     const chief = h.bots.save(null, BASE_BOT);
@@ -2083,6 +2095,10 @@ test('orphaned queuedReplies entries do not misroute subsequent Telegram turns',
         text: 'Steered message in 901',
       },
     });
+
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!h.calls.some(c => c.method === 'sendMessage'));
+    now += 31 * 60_000;
 
     // Message 2 in topic 902 arrives and starts its turn.
     await h.bridge.handleUpdate(BOT_TOKEN, {
@@ -2103,7 +2119,7 @@ test('orphaned queuedReplies entries do not misroute subsequent Telegram turns',
       'Reply for 902',
     );
 
-    // Message 3 in topic 903 arrives and starts a turn with slightly modified text (fallback shift).
+    // Message 3 in topic 903 starts with edited text but retains its identity.
     await h.bridge.handleUpdate(BOT_TOKEN, {
       update_id: 972,
       message: {
@@ -2120,12 +2136,13 @@ test('orphaned queuedReplies entries do not misroute subsequent Telegram turns',
       chief.threadId,
       `${TELEGRAM_INBOUND_PREFIX} (rewritten) Real turn in 903`,
       'Reply for 903',
+      h.delivered[2]!.message.intent,
     );
 
     const sent = h.calls.filter(c => c.method === 'sendMessage');
     assert.equal(sent.length, 2);
     assert.equal(sent[0]!.body?.message_thread_id, 902);
-    // Because orphaned entry 901 was discarded when 902 matched, 903 routes to 903 instead of stale 901.
+    // Neither turn consumes the orphaned entry for 901.
     assert.equal(sent[1]!.body?.message_thread_id, 903);
   } finally {
     h.bridge.stop();

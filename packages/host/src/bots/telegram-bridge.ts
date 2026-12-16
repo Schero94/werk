@@ -96,7 +96,7 @@ export interface TelegramBridgeDeps {
     threadId: string,
     msg: Extract<ClientMsg, {type: 'approval.respond'}>,
   ): void | Promise<void>;
-  deliver(threadId: string, message: OutgoingMessage): void;
+  deliver(threadId: string, message: OutgoingMessage): string | null;
   events(threadId: string): readonly CoreEvent[];
   running(threadId: string): boolean;
   /** Pushes updated app settings to connected clients. */
@@ -135,7 +135,7 @@ interface PendingTelegramApproval {
 
 interface QueuedTelegramReply {
   text: string;
-  replyToMessageId?: number;
+  replyToMessageId: number;
   messageThreadId?: number;
   unmappedTopicId?: number;
   enqueuedAt?: number;
@@ -408,28 +408,18 @@ export class TelegramBridge {
 
   private session = 0;
   private readonly staleTurns = new Set<string>();
-  // Routing metadata can expire before the host's FIFO starts the corresponding turn.
-  private readonly prunedReplies = new Map<string, number>();
-  private readonly staleReplies = new Map<string, number>();
+  private pairingId = randomBytes(16).toString('hex');
+  private sessionAbort = new AbortController();
 
   private resetSession(): void {
     this.session++;
+    this.pairingId = randomBytes(16).toString('hex');
+    this.sessionAbort.abort();
+    this.sessionAbort = new AbortController();
     for (const botId of this.typingTimers.keys()) this.stopTyping(botId);
     // Thread execution outlives the pairing. Don't fall back to General for old turns.
     for (const botId of this.activeTurnReply.keys()) this.staleTurns.add(botId);
 
-    for (const [botId, queue] of this.queuedReplies) {
-      this.staleReplies.set(
-        botId,
-        (this.staleReplies.get(botId) ?? 0) + queue.length,
-      );
-    }
-
-    for (const [botId, count] of this.prunedReplies) {
-      this.staleReplies.set(botId, (this.staleReplies.get(botId) ?? 0) + count);
-    }
-
-    this.prunedReplies.clear();
     this.activeTurnReply.clear();
     this.queuedReplies.clear();
     this.outboundQueues.clear();
@@ -718,8 +708,6 @@ export class TelegramBridge {
   removeBot(botId: string): void {
     this.stopTyping(botId);
     this.queuedReplies.delete(botId);
-    this.prunedReplies.delete(botId);
-    this.staleReplies.delete(botId);
     this.staleTurns.delete(botId);
     this.activeTurnReply.delete(botId);
     this.outboundQueues.delete(botId);
@@ -1072,10 +1060,6 @@ export class TelegramBridge {
 
     if (firstFresh > 0) {
       queue.splice(0, firstFresh);
-      this.prunedReplies.set(
-        botId,
-        (this.prunedReplies.get(botId) ?? 0) + firstFresh,
-      );
     }
 
     if (queue.length === 0) {
@@ -1087,34 +1071,23 @@ export class TelegramBridge {
     return queue;
   }
 
-  private consumeReplyCount(
-    counts: Map<string, number>,
-    botId: string,
-  ): boolean {
-    const count = counts.get(botId);
-    if (!count) return false;
-    if (count === 1) counts.delete(botId);
-    else counts.set(botId, count - 1);
-
-    return true;
-  }
-
   private shiftQueuedReply(
     botId: string,
     turnText: string,
+    messageId?: number,
   ): QueuedTelegramReply | undefined {
     const queue = this.pruneQueuedReplies(botId);
-    if (this.consumeReplyCount(this.prunedReplies, botId)) return undefined;
     if (!queue?.length) return undefined;
 
-    const exactIdx = queue.findIndex(entry => entry.text === turnText);
+    // Send now can start any entry first. Legacy turns have only their text.
+    const index = queue.findIndex(entry =>
+      messageId === undefined
+        ? entry.text === turnText
+        : entry.replyToMessageId === messageId,
+    );
 
-    // Messages arrive in FIFO order; if a later entry matches this turn, any earlier unmatched entries
-    // were steered into a previous turn or dropped, so drop them to prevent stale queue buildup.
-    const removed =
-      exactIdx >= 0 ? queue.splice(0, exactIdx + 1) : queue.splice(0, 1);
-
-    const entry = removed[removed.length - 1];
+    if (index < 0) return undefined;
+    const [entry] = queue.splice(index, 1);
 
     if (queue.length === 0) this.queuedReplies.delete(botId);
 
@@ -1162,9 +1135,12 @@ export class TelegramBridge {
     bot: StoredBot,
     started: Extract<CoreEvent, {type: 'turn.started'}>,
   ): ActiveTurnReply {
-    const fromTelegram = isTelegramInbound(started.text);
+    const inbound =
+      started.intent?.kind === 'telegram' ? started.intent : undefined;
+
+    const fromTelegram = Boolean(inbound) || isTelegramInbound(started.text);
     const queued = fromTelegram
-      ? this.shiftQueuedReply(bot.id, started.text)
+      ? this.shiftQueuedReply(bot.id, started.text, inbound?.messageId)
       : undefined;
 
     if (fromTelegram) {
@@ -1241,8 +1217,8 @@ export class TelegramBridge {
     if (event.type === 'turn.started') {
       if (directBot) {
         if (
-          isTelegramInbound(event.text) &&
-          this.consumeReplyCount(this.staleReplies, directBot.id)
+          event.intent?.kind === 'telegram' &&
+          event.intent.pairingId !== this.pairingId
         ) {
           this.staleTurns.add(directBot.id);
 
@@ -1815,7 +1791,7 @@ export class TelegramBridge {
         ? extractTelegramLinkButtons(markdown)
         : undefined);
 
-    const signal = this.poller?.abort.signal;
+    const signal = this.sessionAbort.signal;
 
     const send = async (params: TelegramSendMessageParams) => {
       try {
@@ -1824,8 +1800,7 @@ export class TelegramBridge {
         if (
           !(err instanceof TelegramApiError) ||
           err.statusCode !== 429 ||
-          err.retryAfter === undefined ||
-          !signal
+          err.retryAfter === undefined
         )
           throw err;
         // Retry only the rejected chunk, once, and never across pairings.
@@ -2398,7 +2373,6 @@ export class TelegramBridge {
 
     while (queue.length >= MAX_QUEUED_REPLIES_PER_BOT) {
       queue.shift();
-      this.prunedReplies.set(bot.id, (this.prunedReplies.get(bot.id) ?? 0) + 1);
     }
 
     const queuedEntry: QueuedTelegramReply = {
@@ -2410,13 +2384,19 @@ export class TelegramBridge {
     this.queuedReplies.set(bot.id, queue);
 
     const session = this.session;
-    const wasRunning = this.deps.running(bot.threadId);
 
     try {
-      this.deps.deliver(bot.threadId, {
+      const queuedId = this.deps.deliver(bot.threadId, {
         text: entry.text,
+        intent: {
+          kind: 'telegram',
+          pairingId: this.pairingId,
+          messageId: entry.replyToMessageId,
+        },
         attachments: [],
       });
+
+      if (queuedId === null) return;
     } catch (err) {
       const idx = queue.indexOf(queuedEntry);
       if (idx >= 0) queue.splice(idx, 1);
@@ -2424,20 +2404,16 @@ export class TelegramBridge {
       throw err;
     }
 
-    // Give an immediate start a chance to consume the entry before announcing a wait.
-    setImmediate(() => {
-      if (session !== this.session || !queue.includes(queuedEntry)) return;
-      if (!wasRunning && this.deps.running(bot.threadId)) return;
+    if (session !== this.session) return;
 
-      const target = this.pairedTarget();
-      if (!target) return;
-      this.enqueueOutbound(bot.id, async () => {
-        if (!this.queuedReplies.get(bot.id)?.includes(queuedEntry)) return;
+    const target = this.pairedTarget();
+    if (!target) return;
+    this.enqueueOutbound(bot.id, async () => {
+      if (!this.queuedReplies.get(bot.id)?.includes(queuedEntry)) return;
 
-        await this.sendText(target.token, target.chatId, 'Message queued.', {
-          replyToMessageId: entry.replyToMessageId,
-          messageThreadId: entry.messageThreadId,
-        });
+      await this.sendText(target.token, target.chatId, 'Message queued.', {
+        replyToMessageId: entry.replyToMessageId,
+        messageThreadId: entry.messageThreadId,
       });
     });
   }

@@ -183,11 +183,13 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
         }
       }
 
-      ctx.queue.add(threadId, message, {
+      const queuedId = ctx.queue.add(threadId, message, {
         hold: ctx.threads.lastTurnStatus(threadId) === 'context-full',
       });
 
       if (ctx.attention.markUnread(threadId)) ctx.broadcastWorkspace();
+
+      return queuedId;
     },
     events: threadId => ctx.threads.peekEvents(threadId),
     eventsVersion: threadId => ctx.threads.eventsVersion(threadId),
