@@ -96,8 +96,25 @@ pnpm loopctl wait-settle --task t
 End state: an `alert` with "Turn failed", "The provider had an error (500). Try again in a moment." and
 `button "Continue"`.
 
+Link hover cards (a Linear issue link in a reply shows the issue). Register a stand-in `linear` MCP server with
+`call mcp '{"type":"mcp.save","name":"linear","config":{"command":"<node>","args":["<script>"]}}'` (a stdio
+JSON-RPC script answering `get_issue`), script a reply with a `https://linear.app/<ws>/issue/KEY-1` link, then:
+
+```sh
+pnpm loopctl hover link KEY-1 --task t        # the card opens after 400 ms
+pnpm loopctl eval 'document.querySelector("[data-slot=preview-card-content]")?.innerText' --task t
+pnpm loopctl hover button Overview --task t   # moves away; the card closes
+```
+
+End state: the card shows key, status, title and assignee; with no `linear` server, no card and the link unchanged.
+
 ## Gotchas
 
+- `hover` has no `--at`: it only takes a ref or role and name. To move the pointer away, hover another element
+  (`hover button Overview`).
+- The test window is often covered by other windows, and Chromium then runs its timers about once a second and
+  paints no frames, though `document.hidden` is false. Sub-second timing (delays, exit animations) stretches; wait
+  a few seconds before asserting, or make the step slow enough that throttling can't hide it.
 - The app retries provider errors three times; `error-500.json` has four error turns so the card shows. With
   fewer, a retry eats a later turn.
 - `send` sends into whatever thread is open. Click "New thread" first for a clean transcript; `Meta+N` did not

@@ -1,0 +1,116 @@
+import {
+  type LinkPreviewMatch,
+  type LinkPreviewResult,
+  matchLinkPreview,
+} from '@n8n-loop/protocol/host-api/link-preview';
+
+import {
+  LINK_PREVIEW_RESOLVERS,
+  type LinkPreviewMcp,
+  type LinkPreviewResolver,
+  type ResolverOutcome,
+} from './resolvers';
+
+/** How long an answer is shown again without asking the app. */
+const TTL_MS = 5 * 60_000;
+const MAX_ENTRIES = 200;
+/** A hover card nobody sees after this long isn't worth waiting for. */
+const FETCH_TIMEOUT_MS = 15_000;
+
+/**
+ * Hover-card details for links to items in connected apps, read straight from their MCP servers. Answers are kept for
+ * a few minutes, and hovering the same item twice while it loads asks once.
+ */
+export class LinkPreviews {
+  private readonly cache = new Map<
+    string,
+    {at: number; result: LinkPreviewResult}
+  >();
+
+  private readonly pending = new Map<string, Promise<LinkPreviewResult>>();
+
+  constructor(
+    private readonly mcp: () => LinkPreviewMcp,
+    private readonly resolvers: Record<
+      string,
+      LinkPreviewResolver
+    > = LINK_PREVIEW_RESOLVERS,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** `signal` stops this caller waiting; a fetch others are waiting on goes on. */
+  async get(url: string, signal?: AbortSignal): Promise<LinkPreviewResult> {
+    const match = matchLinkPreview(url);
+    const resolver = match && this.resolvers[match.source];
+    if (!match || !resolver) return {state: 'unsupported'};
+
+    const status = this.mcp().server(resolver.server);
+    // No card for an app the user hasn't connected: the link stays a plain link.
+    if (!status || status.state === 'disabled') return {state: 'unsupported'};
+    if (status.state === 'needs-auth' || status.state === 'authorizing')
+      return {state: 'needs-auth', ...match};
+
+    const id = `${match.source}:${match.key}`;
+    const hit = this.cache.get(id);
+    if (hit && this.now() - hit.at < TTL_MS) return hit.result;
+
+    let request = this.pending.get(id);
+
+    if (!request) {
+      request = this.load(id, resolver, match, url).finally(() =>
+        this.pending.delete(id),
+      );
+
+      this.pending.set(id, request);
+    }
+
+    return signal ? untilAborted(request, signal) : request;
+  }
+
+  private async load(
+    id: string,
+    resolver: LinkPreviewResolver,
+    match: LinkPreviewMatch,
+    url: string,
+  ): Promise<LinkPreviewResult> {
+    let outcome: ResolverOutcome;
+
+    try {
+      outcome = await resolver.fetch(
+        this.mcp(),
+        {key: match.key, url},
+        AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      );
+    } catch (err) {
+      outcome = {
+        state: 'error',
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    const result: LinkPreviewResult =
+      outcome.state === 'ok' ? outcome : {...outcome, ...match};
+
+    // Only answers are kept: a sign-in or a server that failed once can come right on the next hover.
+    if (result.state === 'ok' || result.state === 'not-found') {
+      this.cache.delete(id);
+      this.cache.set(id, {at: this.now(), result});
+      if (this.cache.size > MAX_ENTRIES)
+        this.cache.delete(this.cache.keys().next().value as string);
+    }
+
+    return result;
+  }
+}
+
+function untilAborted<T>(request: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, {once: true});
+    request
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', abort));
+  });
+}
