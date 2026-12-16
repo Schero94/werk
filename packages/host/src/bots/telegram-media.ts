@@ -30,7 +30,7 @@ import {
   PREVIEW_MANIFEST_NAME,
   readPreviewCasAsset,
 } from '../canvas/preview-cas';
-import {normalizeSources} from '../sources';
+import type {WorkspaceMount} from '../workspace/workspace-fs';
 import {
   TELEGRAM_MAX_AUDIO_BYTES,
   TELEGRAM_MAX_DOCUMENT_BYTES,
@@ -70,7 +70,7 @@ export interface OutboundTelegramMedia {
 }
 
 export interface ExtractTelegramMediaOptions {
-  workspaceDirs?: readonly string[];
+  workspaceDirs?: readonly WorkspaceMount[];
   /** Saved previews directory for the thread (`<attachmentsDir>/previews`), for resolving `show_page` `dir` mode. */
   previewsDir?: string;
   renderHtmlToPng?: HtmlToPngRenderer;
@@ -1191,18 +1191,13 @@ interface WorkspaceRoot {
 }
 
 async function resolveAllowedRoots(
-  workspaceDirs: readonly string[],
+  workspaceDirs: readonly WorkspaceMount[],
 ): Promise<WorkspaceRoot[]> {
   const roots: WorkspaceRoot[] = [];
-  const sources = normalizeSources(
-    workspaceDirs
-      .filter(dir => isAbsolute(dir) && !unsafePrefix(dir))
-      .map(path => ({kind: 'folder', path})),
-    [],
-  );
 
-  for (const source of sources) {
-    if (source.kind !== 'folder') continue;
+  // Stored names survive reordering and may differ from the directory basename.
+  for (const source of workspaceDirs) {
+    if (!isAbsolute(source.path) || unsafePrefix(source.path)) continue;
 
     try {
       const canonical = await realpath(source.path);
@@ -1232,7 +1227,7 @@ function maxBytesForExtension(ext: string): number {
 
 async function resolveWorkspacePath(
   rawPath: string,
-  workspaceDirs: readonly string[],
+  workspaceDirs: readonly WorkspaceMount[],
   allowedRoots: readonly WorkspaceRoot[],
 ): Promise<string | null> {
   if (allowedRoots.length === 0) return null;
@@ -1282,7 +1277,7 @@ async function resolveWorkspacePath(
 
 async function loadMediaFile(
   rawPath: string,
-  workspaceDirs: readonly string[],
+  workspaceDirs: readonly WorkspaceMount[],
   allowedRoots: readonly WorkspaceRoot[],
 ): Promise<{
   resolvedPath: string;
@@ -1490,7 +1485,7 @@ async function resolveShowPageDirFile(
   rawDir: string,
   pageFile: string,
   previewsDir: string | undefined,
-  workspaceDirs: readonly string[],
+  workspaceDirs: readonly WorkspaceMount[],
   allowedRoots: readonly WorkspaceRoot[],
 ): Promise<HtmlPageFile | null> {
   const normalizedFile = pageFile.trim();

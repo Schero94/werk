@@ -402,7 +402,7 @@ test('extractTelegramTurnMedia extracts valid local images, inline base64 images
     ].join('\n');
 
     const media = await extractTelegramTurnMedia(turnEvents, reply, {
-      workspaceDirs: [dir],
+      workspaceDirs: [{name: 'workspace', path: dir}],
     });
 
     // TINY_PNG appears both inline and in revenue.png -> deduplicated by content hash!
@@ -417,7 +417,7 @@ test('extractTelegramTurnMedia extracts valid local images, inline base64 images
     const outsideMedia = await extractTelegramTurnMedia(
       [],
       `![absolute](${outside})\n![traversal](../outside.gif)\n![symlink](./symlink.gif)`,
-      {workspaceDirs: [dir]},
+      {workspaceDirs: [{name: 'workspace', path: dir}]},
     );
 
     assert.deepEqual(outsideMedia, []);
@@ -430,7 +430,11 @@ test('extractTelegramTurnMedia follows sandbox mount names and checks paths befo
   const root = await mkdtemp(join(tmpdir(), 'tg-mounts-'));
   const project = join(root, 'myproj');
   const docs = join(root, 'docs');
-  const workspaceDirs = [project, docs];
+  // The stored mount names are deliberately reversed relative to the basenames.
+  const workspaceDirs = [
+    {name: 'docs', path: project},
+    {name: 'myproj', path: docs},
+  ];
 
   try {
     await mkdir(project);
@@ -445,10 +449,7 @@ test('extractTelegramTurnMedia follows sandbox mount names and checks paths befo
       '<html><body>private</body></html>',
     );
 
-    for (const path of [
-      'myproj/chart.png',
-      `~/${relative(homedir(), chart)}`,
-    ]) {
+    for (const path of ['docs/chart.png', `~/${relative(homedir(), chart)}`]) {
       const items = await extractTelegramTurnMedia([], `[chart](${path})`, {
         workspaceDirs,
       });
@@ -458,7 +459,8 @@ test('extractTelegramTurnMedia follows sandbox mount names and checks paths befo
 
     for (const path of [
       'chart.png',
-      'docs/cross.png',
+      'myproj/chart.png',
+      'myproj/cross.png',
       join(root, 'outside.png'),
       `/${chart}`,
       `file:////${chart}`,
@@ -473,7 +475,7 @@ test('extractTelegramTurnMedia follows sandbox mount names and checks paths befo
       );
     }
 
-    for (const dir of ['myproj', join(root, 'outside'), `/${project}`]) {
+    for (const dir of ['docs', join(root, 'outside'), `/${project}`]) {
       const items = await extractTelegramTurnMedia(
         [
           {
@@ -497,7 +499,7 @@ test('extractTelegramTurnMedia follows sandbox mount names and checks paths befo
         {workspaceDirs},
       );
 
-      assert.equal(items.length, dir === 'myproj' ? 1 : 0, dir);
+      assert.equal(items.length, dir === 'docs' ? 1 : 0, dir);
     }
   } finally {
     await rm(root, {recursive: true, force: true});
@@ -1411,7 +1413,7 @@ test('extractTelegramTurnMedia extracts video and audio from markdown links, bac
 
     const media = await extractTelegramTurnMedia([], reply, {
       turnStartedAtMs: Date.now() - 500,
-      workspaceDirs: [workspace],
+      workspaceDirs: [{name: 'workspace', path: workspace}],
     });
 
     assert.equal(media.length, 4);
@@ -1637,7 +1639,7 @@ test('TelegramBridge delivers video and audio attachments in the active topic wi
       },
       events: () => threadEvents,
       running: () => false,
-      workspaceDirs: () => [dir],
+      workspaceDirs: () => [{name: 'workspace', path: dir}],
       settingsChanged: () => {},
       botsChanged: () => {},
       client: new TelegramClient({fetch: mockFetch}),
@@ -1795,7 +1797,7 @@ test('extractTelegramTurnMedia resolves show_page dir mode from saved previewsDi
     ];
 
     const fromPreview = await extractTelegramTurnMedia(eventsFromPreview, '', {
-      workspaceDirs: [workspace],
+      workspaceDirs: [{name: 'workspace', path: workspace}],
       previewsDir,
     });
 
@@ -1812,7 +1814,7 @@ test('extractTelegramTurnMedia resolves show_page dir mode from saved previewsDi
     // Production previews store only a manifest; no live workspace is required.
     await deduplicatePreviewDir(savedCallDir, root);
 
-    for (const workspaceDirs of [[], [workspace]]) {
+    for (const workspaceDirs of [[], [{name: 'workspace', path: workspace}]]) {
       const saved = await extractTelegramTurnMedia(eventsFromPreview, '', {
         workspaceDirs,
         previewsDir,
@@ -1849,7 +1851,7 @@ test('extractTelegramTurnMedia resolves show_page dir mode from saved previewsDi
     const fromWorkspace = await extractTelegramTurnMedia(
       eventsFromWorkspace,
       '',
-      {workspaceDirs: [workspace], previewsDir},
+      {workspaceDirs: [{name: 'workspace', path: workspace}], previewsDir},
     );
 
     assert.equal(fromWorkspace.length, 1);
@@ -1899,7 +1901,7 @@ test('extractTelegramTurnMedia resolves show_page dir mode from saved previewsDi
     ];
 
     const multiItems = await extractTelegramTurnMedia(multiPageEvents, '', {
-      workspaceDirs: [workspace],
+      workspaceDirs: [{name: 'workspace', path: workspace}],
     });
 
     assert.equal(multiItems.length, 2);
@@ -1934,7 +1936,7 @@ test('extractTelegramTurnMedia resolves show_page dir mode from saved previewsDi
     ];
 
     const outsideItems = await extractTelegramTurnMedia(outsideEvents, '', {
-      workspaceDirs: [workspace],
+      workspaceDirs: [{name: 'workspace', path: workspace}],
     });
 
     assert.equal(outsideItems.length, 0);
@@ -2014,7 +2016,7 @@ test('extractTelegramTurnMedia attaches .html/.htm referenced in reply or writte
     const items = await extractTelegramTurnMedia(
       turnEvents,
       'Here are the files: [Notes](notes.htm)',
-      {workspaceDirs: [dir]},
+      {workspaceDirs: [{name: 'workspace', path: dir}]},
     );
 
     assert.equal(items.length, 2);
@@ -2135,7 +2137,7 @@ test('extractTelegramTurnMedia never scrapes read-only, history, memory, inspect
       turnEvents,
       'Updated `web.html` after checking history and scratchpad.',
       {
-        workspaceDirs: [dir],
+        workspaceDirs: [{name: 'workspace', path: dir}],
         turnStartedAtMs,
       },
     );
@@ -2314,7 +2316,7 @@ test('extractTelegramTurnMedia skips stale implicit files while attaching fresh 
     let renderCall = 0;
 
     const media = await extractTelegramTurnMedia(turnEvents, reply, {
-      workspaceDirs: [dir],
+      workspaceDirs: [{name: 'workspace', path: dir}],
       maxItems: 10,
       renderHtmlToPng: async () =>
         renderCall++ === 0 ? renderedPagePng : renderedPng,
@@ -2364,7 +2366,7 @@ test('extractTelegramTurnMedia skips stale implicit files while attaching fresh 
     const withoutTimestamp = await extractTelegramTurnMedia(
       [],
       'Referenced `deploy/gcp/cutover-runbook.html`, fresh-plot.png, and old-demo.mp4 in status text.',
-      {workspaceDirs: [dir]},
+      {workspaceDirs: [{name: 'workspace', path: dir}]},
     );
 
     assert.deepEqual(withoutTimestamp, []);

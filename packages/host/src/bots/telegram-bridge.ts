@@ -22,6 +22,7 @@ import type {
   TelegramLiveStatus,
 } from '../stores/settings-store';
 import type {OutgoingMessage} from '../threads/message-queue';
+import type {WorkspaceMount} from '../workspace/workspace-fs';
 import type {StoredBot} from './bots';
 import {
   buildTelegramApprovalResponse,
@@ -283,7 +284,7 @@ export interface TelegramBridgeDeps {
   /** Optional headless HTML-to-PNG renderer for `show_page` diagrams and `show_view` visual cards. */
   renderHtmlToPng?: HtmlToPngRenderer;
   /** Resolves workspace directories for a thread so relative media paths can be located. */
-  workspaceDirs?(threadId: string): readonly string[];
+  workspaceDirs?(threadId: string): readonly WorkspaceMount[];
   /** Resolves the thread's saved previews directory so `show_page` `dir` mode pages can be located. */
   previewsDir?(threadId: string): string | undefined;
   /** Maximum media attachments sent per bot turn (default: 5). */

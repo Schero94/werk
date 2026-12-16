@@ -339,7 +339,9 @@ async function makeHarness(
   bridgeOptions?: {
     typingIntervalMs?: number;
     now?: () => number;
-    workspaceDirs?: (threadId: string) => readonly string[];
+    workspaceDirs?: (
+      threadId: string,
+    ) => readonly {name: string; path: string}[];
     saveAttachment?: (
       threadId: string,
       input: {name: string; mediaType: string; data: Uint8Array<ArrayBuffer>},
@@ -2772,7 +2774,7 @@ test('TelegramBridge skips stale workspace files from history/status turns and a
 
   const h = await makeHarness(undefined, {
     now: () => fakeNow,
-    workspaceDirs: () => [workspaceDir],
+    workspaceDirs: () => [{name: 'workspace', path: workspaceDir}],
   });
 
   try {
