@@ -189,3 +189,51 @@ test('PgThreadLog indexes messages with FTS, supports strict + OR fallback, and 
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('PgThreadLog saves and searches a thread whose tool output has NUL bytes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rokura-pg-nul-'));
+
+  try {
+    const {storage} = await openStorage(dir, true);
+
+    // `git ls-files -z` separates paths with NUL, which Postgres can't store in text.
+    const history = [
+      {role: 'user' as const, content: 'List the tracked files'},
+      {
+        role: 'tool' as const,
+        content: [
+          {
+            type: 'tool-result' as const,
+            toolCallId: 'call-1',
+            toolName: 'bash',
+            output: {
+              type: 'text' as const,
+              value: 'webhook-ingestor.ts\0billing-footer.ts\0',
+            },
+          },
+        ],
+      },
+    ];
+
+    await storage.threadLog.write('t-nul', {events: [], history});
+
+    assert.deepEqual(
+      (await storage.threadLog.read('t-nul')).history,
+      history,
+      'the conversation keeps its NUL bytes',
+    );
+
+    // NUL separates the paths like whitespace, so each is found on its own.
+    assert.ok(storage.threadLog.search);
+    const hits = await storage.threadLog.search({query: 'billing-footer.ts'});
+
+    assert.deepEqual(
+      hits.map(h => h.threadId),
+      ['t-nul'],
+    );
+
+    await storage.close();
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
