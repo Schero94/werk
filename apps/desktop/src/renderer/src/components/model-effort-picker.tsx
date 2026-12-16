@@ -1,5 +1,5 @@
 import type {FavoriteModel, ModelSummary} from '@n8n-loop/protocol';
-import {CheckIcon, ChevronDownIcon, StarIcon} from 'lucide-react';
+import {CheckIcon, ChevronDownIcon, StarIcon, ZapIcon} from 'lucide-react';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -55,6 +55,7 @@ export function ModelEffortPicker({
   defaultModelId,
   modelId,
   effort,
+  fast,
   defaultLabel,
   favorites,
   onToggleFavorite,
@@ -72,6 +73,8 @@ export function ModelEffortPicker({
   defaultModelId: string | null;
   modelId: string | null;
   effort: string | null;
+  /** Whether fast mode is active for the selected model, shown as a subtle indicator on the trigger. */
+  fast?: boolean;
   /** What the "follow the default" entry and the trigger say when `modelId` is null; without it there's no such entry. */
   defaultLabel?: string;
   /** Models pinned at the top of the list, with their saved effort and context window defaults. */
@@ -215,6 +218,13 @@ export function ModelEffortPicker({
         >
           {model?.reasoning && level && (
             <EffortIcon bars={effortBars(model.reasoning, level)} size={12} />
+          )}
+          {fast && model?.supportsFast && (
+            <ZapIcon
+              size={11}
+              className="shrink-0 text-primary"
+              aria-label="Fast mode"
+            />
           )}
           <span className="min-w-0 truncate">{triggerLabel}</span>
           <ChevronDownIcon className="shrink-0 opacity-60" />
@@ -362,6 +372,13 @@ export function ModelEffortPicker({
           {model?.reasoning && level && (
             <EffortIcon bars={effortBars(model.reasoning, level)} size={12} />
           )}
+          {fast && model?.supportsFast && (
+            <ZapIcon
+              size={11}
+              className="shrink-0 text-primary"
+              aria-label="Fast mode"
+            />
+          )}
           <span className="min-w-0 truncate">{triggerLabel}</span>
           <ChevronDownIcon className="opacity-60" />
         </TooltipTrigger>
@@ -437,6 +454,10 @@ export function ModelEffortPicker({
                                           (r.favorite?.effort ??
                                             r.model.effort)!,
                                         )
+                                      : null,
+                                    r.model.supportsFast &&
+                                    (r.favorite?.fast ?? r.model.fast)
+                                      ? 'Fast'
                                       : null,
                                     formatTokens(
                                       r.favorite?.contextLimit ??

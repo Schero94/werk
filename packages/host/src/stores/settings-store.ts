@@ -19,6 +19,7 @@ import {
   listProviders,
   type ModelConfig,
   type ModelKeys,
+  modelFastMode,
   modelFromSpec,
   normalizeBifrostGatewayURL,
   snapshotCatalog,
@@ -636,7 +637,8 @@ export class SettingsStore {
         !c.gatewayModelIds.includes(m.modelId)
       )
         continue;
-      models.set(m.id, m);
+      const fastMode = modelFastMode(this.catalog, m);
+      models.set(m.id, fastMode ? {...m, fastMode} : m);
     }
 
     for (const c of this.data.credentials) {
@@ -824,10 +826,13 @@ export class SettingsStore {
             ? Math.max(1000, Math.min(fav.contextLimit, model.contextWindow))
             : null;
 
+        const fast = model.fastMode && fav.fast != null ? fav.fast : null;
+
         next.push({
           modelId: fav.modelId,
           ...(effort !== null ? {effort} : {}),
           ...(contextLimit !== null ? {contextLimit} : {}),
+          ...(fast !== null ? {fast} : {}),
         });
       }
 
@@ -1224,6 +1229,13 @@ export class SettingsStore {
       model.effort = u.effort;
     }
 
+    if (u.fast !== undefined) {
+      if (u.fast && !model.fastMode)
+        throw new Error(`${model.name} doesn't support fast mode.`);
+      if (u.fast) model.fast = true;
+      else delete model.fast;
+    }
+
     if (u.contextLimit !== undefined) {
       if (u.contextLimit === null || u.contextLimit >= model.contextWindow)
         delete model.contextLimit;
@@ -1385,6 +1397,9 @@ export class SettingsStore {
         contextLimit: config.contextLimit ?? null,
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
+        ...(config.fastMode
+          ? {supportsFast: true, fast: Boolean(config.fast)}
+          : {}),
         credentialId: config.credentialId ?? null,
         price: config.source === 'custom' ? (config.price ?? null) : null,
         keySource: !found ? 'missing' : credential ? 'credential' : 'env',
