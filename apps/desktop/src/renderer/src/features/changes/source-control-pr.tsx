@@ -3,6 +3,7 @@ import {
   type ChecksView,
   type CreatePullRequestInput,
   hasConflicts,
+  type PrStack,
   type PullRequestInfo,
 } from '@n8n-loop/protocol/host-api/checks';
 import type {Place} from '@n8n-loop/protocol/host-api/inputs';
@@ -36,6 +37,8 @@ import type {ChecksApi} from '@/features/checks/use-checks';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
+
+import {SectionHeading} from './commit-timeline';
 
 const UNAVAILABLE_TEXT: Record<
   ChecksUnavailable,
@@ -510,6 +513,123 @@ function CreatePrForm({
   );
 }
 
+function PrStackRow({branch}: {branch: PrStack['branches'][number]}) {
+  const {pr} = branch;
+  const meta = pr
+    ? prStateMeta(branch.merged ? 'merged' : 'open', pr.draft)
+    : null;
+
+  const Icon = meta?.icon ?? GitBranchIcon;
+  const row = cn(
+    'flex h-8 items-center gap-2 rounded-(--radius-sm) px-2',
+    branch.current && 'bg-surface',
+    pr && 'transition-colors hover:bg-floor-hover',
+  );
+
+  const content = (
+    <>
+      <Icon
+        size={13}
+        aria-label={meta?.label ?? 'No pull request'}
+        className={cn('shrink-0', meta?.iconClass ?? 'text-muted-soft')}
+      />
+      <span
+        className={cn(
+          'min-w-0 flex-1 truncate text-[12.5px]',
+          pr?.title ? '' : 'font-mono text-[12px]',
+          branch.current ? 'font-medium text-ink' : 'text-muted-ink',
+        )}
+      >
+        {pr?.title ?? branch.name}
+      </span>
+      {branch.needsRebase && (
+        <span
+          title="The branch below it moved. Rebase the stack with `gh stack rebase`."
+          className="shrink-0 text-[11px] text-attention-ink"
+        >
+          Needs rebase
+        </span>
+      )}
+      {pr && (
+        <span className="shrink-0 font-mono text-[11px] text-muted-soft tabular-nums">
+          #{pr.number}
+        </span>
+      )}
+      {pr?.checks === 'failure' && (
+        <XCircleIcon
+          size={12}
+          aria-label="Checks failing"
+          className="shrink-0 text-diff-delete-ink"
+        />
+      )}
+      {pr?.checks === 'pending' && (
+        <Loader2Icon
+          size={12}
+          aria-label="Checks running"
+          className="shrink-0 animate-spin text-muted-soft"
+        />
+      )}
+      {pr?.checks === 'success' && (
+        <CheckCircle2Icon
+          size={12}
+          aria-label="Checks passing"
+          className="shrink-0 text-diff-insert-ink"
+        />
+      )}
+    </>
+  );
+
+  return (
+    <li>
+      {pr ? (
+        <a
+          href={pr.url}
+          target="_blank"
+          rel="noreferrer"
+          title={`${branch.name}: open #${pr.number} on GitHub`}
+          className={row}
+        >
+          {content}
+        </a>
+      ) : (
+        <div title={branch.name} className={row}>
+          {content}
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** The `gh stack` stack the branch is in: top first, as a log reads, down to the trunk. A row opens its pull request. */
+function PrStackSection({stack}: {stack: PrStack}) {
+  const [open, setOpen] = useState(true);
+  const at = stack.branches.findIndex(b => b.current);
+  const total = stack.branches.length;
+
+  return (
+    <section className="px-2.5 py-2.5">
+      <SectionHeading
+        title="Stack"
+        count={at >= 0 ? `${at + 1} of ${total}` : total}
+        collapsible
+        open={open}
+        onToggle={() => setOpen(o => !o)}
+      />
+      {open && (
+        <ul>
+          {[...stack.branches].reverse().map(b => (
+            <PrStackRow key={b.name} branch={b} />
+          ))}
+          <li className="flex h-7 items-center gap-2 px-2 text-[11px] text-muted-soft">
+            <GitBranchIcon size={13} className="shrink-0" />
+            <span className="truncate font-mono">{stack.trunk}</span>
+          </li>
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /** The PR tab body inside Source Control (2A style), wired to the real Checks API. */
 export function SourceControlPrTab({
   place,
@@ -623,17 +743,20 @@ export function SourceControlPrTab({
 
   if (view.kind === 'no-pr') {
     return (
-      <CreatePrForm
-        place={place}
-        threadId={threadId}
-        defaultBase={defaultBase}
-        basePicker={basePicker}
-        onCreated={() => void checks.reload()}
-      />
+      <div className="divide-y divide-hairline-soft">
+        {view.stack && <PrStackSection stack={view.stack} />}
+        <CreatePrForm
+          place={place}
+          threadId={threadId}
+          defaultBase={defaultBase}
+          basePicker={basePicker}
+          onCreated={() => void checks.reload()}
+        />
+      </div>
     );
   }
 
-  const {pr, checks: checkRuns, threads, comments} = view;
+  const {pr, checks: checkRuns, threads, comments, stack} = view;
   const summary = summarizeChecksView(view);
   const meta = prStateMeta(pr.state, pr.isDraft);
   const StateIcon = meta.icon;
@@ -641,6 +764,7 @@ export function SourceControlPrTab({
 
   return (
     <div className="divide-y divide-hairline-soft">
+      {stack && <PrStackSection stack={stack} />}
       {/* PR hero */}
       <section className="space-y-3 px-3.5 py-3.5">
         <div className="flex items-start justify-between gap-2">
