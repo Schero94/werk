@@ -78,7 +78,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     const skillOptions = {
       projectDirs: project.dirs,
+      home: env.globalSkills === false ? null : undefined,
       appDir: env.appSkillsDir,
+      extraSkills: env.extraSkills,
       // A reviewer may read skills but not write learned ones.
       learned: ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
         learned && {store: learned, threadId})(),
@@ -89,11 +91,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             kind:
               scope === 'app'
                 ? 'built-in'
-                : scope === 'learned'
-                  ? 'learned'
-                  : scope === 'mcp'
-                    ? 'mcp'
-                    : 'project',
+                : scope === 'learned' || scope === 'mcp' || scope === 'runner'
+                  ? scope
+                  : 'project',
           }),
         onChanged: (action: 'create' | 'update') =>
           ctx.telemetry.track(
@@ -173,11 +173,13 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       const s = skillOptions;
       const skills = await skillsForSession(
         s.projectDirs,
-        undefined,
+        s.home,
         s.appDir,
         s.learned,
         s.sandbox,
         s.callbacks,
+        undefined,
+        s.extraSkills,
       );
 
       return mergeProviders(subagents, skills, review);

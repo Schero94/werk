@@ -140,6 +140,7 @@ export async function main(
       ephemeral: options.ephemeral,
       ...(options.ephemeral && {
         mcpConfig: options.mcpConfig,
+        skills: options.skills,
         mcpWrites: options.policy === 'yolo',
         signal: io.signal,
         warn: (message: string) => err(`${message}\n`),

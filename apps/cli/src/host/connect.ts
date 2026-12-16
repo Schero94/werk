@@ -17,6 +17,7 @@ import {
   KeyCipher,
   plainCipher,
   readRunConfig,
+  readRunSkills,
   type RunMcp,
   type SecretCipher,
   serveHostSocket,
@@ -29,6 +30,7 @@ import {
   sharpImages,
 } from '@n8n-loop/host/node';
 
+import type {CliOptions} from '../args.ts';
 import {resolveDataDir, signedInAccount} from './data-dir.ts';
 import type {Note} from './notify.ts';
 
@@ -49,6 +51,7 @@ export interface ConnectOptions {
   /** Private in-memory host with a temporary folder for blobs. */
   ephemeral?: boolean;
   mcpConfig?: string;
+  skills?: CliOptions['skills'];
   mcpWrites?: boolean;
   signal?: AbortSignal;
   warn?: (message: string) => void;
@@ -86,6 +89,7 @@ export async function connectHost({
   local = false,
   ephemeral = false,
   mcpConfig,
+  skills,
   mcpWrites = false,
   signal,
   warn = console.warn,
@@ -114,6 +118,10 @@ export async function connectHost({
     }
 
     try {
+      const runSkills = skills
+        ? await readRunSkills(skills.dir, skills.selection)
+        : undefined;
+
       if (mcpConfig) {
         const servers = await readRunConfig(mcpConfig, secrets, mcpWrites);
         run = await connectRunMcp(servers, signal, warn);
@@ -122,6 +130,8 @@ export async function connectHost({
       const connection = await boot(scratch, undefined, {
         mcp: run ?? 'disabled',
         appTools: false,
+        ...(skills && {globalSkills: false}),
+        extraSkills: runSkills,
         local: true,
         env,
         loadCatalog,
@@ -239,9 +249,13 @@ async function boot(
     notify,
     mcp,
     appTools,
+    globalSkills,
+    extraSkills,
   }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
     mcp?: HostEdge['env']['mcp'];
     appTools?: HostEdge['env']['appTools'];
+    globalSkills?: HostEdge['env']['globalSkills'];
+    extraSkills?: HostEdge['env']['extraSkills'];
     local: boolean;
     env: NodeJS.ProcessEnv;
   },
@@ -277,6 +291,8 @@ async function boot(
       edge.storage = memoryStorage();
       edge.env.mcp = mcp;
       edge.env.appTools = appTools;
+      edge.env.globalSkills = globalSkills;
+      edge.env.extraSkills = extraSkills;
       edge.startMcpAfterMs = undefined;
     }
 

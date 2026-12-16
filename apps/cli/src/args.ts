@@ -58,6 +58,7 @@ export interface CliOptions {
   oneShot: boolean;
   ephemeral: boolean;
   mcpConfig?: string;
+  skills?: {dir: string; selection?: string};
   exportSession?: string;
   usageFile?: string;
   output: OutputFormat;
@@ -114,6 +115,8 @@ Options:
   --context-limit <tokens>    Cap the thread's context window (default: the model's)
   --one-shot                  -p: skip automatic titling and final memory observation
   --ephemeral                 -p: no saved session (implies --local --one-shot)
+  --skills-dir <path>         --ephemeral only: trusted staged skill folders
+  --skills <json>             Select [{name,required}] from --skills-dir (default: all)
   --mcp-config <path>         --ephemeral only: exclusive trusted MCP grants (default: none)
   --max-steps <count>         -p: limit this turn to 1–10,000 model steps
   --export-session <path>     -p: save a redacted .loopthread for desktop import
@@ -146,6 +149,8 @@ export function parseCliArgs(
       'context-limit': {type: 'string'},
       'one-shot': {type: 'boolean', default: false},
       ephemeral: {type: 'boolean', default: false},
+      'skills-dir': {type: 'string', multiple: true},
+      skills: {type: 'string', multiple: true},
       'mcp-config': {type: 'string', multiple: true},
       'max-steps': {type: 'string'},
       'export-session': {type: 'string'},
@@ -198,14 +203,19 @@ export function parseCliArgs(
 
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
 
-  const configs = values['mcp-config'];
-  if (
-    configs &&
-    (!values.ephemeral || configs.length !== 1 || !configs[0]?.trim())
-  )
-    throw new Error(
-      '--mcp-config requires --ephemeral and exactly one file path.',
-    );
+  const runPath = (flag: 'skills-dir' | 'mcp-config') => {
+    const paths = values[flag];
+    if (!paths) return;
+    if (!values.ephemeral || paths.length !== 1 || !paths[0]?.trim())
+      throw new Error(`--${flag} requires --ephemeral and exactly one path.`);
+
+    return resolve(defaultCwd, paths[0]);
+  };
+
+  const mcpConfig = runPath('mcp-config');
+  const dir = runPath('skills-dir');
+  if (values.skills && (!dir || values.skills.length !== 1))
+    throw new Error('Use --skills once with --ephemeral and --skills-dir.');
 
   if (values.ephemeral) {
     if (sub) throw new Error('--ephemeral requires -p or a piped prompt.');
@@ -248,7 +258,8 @@ export function parseCliArgs(
     ...(contextLimit && {contextLimit}),
     oneShot: values.ephemeral || values['one-shot'],
     ephemeral: values.ephemeral,
-    ...(configs?.[0] && {mcpConfig: resolve(defaultCwd, configs[0])}),
+    ...(dir && {skills: {dir, selection: values.skills?.[0]}}),
+    ...(mcpConfig && {mcpConfig}),
     maxSteps,
     exportSession,
     usageFile,

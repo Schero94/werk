@@ -203,6 +203,10 @@ export interface HostEnv {
    * `skills` folder, copied into the installed app. Absent for none.
    */
   appSkillsDir?: string;
+  /** Whether sessions load skills from the user's home folder (`~/.agents/skills`); defaults to true. */
+  globalSkills?: boolean;
+  /** Additional pre-resolved skills injected into every session (e.g. staged runner skills). */
+  extraSkills?: readonly import('@n8n-loop/core').ExtraSkill[];
   /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
   app?: {version: string; electron?: string};
   /** Provider-agnostic telemetry client; defaults to a no-op client when absent (tests). */

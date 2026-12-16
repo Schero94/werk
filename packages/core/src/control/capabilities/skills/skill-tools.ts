@@ -112,9 +112,11 @@ const LEARNED_BODY = [
  */
 type SkillSandbox = Pick<Sandbox, 'mounts' | 'readDir' | 'readFile'>;
 
+export type ExtraSkill = SkillInfo & {required?: boolean};
+
 export async function skillsForSession(
   projectDirs: readonly string[],
-  home?: string,
+  home?: string | null,
   appDir?: string,
   learned?: LearnedSkillsOptions,
   sandbox?: SkillSandbox,
@@ -123,9 +125,17 @@ export async function skillsForSession(
     onChanged?: (action: 'create' | 'update') => void;
   },
   remote?: RemoteSkillSource,
+  extraSkills?: readonly ExtraSkill[],
 ): Promise<ToolProvider> {
   const scanLocal = () =>
-    scanSkills(projectDirs, home, appDir, learned?.store.dir, sandbox);
+    scanSkills(
+      projectDirs,
+      home,
+      appDir,
+      learned?.store.dir,
+      sandbox,
+      extraSkills,
+    );
 
   const scanAll = async () => {
     const [local, remoteList] = await Promise.all([
@@ -152,6 +162,9 @@ export async function skillsForSession(
 
   const body = [
     `Skills are instructions for specific kinds of tasks, saved by the user or shipped with the app; the context lists them. Before starting a task that matches a skill's description, call ${LOAD_SKILL} with its name and follow what it says.`,
+    ...(extraSkills ?? [])
+      .filter(s => s.required)
+      .map(s => `Before starting this task, call ${LOAD_SKILL} for ${s.name}.`),
     ...(learned ? [LEARNED_BODY] : []),
   ].join('\n');
 
@@ -497,6 +510,7 @@ const SCOPE_LABEL: Record<SkillInfo['scope'], string> = {
   global: '',
   learned: ' (learned)',
   project: ' (this project)',
+  runner: ' (runner)',
 };
 
 const PRECEDENCE: Record<SkillInfo['scope'], number> = {
@@ -504,6 +518,7 @@ const PRECEDENCE: Record<SkillInfo['scope'], number> = {
   global: 1,
   learned: 2,
   project: 3,
+  runner: 4,
 };
 
 /**
@@ -512,10 +527,11 @@ const PRECEDENCE: Record<SkillInfo['scope'], number> = {
  */
 export async function scanSkills(
   projectDirs: readonly string[],
-  home?: string,
+  home?: string | null,
   appDir?: string,
   learnedDir?: string,
   sandbox?: SkillSandbox,
+  extraSkills?: readonly SkillInfo[],
 ): Promise<Map<string, SkillInfo>> {
   const {skills} = await listSkills(
     null,
@@ -529,6 +545,9 @@ export async function scanSkills(
     if (!prev || PRECEDENCE[s.scope] > PRECEDENCE[prev.scope])
       byName.set(s.name, s);
   }
+
+  // Reapply injected skills on every refresh, even on project name collisions.
+  for (const skill of extraSkills ?? []) byName.set(skill.name, skill);
 
   return byName;
 }
