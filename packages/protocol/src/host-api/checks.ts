@@ -95,6 +95,8 @@ export const PrStack = z.object({
           /** Null when GitHub couldn't be asked for it. */
           title: z.string().nullable(),
           draft: z.boolean(),
+          /** Closed without a merge. */
+          closed: z.boolean(),
           /** How its checks stand as a whole; null when it has none, or GitHub couldn't be asked. */
           checks: z.enum(['success', 'failure', 'pending']).nullable(),
         })

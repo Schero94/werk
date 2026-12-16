@@ -65,16 +65,31 @@ test('parseStack reads gh stack view --json, and withStackPrs fills in what GitH
       data: {
         repository: {
           pr1: {title: 'One', isDraft: false, commits: rollup('SUCCESS')},
-          pr2: {title: 'Two', isDraft: true, commits: rollup('ERROR')},
+          pr2: {
+            title: 'Two',
+            isDraft: true,
+            state: 'CLOSED',
+            url: 'https://ghe.acme.dev/acme/app/pull/2',
+            commits: rollup('ERROR'),
+          },
         },
       },
     }),
   );
 
   assert.deepEqual(
-    filled.branches.map(b => b.pr && [b.pr.title, b.pr.draft, b.pr.checks]),
-    [['One', false, 'success'], ['Two', true, 'failure'], null],
+    filled.branches.map(
+      b => b.pr && [b.pr.title, b.pr.draft, b.pr.closed, b.pr.checks],
+    ),
+    [['One', false, false, 'success'], ['Two', true, true, 'failure'], null],
   );
+
+  assert.equal(
+    filled.branches[1]!.pr!.url,
+    'https://ghe.acme.dev/acme/app/pull/2',
+  );
+
+  assert.equal(withStackPrs(stack, 'not json'), stack);
 });
 
 test('parseStack takes anything that is not a stack as none', () => {

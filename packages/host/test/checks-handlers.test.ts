@@ -300,6 +300,7 @@ test('getChecks carries the gh stack the branch is in, and none outside a stack'
             url: 'https://github.com/acme/app/pull/7',
             title: null,
             draft: false,
+            closed: false,
             checks: null,
           },
         },

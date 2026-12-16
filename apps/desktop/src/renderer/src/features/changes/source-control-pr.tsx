@@ -516,7 +516,10 @@ function CreatePrForm({
 function PrStackRow({branch}: {branch: PrStack['branches'][number]}) {
   const {pr} = branch;
   const meta = pr
-    ? prStateMeta(branch.merged ? 'merged' : 'open', pr.draft)
+    ? prStateMeta(
+        branch.merged ? 'merged' : pr.closed ? 'closed' : 'open',
+        pr.draft && !pr.closed,
+      )
     : null;
 
   const Icon = meta?.icon ?? GitBranchIcon;

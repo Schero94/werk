@@ -32,6 +32,8 @@ import {
 
 const run = promisify(execFile);
 const GH_TIMEOUT = 20_000;
+// The stack is an extra on the Checks view, read on every poll: a slow answer is dropped rather than waited for.
+const STACK_TIMEOUT = 5000;
 const MAX_BUFFER = 10 * 1024 * 1024;
 const DIFF_CAP = 60_000;
 
@@ -125,11 +127,15 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
     return null;
   }
 
-  async function gh(args: string[], cwd: string): Promise<GhResult> {
+  async function gh(
+    args: string[],
+    cwd: string,
+    timeout = GH_TIMEOUT,
+  ): Promise<GhResult> {
     try {
       const {stdout} = await run('gh', args, {
         cwd,
-        timeout: GH_TIMEOUT,
+        timeout,
         maxBuffer: MAX_BUFFER,
       });
 
@@ -197,7 +203,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
     dir: string,
     repo: string,
   ): Promise<PrStack | undefined> {
-    const view = await gh(['stack', 'view', '--json'], dir);
+    const view = await gh(['stack', 'view', '--json'], dir, STACK_TIMEOUT);
     const stack = view.ok ? parseStack(view.stdout, repo) : null;
     if (!stack) return undefined;
     const numbers = stack.branches.flatMap(b => (b.pr ? [b.pr.number] : []));
@@ -215,6 +221,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
         `name=${name}`,
       ],
       dir,
+      STACK_TIMEOUT,
     );
 
     return prs.ok ? withStackPrs(stack, prs.stdout) : stack;

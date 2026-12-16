@@ -81,6 +81,7 @@ export function parseStack(stdout: string, repo: string): PrStack | null {
             url: b.pr.url ?? `https://github.com/${repo}/pull/${b.pr.number}`,
             title: null,
             draft: false,
+            closed: false,
             checks: null,
           }
         : null,
@@ -88,11 +89,11 @@ export function parseStack(stdout: string, repo: string): PrStack | null {
   };
 }
 
-/** One GraphQL query for the title, draft state and checks of each of these pull requests. */
+/** One GraphQL query for the title, state, address and checks of each of these pull requests. */
 export function stackPrsQuery(numbers: number[]): string {
   const prs = numbers.map(
     n =>
-      `pr${n}: pullRequest(number: ${n}) { title isDraft commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`,
+      `pr${n}: pullRequest(number: ${n}) { title isDraft state url commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`,
   );
 
   return `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${prs.join(' ')} } }`;
@@ -106,6 +107,8 @@ interface StackPrsResponse {
       {
         title: string;
         isDraft: boolean;
+        state?: string;
+        url?: string;
         commits?: {
           nodes?: {commit?: {statusCheckRollup?: {state: string} | null}}[];
         };
@@ -124,7 +127,14 @@ const ROLLUP: Record<string, 'success' | 'failure' | 'pending'> = {
 
 /** The stack with what a `stackPrsQuery` response says of its pull requests; one it doesn't name stays as it was. */
 export function withStackPrs(stack: PrStack, json: string): PrStack {
-  const prs = (JSON.parse(json) as StackPrsResponse).data?.repository;
+  let prs: NonNullable<StackPrsResponse['data']>['repository'];
+
+  try {
+    prs = (JSON.parse(json) as StackPrsResponse).data?.repository;
+  } catch {
+    return stack;
+  }
+
   if (!prs) return stack;
 
   return {
@@ -138,8 +148,11 @@ export function withStackPrs(stack: PrStack, json: string): PrStack {
         ...b,
         pr: {
           ...b.pr,
+          // GitHub's own address is right on any host; the one made up without it assumes github.com.
+          url: found.url ?? b.pr.url,
           title: found.title,
           draft: found.isDraft,
+          closed: found.state === 'CLOSED',
           checks: (rollup && ROLLUP[rollup.state]) ?? null,
         },
       };
