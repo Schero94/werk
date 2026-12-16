@@ -910,6 +910,8 @@ test('TelegramBridge delivers outbound media in the originating topic, caps per 
       });
 
       deliveredResolve();
+
+      return null;
     },
     events: () => threadEvents,
     running: () => false,
@@ -1099,7 +1101,7 @@ test('TelegramBridge delivers document fallback on headless hosts and recovers w
 
       return bot;
     },
-    deliver: () => {},
+    deliver: () => null,
     events: () => events,
     running: () => false,
     settingsChanged: () => {},
@@ -1630,6 +1632,8 @@ test('TelegramBridge delivers video and audio attachments in the active topic wi
         );
 
         deliveredResolve();
+
+        return null;
       },
       events: () => threadEvents,
       running: () => false,
