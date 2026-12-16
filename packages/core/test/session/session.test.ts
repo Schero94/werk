@@ -76,6 +76,19 @@ function setup(
   return {dir, model, events, session};
 }
 
+test('Telegram routing survives turn start without marking user text as app text', async () => {
+  const {session, events} = setup([textStep('OK')], 'approve');
+  const telegram = {pairingId: 'owner', messageId: 42};
+  const text = 'Always reply in German';
+  await session.handle({type: 'session.message', text, telegram});
+
+  const start = events.find(e => e.type === 'turn.started');
+  assert.ok(start);
+  assert.equal(start.text, text);
+  assert.equal(start.intent, undefined);
+  assert.deepEqual(start.telegram, telegram);
+});
+
 test('runs an approved write and continues the loop until the model stops', async () => {
   const {dir, model, events, session} = setup(
     [

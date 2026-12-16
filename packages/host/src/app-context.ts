@@ -1071,7 +1071,7 @@ export class AppContext {
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
-    {text, attachments, intent, edited}: OutgoingMessage,
+    {text, attachments, intent, telegram, edited}: OutgoingMessage,
   ): Promise<void> {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
@@ -1143,6 +1143,7 @@ export class AppContext {
           text,
           attachments,
           ...(intent ? {intent} : {}),
+          ...(telegram && {telegram}),
           ...(edited ? {edited: true} : {}),
         }),
     )

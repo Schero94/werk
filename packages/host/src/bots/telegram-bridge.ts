@@ -1135,8 +1135,7 @@ export class TelegramBridge {
     bot: StoredBot,
     started: Extract<CoreEvent, {type: 'turn.started'}>,
   ): ActiveTurnReply {
-    const inbound =
-      started.intent?.kind === 'telegram' ? started.intent : undefined;
+    const inbound = started.telegram;
 
     const fromTelegram = Boolean(inbound) || isTelegramInbound(started.text);
     const queued = fromTelegram
@@ -1216,10 +1215,7 @@ export class TelegramBridge {
 
     if (event.type === 'turn.started') {
       if (directBot) {
-        if (
-          event.intent?.kind === 'telegram' &&
-          event.intent.pairingId !== this.pairingId
-        ) {
+        if (event.telegram && event.telegram.pairingId !== this.pairingId) {
           this.staleTurns.add(directBot.id);
 
           return;
@@ -2388,8 +2384,7 @@ export class TelegramBridge {
     try {
       const queuedId = this.deps.deliver(bot.threadId, {
         text: entry.text,
-        intent: {
-          kind: 'telegram',
+        telegram: {
           pairingId: this.pairingId,
           messageId: entry.replyToMessageId,
         },

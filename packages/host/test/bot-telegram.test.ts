@@ -348,6 +348,7 @@ async function makeHarness(
     userText: string,
     assistantText: string,
     intent?: MessageIntent,
+    telegram?: OutgoingMessage['telegram'],
   ) => {
     const list = threadEvents.get(threadId) ?? [];
     const startEvent: CoreEvent = {
@@ -356,6 +357,7 @@ async function makeHarness(
       seq: seq++,
       text: userText,
       ...(intent && {intent}),
+      ...(telegram && {telegram}),
     };
 
     const deltaEvent: CoreEvent = {
@@ -624,6 +626,7 @@ test('owner changes discard topics, profile, queued replies and approvals; a new
       queued.message.text,
       'Private reply',
       queued.message.intent,
+      queued.message.telegram,
     );
 
     assert.equal(
@@ -705,9 +708,17 @@ test('held messages get a queued notice without typing; only pre-reset replies a
     await send(3, 888);
 
     const finish = (index: number, reply: string) => {
-      const {text, intent} = h.delivered[index]!.message;
+      const {text, intent, telegram} = h.delivered[index]!.message;
+      assert.equal(intent, undefined);
+      assert.ok(telegram);
 
-      return h.pushUserAndAssistantTurn(bot.threadId, text, reply, intent);
+      return h.pushUserAndAssistantTurn(
+        bot.threadId,
+        text,
+        reply,
+        intent,
+        telegram,
+      );
     };
 
     // Send now starts the new owner's identical question before either old one.
@@ -2137,6 +2148,7 @@ test('expired orphaned entries do not misroute subsequent Telegram turns', async
       `${TELEGRAM_INBOUND_PREFIX} (rewritten) Real turn in 903`,
       'Reply for 903',
       h.delivered[2]!.message.intent,
+      h.delivered[2]!.message.telegram,
     );
 
     const sent = h.calls.filter(c => c.method === 'sendMessage');

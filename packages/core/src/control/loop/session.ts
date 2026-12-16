@@ -7,6 +7,7 @@ import {
   type CoreEvent,
   type CoreEventInput,
   type MessageIntent,
+  type TelegramOrigin,
   type RecalledEntry,
   STEERED,
   type TurnStatus,
@@ -323,6 +324,7 @@ export class Session {
           msg.attachments ?? [],
           msg.intent,
           msg.edited,
+          msg.telegram,
         );
 
         return;
@@ -619,6 +621,7 @@ export class Session {
     attachments: Attachment[],
     intent?: MessageIntent,
     edited?: true,
+    telegram?: TelegramOrigin,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -682,6 +685,7 @@ export class Session {
       text,
       ...(attachments.length ? {attachments} : {}),
       ...(intent ? {intent} : {}),
+      ...(telegram && {telegram}),
       ...(edited ? {edited: true} : {}),
       ...(runtime ? {runtime} : {}),
     });
