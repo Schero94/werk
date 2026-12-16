@@ -1081,8 +1081,13 @@ export class Session {
       return finish('step-limit');
     } catch (err) {
       // Stopped before the agent said or did anything: take the turn back, so the user can edit and resend the message.
-      // Messages the app wrote (e.g. continuing an interrupted turn) aren't the user's to edit, so those stay.
-      if (abort.signal.aborted && !intent && this.seq === quietSeq) {
+      // App-written and Telegram messages don't belong in the local composer.
+      if (
+        abort.signal.aborted &&
+        !intent &&
+        !telegram &&
+        this.seq === quietSeq
+      ) {
         this.messages.length = turnStart;
         this.memory.tookBack();
         this.changedFrom(turnStart);

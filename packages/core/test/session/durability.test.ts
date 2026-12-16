@@ -107,7 +107,7 @@ test('calls to concurrent tools in one reply run at the same time', async () => 
   );
 });
 
-test('a turn stopped before the agent does anything is taken back, unless the app wrote its message', async () => {
+test('only local user messages are taken back when stopped before the first response', async () => {
   const {sandbox} = tempSandbox();
   const events: CoreEvent[] = [];
   const checkpoints: Checkpoint[] = [];
@@ -153,6 +153,19 @@ test('a turn stopped before the agent does anything is taken back, unless the ap
   );
 
   assert.equal(session.history.length, 1);
+
+  session.reloadTools();
+  await session.handle({
+    type: 'session.message',
+    text: 'from Telegram',
+    telegram: {pairingId: 'owner', messageId: 42},
+  });
+
+  const remote = events.at(-1);
+  assert.ok(remote?.type === 'turn.finished');
+  assert.equal(remote.status, 'cancelled');
+  assert.equal(remote.withdrawn, undefined);
+  assert.equal(session.history.length, 2);
 });
 
 test('a cancelled turn keeps finished results and tells the model which calls were cut off', async () => {
