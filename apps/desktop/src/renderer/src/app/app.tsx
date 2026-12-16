@@ -657,10 +657,13 @@ export function App() {
     [workspace, botsView?.bots, mentionApps],
   );
 
+  const projectId = session?.projectId ?? null;
+  const currentProject = workspace?.projects.find(p => p.id === projectId);
+
   // The skills the open thread's agent sees: in a worktree, the project's skills folders are the worktree's copies.
   const {view: skillsView} = useSkills(
-    session?.projectId ?? null,
-    placeWorktreeId,
+    currentProject?.id ?? null,
+    currentProject ? placeWorktreeId : null,
   );
 
   const usage = useUsage(workspace, showUsage);
@@ -721,8 +724,6 @@ export function App() {
   // so files can be browsed before the first message.
   const explorerKey = threadId ?? blankKey;
   const conflicts = where.conflicts;
-  const projectId = session?.projectId ?? null;
-  const currentProject = workspace?.projects.find(p => p.id === projectId);
   const place: Place | null = currentProject ? where.place : null;
 
   // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.

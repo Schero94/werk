@@ -38,7 +38,12 @@ export {
 export {codeGuideTools, readCodeGuide} from './canvas/code-guide.ts';
 export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
-export {Dispatcher, type DispatchOptions, type Handlers} from './dispatcher.ts';
+export {
+  Dispatcher,
+  type DispatchOptions,
+  type Handlers,
+  ProjectNotFoundError,
+} from './dispatcher.ts';
 export {type TerminalHandlers} from './handlers/terminal-handlers.ts';
 export {
   connectRunMcp,

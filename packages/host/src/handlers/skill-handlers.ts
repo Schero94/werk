@@ -1,7 +1,7 @@
 import {listSkills, skillRoots} from '@n8n-loop/core';
 
 import type {AppContext} from '../app-context';
-import type {Handlers} from '../dispatcher';
+import {type Handlers, ProjectNotFoundError} from '../dispatcher';
 import {requireDesktop} from '../env';
 
 type SkillDeps = Pick<
@@ -16,7 +16,7 @@ async function skillsFor(
   worktreeId: string | undefined,
 ) {
   const project = projectId ? ctx.projectAt(projectId, worktreeId) : undefined;
-  if (projectId && !project) throw new Error('Project not found.');
+  if (projectId && !project) throw new ProjectNotFoundError();
   let sandbox: Awaited<ReturnType<SkillDeps['cloud']['place']>> | undefined;
 
   if (

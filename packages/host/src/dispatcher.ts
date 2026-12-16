@@ -12,6 +12,17 @@ export type Handlers = {
   ) => InvokeResult<K> | Promise<InvokeResult<K>>;
 };
 
+/**
+ * Expected when a client holds a stale project id (e.g. after deletion or cross-window/account sync):
+ * callers already ignore the rejection, so `Dispatcher` does not report it as an exception to telemetry.
+ */
+export class ProjectNotFoundError extends Error {
+  constructor(message = 'Project not found.') {
+    super(message);
+    this.name = 'ProjectNotFoundError';
+  }
+}
+
 export interface DispatchOptions {
   /** A client on another machine: `local-only` calls are refused. */
   remote?: boolean;
@@ -41,7 +52,7 @@ export class Dispatcher {
     try {
       return await this.callSync(name, raw, {remote});
     } catch (err) {
-      this.onError?.(name, err);
+      if (!(err instanceof ProjectNotFoundError)) this.onError?.(name, err);
       throw err;
     }
   }

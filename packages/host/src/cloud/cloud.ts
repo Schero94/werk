@@ -15,6 +15,7 @@ import {
   type MachineFile,
 } from '@n8n-loop/sandbox';
 
+import {ProjectNotFoundError} from '../dispatcher';
 import type {HostEnv} from '../env';
 import {Git, git} from '../git/git';
 import {repoKey} from '../git/thread-repos';
@@ -482,7 +483,7 @@ export class CloudThreads {
 
   private requireProject(projectId: string): StoredProject {
     const project = this.store.project(projectId);
-    if (!project) throw new Error('Project not found.');
+    if (!project) throw new ProjectNotFoundError();
 
     return project;
   }
