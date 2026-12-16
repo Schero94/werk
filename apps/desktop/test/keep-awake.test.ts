@@ -28,6 +28,7 @@ mock.module('electron', {
 /** A `caffeinate` that runs nothing: how it was started, and whether it was stopped. */
 class FakeChild extends EventEmitter {
   killed = false;
+  unreffed = false;
 
   constructor(
     readonly command: string,
@@ -40,6 +41,12 @@ class FakeChild extends EventEmitter {
     this.killed = true;
 
     return true;
+  }
+
+  unref() {
+    this.unreffed = true;
+
+    return this;
   }
 }
 
@@ -157,11 +164,64 @@ test(
     assert.equal(more.length, 0);
     assert.equal(child.command, '/usr/bin/caffeinate');
     assert.deepEqual(child.args, ['-s', '-w', String(process.pid)]);
+    assert.equal(child.unreffed, true);
 
     awake.setWorking(false);
     assert.equal(child.killed, true);
   },
 );
+
+test('deferStart waits for reload before reading disk or holding, and reload follows a switched path', async () => {
+  const dir1 = mkdtempSync(join(tmpdir(), 'loop-keep-awake-1-'));
+  const dir2 = mkdtempSync(join(tmpdir(), 'loop-keep-awake-2-'));
+  const file1 = join(dir1, 'k.json');
+  const file2 = join(dir2, 'k.json');
+  writeFileSync(file1, JSON.stringify({mode: 'always'}));
+  writeFileSync(file2, JSON.stringify({mode: 'off'}));
+
+  let current = file1;
+  const told: KeepAwakeState[] = [];
+  const {KeepAwake} = await load();
+  const awake = new KeepAwake(
+    () => current,
+    s => told.push(s),
+    {
+      deferStart: true,
+    },
+  );
+
+  assert.deepEqual(awake.state, {mode: 'off', active: false});
+  assert.equal(held.size, 0);
+  assert.equal(spawned.length, 0);
+
+  assert.deepEqual(awake.reload(), {mode: 'always', active: true});
+  assert.equal(held.size, 1);
+
+  current = file2;
+  assert.deepEqual(awake.reload(), {mode: 'off', active: false});
+  assert.equal(held.size, 0);
+  assert.deepEqual(told, [
+    {mode: 'always', active: true},
+    {mode: 'off', active: false},
+  ]);
+});
+
+test('dispose releases the blocker and caffeinate, and ignores later updates', async () => {
+  const {awake} = await keepAwake();
+
+  awake.setMode('always');
+  assert.equal(held.size, 1);
+  const child = spawned[0];
+
+  awake.dispose();
+  assert.equal(held.size, 0);
+  assert.deepEqual(awake.state, {mode: 'always', active: false});
+  if (mac) assert.equal(child?.killed, true);
+
+  awake.setWorking(true);
+  awake.reload();
+  assert.equal(held.size, 0);
+});
 
 test(
   'a caffeinate that fails leaves the blocker holding',

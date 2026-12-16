@@ -554,10 +554,11 @@ function RailButton({
     : cn(
         'size-9 justify-center',
         hover,
-        // A menu's trigger lifts like the current place while its menu is open.
+        // A menu's trigger lifts like the current place while its menu is open (`aria-expanded`, not `data-popup-open`,
+        // which Base UI's `TooltipTrigger` also sets while a rail button's tooltip is showing).
         showLabel
-          ? 'group-data-popup-open/rail-item:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] group-data-popup-open/rail-item:text-ink group-data-popup-open/rail-item:shadow-(--shadow-card-edge)'
-          : 'data-popup-open:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] data-popup-open:text-ink data-popup-open:shadow-(--shadow-card-edge)',
+          ? 'group-aria-expanded/rail-item:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] group-aria-expanded/rail-item:text-ink group-aria-expanded/rail-item:shadow-(--shadow-card-edge)'
+          : 'aria-expanded:bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] aria-expanded:text-ink aria-expanded:shadow-(--shadow-card-edge)',
         active &&
           'bg-[color-mix(in_oklab,var(--color-surface),var(--color-ink)_9%)] text-ink shadow-(--shadow-card-edge)',
       );
@@ -612,7 +613,7 @@ function RailButton({
                 'line-clamp-2 w-full text-center text-[11px] leading-[13px] font-medium break-words transition-colors duration-(--duration-fast)',
                 active
                   ? 'text-ink'
-                  : 'text-muted-ink group-hover/rail-item:text-ink group-data-popup-open/rail-item:text-ink',
+                  : 'text-muted-ink group-hover/rail-item:text-ink group-aria-expanded/rail-item:text-ink',
               )}
             >
               {caption ?? label}

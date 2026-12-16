@@ -38,6 +38,7 @@ function caffeinate(): ChildProcess | undefined {
     );
 
     child.on('error', err => console.error('caffeinate failed:', err));
+    child.unref();
 
     return child;
   } catch (err) {
@@ -56,25 +57,41 @@ function caffeinate(): ChildProcess | undefined {
  * `caffeinate -s` with it. Never `prevent-display-sleep`, which would keep an unattended screen on.
  */
 export class KeepAwake {
-  private mode: KeepAwakeMode;
+  private readonly filePath: () => string;
+  private mode: KeepAwakeMode = 'off';
   private working = false;
+  private disposed = false;
   /** The power save blocker held while the computer is kept awake. */
   private blocker: number | undefined;
   /** `caffeinate -s`, run alongside the blocker on a Mac. */
   private caffeinate: ChildProcess | undefined;
   /** What the window was last told, so it hears only of changes. */
-  private told: KeepAwakeState;
+  private told: KeepAwakeState = {mode: 'off', active: false};
 
   constructor(
-    private readonly file: string,
+    file: string | (() => string),
     private readonly onChange: (state: KeepAwakeState) => void,
+    opts?: {deferStart?: boolean},
   ) {
-    this.mode = readMode(file);
-    this.told = this.hold();
+    this.filePath = typeof file === 'function' ? file : () => file;
+
+    if (!opts?.deferStart) {
+      this.mode = readMode(this.filePath());
+      this.told = this.hold();
+    }
   }
 
   get state(): KeepAwakeState {
     return {mode: this.mode, active: this.blocker !== undefined};
+  }
+
+  /** Reads the saved choice from disk and applies it (at startup once ready, or after switching data folders). */
+  reload(): KeepAwakeState {
+    if (this.disposed) return this.state;
+    this.mode = readMode(this.filePath());
+    this.update();
+
+    return this.state;
   }
 
   /** The host's word on whether any agent is working. */
@@ -94,6 +111,13 @@ export class KeepAwake {
     return this.state;
   }
 
+  /** Releases the blocker and `caffeinate` as the app quits; later signals won't re-acquire them. */
+  dispose(): void {
+    this.disposed = true;
+    this.working = false;
+    this.release();
+  }
+
   handlers(): KeepAwakeHandlers {
     return {
       keepAwake: () => this.state,
@@ -104,19 +128,31 @@ export class KeepAwake {
   /** Holds the blocker while the computer should stay awake and lets it go once it needn't; the state that leaves. */
   private hold(): KeepAwakeState {
     const awake =
-      this.mode === 'always' || (this.mode === 'agents' && this.working);
+      !this.disposed &&
+      (this.mode === 'always' || (this.mode === 'agents' && this.working));
 
     if (awake && this.blocker === undefined) {
       this.blocker = powerSaveBlocker.start('prevent-app-suspension');
-      this.caffeinate = caffeinate();
+      const child = caffeinate();
+      this.caffeinate = child;
+      child?.once('exit', () => {
+        if (this.caffeinate === child) this.caffeinate = undefined;
+      });
     } else if (!awake && this.blocker !== undefined) {
-      powerSaveBlocker.stop(this.blocker);
-      this.blocker = undefined;
-      this.caffeinate?.kill();
-      this.caffeinate = undefined;
+      this.release();
     }
 
     return this.state;
+  }
+
+  private release(): void {
+    if (this.blocker !== undefined) {
+      powerSaveBlocker.stop(this.blocker);
+      this.blocker = undefined;
+    }
+
+    this.caffeinate?.kill();
+    this.caffeinate = undefined;
   }
 
   private update(): void {
@@ -130,9 +166,10 @@ export class KeepAwake {
   /** A choice that can't be saved still holds until the app quits. */
   private save(): void {
     try {
-      mkdirSync(dirname(this.file), {recursive: true});
+      const file = this.filePath();
+      mkdirSync(dirname(file), {recursive: true});
       writeFileSync(
-        this.file,
+        file,
         `${JSON.stringify({mode: this.mode}, null, 2)}\n`,
         'utf8',
       );

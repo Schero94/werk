@@ -36,8 +36,13 @@ export const KEEP_AWAKE_MODES: {
 let state: KeepAwakeState | null = null;
 const listeners = new Set<() => void>();
 let stop: (() => void) | undefined;
+/** Bumped on every state update so an older in-flight initial read can't overwrite a newer push or write. */
+let generation = 0;
+/** Bumped on every `setKeepAwake` call so an earlier write resolving late can't overwrite a newer one. */
+let latestWrite = 0;
 
 function apply(next: KeepAwakeState) {
+  generation++;
   state = next;
   listeners.forEach(l => l());
 }
@@ -49,10 +54,13 @@ function subscribe(listener: () => void) {
     const api = local();
 
     if (api) {
+      const readAt = generation;
       stop = api.onKeepAwakeChanged(apply);
       void api
         .keepAwake()
-        .then(apply)
+        .then(next => {
+          if (stop && generation === readAt) apply(next);
+        })
         .catch(() => {});
     }
   }
@@ -75,8 +83,11 @@ export function useKeepAwake(): KeepAwakeState | null {
 }
 
 export function setKeepAwake(mode: KeepAwakeMode): void {
+  const writeId = ++latestWrite;
   void local()
     ?.setKeepAwake(mode)
-    .then(apply)
+    .then(next => {
+      if (writeId === latestWrite) apply(next);
+    })
     .catch(err => notify(ipcErrorMessage(err), 'error'));
 }

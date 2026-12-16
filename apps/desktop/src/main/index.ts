@@ -194,9 +194,11 @@ const onAccountUnauthorized = () => {
 const terminalConfig = new TerminalConfigStore(() => app.getPath('userData'));
 
 // Keeps this computer awake while agents work, when the user asks to; the host says when they do, wherever it runs.
+// Deferred start: don't hold power assertions or spawn caffeinate until Electron is ready and this copy holds the data folder.
 const keepAwake = new KeepAwake(
-  join(app.getPath('userData'), 'keep-awake.json'),
+  () => join(app.getPath('userData'), 'keep-awake.json'),
   state => events.push('keepAwakeChanged', state),
+  {deferStart: true},
 );
 
 const onAgentsWorking = (working: boolean) => keepAwake.setWorking(working);
@@ -378,6 +380,7 @@ async function shutdown(): Promise<void> {
   if (quitting) {
     safeDispose(() => find.dispose());
     safeDispose(() => browser.dispose());
+    safeDispose(() => keepAwake.dispose());
   }
 
   await runtime.dispose(QUIT_SNAPSHOT_MS);
@@ -397,6 +400,7 @@ async function restart(): Promise<void> {
   if (next !== dataLock) dataLock?.release();
   dataLock = next;
   devData.apply();
+  keepAwake.reload();
 
   await runtime.bootLocal(() => tabs);
 
@@ -485,6 +489,7 @@ app.whenReady().then(async () => {
 
   // Load the persisted cloud session only after Electron is ready so OS keychain (`safeStorage`) is initialized.
   account.init();
+  keepAwake.reload();
   const signedIn = account.current;
   const telemetry = getMainTelemetry();
 
@@ -671,7 +676,10 @@ if (process.env.ELECTRON_RENDERER_URL) {
 }
 
 // The lock file also goes when the process exits; a copy killed outright leaves it, and the next one takes it over.
-app.on('will-quit', () => dataLock?.release());
+app.on('will-quit', () => {
+  safeDispose(() => keepAwake.dispose());
+  dataLock?.release();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
