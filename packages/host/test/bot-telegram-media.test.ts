@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, rm, symlink, utimes, writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {homedir, tmpdir} from 'node:os';
+import {join, relative} from 'node:path';
 import test from 'node:test';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
@@ -31,6 +31,7 @@ import {
   extractTelegramTurnMedia,
   renderViewSpecToHtml,
 } from '../src/bots/telegram-media';
+import {deduplicatePreviewDir} from '../src/canvas/preview-cas';
 import type {StoredTelegramSettings} from '../src/stores/settings-store';
 
 // Minimal valid 1x1 PNG (67 bytes)
@@ -422,6 +423,131 @@ test('extractTelegramTurnMedia extracts valid local images, inline base64 images
     assert.deepEqual(outsideMedia, []);
   } finally {
     await rm(root, {recursive: true, force: true});
+  }
+});
+
+test('extractTelegramTurnMedia follows sandbox mount names and checks paths before and after resolving links', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tg-mounts-'));
+  const project = join(root, 'myproj');
+  const docs = join(root, 'docs');
+  const workspaceDirs = [project, docs];
+
+  try {
+    await mkdir(project);
+    await mkdir(docs);
+    const chart = join(project, 'chart.png');
+    await writeFile(chart, TINY_PNG);
+    await symlink(chart, join(root, 'outside.png'));
+    await symlink(chart, join(docs, 'cross.png'));
+    await symlink(project, join(root, 'outside'), 'dir');
+    await writeFile(
+      join(project, 'index.html'),
+      '<html><body>private</body></html>',
+    );
+
+    for (const path of [
+      'myproj/chart.png',
+      `~/${relative(homedir(), chart)}`,
+    ]) {
+      const items = await extractTelegramTurnMedia([], `[chart](${path})`, {
+        workspaceDirs,
+      });
+
+      assert.equal(items[0]?.filename, 'chart.png');
+    }
+
+    for (const path of [
+      'chart.png',
+      'docs/cross.png',
+      join(root, 'outside.png'),
+      `/${chart}`,
+      `file:////${chart}`,
+      String.raw`\\server\share\chart.png`,
+      String.raw`\\?\C:\chart.png`,
+      'file://server/share/chart.png',
+    ]) {
+      assert.deepEqual(
+        await extractTelegramTurnMedia([], `[chart](${path})`, {workspaceDirs}),
+        [],
+        path,
+      );
+    }
+
+    for (const dir of ['myproj', join(root, 'outside'), `/${project}`]) {
+      const items = await extractTelegramTurnMedia(
+        [
+          {
+            type: 'tool.started',
+            sessionId: 's',
+            seq: 1,
+            callId: 'p',
+            tool: SHOW_PAGE,
+            input: {title: 'Page', dir},
+          },
+          {
+            type: 'tool.finished',
+            sessionId: 's',
+            seq: 2,
+            callId: 'p',
+            ok: true,
+            summary: 'ok',
+          },
+        ],
+        '',
+        {workspaceDirs},
+      );
+
+      assert.equal(items.length, dir === 'myproj' ? 1 : 0, dir);
+    }
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
+test('extractTelegramTurnMedia sends interactive canvas pages as standalone HTML without screenshotting', async () => {
+  for (const html of [
+    '<script>canvas.chart({})</script>',
+    '<pre class="mermaid">graph TD; A-->B</pre>',
+    '<script>canvas.diagram({})</script>',
+  ]) {
+    let renders = 0;
+    const items = await extractTelegramTurnMedia(
+      [
+        {
+          type: 'tool.started',
+          sessionId: 's',
+          seq: 1,
+          callId: 'p',
+          tool: SHOW_PAGE,
+          input: {title: 'Page', html},
+        },
+        {
+          type: 'tool.finished',
+          sessionId: 's',
+          seq: 2,
+          callId: 'p',
+          ok: true,
+          summary: 'ok',
+        },
+      ],
+      '',
+      {
+        renderHtmlToPng: async () => {
+          renders++;
+
+          return TINY_PNG;
+        },
+      },
+    );
+
+    assert.equal(renders, 0);
+    assert.equal(items[0]?.filename, 'page.html');
+    assert.ok(items[0]);
+    const content = Buffer.from(items[0].bytes).toString();
+    assert.ok(content.includes(html));
+    assert.ok(content.includes('data:font/woff2;base64,'));
+    if (!html.includes('chart'))
+      assert.ok(content.includes('data:text/javascript;base64,'));
   }
 });
 
@@ -1615,7 +1741,7 @@ test('detectMediaFormat accepts valid .html/.htm documents and rejects spoofed b
 test('extractTelegramTurnMedia resolves show_page dir mode from saved previewsDir and workspaceDirs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tg-show-page-dir-'));
   const workspace = join(root, 'workspace');
-  const previewsDir = join(root, 'previews');
+  const previewsDir = join(root, 'threads', 't1', 'previews');
   const outside = join(root, 'outside');
 
   try {
@@ -1678,6 +1804,19 @@ test('extractTelegramTurnMedia resolves show_page dir mode from saved previewsDi
       Buffer.from(fromPreview[0]!.bytes).toString('utf8'),
       previewHtml,
     );
+
+    // Production previews store only a manifest; no live workspace is required.
+    await deduplicatePreviewDir(savedCallDir, root);
+
+    for (const workspaceDirs of [[], [workspace]]) {
+      const saved = await extractTelegramTurnMedia(eventsFromPreview, '', {
+        workspaceDirs,
+        previewsDir,
+      });
+
+      assert.ok(saved[0]);
+      assert.equal(Buffer.from(saved[0].bytes).toString(), previewHtml);
+    }
 
     // 2. Falls back to workspaceDirs when previewsDir doesn't have the callId
     const eventsFromWorkspace: CoreEvent[] = [

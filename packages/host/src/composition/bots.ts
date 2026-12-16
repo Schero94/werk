@@ -400,9 +400,8 @@ export function composeTelegramBridge(ctx: AppContext): TelegramBridge {
       const project = ctx.store.project(bot.projectId);
       if (!project) return [botFolder(ctx.env.dataDir, bot.id)];
 
-      return project.sources.flatMap(s =>
-        s.kind === 'folder' ? [s.path] : [],
-      );
+      // Use this thread's worktree mounts, never local project copies for cloud threads.
+      return ctx.store.mounts(bot.projectId, threadId).map(mount => mount.path);
     },
     previewsDir: threadId =>
       join(ctx.store.attachmentsDir(threadId), 'previews'),

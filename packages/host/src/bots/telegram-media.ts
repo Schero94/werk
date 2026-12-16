@@ -1,19 +1,22 @@
 import {createHash} from 'node:crypto';
-import {readFile, realpath, stat} from 'node:fs/promises';
+import {lstat, readFile, realpath, stat} from 'node:fs/promises';
+import {homedir} from 'node:os';
 import {
   basename,
   extname,
   isAbsolute,
   join,
+  normalize,
   relative,
   resolve,
   sep,
 } from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {gunzipSync} from 'node:zlib';
 
 import type {CoreEvent} from '@n8n-loop/protocol';
 import {SHOW_PAGE} from '@n8n-loop/protocol/host-api/canvas';
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+import {kitUrl, previewKey} from '@n8n-loop/protocol/host-api/preview';
 import {
   checkView,
   SHOW_VIEW,
@@ -21,7 +24,13 @@ import {
   type ViewSpec,
 } from '@n8n-loop/protocol/host-api/views';
 
+import {kitAsset} from '../canvas/canvas-assets';
 import {canvasDocument} from '../canvas/canvas-kit';
+import {
+  PREVIEW_MANIFEST_NAME,
+  readPreviewCasAsset,
+} from '../canvas/preview-cas';
+import {normalizeSources} from '../sources';
 import {
   TELEGRAM_MAX_AUDIO_BYTES,
   TELEGRAM_MAX_DOCUMENT_BYTES,
@@ -1172,16 +1181,33 @@ function isPathInsideDir(targetPath: string, dirPath: string): boolean {
   return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
+// Reject UNC and device paths before normalization can turn them into local paths.
+const unsafePrefix = (path: string) => /^[\\/]{2}|^[\\/]\?\?[\\/]/.test(path);
+
+interface WorkspaceRoot {
+  name: string;
+  path: string;
+  canonical: string;
+}
+
 async function resolveAllowedRoots(
   workspaceDirs: readonly string[],
-): Promise<string[]> {
-  const roots: string[] = [];
+): Promise<WorkspaceRoot[]> {
+  const roots: WorkspaceRoot[] = [];
+  const sources = normalizeSources(
+    workspaceDirs
+      .filter(dir => isAbsolute(dir) && !unsafePrefix(dir))
+      .map(path => ({kind: 'folder', path})),
+    [],
+  );
 
-  for (const dir of workspaceDirs) {
-    if (!isAbsolute(dir)) continue;
+  for (const source of sources) {
+    if (source.kind !== 'folder') continue;
 
     try {
-      roots.push(await realpath(dir));
+      const canonical = await realpath(source.path);
+      if (!unsafePrefix(canonical))
+        roots.push({name: source.name, path: source.path, canonical});
     } catch {
       // Skip non-existent or inaccessible workspace dirs.
     }
@@ -1207,36 +1233,57 @@ function maxBytesForExtension(ext: string): number {
 async function resolveWorkspacePath(
   rawPath: string,
   workspaceDirs: readonly string[],
-  allowedRoots: readonly string[],
+  allowedRoots: readonly WorkspaceRoot[],
 ): Promise<string | null> {
   if (allowedRoots.length === 0) return null;
 
-  const normalized = normalizeCandidatePath(rawPath);
-  if (!normalized) return null;
+  let path = normalizeCandidatePath(rawPath);
+  if (!path || unsafePrefix(path)) return null;
+  if (path === '~' || path.startsWith('~/'))
+    path = join(homedir(), path.slice(2));
 
-  const candidates = isAbsolute(normalized)
-    ? [normalized]
-    : workspaceDirs.map(dir => resolve(dir, normalized));
+  // As in LocalSandbox.target, relative paths in a multi-folder workspace
+  // must name one mount, and can't follow a link into another mount.
+  let roots = allowedRoots;
 
-  for (const candidate of candidates) {
-    try {
-      const resolvedPath = await realpath(candidate);
-
-      if (allowedRoots.some(root => isPathInsideDir(resolvedPath, root))) {
-        return resolvedPath;
-      }
-    } catch {
-      // Try next candidate directory.
+  if (!isAbsolute(path)) {
+    if (workspaceDirs.length > 1) {
+      const [name, ...rest] = normalize(path).split(sep);
+      roots = roots.filter(root => root.name === name);
+      path = rest.join(sep);
     }
+
+    const mount = roots[0];
+    if (!mount) return null;
+    path = resolve(mount.canonical, path);
+  } else {
+    path = resolve(path);
   }
 
-  return null;
+  const candidate = path;
+  if (
+    unsafePrefix(candidate) ||
+    !roots.some(
+      root =>
+        isPathInsideDir(candidate, root.path) ||
+        isPathInsideDir(candidate, root.canonical),
+    )
+  )
+    return null;
+
+  const real = await realpath(candidate).catch(() => null);
+
+  return real &&
+    !unsafePrefix(real) &&
+    roots.some(root => isPathInsideDir(real, root.canonical))
+    ? real
+    : null;
 }
 
 async function loadMediaFile(
   rawPath: string,
   workspaceDirs: readonly string[],
-  allowedRoots: readonly string[],
+  allowedRoots: readonly WorkspaceRoot[],
 ): Promise<{
   resolvedPath: string;
   bytes: Uint8Array;
@@ -1359,6 +1406,30 @@ function collectDataImagesFromMarkdown(
   return results;
 }
 
+/** Inline the kit assets needed outside the app's preview protocol. */
+async function standaloneCanvasHtml(
+  html: string,
+  markup: string,
+): Promise<string> {
+  const resources = (process as {resourcesPath?: string}).resourcesPath;
+  const kitDir = resources ? join(resources, 'kit') : undefined;
+  const names = ['inter.woff2'];
+  if (/\bmermaid\b/i.test(markup)) names.push('mermaid.js');
+  if (/\bdiagram\s*\(/.test(markup)) names.push('elk.js');
+
+  for (const name of names) {
+    const asset = await kitAsset(name, kitDir);
+    if (!asset) continue;
+    const type = asset.type.split(';')[0];
+    html = html.replaceAll(
+      kitUrl(name),
+      `data:${type};base64,${asset.body.toString('base64')}`,
+    );
+  }
+
+  return html;
+}
+
 async function safeRenderPng(
   renderer: HtmlToPngRenderer | undefined,
   html: string,
@@ -1378,32 +1449,68 @@ async function safeRenderPng(
   }
 }
 
+interface HtmlPageFile {
+  resolvedPath: string;
+  bytes: Uint8Array;
+}
+
+async function readSavedPage(
+  previewsDir: string,
+  callId: string,
+  file: string,
+): Promise<HtmlPageFile | null> {
+  const root = await realpath(previewsDir);
+  const dir = join(root, previewKey(callId));
+
+  // A saved preview belongs to this call, not a sibling preview.
+  if (
+    unsafePrefix(root) ||
+    !isPathInsideDir(dir, root) ||
+    (await realpath(dir)) !== dir
+  )
+    return null;
+  const manifest = await lstat(join(dir, PREVIEW_MANIFEST_NAME)).catch(
+    () => null,
+  );
+
+  // Legacy raw previews need the same symlink checks as workspace pages.
+  if (!manifest) return readRawPage(dir, file);
+  if (!manifest.isFile()) return null;
+  const asset = await readPreviewCasAsset(dir, file);
+  if (!asset || asset.size > TELEGRAM_MAX_DOCUMENT_BYTES) return null;
+  const bytes = gunzipSync(asset.gzipped, {
+    maxOutputLength: TELEGRAM_MAX_DOCUMENT_BYTES,
+  });
+
+  return looksLikeHtml(bytes) ? {resolvedPath: join(dir, file), bytes} : null;
+}
+
 async function resolveShowPageDirFile(
   callId: string,
   rawDir: string,
   pageFile: string,
   previewsDir: string | undefined,
   workspaceDirs: readonly string[],
-  allowedRoots: readonly string[],
-): Promise<{resolvedPath: string; bytes: Uint8Array} | null> {
+  allowedRoots: readonly WorkspaceRoot[],
+): Promise<HtmlPageFile | null> {
   const normalizedFile = pageFile.trim();
   if (
+    unsafePrefix(normalizedFile) ||
     isAbsolute(normalizedFile) ||
+    /^[a-z]:/i.test(normalizedFile) ||
+    normalizedFile.split(/[\\/]/).includes('..') ||
     !HTML_EXTENSIONS.has(extname(normalizedFile).toLowerCase())
   )
     return null;
 
-  const candidateDirs: string[] = [];
+  if (previewsDir && isAbsolute(previewsDir) && !unsafePrefix(previewsDir)) {
+    const saved = await readSavedPage(
+      previewsDir,
+      callId,
+      normalizedFile,
+    ).catch(() => null);
 
-  if (previewsDir && isAbsolute(previewsDir)) {
-    try {
-      const resolvedPreviewsRoot = await realpath(previewsDir);
-      const dir = join(resolvedPreviewsRoot, previewKey(callId));
-      // A saved preview belongs to this call, not a sibling preview.
-      if ((await realpath(dir)) === dir) candidateDirs.push(dir);
-    } catch {
-      // Saved previews dir may not exist yet; fall back to workspace dirs.
-    }
+    if (saved) return saved;
   }
 
   const workspaceDir = await resolveWorkspacePath(
@@ -1412,31 +1519,30 @@ async function resolveShowPageDirFile(
     allowedRoots,
   );
 
-  if (workspaceDir) candidateDirs.push(workspaceDir);
+  return workspaceDir
+    ? readRawPage(workspaceDir, normalizedFile).catch(() => null)
+    : null;
+}
 
-  for (const resolvedDir of candidateDirs) {
-    try {
-      const resolvedFile = await realpath(resolve(resolvedDir, normalizedFile));
-      if (
-        !isPathInsideDir(resolvedFile, resolvedDir) ||
-        !HTML_EXTENSIONS.has(extname(resolvedFile).toLowerCase())
-      )
-        continue;
+async function readRawPage(
+  dir: string,
+  file: string,
+): Promise<HtmlPageFile | null> {
+  const candidate = resolve(dir, file);
+  if (unsafePrefix(candidate) || !isPathInsideDir(candidate, dir)) return null;
+  const resolvedPath = await realpath(candidate);
+  if (
+    unsafePrefix(resolvedPath) ||
+    !isPathInsideDir(resolvedPath, dir) ||
+    !HTML_EXTENSIONS.has(extname(resolvedPath).toLowerCase())
+  )
+    return null;
+  const info = await stat(resolvedPath);
+  if (!info.isFile() || !info.size || info.size > TELEGRAM_MAX_DOCUMENT_BYTES)
+    return null;
+  const bytes = await readFile(resolvedPath);
 
-      const info = await stat(resolvedFile);
-      if (!info.isFile()) continue;
-      if (info.size === 0 || info.size > TELEGRAM_MAX_DOCUMENT_BYTES) continue;
-
-      const bytes = await readFile(resolvedFile);
-      if (!looksLikeHtml(bytes)) continue;
-
-      return {resolvedPath: resolvedFile, bytes};
-    } catch {
-      // Try next candidate directory.
-    }
-  }
-
-  return null;
+  return looksLikeHtml(bytes) ? {resolvedPath, bytes} : null;
 }
 
 /**
@@ -1653,9 +1759,9 @@ export async function extractTelegramTurnMedia(
     }
   }
 
-  let cachedAllowedRoots: string[] | undefined;
+  let cachedAllowedRoots: WorkspaceRoot[] | undefined;
 
-  const getAllowedRoots = async (): Promise<string[]> => {
+  const getAllowedRoots = async (): Promise<WorkspaceRoot[]> => {
     if (!cachedAllowedRoots) {
       cachedAllowedRoots = await resolveAllowedRoots(workspaceDirs);
     }
@@ -1715,9 +1821,17 @@ export async function extractTelegramTurnMedia(
       ? wrapSvgForPngRender(page.title, standaloneSvg)
       : canvasDocument(page.title, page.html);
 
-    const png = await safeRenderPng(options.renderHtmlToPng, fullHtml, {
-      width: 960,
-    });
+    // The screenshot renderer disables scripts. Check the original markup,
+    // not canvasDocument's injected scripts, so static pages still get PNGs.
+    const dynamic = /<script\b|<canvas\b|\bmermaid\b|\bcanvas\s*\./i.test(
+      page.html,
+    );
+
+    const png = dynamic
+      ? null
+      : await safeRenderPng(options.renderHtmlToPng, fullHtml, {
+          width: 960,
+        });
 
     if (png) {
       pushItem({
@@ -1743,7 +1857,10 @@ export async function extractTelegramTurnMedia(
     } else {
       pushItem({
         kind: 'document',
-        bytes: Buffer.from(fullHtml, 'utf8'),
+        bytes: Buffer.from(
+          await standaloneCanvasHtml(fullHtml, page.html),
+          'utf8',
+        ),
         filename: `${slug}.html`,
         contentType: 'text/html; charset=utf-8',
         caption: page.title,

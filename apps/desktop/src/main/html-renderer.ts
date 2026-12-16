@@ -62,7 +62,7 @@ async function renderOnce(
     win = new BrowserWindow({
       show: false,
       width,
-      height: 800,
+      height: MIN_HEIGHT,
       useContentSize: true,
       enableLargerThanScreen: true,
       backgroundColor: '#ffffff',
@@ -85,16 +85,18 @@ async function renderOnce(
     // Wait briefly for web fonts and inline SVG/diagram layout to settle.
     await new Promise(r => setTimeout(r, SETTLE_MS));
 
-    const measured = (await withTimeout(
-      win.webContents.executeJavaScript(
-        `Math.ceil(Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0, document.body?.getBoundingClientRect().height ?? 0))`,
-      ),
+    // Measure through Chromium without enabling JavaScript in model-generated pages.
+    const debuggerApi = win.webContents.debugger;
+    debuggerApi.attach();
+    const {cssContentSize} = await withTimeout(
+      debuggerApi.sendCommand('Page.getLayoutMetrics'),
       RENDER_TIMEOUT_MS,
-    ).catch(() => 640)) as number;
+    );
 
+    debuggerApi.detach();
     const height = Math.max(
       MIN_HEIGHT,
-      Math.min(maxHeight, Number.isFinite(measured) ? measured : 640),
+      Math.min(maxHeight, Math.ceil(cssContentSize.height)),
     );
 
     win.setContentSize(width, height);
