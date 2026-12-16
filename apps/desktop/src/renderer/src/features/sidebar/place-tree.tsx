@@ -9,7 +9,12 @@ import type {
   Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {CloudIcon, FolderGit2Icon, GitBranchIcon} from 'lucide-react';
+import {
+  ChevronRightIcon,
+  CloudIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+} from 'lucide-react';
 import type {ReactNode} from 'react';
 
 import {MoreIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
@@ -729,15 +734,18 @@ export function PlaceTree({
           type="button"
           onClick={shared.onImportWorktrees}
           title="Worktrees of this repository made outside n8n Loop"
-          className="group mt-1 flex w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 py-1 text-left type-caption text-muted-soft outline-none hover:bg-floor-hover focus-visible:outline-2 focus-visible:outline-focus-ring"
+          className="group flex h-[26px] w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 text-left type-caption text-muted-soft outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
         >
-          <FolderGit2Icon size={13} aria-hidden className="shrink-0" />
+          <span className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-soft/80 transition-colors duration-(--duration-fast) group-hover:text-ink">
+            <FolderGit2Icon size={12} aria-hidden />
+          </span>
           <span className="min-w-0 truncate">
             {shared.outsideCount}{' '}
             {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside Loop
           </span>
-          <span className="ml-auto shrink-0 font-medium text-body-strong group-hover:text-ink">
+          <span className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-soft/75 transition-colors duration-(--duration-fast) group-hover:text-ink">
             Manage
+            <ChevronRightIcon size={11} aria-hidden />
           </span>
         </button>
       ) : null}
