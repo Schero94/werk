@@ -283,6 +283,40 @@ export function runScriptTool(options: RunScriptOptions = {}) {
       let usedJobs = false;
       let remainingOutput = MAX_TRACE_OUTPUT_CHARS;
 
+      const captureStepOutput = (step: ScriptStep, text: string) => {
+        if (!text || remainingOutput <= 0) return;
+        step.output = clip(
+          text,
+          Math.min(MAX_STEP_OUTPUT_CHARS, remainingOutput),
+        );
+
+        remainingOutput -= step.output.length;
+      };
+
+      const captureListOutput = (step: ScriptStep, files: string[]) => {
+        if (!files.length || remainingOutput <= 0) return;
+        const limit = Math.min(MAX_STEP_OUTPUT_CHARS, remainingOutput);
+        const kept: string[] = [];
+        let used = 0;
+
+        for (const file of files) {
+          const next = used + (kept.length ? 1 : 0) + file.length;
+          if (next > limit) break;
+          kept.push(file);
+          used = next;
+        }
+
+        const omitted = files.length - kept.length;
+        const lines = omitted
+          ? [
+              ...kept,
+              `[${omitted} more ${omitted === 1 ? 'file' : 'files'} not shown]`,
+            ]
+          : kept;
+
+        captureStepOutput(step, lines.join('\n'));
+      };
+
       // Attach a no-op rejection handler on every async helper promise returned
       // to the script so un-awaited calls that later reject (e.g. AbortError
       // when the script throws or times out) never crash the host process with
@@ -945,6 +979,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               ([dir = '.']) => dir,
               (step, files) => {
                 step.count = files.length;
+                captureListOutput(step, files);
               },
             ),
             read: traced('read_file', fsOps.read, undefined, (step, text) => {
@@ -960,6 +995,12 @@ export function runScriptTool(options: RunScriptOptions = {}) {
               undefined,
               (step, matches) => {
                 step.count = matches.length;
+                if (!matches.length) return;
+                const lines = matches.map(m =>
+                  typeof m === 'string' ? m : `${m.path}:${m.line}:${m.text}`,
+                );
+
+                captureStepOutput(step, lines.join('\n'));
               },
             ),
             edit: traced('edit_file', fsOps.edit, undefined, (step, res) => {
@@ -1078,14 +1119,7 @@ export function runScriptTool(options: RunScriptOptions = {}) {
             if (!result.ok && !result.running) step.status = 'error';
             if (result.exitCode !== null) step.exitCode = result.exitCode;
 
-            if (result.output && remainingOutput > 0) {
-              step.output = clip(
-                result.output,
-                Math.min(MAX_STEP_OUTPUT_CHARS, remainingOutput),
-              );
-
-              remainingOutput -= step.output.length;
-            }
+            captureStepOutput(step, result.output);
           },
         );
 
