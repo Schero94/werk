@@ -95,6 +95,7 @@ import {
   SecretFiles,
   SettingsUpdate,
   SharedChoice,
+  StartThreadInput,
   SyncInput,
   WorktreeName,
 } from './inputs.ts';
@@ -375,6 +376,8 @@ export const invokes = {
   sendToThread: returns()(z.tuple([Id, ClientMsg])),
   /** Starts a turn in a thread that isn't the open one, e.g. one sent to a specific thread. Resolves like `sendMessage`. */
   messageThread: returns<boolean>()(z.tuple([Id, MessageInput])),
+  /** Starts a thread with its first message without opening it, e.g. from `loop`; resolves to its id. */
+  startThread: returns<string>()(z.tuple([StartThreadInput])),
   /** Marks threads read, or (`false`) unread again. */
   markThreadsRead: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
   /** Every bot. */

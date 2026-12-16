@@ -2,12 +2,7 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-import {
-  createTelemetryClient,
-  NoopTelemetryAdapter,
-  resolveNodeTelemetryConfig,
-} from '@n8n-loop/telemetry';
-import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+import {hostTelemetry} from '@n8n-loop/host';
 
 import {readConfig} from './env';
 import {createCloudServer} from './server';
@@ -33,30 +28,11 @@ function resolveAppVersion(): string | undefined {
   return process.env.K_REVISION;
 }
 
-const appVersion = resolveAppVersion();
-
-const telemetryConfig = resolveNodeTelemetryConfig({
+const telemetry = hostTelemetry({
+  runtime: 'cloud-server',
   isProduction:
     process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE),
-});
-
-const telemetry = createTelemetryClient({
-  adapter:
-    telemetryConfig.enabled && telemetryConfig.posthogKey
-      ? createPostHogNodeAdapter({
-          apiKey: telemetryConfig.posthogKey,
-          host: telemetryConfig.posthogHost,
-        })
-      : new NoopTelemetryAdapter(),
-  superProperties: {
-    runtime: 'cloud-server',
-    env: telemetryConfig.env,
-    ...(appVersion ? {app_version: appVersion} : {}),
-    platform: process.platform,
-    arch: process.arch,
-  },
-  enabled: telemetryConfig.enabled,
-  aiObservabilityEnabled: telemetryConfig.aiObservabilityEnabled,
+  appVersion: resolveAppVersion(),
 });
 
 const config = readConfig();

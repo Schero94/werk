@@ -4,11 +4,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {
-  DESKTOP_FLAG_DEFAULTS,
-  savedFlag,
-  serverFlag,
-} from '../src/main/server-flag';
+import {HOST_FLAG_DEFAULTS} from '@n8n-loop/host/desktop';
+
+import {savedFlag, serverFlag} from '../src/main/server-flag';
 
 /** settings.json as the host's SettingsStore writes it: flags the user set are kept under `featureFlags`. */
 function save(dir: string, flags: unknown): void {
@@ -19,7 +17,7 @@ function save(dir: string, flags: unknown): void {
 }
 
 test('the desktop starts with cloud mode, board, script mode, todos, and voice control off', () => {
-  assert.deepEqual(DESKTOP_FLAG_DEFAULTS, {
+  assert.deepEqual(HOST_FLAG_DEFAULTS, {
     cloud: false,
     board: false,
     scriptMode: false,

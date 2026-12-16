@@ -1,0 +1,228 @@
+import {existsSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+
+import {
+  bootHost,
+  connectHostSocket,
+  connectInMemory,
+  databaseInUse,
+  type DataLock,
+  type DesktopShell,
+  type HostClient,
+  type HostEdge,
+  KeyCipher,
+  plainCipher,
+  type SecretCipher,
+  serveHostSocket,
+  tryLockDataDir,
+} from '@n8n-loop/host';
+import {localSandboxes, nodeShell, sharpImages} from '@n8n-loop/host/node';
+
+import {resolveDataDir, signedInAccount} from './data-dir.ts';
+import type {Note} from './notify.ts';
+
+export interface HostConnection {
+  /** The host's calls and pushes, as a window gets them. */
+  client: HostClient;
+  /** `booted`: this process runs the host and holds the folder; `attached`: another process's host, over host.sock. */
+  mode: 'booted' | 'attached';
+  /** Disconnects; a booted host also stops and lets the folder go. */
+  close(): Promise<void>;
+}
+
+export interface ConnectOptions {
+  /** `--data-dir`; else `LOOP_DATA_DIR`, else the app's data folder. */
+  dataDir?: string;
+  /** `--local`: keeps data in the folder even when signed in. */
+  local?: boolean;
+  /** What a relative `dataDir` is resolved against. */
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  /** How long to wait for the folder's holder to serve host.sock: the app takes the folder before its host is up. */
+  waitMs?: number;
+  /** Load the models.dev catalog (default true; tests turn it off to stay offline). */
+  loadCatalog?: boolean;
+  /** Shows what a booted host notifies about (a bot needing the user, a routine finishing); absent for none. */
+  notify?: (note: Note) => void;
+}
+
+/** The skills shipped with the host: copied beside the built `loop` (scripts/build.mjs), else the package's, as the dev app reads them. */
+const SKILLS_BESIDE = new URL('skills', import.meta.url);
+const APP_SKILLS_DIR = fileURLToPath(
+  existsSync(SKILLS_BESIDE)
+    ? SKILLS_BESIDE
+    : new URL('../skills', import.meta.resolve('@n8n-loop/host')),
+);
+
+/** The canvas kit's files, copied beside the built `loop` (scripts/build.mjs); absent from source, which reads them from the packages. */
+const KIT_DIR = fileURLToPath(new URL('kit', import.meta.url));
+
+/** Data folders this process booted a host on: a second connect attaches to it rather than taking the lock again. */
+const booted = new Set<string>();
+let toldNoIsolation = false;
+
+/**
+ * Connects `loop` to the host of its data folder: boots one, as the desktop app does, when the folder is free, or
+ * attaches over `<dataDir>/host.sock` to the app, server or `loop` holding it.
+ */
+export async function connectHost({
+  dataDir: flag,
+  local = false,
+  cwd,
+  env = process.env,
+  waitMs = 10_000,
+  loadCatalog,
+  notify,
+}: ConnectOptions = {}): Promise<HostConnection> {
+  const dataDir = resolveDataDir({flag, env, cwd});
+  const until = Date.now() + waitMs;
+
+  for (;;) {
+    const lock = booted.has(dataDir)
+      ? {heldBy: process.pid}
+      : tryLockDataDir(dataDir);
+
+    if ('release' in lock)
+      return boot(dataDir, lock, {local, env, loadCatalog, notify});
+
+    try {
+      const client = await connectHostSocket(dataDir);
+
+      return {client, mode: 'attached', close: async () => client.close()};
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ECONNREFUSED') throw err;
+
+      if (Date.now() >= until)
+        throw new Error(
+          `n8n Loop (process ${lock.heldBy}) is using ${dataDir} but doesn't answer on host.sock. Update the app, or quit it and run loop again.`,
+        );
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+}
+
+/** `plainCipher` as the app on a laptop; with `LOOP_SECRET_KEY`, new secrets keyed and the app's still read. */
+function cipherFrom(env: NodeJS.ProcessEnv): SecretCipher {
+  if (!env.LOOP_SECRET_KEY) return plainCipher;
+  const keyed = new KeyCipher(env.LOOP_SECRET_KEY);
+
+  return {
+    encrypt: value => keyed.encrypt(value),
+    decrypt: value => keyed.decrypt(value) ?? plainCipher.decrypt(value),
+  };
+}
+
+/**
+ * What `loop` boots its host with: only what differs from the desktop app's edge (`apps/desktop/src/main/host-runtime.ts`
+ * `bootLocal`), which test/parity.test.ts checks.
+ */
+export function cliEdge(
+  dataDir: string,
+  desktop: DesktopShell,
+  {
+    local,
+    env,
+    loadCatalog,
+  }: Pick<ConnectOptions, 'loadCatalog'> & {
+    local: boolean;
+    env: NodeJS.ProcessEnv;
+  },
+): HostEdge {
+  const account = local ? undefined : signedInAccount(dataDir);
+
+  return {
+    // Whichever the app last used, so nothing is copied behind its back.
+    storage: databaseInUse(dataDir) ? 'database' : 'files',
+    ...(account && {
+      account: {
+        ...account,
+        onUnauthorized: () =>
+          process.stderr.write(
+            'loop: the account server refused the saved session. Sign in again.\n',
+          ),
+      },
+    }),
+    // Started from a terminal, so PATH is already the shell's, as for the dev app; only the bundled `rg` is added.
+    path: {},
+    env: {
+      dataDir,
+      homeDir: homedir(),
+      cipher: cipherFrom(env),
+      images: sharpImages,
+      sandboxes: localSandboxes('auto'),
+      desktop,
+      appSkillsDir: APP_SKILLS_DIR,
+    },
+    startMcpAfterMs: 1_000,
+    ...(loadCatalog !== undefined && {loadCatalog}),
+  };
+}
+
+/** Boots the host as the desktop app does, holding `lock` until closed, and serves host.sock for other `loop`s. */
+async function boot(
+  dataDir: string,
+  lock: DataLock,
+  {
+    local,
+    env,
+    loadCatalog,
+    notify,
+  }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
+    local: boolean;
+    env: NodeJS.ProcessEnv;
+  },
+): Promise<HostConnection> {
+  booted.add(dataDir);
+
+  const free = () => {
+    booted.delete(dataDir);
+    lock.release();
+  };
+
+  if (process.platform === 'linux' && !toldNoIsolation) {
+    toldNoIsolation = true;
+    process.stderr.write(
+      'loop: on Linux, commands run without OS isolation.\n',
+    );
+  }
+
+  let host: Awaited<ReturnType<typeof bootHost>> | undefined;
+  // The app's browser, page checks and notifications, on this machine; pickers stay the app's.
+  const desktop = nodeShell({
+    dataDir,
+    env,
+    kitDir: KIT_DIR,
+    ...(notify && {notify}),
+  });
+
+  try {
+    host = await bootHost(cliEdge(dataDir, desktop, {local, env, loadCatalog}));
+
+    const built = host;
+    const socket = await serveHostSocket(dataDir, built);
+    const client = connectInMemory(
+      built.dispatcher(() => ({}) as never),
+      built.events,
+    );
+
+    return {
+      client,
+      mode: 'booted',
+      async close() {
+        client.close();
+        await socket.close();
+        await built.dispose(5_000);
+        await desktop.dispose();
+        free();
+      },
+    };
+  } catch (err) {
+    await host?.dispose(1_000).catch(() => {});
+    await desktop.dispose();
+    free();
+    throw err;
+  }
+}

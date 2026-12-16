@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {
   BindingBackend,
   type BlobStore,
+  bootHost,
   buildSyncManifest,
-  createHost,
   type Dispatcher,
   dispatchStorageRpc,
   ensureBlobHydrated,
@@ -292,7 +292,7 @@ export class AccountHosts {
       ? createScopedTelemetryClient(baseTelemetry, {distinctId: accountId})
       : undefined;
 
-    const host = await createHost({
+    const host = await bootHost({
       env: serverEnv(
         {dataDir, secretKey: this.config.secretKey},
         this.getCloudProviderOptional(accountId),

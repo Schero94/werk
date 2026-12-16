@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, realpathSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, before, test} from 'node:test';
+import {pathToFileURL} from 'node:url';
+
+import type {Tool} from '@n8n-loop/core';
+import {previewKey, previewUrl} from '@n8n-loop/protocol/host-api/preview';
+
+import {browserTools} from '../src/browser.ts';
+import {previewHandler, stagedDir} from '../src/canvas/preview.ts';
+import {PlaywrightBrowser} from '../src/node/index.ts';
+import {threadAttachmentsDir} from '../src/stores/workspace/thread-files.ts';
+
+const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pw-')));
+const site = join(dataDir, 'site');
+mkdirSync(site);
+
+writeFileSync(
+  join(site, 'index.html'),
+  `<!doctype html><title>Home</title>
+<h1>Welcome</h1>
+<form action="done.html"><input name="q" placeholder="Search"><button>Go</button></form>
+<a href="done.html">Next page</a>
+<script>setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<p id="late">Loaded later</p>'), 300)</script>`,
+);
+
+writeFileSync(
+  join(site, 'done.html'),
+  `<!doctype html><title>Done</title><p>Done: <span id="q"></span></p>
+<script>document.getElementById('q').textContent = new URLSearchParams(location.search).get('q') ?? ''</script>`,
+);
+
+const home = pathToFileURL(join(site, 'index.html')).href;
+
+const browser = new PlaywrightBrowser({
+  profileDir: join(dataDir, 'cli-browser'),
+  headless: true,
+  preview: previewHandler(
+    id => threadAttachmentsDir(dataDir, id),
+    undefined,
+    undefined,
+    () => stagedDir(dataDir),
+  ),
+});
+
+/** Why the tests are skipped: no Chromium here (`npx playwright-core install chromium`). */
+let missing: string | undefined;
+
+before(async () => {
+  try {
+    await browser.forThread('probe').open('about:blank');
+  } catch (err) {
+    missing = String(err);
+  }
+});
+
+after(() => browser.close());
+
+test('the browser opens, reads with refs, types, submits and waits, as the app’s does', async t => {
+  if (missing) return t.skip(missing);
+  const tab = browser.forThread('t1');
+
+  assert.deepEqual(await tab.open(home), {url: home, title: 'Home'});
+  const {text} = await tab.read();
+  assert.match(text, /# Welcome/);
+  const field = /\[(\d+)\] text field "Search"/.exec(text)?.[1];
+  const link = /\[(\d+)\] link "Next page"/.exec(text)?.[1];
+  assert.ok(field && link, text);
+
+  assert.equal((await tab.waitFor('#late', 3_000)).title, 'Home');
+  await assert.rejects(tab.waitFor('#never', 200), /Timed out after 200ms/);
+  assert.equal(await tab.evaluate('document.title'), '"Home"');
+  assert.equal(await tab.evaluate('return 1 + 1;'), '2');
+
+  const done = await tab.type(field, 'n8n', true);
+  assert.equal(done.title, 'Done');
+  assert.match((await tab.read()).text, /Done: n8n/);
+  // A ref from the page before is said to be stale.
+  await assert.rejects(tab.click(link), /previous page/);
+
+  assert.equal((await tab.go('back')).title, 'Home');
+  const png = await tab.screenshot();
+  assert.ok(png && png.subarray(1, 4).toString() === 'PNG');
+
+  // Another thread has its own tab.
+  assert.equal(await browser.forThread('t2').screenshot(), null);
+});
+
+test('browser_run drives the page through the same script API', async t => {
+  if (missing) return t.skip(missing);
+  const {deferred} = browserTools({browser: browser.forThread('t3')});
+  const run = deferred?.[0]?.tools.browser_run as Tool;
+
+  const result = await run.run(
+    {
+      title: 'Search',
+      script: `await page.open(${JSON.stringify(home)});
+await page.waitForText('Loaded later');
+await page.type('input[name=q]', 'loop', {submit: true});
+await page.waitFor('#q');
+return await page.eval(() => document.getElementById('q').textContent);`,
+    },
+    {callId: 'c1', signal: new AbortController().signal} as never,
+  );
+
+  const {ok, output} = result as {ok: boolean; output?: string};
+  assert.equal(ok, true, output);
+  assert.equal(output, 'loop');
+});
+
+test('inspectPage draws a saved page from its preview files, offline, and captures it', async t => {
+  if (missing) return t.skip(missing);
+  const threadId = '0b9f3a52-7c1d-4e8a-9f00-2d6c1e5a7b10';
+  const dir = join(
+    threadAttachmentsDir(dataDir, threadId),
+    'previews',
+    previewKey('call1'),
+  );
+
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(
+    join(dir, 'index.html'),
+    '<!doctype html><title>Page</title><h1>Hello page</h1><img src="https://example.com/x.png">',
+  );
+
+  const drawn = await browser.inspectPage({
+    url: previewUrl(threadId, 'call1', 'index.html'),
+    width: 1280,
+    script:
+      '({errors: [], issues: [...document.images].filter(i => !i.naturalWidth).map(i => "broken " + i.src), text: document.body.innerText})',
+    capture: true,
+  });
+
+  assert.ok(drawn);
+  assert.equal(drawn.text, 'Hello page');
+  assert.deepEqual(drawn.issues, ['broken https://example.com/x.png']);
+  assert.ok(drawn.screenshot && drawn.screenshot.length > 100);
+});

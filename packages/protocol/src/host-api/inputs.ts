@@ -156,6 +156,32 @@ export const MessageInput = z
   );
 export type MessageInput = z.infer<typeof MessageInput>;
 
+/**
+ * A thread started by a client that isn't a window, such as `loop`: made in the project's main checkout with its first
+ * message, without opening it, so the app's open thread stays as it is. What's left out is the app's, as for a thread
+ * started in the app.
+ */
+export const StartThreadInput = z
+  .strictObject({
+    projectId: Id,
+    /** The id to give it, so the client can follow its events from the first one; a new one when absent. */
+    id: Id.optional(),
+    text: text(200_000),
+    attachments: z.array(AttachmentInput).max(MAX_ATTACHMENTS),
+    /** An enabled model, by name or id. */
+    model: text(200).optional(),
+    effort: text(40).optional(),
+    policy: ApprovalPolicy.optional(),
+    contextLimit: z.number().int().min(1000).max(100_000_000).optional(),
+    /** Nobody is there to answer questions: the agent isn't offered `ask_user`, and decides for itself. */
+    unattended: z.boolean().optional(),
+  })
+  .refine(
+    m => m.text.trim() || m.attachments.length,
+    'A message needs text or an attachment.',
+  );
+export type StartThreadInput = z.infer<typeof StartThreadInput>;
+
 export const QueueMessageInput = z
   .strictObject({
     text: text(200_000),

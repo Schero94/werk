@@ -2,7 +2,7 @@ import type {Server} from 'node:http';
 
 import {
   type BlobStore,
-  createHost,
+  bootHost,
   ExternalOAuthCallback,
   GcsBlobStore,
   type Host,
@@ -90,7 +90,7 @@ export async function createCloudServer(
       })
     : undefined;
 
-  const host = await createHost({
+  const host = await bootHost({
     env: serverEnv(
       config,
       options.cloudProvider ?? serverCloudProvider(config, config.dataDir),

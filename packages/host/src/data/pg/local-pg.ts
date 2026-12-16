@@ -248,6 +248,8 @@ export async function startEmbeddedPostgres(options: {
     password: PG_PASSWORD,
     authMethod: 'password',
     persistent,
+    // Remakes the binaries' symlinks when their postinstall didn't run (npm skips install scripts it wasn't allowed).
+    autoRehydrateSymlinks: true,
     // Keep Postgres strictly on loopback and avoid noisy stdout during normal operation.
     postgresFlags: ['-c', 'listen_addresses=127.0.0.1'],
     onLog: options.onLog ?? (() => {}),

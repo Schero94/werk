@@ -1,0 +1,67 @@
+// Packs `loop` into one installable tarball, out/loop-cli-<version>.tgz: the bundle and the files beside it, with the
+// packages it can't bundle as real dependencies, so npm installs their platform binaries on the machine it lands on.
+//
+//   pnpm --filter @n8n-loop/cli package
+//   npm install -g apps/cli/out/loop-cli-<version>.tgz
+import {execFileSync} from 'node:child_process';
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {dirname, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+// Builds dist/ as it's imported.
+import {external} from './build.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = resolve(root, 'out');
+const stage = resolve(out, 'stage');
+const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
+
+/** The release's version, which the desktop app carries (scripts/release.mjs). */
+const {version} = readJson(resolve(root, '../desktop/package.json'));
+
+rmSync(stage, {recursive: true, force: true});
+mkdirSync(stage, {recursive: true});
+cpSync(resolve(root, 'dist'), resolve(stage, 'dist'), {recursive: true});
+
+writeFileSync(
+  resolve(stage, 'package.json'),
+  `${JSON.stringify(
+    {
+      name: '@n8n-loop/cli',
+      version,
+      private: true,
+      description: 'n8n Loop in the terminal',
+      type: 'module',
+      bin: {loop: 'dist/loop.mjs'},
+      engines: {node: '>=24'},
+      // The versions this checkout built and tested with.
+      dependencies: Object.fromEntries(
+        external.map(name => [
+          name,
+          readJson(resolve(root, 'node_modules', name, 'package.json')).version,
+        ]),
+      ),
+    },
+    null,
+    2,
+  )}\n`,
+);
+
+const [{filename}] = JSON.parse(
+  execFileSync('npm', ['pack', '--json', '--pack-destination', out], {
+    cwd: stage,
+    encoding: 'utf8',
+  }),
+);
+
+const tarball = resolve(out, `loop-cli-${version}.tgz`);
+renameSync(resolve(out, filename), tarball);
+rmSync(stage, {recursive: true, force: true});
+console.log(tarball);

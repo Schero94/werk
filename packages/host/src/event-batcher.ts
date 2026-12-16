@@ -14,8 +14,8 @@ const BATCH_MS = 16;
  * anything else of the open thread flushes what's waiting and goes at once, so order is kept and status changes aren't
  * late. Other threads' events wait for the frame too: with many agents running, their tool and approval events would
  * otherwise cut the open thread's batch short again and again.
- * Streamed events of threads the client isn't showing are dropped: the renderer ignores them, and loads the thread's
- * whole log (or fetches the gap by seq) when it's opened.
+ * Streamed events of threads the client isn't showing (or following, see `follows`) are dropped: the renderer ignores
+ * them, and loads the thread's whole log (or fetches the gap by seq) when it's opened.
  */
 export class EventBatcher {
   private pending: CoreEvent[] = [];
@@ -25,11 +25,17 @@ export class EventBatcher {
     private readonly send: (events: CoreEvent[]) => void,
     /** Without it every thread counts as open: nothing is dropped. */
     private readonly openThread?: () => string | null | undefined,
+    /** Threads the client follows besides the open one, e.g. those a `loop` on host.sock works in. */
+    private readonly follows?: (threadId: string) => boolean,
   ) {}
 
   push(event: CoreEvent): void {
     const streamed = STREAMED.has(event.type);
-    const open = !this.openThread || event.sessionId === this.openThread();
+    const open =
+      !this.openThread ||
+      event.sessionId === this.openThread() ||
+      !!this.follows?.(event.sessionId);
+
     if (streamed && !open) return;
     this.pending.push(event);
 
@@ -70,8 +76,13 @@ export function subscribeBatched(
   events: HostEvents,
   client: BatchedClient,
   openThread?: () => string | null | undefined,
+  follows?: (threadId: string) => boolean,
 ): () => void {
-  const batcher = new EventBatcher(batch => client.events(batch), openThread);
+  const batcher = new EventBatcher(
+    batch => client.events(batch),
+    openThread,
+    follows,
+  );
 
   const unsubscribe = events.subscribe((name, payload) => {
     if (name === 'event') batcher.push(payload as Pushes['event']);

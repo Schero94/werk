@@ -2,26 +2,26 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {test} from 'node:test';
 
-import {DEFAULT_MAX_STEPS, DEFAULT_MODEL, parseCliArgs} from '../src/args.ts';
+import {parseCliArgs} from '../src/args.ts';
 
-test('parseCliArgs applies headless defaults', () => {
+test('parseCliArgs leaves the thread settings to the app', () => {
   const opts = parseCliArgs(['-p', 'hello world'], {}, '/tmp/work');
 
   assert.equal(opts.help, false);
+  assert.equal(opts.command, 'run');
   assert.equal(opts.prompt, 'hello world');
   assert.equal(opts.cwd, resolve('/tmp/work'));
-  assert.equal(opts.model, DEFAULT_MODEL);
+  assert.equal(opts.model, undefined);
   assert.equal(opts.effort, undefined);
-  assert.equal(opts.memory, true);
-  assert.equal(opts.scriptMode, true);
-  assert.equal(opts.subagents, true);
-  assert.equal(opts.policy, 'yolo');
-  assert.equal(opts.maxSteps, DEFAULT_MAX_STEPS);
+  assert.equal(opts.policy, undefined);
+  assert.equal(opts.contextLimit, undefined);
   assert.equal(opts.output, 'text');
-  assert.equal(opts.sessionPersistence, true);
+  assert.equal(opts.dataDir, undefined);
+  assert.equal(opts.local, false);
+  assert.equal(opts.baseUrl, undefined);
 });
 
-test('parseCliArgs parses all flags and negative booleans', () => {
+test('parseCliArgs parses the host flags', () => {
   const opts = parseCliArgs(
     [
       '--prompt',
@@ -29,44 +29,82 @@ test('parseCliArgs parses all flags and negative booleans', () => {
       '--cwd',
       'sub/dir',
       '--model',
-      'vertex/claude-opus-5-5',
+      'Claude Opus',
       '--effort',
       'max',
-      '--memory-model',
-      'vertex/claude-sonnet-5-5',
-      '--no-memory',
-      '--no-script-mode',
-      '--no-subagents',
       '--policy',
-      'read-only',
-      '--max-steps',
-      '42',
+      'ask',
+      '--context-limit',
+      '150_000',
       '--output',
       'stream-json',
+      '--data-dir',
+      'data',
+      '--local',
+    ],
+    {LOOP_DATA_DIR: '/env'},
+    '/tmp/work',
+  );
+
+  assert.equal(opts.command, 'run');
+  assert.equal(opts.prompt, 'fix bug');
+  assert.equal(opts.cwd, resolve('/tmp/work/sub/dir'));
+  assert.equal(opts.model, 'Claude Opus');
+  assert.equal(opts.effort, 'max');
+  assert.equal(opts.policy, 'ask');
+  assert.equal(opts.contextLimit, 150_000);
+  assert.equal(opts.output, 'stream-json');
+  assert.equal(opts.dataDir, resolve('/tmp/work/data'));
+  assert.equal(opts.local, true);
+});
+
+test('parseCliArgs picks the command: chat, a subcommand, or a run', () => {
+  assert.equal(parseCliArgs([], {}, '/w').command, 'chat');
+  assert.equal(
+    parseCliArgs([], {LOOP_DATA_DIR: 'd'}, '/w').dataDir,
+    resolve('/w/d'),
+  );
+
+  const threads = parseCliArgs(['threads', '--all'], {}, '/w');
+  assert.equal(threads.command, 'threads');
+  assert.equal(threads.all, true);
+
+  const set = parseCliArgs(['settings', 'set', 'model', 'Fake main'], {}, '/w');
+  assert.equal(set.command, 'settings');
+  assert.deepEqual(set.args, ['set', 'model', 'Fake main']);
+
+  assert.deepEqual(parseCliArgs(['resume', 'abc'], {}, '/w').args, ['abc']);
+  assert.equal(
+    parseCliArgs(['login', '--server', 'http://x'], {}, '/w').server,
+    'http://x',
+  );
+
+  // Words that aren't a command are the prompt, as before.
+  const run = parseCliArgs(['list', 'the', 'files'], {}, '/w');
+  assert.equal(run.command, 'run');
+  assert.equal(run.prompt, 'list the files');
+  // With -p, a command's name among the other words doesn't make it that command.
+  assert.equal(parseCliArgs(['-p', 'go', 'threads'], {}, '/w').command, 'run');
+});
+
+test('parseCliArgs takes --base-url, and no longer the old harness’s flags', () => {
+  const opts = parseCliArgs(
+    [
+      '-p',
+      'task',
+      '--model',
+      'anthropic/claude-opus-5-5',
       '--base-url',
-      'http://host.docker.internal:8080',
-      '--resume',
-      'sess-123',
-      '--no-session-persistence',
+      'http://host.docker.internal:8080/v1',
     ],
     {},
     '/tmp/work',
   );
 
-  assert.equal(opts.prompt, 'fix bug');
-  assert.equal(opts.cwd, resolve('/tmp/work/sub/dir'));
-  assert.equal(opts.model, 'vertex/claude-opus-5-5');
-  assert.equal(opts.effort, 'max');
-  assert.equal(opts.memoryModel, 'vertex/claude-sonnet-5-5');
-  assert.equal(opts.memory, false);
-  assert.equal(opts.scriptMode, false);
-  assert.equal(opts.subagents, false);
-  assert.equal(opts.policy, 'read-only');
-  assert.equal(opts.maxSteps, 42);
-  assert.equal(opts.output, 'stream-json');
-  assert.equal(opts.baseUrl, 'http://host.docker.internal:8080');
-  assert.equal(opts.resume, 'sess-123');
-  assert.equal(opts.sessionPersistence, false);
+  assert.equal(opts.baseUrl, 'http://host.docker.internal:8080/v1');
+
+  for (const flag of ['--standalone', '--no-session-persistence'])
+    assert.throws(() => parseCliArgs(['-p', 'x', flag]), /Unknown option/);
 });
 
 test('parseCliArgs rejects invalid flag values', () => {
@@ -86,7 +124,7 @@ test('parseCliArgs rejects invalid flag values', () => {
   );
 
   assert.throws(
-    () => parseCliArgs(['-p', 'hi', '--max-steps', '0']),
-    /Invalid --max-steps/,
+    () => parseCliArgs(['-p', 'hi', '--context-limit', 'lots']),
+    /Invalid --context-limit/,
   );
 });

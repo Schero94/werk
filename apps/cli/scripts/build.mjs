@@ -1,5 +1,12 @@
-import {chmodSync, mkdirSync} from 'node:fs';
-import {dirname, resolve} from 'node:path';
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  mkdirSync,
+  readFileSync,
+} from 'node:fs';
+import {createRequire} from 'node:module';
+import {basename, dirname, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {build} from 'esbuild';
@@ -8,6 +15,40 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outfile = resolve(root, 'dist/loop.mjs');
 
 mkdirSync(dirname(outfile), {recursive: true});
+
+/** `?raw` imports (the host's prompts, styles and scripts) as their text, as Vite and the host's raw-loader load them. */
+const raw = {
+  name: 'raw',
+  setup(b) {
+    b.onResolve({filter: /\?raw$/}, args => {
+      const file = resolve(args.resolveDir, args.path.slice(0, -'?raw'.length));
+
+      // Named relative to here, so the bundle doesn't carry the build machine's paths.
+      return {path: relative(root, file), namespace: 'raw', pluginData: file};
+    });
+
+    b.onLoad({filter: /.*/, namespace: 'raw'}, args => ({
+      contents: readFileSync(args.pluginData, 'utf8'),
+      loader: 'text',
+    }));
+  },
+};
+
+/** The host package, whose files the bundle copies beside itself. */
+const hostPackage = createRequire(import.meta.url).resolve('@n8n-loop/host');
+
+/**
+ * Packages that find files next to themselves (ripgrep's binary, Postgres', PGlite's wasm, sharp's native module,
+ * Playwright's driver), so they can't be bundled: dependencies of this package, installed with it
+ * (scripts/package.mjs).
+ */
+export const external = [
+  '@electric-sql/pglite',
+  '@vscode/ripgrep',
+  'embedded-postgres',
+  'playwright-core',
+  'sharp',
+];
 
 await build({
   entryPoints: [resolve(root, 'src/index.ts')],
@@ -18,6 +59,8 @@ await build({
   format: 'esm',
   sourcemap: false,
   logLevel: 'info',
+  external,
+  plugins: [raw],
   banner: {
     js: [
       '#!/usr/bin/env node',
@@ -28,3 +71,28 @@ await build({
 });
 
 chmodSync(outfile, 0o755);
+
+/**
+ * The canvas kit's files (packages/host/src/canvas/canvas-assets.ts), which the bundle can't find from where it is:
+ * copied beside it, as the app's build does, for checking pages the agent shows.
+ */
+const kitDir = resolve(root, 'dist/kit');
+mkdirSync(kitDir, {recursive: true});
+
+for (const file of [
+  'mermaid/dist/mermaid.min.js',
+  'elkjs/lib/elk.bundled.js',
+  '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2',
+]) {
+  const from = createRequire(hostPackage).resolve(file);
+  copyFileSync(from, resolve(kitDir, basename(from)));
+}
+
+/** The skills shipped with the host (src/host/connect.ts), beside the bundle as the app ships them. */
+cpSync(
+  resolve(dirname(hostPackage), '../skills'),
+  resolve(root, 'dist/skills'),
+  {
+    recursive: true,
+  },
+);

@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./create-host": "./src/create-host.ts",
     "./desktop": "./src/desktop.ts",
+    "./node": "./src/node/index.ts",
     "./raw-loader": "./raw-loader.mjs"
   },
   "scripts": {
@@ -30,6 +31,8 @@
     "fflate": "^0.8.3",
     "mermaid": "^11.17.2",
     "pg": "^8.23.1",
+    "playwright-core": "^1.66.0",
+    "sharp": "^0.35.6",
     "smol-toml": "^1.9.1",
     "zod": "^4.6.5"
   },

@@ -1,5 +1,12 @@
 export type {AppHandlers, Host} from './create-host.ts';
 export type {Place} from './app-context.ts';
+export {bootHost, HOST_FLAG_DEFAULTS, hostTelemetry} from './boot.ts';
+export {
+  evaluateExpression,
+  findScript,
+  readScript,
+  toUrl,
+} from './browser-scripts.ts';
 export {previewHandler, stagedDir} from './canvas/preview.ts';
 export {lockDataDir, tryLockDataDir, type DataLock} from './data-lock.ts';
 export {Dispatcher, type Handlers} from './dispatcher.ts';
@@ -9,6 +16,7 @@ export type {BrowserControl, DesktopShell, HostEnv, ImageCodec} from './env.ts';
 export type {TerminalHandlers} from './handlers/terminal-handlers.ts';
 export type {PageInspector} from './canvas/canvas-check.ts';
 export {servePort, type PortClient} from './port-server.ts';
+export {serveHostSocket, type HostSocket} from './host-socket.ts';
 export {hostId} from './host-id.ts';
 export {plainCipher} from './key-cipher.ts';
 export {adoptLoginShellPath, appendBundledBinToPath} from './platform.ts';

@@ -5,10 +5,8 @@ import json
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
-import tarfile
 import urllib.request
 from contextlib import suppress
 from pathlib import Path
@@ -21,7 +19,7 @@ from harbor.models.trial.paths import TrialPaths
 
 CORE = Path(__file__).resolve().parents[2]
 REPO_ROOT = Path(__file__).resolve().parents[4]
-CLI_BUNDLE = REPO_ROOT / "apps" / "cli" / "dist" / "loop.mjs"
+CLI_OUT = REPO_ROOT / "apps" / "cli" / "out"
 NODE_VERSION = os.environ.get("LOOP_CLI_NODE_VERSION", "v24.15.0")
 NODE_CACHE_DIR = Path.home() / ".cache" / "n8n-loop" / "tb41"
 OUTPUT_LIMIT = 16_000
@@ -88,41 +86,32 @@ def _normalize_node_arch(uname_m: str) -> str:
     raise RuntimeError(f"Unsupported container architecture for Node 24: {uname_m!r}")
 
 
-def _ensure_cached_linux_node(arch: str) -> Path:
-    override = os.environ.get("LOOP_CLI_NODE_BIN")
+def _cached_linux_node(arch: str) -> Path:
+    """A Linux Node distribution as a .tar.gz (with npm, to install the CLI tarball in the container)."""
+    override = os.environ.get("LOOP_CLI_NODE_TARBALL")
     if override:
         path = Path(override)
         if not path.is_file():
-            raise RuntimeError(f"LOOP_CLI_NODE_BIN not found: {path}")
+            raise RuntimeError(f"LOOP_CLI_NODE_TARBALL not found: {path}")
         return path
 
     NODE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    name = f"node-{NODE_VERSION}-linux-{arch}"
-    binary = NODE_CACHE_DIR / name / "bin" / "node"
-    if binary.is_file():
-        return binary
+    tarball = NODE_CACHE_DIR / f"node-{NODE_VERSION}-linux-{arch}.tar.gz"
+    if not tarball.is_file():
+        tmp_tar = tarball.with_suffix(".tmp")
+        urllib.request.urlretrieve(
+            f"https://nodejs.org/dist/{NODE_VERSION}/{tarball.name}", tmp_tar
+        )
+        tmp_tar.replace(tarball)
+    return tarball
 
-    tarball = NODE_CACHE_DIR / f"{name}.tar.xz"
-    url = f"https://nodejs.org/dist/{NODE_VERSION}/{name}.tar.xz"
-    tmp_tar = tarball.with_suffix(".tar.xz.tmp")
-    urllib.request.urlretrieve(url, tmp_tar)
-    tmp_tar.replace(tarball)
 
-    extract_dir = NODE_CACHE_DIR / f".{name}.extract"
-    if extract_dir.exists():
-        shutil.rmtree(extract_dir)
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(tarball, "r:xz") as tf:
-        member = tf.getmember(f"{name}/bin/node")
-        tf.extract(member, extract_dir)
-    extracted_node = extract_dir / name / "bin" / "node"
-    binary.parent.mkdir(parents=True, exist_ok=True)
-    extracted_node.replace(binary)
-    binary.chmod(0o755)
-    shutil.rmtree(extract_dir, ignore_errors=True)
-    with suppress(OSError):
-        tarball.unlink()
-    return binary
+def _cli_tarball() -> Path:
+    """The CLI as `pnpm cli:package` packs it: the bundle, with ripgrep, PGlite, sharp and Playwright as dependencies."""
+    found = sorted(CLI_OUT.glob("loop-cli-*.tgz"), key=lambda p: p.stat().st_mtime)
+    if not found:
+        raise RuntimeError(f"Missing CLI tarball in {CLI_OUT}. Run: pnpm cli:package")
+    return found[-1]
 
 
 class LoopAgent(BaseAgent):
@@ -205,30 +194,31 @@ class LoopCliAgent(BaseAgent):
         return "1"
 
     async def setup(self, environment: BaseEnvironment) -> None:
-        if not CLI_BUNDLE.is_file():
-            raise RuntimeError(
-                f"Missing CLI bundle at {CLI_BUNDLE}. Run: pnpm --filter @n8n-loop/cli build"
-            )
-
+        cli = _cli_tarball()
         uname = await environment.exec(command="uname -m", timeout_sec=15)
         if uname.return_code != 0 or not uname.stdout:
             raise RuntimeError(f"Failed to detect container arch: {uname.stderr}")
         arch = _normalize_node_arch(uname.stdout)
-        node_bin = await asyncio.to_thread(_ensure_cached_linux_node, arch)
+        node = await asyncio.to_thread(_cached_linux_node, arch)
 
-        mkdir = await environment.exec(command="mkdir -p /opt/loop", timeout_sec=15)
+        mkdir = await environment.exec(command="mkdir -p /opt/loop/node", timeout_sec=15)
         if mkdir.return_code != 0:
             raise RuntimeError(f"Failed to create /opt/loop: {mkdir.stderr}")
 
-        await environment.upload_file(source_path=node_bin, target_path="/opt/loop/node")
-        await environment.upload_file(
-            source_path=CLI_BUNDLE, target_path="/opt/loop/loop.mjs"
+        await environment.upload_file(source_path=node, target_path="/opt/loop/node.tar.gz")
+        await environment.upload_file(source_path=cli, target_path="/opt/loop/loop-cli.tgz")
+        # npm installs the CLI's native dependencies (ripgrep, sharp…) for the container's platform; it needs the
+        # npm registry from the container.
+        install = await environment.exec(
+            command=(
+                "tar -xzf /opt/loop/node.tar.gz -C /opt/loop/node --strip-components=1"
+                " && PATH=/opt/loop/node/bin:$PATH npm install --global --prefix /opt/loop"
+                " --no-audit --no-fund /opt/loop/loop-cli.tgz"
+            ),
+            timeout_sec=600,
         )
-        chmod = await environment.exec(
-            command="chmod +x /opt/loop/node /opt/loop/loop.mjs", timeout_sec=15
-        )
-        if chmod.return_code != 0:
-            raise RuntimeError(f"Failed to chmod /opt/loop binaries: {chmod.stderr}")
+        if install.return_code != 0:
+            raise RuntimeError(f"Failed to install the Loop CLI: {_output(install)}")
 
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
@@ -257,36 +247,33 @@ class LoopCliAgent(BaseAgent):
                 )
             info = json.loads(ready_line)
             port = int(info["port"])
-            base_url = f"http://host.docker.internal:{port}"
 
-            model = os.environ.get("LOOP_CLI_MODEL", "vertex/claude-opus-5-5")
+            base_url = f"http://host.docker.internal:{port}/v1"
+            model = os.environ.get("LOOP_CLI_MODEL", "anthropic/claude-opus-5-5")
             effort = os.environ.get("LOOP_CLI_EFFORT", "max")
-            memory_model = os.environ.get(
-                "LOOP_CLI_MEMORY_MODEL", "vertex/claude-haiku-5-5"
+            # The host's `loop -p`, on a fresh data folder: the model reached through the proxy, nothing asked.
+            loop = "PATH=/opt/loop/node/bin:$PATH /opt/loop/bin/loop"
+            data = "--data-dir /opt/loop/data"
+            setup = (
+                f"{loop} settings set featureFlags '{{\"scriptMode\":true}}' {data} >/dev/null && "
+                if os.environ.get("LOOP_CLI_SCRIPT_MODE", "1").lower() not in ("0", "false", "no", "off")
+                else ""
             )
 
-            script_mode_flag = (
-                "--no-script-mode"
-                if os.environ.get("LOOP_CLI_SCRIPT_MODE", "1").lower() in ("0", "false", "no", "off")
-                else "--script-mode"
-            )
-
-            cmd = " ".join(
+            cmd = setup + " ".join(
                 [
-                    "/opt/loop/node",
-                    "/opt/loop/loop.mjs",
+                    loop,
                     "-p",
                     shlex.quote(instruction),
                     "--model",
                     shlex.quote(model),
                     "--effort",
                     shlex.quote(effort),
-                    "--memory-model",
-                    shlex.quote(memory_model),
-                    script_mode_flag,
+                    "--policy",
+                    "yolo",
                     "--output",
                     "stream-json",
-                    "--no-session-persistence",
+                    data,
                     "--base-url",
                     shlex.quote(base_url),
                 ]

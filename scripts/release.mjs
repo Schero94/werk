@@ -1,4 +1,5 @@
-// Single-command release for n8n Loop: releases cloud server + web and macOS desktop in parallel with the same version.
+// Single-command release for n8n Loop: releases cloud server + web and macOS desktop (with the CLI's tarball among its
+// release assets) in parallel with the same version.
 // Version is resolved once from apps/desktop/package.json (patch by default, or minor / major / x.y.z).
 //
 // Usage:

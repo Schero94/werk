@@ -36,6 +36,26 @@ import {usableApps} from './bots';
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 
 /**
+ * In place of `ask_user` for a thread nobody answers (`loop -p`): the base prompt says to ask when a request is
+ * ambiguous, and here there is no one to ask.
+ */
+const UNATTENDED: ToolProvider = {
+  tools: {},
+  sections: [
+    {
+      slot: 'ask',
+      title: 'Working unattended',
+      body: `This run is headless: nobody reads questions or answers them until it ends, so there is no user to ask.
+- When something is ambiguous, choose the reading that best fits the literal text of the task and the data you were given, and carry on. Don't stop to ask, and don't leave the choice open.
+- Follow the task's stated rules, names, formats and paths exactly, even where another choice seems more sensible. Keep identifiers in exactly the shape the task or its examples show.
+- Before you finish, go back through the task text line by line and check every stated requirement and constraint against what you actually produced: run it, read the output files, and fix whatever doesn't match.
+- If you notice a rule or check your answer might break, fix the answer so it no longer breaks it before you finish. Listing it as a caveat, weak point or open question doesn't count as handling it.
+- Finish the work in this run. Don't end with a plan, a question, or a note about what you're unsure of in place of resolving it.`,
+    },
+  ],
+};
+
+/**
  * The tools a thread's session gets beyond the core ones: skills, MCP servers, memory, subagents, pages, the browser
  * and the app's own (settings, worktrees, other threads).
  */
@@ -209,7 +229,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     return mergeProviders(
       harness,
-      askUserTools(),
+      store.thread(threadId)?.unattended ? UNATTENDED : askUserTools(),
       botGuidance(
         () => ctx.bots.ofThread(threadId),
         undefined,

@@ -548,9 +548,10 @@ export class AppContext {
         return list;
       },
       quickReply: threadId => botQuickReply(this, threadId),
-      // Cards in a run nobody watches (a bot's routine) are skipped after a while, so the run can end and say so.
+      // Cards in a run nobody watches (a bot's routine, `loop -p`) are skipped after a while, so the run can end and say so.
       approvalTimeout: threadId => intent =>
-        startedByRoutine(threadId, intent, runs)
+        startedByRoutine(threadId, intent, runs) ||
+        store.thread(threadId)?.unattended
           ? unansweredAfterMs()
           : undefined,
       onEvent: event => {

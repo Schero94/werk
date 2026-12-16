@@ -100,6 +100,7 @@ export class ThreadIndex {
       ...(run?.network && {network: run.network}),
       ...(run?.contextLimit && {contextLimit: run.contextLimit}),
       ...(run?.board && {board: run.board}),
+      ...(run?.unattended && {unattended: true}),
     };
 
     this.file.data.threads.push(thread);

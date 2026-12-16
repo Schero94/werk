@@ -42,7 +42,7 @@ import {
   expandWithSubthreads,
   threadAfterArchive,
 } from '../threads/sidebar-order';
-import {threadOwnSettings} from '../threads/thread-defaults';
+import {chooseModel, threadOwnSettings} from '../threads/thread-defaults';
 import {createTopicTracker} from '../threads/thread-topics';
 import {
   worktreeService,
@@ -74,6 +74,7 @@ type ThreadHandlers = Pick<
   | 'cancelBtw'
   | 'sendToThread'
   | 'messageThread'
+  | 'startThread'
   | 'markThreadsRead'
   | 'attachmentPreview'
   | 'attachmentImage'
@@ -737,6 +738,80 @@ export function threadHandlers(
       else await ctx.startTurn(threadId, message);
 
       return true;
+    },
+
+    async startThread({
+      projectId,
+      id,
+      text,
+      attachments,
+      model,
+      effort,
+      policy,
+      contextLimit,
+      unattended,
+    }) {
+      if (!store.project(projectId)) throw new Error('Project not found.');
+      if (ctx.bots.ofProject(projectId))
+        throw new Error('A bot has just the one conversation.');
+      if (id && store.thread(id))
+        throw new Error('That thread already exists.');
+      const prepared = await prepareAttachments(attachments);
+      const placement = ctx.env.cloudOnly ? 'cloud' : 'local';
+      ctx.runtime(projectId, null);
+      // The app's model, effort and context window unless asked for others, checked as a thread the agent starts is.
+      const choice =
+        model || effort || contextLimit !== undefined
+          ? chooseModel(
+              settings,
+              undefined,
+              {model, effort, contextLimit},
+              settings.modelFor(null)?.id,
+            )
+          : undefined;
+
+      const modelId = choice?.model.id ?? settings.modelFor(null)?.id;
+      const threadId = store.createThread(
+        projectId,
+        text,
+        modelId,
+        undefined,
+        placement,
+        {
+          ...threadOwnSettings(settings, modelId),
+          ...(choice && {
+            effort: choice.effort,
+            contextLimit: choice.contextLimit,
+          }),
+          ...(policy && {policy}),
+          ...(unattended && {unattended}),
+          ...(id && {id}),
+        },
+      ).id;
+
+      let saved: Attachment[];
+
+      try {
+        saved = saveAttachments(threadId, prepared);
+      } catch (err) {
+        ctx.threads.discard(threadId);
+        store.deleteThread(threadId);
+        throw err;
+      }
+
+      ctx.telemetry.track('thread_created', {
+        source: 'user',
+        has_worktree: false,
+        is_cloud_sandbox: placement === 'cloud',
+      });
+
+      ctx.broadcastWorkspace();
+      const message = {text, attachments: saved};
+      if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
+      else await ctx.startTurn(threadId, message);
+      if (text.trim()) void retitle(threadId, text);
+
+      return threadId;
     },
 
     markThreadsRead(ids, read) {

@@ -1,0 +1,52 @@
+import {basename, isAbsolute, relative} from 'node:path';
+
+import type {HostClient} from '@n8n-loop/host';
+import type {Project} from '@n8n-loop/protocol/host-api/types';
+
+/** Whether `dir` is `folder` or inside it. */
+function within(folder: string, dir: string): boolean {
+  const rel = relative(folder, dir);
+
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+/** The project with a folder holding `cwd`, the deepest such folder winning. */
+export function projectFor(
+  projects: readonly Project[],
+  cwd: string,
+): Project | undefined {
+  let found: Project | undefined;
+  let depth = -1;
+
+  for (const project of projects)
+    for (const source of project.sources)
+      if (
+        source.kind === 'folder' &&
+        source.path.length > depth &&
+        within(source.path, cwd)
+      ) {
+        found = project;
+        depth = source.path.length;
+      }
+
+  return found;
+}
+
+/** The project for `cwd`, added on the folder as the app's Add folder does when there's none. */
+export async function ensureProject(
+  client: HostClient,
+  cwd: string,
+): Promise<Project> {
+  const found = projectFor((await client.invoke('getWorkspace')).projects, cwd);
+  if (found) return found;
+
+  await client.invoke('createProject', {
+    name: basename(cwd) || 'Workspace',
+    sources: [{kind: 'folder', path: cwd}],
+  });
+
+  const added = projectFor((await client.invoke('getWorkspace')).projects, cwd);
+  if (!added) throw new Error(`Couldn't add ${cwd} as a project.`);
+
+  return added;
+}

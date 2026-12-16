@@ -1,19 +1,8 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
+import {HOST_FLAG_DEFAULTS} from '@n8n-loop/host/desktop';
 import type {FeatureFlagId} from '@n8n-loop/protocol';
-
-/**
- * What the desktop app starts with, released and dev builds alike, until the user changes a flag in Settings:
- * Cloud mode and Board off.
- */
-export const DESKTOP_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
-  cloud: false,
-  board: false,
-  scriptMode: false,
-  todos: false,
-  voiceControl: false,
-};
 
 /**
  * A feature flag as saved in the data folder's settings, else `fallback`. Main reads `server` before any host
@@ -44,15 +33,15 @@ export function savedFlag(
 }
 
 /**
- * All resolved desktop feature flags as saved in `settings.json`, falling back to `DESKTOP_FLAG_DEFAULTS`.
+ * All resolved desktop feature flags as saved in `settings.json`, falling back to the host's `HOST_FLAG_DEFAULTS`.
  */
 export function savedFeatureFlags(
   dataDir: string,
 ): Record<FeatureFlagId, boolean> {
-  const out = {...DESKTOP_FLAG_DEFAULTS};
+  const out = {...HOST_FLAG_DEFAULTS};
 
-  for (const id of Object.keys(DESKTOP_FLAG_DEFAULTS) as FeatureFlagId[]) {
-    out[id] = savedFlag(dataDir, id, DESKTOP_FLAG_DEFAULTS[id]);
+  for (const id of Object.keys(HOST_FLAG_DEFAULTS) as FeatureFlagId[]) {
+    out[id] = savedFlag(dataDir, id, HOST_FLAG_DEFAULTS[id]);
   }
 
   return out;

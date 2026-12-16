@@ -7,38 +7,28 @@
  * Nothing here imports Electron: utility processes only have Node, and `packages/host` never needs more.
  */
 import {
-  adoptLoginShellPath,
-  appendBundledBinToPath,
-  BindingBackend,
+  bootHost,
   type BrowserControl,
-  createRemoteStorage,
   type DesktopShell,
   type Host,
   hostId,
+  hostTelemetry,
+  type HostSocket,
   type ImageCodec,
-  openStorage,
   type PageInspector,
   type Place,
   plainCipher,
   type PortClient,
-  type RemoteStorage,
-  RemoteSyncWatcher,
+  serveHostSocket,
   servePort,
-  type Storage,
 } from '@n8n-loop/host/desktop';
 import {
   isRpcMessage,
   RpcPeer,
   type RpcPort,
 } from '@n8n-loop/protocol/host-api/port-rpc';
-import {localSandboxes, remoteCloudProvider} from '@n8n-loop/sandbox';
-import {
-  createTelemetryClient,
-  NoopTelemetryAdapter,
-  resolveNodeTelemetryConfig,
-  type TelemetryClient,
-} from '@n8n-loop/telemetry';
-import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+import {localSandboxes} from '@n8n-loop/sandbox';
+import type {TelemetryClient} from '@n8n-loop/telemetry';
 
 import {
   CLIENT_MESSAGE,
@@ -50,7 +40,8 @@ import {
 
 const parent = process.parentPort;
 let host: Host | undefined;
-let remoteWatcher: RemoteSyncWatcher | undefined;
+/** Where a `loop` started meanwhile reaches this host. */
+let socket: HostSocket | undefined;
 declare const __RELEASE_BUILD__: boolean | undefined;
 
 let telemetry: TelemetryClient | undefined;
@@ -125,84 +116,20 @@ const desktop: DesktopShell = {
   browser: {forThread: browserFor},
 };
 
-async function openServerStorage(config: ServerStart) {
-  let storage: Storage;
-  let remoteRaw: RemoteStorage | undefined;
-
-  if (config.remoteStorage) {
-    remoteRaw = createRemoteStorage({
-      serverUrl: config.remoteStorage.serverUrl,
-      token: config.remoteStorage.token,
-      onUnauthorized: () => tell('accountUnauthorized'),
-    });
-
-    storage = {
-      ...remoteRaw,
-      workspace: new BindingBackend(
-        remoteRaw.workspace,
-        hostId(config.dataDir),
-      ),
-    };
-  } else {
-    // The server keeps its data in the database. Coming from files (the flag was off last launch), they're copied in
-    // first and left in place, so turning the flag off again finds them.
-    const opened = await openStorage(config.dataDir, true);
-
-    if (opened.copied) {
-      const {direction, count, ms} = opened.copied;
-      console.error(
-        `[server] copied data ${direction} in ${Math.round(ms)} ms: ${JSON.stringify(count)}`,
-      );
-    }
-
-    storage = opened.storage;
-  }
-
-  return {storage, remoteRaw};
-}
-
 let starting = false;
 
 async function start(config: ServerStart): Promise<void> {
   if (host || starting) return;
   starting = true;
   focused = config.focused;
-  appendBundledBinToPath(process.env);
-  // Packaged, the server starts from launchd's bare PATH like main does; the last launch's PATH is used meanwhile.
-  if (config.shellPathCache)
-    adoptLoginShellPath(process.env, config.shellPathCache);
-
-  const [{storage, remoteRaw}, {createHost}] = await Promise.all([
-    openServerStorage(config),
-    import('@n8n-loop/host/create-host'),
-  ]);
 
   const isReleaseBuild =
     typeof __RELEASE_BUILD__ === 'boolean' ? __RELEASE_BUILD__ : false;
 
-  const telemetryConfig = resolveNodeTelemetryConfig({
+  telemetry = hostTelemetry({
+    runtime: 'desktop-server',
     isProduction: Boolean(config.isPackaged) && isReleaseBuild,
-  });
-
-  const telemetryAdapter =
-    telemetryConfig.enabled && telemetryConfig.posthogKey
-      ? createPostHogNodeAdapter({
-          apiKey: telemetryConfig.posthogKey,
-          host: telemetryConfig.posthogHost,
-        })
-      : new NoopTelemetryAdapter();
-
-  telemetry = createTelemetryClient({
-    adapter: telemetryAdapter,
-    superProperties: {
-      runtime: 'desktop-server',
-      env: telemetryConfig.env,
-      ...(config.app?.version ? {app_version: config.app.version} : {}),
-      platform: process.platform,
-      arch: process.arch,
-    },
-    enabled: telemetryConfig.enabled,
-    aiObservabilityEnabled: telemetryConfig.aiObservabilityEnabled,
+    appVersion: config.app?.version,
   });
 
   telemetry.setDefaultDistinctId(hostId(config.dataDir));
@@ -229,8 +156,17 @@ async function start(config: ServerStart): Promise<void> {
     });
   }
 
-  const built = await createHost({
-    storage,
+  const built = await bootHost({
+    // The server keeps its data in the database. Coming from files (the flag was off last launch), they're copied in
+    // first and left in place, so turning the flag off again finds them.
+    storage: 'database',
+    ...(config.remoteStorage && {
+      account: {
+        ...config.remoteStorage,
+        onUnauthorized: () => tell('accountUnauthorized'),
+      },
+    }),
+    path: {shellPathCache: config.shellPathCache},
     env: {
       dataDir: config.dataDir,
       homeDir: config.homeDir,
@@ -239,28 +175,14 @@ async function start(config: ServerStart): Promise<void> {
       images,
       sandboxes: localSandboxes('auto'),
       telemetry,
-      ...(config.remoteStorage && {
-        cloudProvider: remoteCloudProvider({
-          serverUrl: config.remoteStorage.serverUrl,
-          token: config.remoteStorage.token,
-          onUnauthorized: () => tell('accountUnauthorized'),
-        }),
-      }),
       desktop,
       app: config.app,
       appSkillsDir: config.appSkillsDir,
-      ...((config.featureFlags || config.remoteStorage) && {
-        featureFlags: {
-          ...(config.remoteStorage && {cloud: true}),
-          ...config.featureFlags,
-        },
-      }),
+      featureFlags: config.featureFlags,
     },
+    // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
+    startMcpAfterMs: 1_000,
   });
-
-  if (config.remoteStorage && !built.context.settings.featureFlag('cloud')) {
-    await built.context.settings.update({featureFlags: {cloud: true}});
-  }
 
   // Terminal tabs live in main with their shells; the host only ever tells it to close some.
   built.context.places = {
@@ -270,6 +192,13 @@ async function start(config: ServerStart): Promise<void> {
 
   built.context.windowFocus(focused);
   host = built;
+  socket = await serveHostSocket(config.dataDir, built).catch(
+    (err: unknown) => {
+      console.error('[server] could not serve host.sock:', err);
+
+      return undefined;
+    },
+  );
 
   // Keep Electron main's telemetry client aligned with the user's Privacy setting.
   tell('telemetryEnabled', built.context.settings.telemetryEnabled);
@@ -279,44 +208,7 @@ async function start(config: ServerStart): Promise<void> {
     }
   });
 
-  if (config.remoteStorage && remoteRaw) {
-    const rawForWatch = remoteRaw;
-    remoteWatcher?.stop();
-    remoteWatcher = new RemoteSyncWatcher({
-      serverUrl: config.remoteStorage.serverUrl,
-      token: config.remoteStorage.token,
-      origin: rawForWatch.origin,
-      onUnauthorized: () => tell('accountUnauthorized'),
-      onChange: scope => {
-        rawForWatch.invalidateCache(scope);
-
-        if (typeof scope === 'object' && 'threadId' in scope) {
-          if (!built.context.threads.running(scope.threadId)) {
-            built.context.threads.discard(scope.threadId);
-
-            if (built.context.store.activeThreadId === scope.threadId) {
-              built.context.broadcastSession();
-            }
-          }
-
-          built.context.broadcastWorkspace();
-
-          return;
-        }
-
-        void built.context
-          .syncFromDisk()
-          .then(() => built.context.broadcastWorkspace())
-          .catch(() => {});
-      },
-    });
-
-    remoteWatcher.start();
-  }
-
   tell('ready');
-  // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
-  setTimeout(() => void built.context.mcp.start().catch(() => {}), 1_000);
 }
 
 function onPush(name: string, payload: unknown): void {
@@ -353,10 +245,10 @@ async function answer(name: ServerCall, args: unknown[]): Promise<unknown> {
     case 'runningJobs':
       return host.context.threads.runningJobs();
     case 'dispose':
-      remoteWatcher?.stop();
-      remoteWatcher = undefined;
       for (const client of clients) client.close();
       clients.clear();
+      await socket?.close();
+      socket = undefined;
       await host.dispose(args[0] as number | undefined);
       await telemetry?.shutdown().catch(() => {});
 

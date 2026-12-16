@@ -56,6 +56,7 @@ export const invokeChannels = {
   cancelBtw: 'session:btw-cancel',
   sendToThread: 'thread:send',
   messageThread: 'thread:message',
+  startThread: 'thread:start',
   markThreadsRead: 'thread:mark-read',
   listBots: 'bot:list',
   saveBot: 'bot:save',

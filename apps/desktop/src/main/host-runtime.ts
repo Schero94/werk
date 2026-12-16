@@ -2,21 +2,15 @@ import {join} from 'node:path';
 
 import type {createHost} from '@n8n-loop/host';
 import {
-  BindingBackend,
-  createRemoteStorage,
-  databaseInUse,
+  bootHost,
   type Handlers,
   type Host,
   type HostEvents,
-  hostId,
-  openStorage,
+  type HostSocket,
   type Place,
-  type RemoteStorage,
-  RemoteSyncWatcher,
-  type Storage,
+  serveHostSocket,
 } from '@n8n-loop/host/desktop';
 import {invokes, type InvokeName} from '@n8n-loop/protocol/host-api/ipc';
-import {remoteCloudProvider} from '@n8n-loop/sandbox';
 import type {WebContents} from 'electron';
 
 import {MAIN_CALLS} from '../shared/main-calls';
@@ -64,10 +58,11 @@ export interface RemoteStorageConfig {
 
 export class HostRuntime {
   private host: Host | undefined;
+  /** Where a `loop` started meanwhile reaches the in-process host. */
+  private socket: HostSocket | undefined;
   private remote: RemoteAccountBridge | undefined;
   private remoteHandlersCache: Partial<Handlers> | undefined;
   private remoteStorage: RemoteStorageConfig | undefined;
-  private remoteWatcher: RemoteSyncWatcher | undefined;
 
   constructor(private readonly deps: HostRuntimeDeps) {}
 
@@ -146,21 +141,6 @@ export class HostRuntime {
     ]);
   }
 
-  /**
-   * With the host in main, data is always files: if the database was on last time, its data is copied back first.
-   */
-  private async filesBack(): Promise<void> {
-    const dir = this.deps.getUserDataDir();
-    if (!databaseInUse(dir)) return;
-    const opened = await openStorage(dir, false);
-
-    if (opened.copied) {
-      console.error(
-        `Copied data ${opened.copied.direction} in ${Math.round(opened.copied.ms)} ms`,
-      );
-    }
-  }
-
   /** Connects to the signed-in user's remote cloud account server (works in both server and in-process modes). */
   connectRemote(
     session: StoredAccountSession,
@@ -226,92 +206,38 @@ export class HostRuntime {
       });
     }
 
-    let storage: Storage | undefined;
-    let remoteRaw: RemoteStorage | undefined;
-
-    if (remoteStorage) {
-      remoteRaw = createRemoteStorage({
-        ...remoteStorage,
-        onUnauthorized: this.deps.onAccountUnauthorized,
-      });
-
-      storage = {
-        ...remoteRaw,
-        workspace: new BindingBackend(
-          remoteRaw.workspace,
-          hostId(this.deps.getUserDataDir()),
-        ),
-      };
-    } else {
-      await this.filesBack();
-    }
-
-    const {createHost} = await import('@n8n-loop/host/create-host');
-    const built = await createHost({
-      ...(storage && {storage}),
+    const built = await bootHost({
+      // With the host in main, data is always files: if the database was on last time, its data is copied back first.
+      storage: 'files',
+      ...(remoteStorage && {
+        account: {
+          ...remoteStorage,
+          onUnauthorized: this.deps.onAccountUnauthorized,
+        },
+      }),
       env: {
         ...this.deps.buildInProcessEnv(threadId =>
           this.host?.context.notificationClicked(threadId),
         ),
-        ...(remoteStorage && {
-          cloudProvider: remoteCloudProvider({
-            ...remoteStorage,
-            onUnauthorized: this.deps.onAccountUnauthorized,
-          }),
-          featureFlags: {cloud: true},
-        }),
         ...(this.deps.leftBehind && {legacyDataDirs: [this.deps.leftBehind]}),
       },
       events: this.deps.events,
+      // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
+      startMcpAfterMs: 1_000,
     });
-
-    if (remoteStorage && !built.context.settings.featureFlag('cloud')) {
-      await built.context.settings.update({featureFlags: {cloud: true}});
-    }
 
     this.deps.onRuntimeChanged();
     built.context.places = getTabs();
     built.context.windowFocus(this.deps.isWindowFocused());
     this.host = built;
+    this.socket = await serveHostSocket(
+      this.deps.getUserDataDir(),
+      built,
+    ).catch((err: unknown) => {
+      console.error('[host] could not serve host.sock:', err);
 
-    if (remoteStorage && remoteRaw) {
-      const rawForWatch = remoteRaw;
-      this.remoteWatcher?.stop();
-      this.remoteWatcher = new RemoteSyncWatcher({
-        ...remoteStorage,
-        origin: rawForWatch.origin,
-        onUnauthorized: this.deps.onAccountUnauthorized,
-        onChange: scope => {
-          rawForWatch.invalidateCache(scope);
-
-          if (typeof scope === 'object' && 'threadId' in scope) {
-            if (!built.context.threads.running(scope.threadId)) {
-              built.context.threads.discard(scope.threadId);
-
-              if (built.context.store.activeThreadId === scope.threadId) {
-                built.context.broadcastSession();
-              }
-            }
-
-            built.context.broadcastWorkspace();
-
-            return;
-          }
-
-          void built.context
-            .syncFromDisk()
-            .then(() => built.context.broadcastWorkspace())
-            .catch(() => {});
-        },
-      });
-
-      this.remoteWatcher.start();
-    }
-
-    // Connect MCP servers ahead of the first message, once the window has had its first calls answered.
-    setTimeout(() => {
-      if (this.host === built) void built.context.mcp.start().catch(() => {});
-    }, 1_000);
+      return undefined;
+    });
   }
 
   /**
@@ -335,13 +261,12 @@ export class HostRuntime {
 
   /** Stops the local host without touching remote state (used before local storage export on sign-in). */
   async stopLocal(timeoutMs: number): Promise<void> {
-    this.remoteWatcher?.stop();
-    this.remoteWatcher = undefined;
-
     if (this.deps.server) {
       // Leave headroom past `timeoutMs` for final store flushes and embedded Postgres shutdown before force-killing.
       await this.deps.server.stop(timeoutMs, timeoutMs + 2_500);
     } else {
+      await this.socket?.close();
+      this.socket = undefined;
       await this.host?.dispose(timeoutMs);
       this.host = undefined;
     }

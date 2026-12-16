@@ -1,6 +1,7 @@
 // Releases a new version of the macOS app: bumps the version, builds a signed, notarized and stapled DMG and update
-// zip, checks them with Gatekeeper, and publishes them to github.com/riqwan/loop-releases. Installed apps pick the
-// release up from there by themselves (src/main/updater.ts).
+// zip, checks them with Gatekeeper, and publishes them to github.com/riqwan/loop-releases with the CLI's tarball
+// (`npm install -g loop-cli-<version>.tgz`). Installed apps pick the release up from there by themselves
+// (src/main/updater.ts).
 //
 // Run with `pnpm release:mac` (patch bump), `pnpm release:mac minor`, `pnpm release:mac major` or `pnpm release:mac 1.2.3`.
 // One-time setup: xcrun notarytool store-credentials rokura-notary --apple-id <id> --team-id GRHFXT3RL9, and `gh auth login`.
@@ -138,6 +139,11 @@ if (pkg.version !== version) {
   writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 }
 
+// The CLI, at the same version (apps/cli/scripts/package.mjs reads it from this package.json): one tarball for every
+// platform, as npm installs its native dependencies where it lands.
+run('pnpm', ['--filter', '@n8n-loop/cli', 'package']);
+const cli = join(repoRoot, 'apps/cli/out', `loop-cli-${version}.tgz`);
+
 const dist = join(root, 'dist');
 const dmg = join(dist, `Loop-${version}-mac.dmg`);
 const zip = join(dist, `Loop-${version}-mac.zip`);
@@ -240,6 +246,7 @@ const files = [
   zip,
   `${zip}.blockmap`,
   join(dist, 'latest-mac.yml'),
+  cli,
 ];
 
 for (const f of files) {

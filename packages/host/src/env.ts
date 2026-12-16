@@ -200,10 +200,13 @@ export interface HostEnv {
   telemetry?: TelemetryClient;
 }
 
+/** Why a call that needs the app on the user's machine (a picker, Finder) was refused. */
+export const DESKTOP_ONLY =
+  'This only works in the desktop app on this computer.';
+
 /** The desktop shell, or an error saying the call needs the machine the user sits at. */
 export function requireDesktop(env: HostEnv): DesktopShell {
-  if (!env.desktop)
-    throw new Error('This only works in the desktop app on this computer.');
+  if (!env.desktop) throw new Error(DESKTOP_ONLY);
 
   return env.desktop;
 }

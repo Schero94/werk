@@ -12,6 +12,7 @@ import {
   dataState,
   Dispatcher,
   type Handlers,
+  HOST_FLAG_DEFAULTS,
   HostEvents,
   hostId,
   type Place,
@@ -230,6 +231,8 @@ const runtime = new HostRuntime({
 
     return {
       ...hostBasics(),
+      // Cloud off even with an account, so signing in saves it on in settings, as the server always has.
+      featureFlags: HOST_FLAG_DEFAULTS,
       ...(signedIn?.accountId && {
         account: {
           id: signedIn.accountId,

@@ -1,0 +1,209 @@
+import type {FeatureFlagId} from '@n8n-loop/protocol';
+import {remoteCloudProvider} from '@n8n-loop/sandbox';
+import {
+  createTelemetryClient,
+  NoopTelemetryAdapter,
+  resolveNodeTelemetryConfig,
+  type TelemetryClient,
+  type TelemetryRuntime,
+} from '@n8n-loop/telemetry';
+import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+
+import type {Host, HostOptions} from './create-host';
+import {BindingBackend} from './data/host-bindings';
+import {databaseInUse, openStorage} from './data/pg/open-storage';
+import {createRemoteStorage, type RemoteStorage} from './data/remote-storage';
+import {RemoteSyncWatcher} from './data/remote-sync-watcher';
+import type {Storage} from './data/storage';
+import {hostId} from './host-id';
+import {adoptLoginShellPath, appendBundledBinToPath} from './platform';
+
+/**
+ * What a host starts with, released and dev builds alike, until the user changes a flag in Settings: Cloud mode and
+ * Board off. A shell's `env.featureFlags` overrides them.
+ */
+export const HOST_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
+  cloud: false,
+  board: false,
+  scriptMode: false,
+  todos: false,
+  voiceControl: false,
+};
+
+/** The signed-in account a host keeps its data with. */
+export interface HostAccount {
+  serverUrl: string;
+  token: string;
+  /** Called when the account server answers 401. */
+  onUnauthorized?: () => void;
+}
+
+/** What differs between the shells that boot a host: the desktop (in main or its utility server) and the cloud server. */
+export interface HostEdge extends Omit<HostOptions, 'storage'> {
+  /**
+   * Where data is kept: files in the data folder (`'files'`, copying it back from the database first if that was in
+   * use), the data folder's database (`'database'`, copying files in first), or storage the shell made. Absent: files.
+   */
+  storage?: 'files' | 'database' | Partial<Storage>;
+  /** Keeps data with this account instead, runs cloud threads through it and follows changes made elsewhere. */
+  account?: HostAccount;
+  /** Sets PATH for what the host spawns: the bundled `rg`, and the login shell's PATH when `shellPathCache` is given. */
+  path?: {shellPathCache?: string};
+  /** Connects MCP servers this long after boot, once a window's first calls are answered; absent, with the first session. */
+  startMcpAfterMs?: number;
+}
+
+/**
+ * Boots a host the same way in every shell: PATH, storage, `createHost` on the default flags, the account's cloud
+ * flag and sync, and MCP servers. The returned host's `dispose` also stops following the account.
+ */
+export async function bootHost({
+  storage,
+  account,
+  path,
+  startMcpAfterMs,
+  env,
+  ...options
+}: HostEdge): Promise<Host> {
+  if (path) {
+    appendBundledBinToPath(process.env);
+    // Started from launchd's bare PATH; the last launch's PATH is used meanwhile.
+    if (path.shellPathCache)
+      adoptLoginShellPath(process.env, path.shellPathCache);
+  }
+
+  const remote = account && createRemoteStorage(account);
+  const [kept, {createHost}] = await Promise.all([
+    remote
+      ? {
+          ...remote,
+          workspace: new BindingBackend(remote.workspace, hostId(env.dataDir)),
+        }
+      : openKept(env.dataDir, storage),
+    import('./create-host'),
+  ]);
+
+  const built = await createHost({
+    ...options,
+    ...(kept && {storage: kept}),
+    env: {
+      ...env,
+      ...(account && {cloudProvider: remoteCloudProvider(account)}),
+      featureFlags: {
+        ...HOST_FLAG_DEFAULTS,
+        ...(account && {cloud: true}),
+        ...env.featureFlags,
+      },
+    },
+  });
+
+  if (account && !built.context.settings.featureFlag('cloud')) {
+    await built.context.settings.update({featureFlags: {cloud: true}});
+  }
+
+  const watcher = remote && account && followAccount(built, account, remote);
+  let disposed = false;
+
+  if (startMcpAfterMs !== undefined)
+    setTimeout(() => {
+      if (!disposed) void built.context.mcp.start().catch(() => {});
+    }, startMcpAfterMs);
+
+  return {
+    ...built,
+    async dispose(snapshotMs) {
+      disposed = true;
+      watcher?.stop();
+      await built.dispose(snapshotMs);
+    },
+  };
+}
+
+async function openKept(
+  dataDir: string,
+  storage: HostEdge['storage'],
+): Promise<Partial<Storage> | undefined> {
+  if (storage !== 'files' && storage !== 'database') return storage;
+  if (storage === 'files' && !databaseInUse(dataDir)) return undefined;
+  // Copied, not moved: switching back finds the data where it was.
+  const opened = await openStorage(dataDir, storage === 'database');
+
+  if (opened.copied) {
+    const {direction, count, ms} = opened.copied;
+    console.error(
+      `Copied data ${direction} in ${Math.round(ms)} ms: ${JSON.stringify(count)}`,
+    );
+  }
+
+  return storage === 'database' ? opened.storage : undefined;
+}
+
+/** Keeps the host in step with what the account's other hosts change. */
+function followAccount(
+  built: Host,
+  account: HostAccount,
+  remote: RemoteStorage,
+): RemoteSyncWatcher {
+  const watcher = new RemoteSyncWatcher({
+    ...account,
+    origin: remote.origin,
+    onChange: scope => {
+      remote.invalidateCache(scope);
+
+      if (typeof scope === 'object' && 'threadId' in scope) {
+        if (!built.context.threads.running(scope.threadId)) {
+          built.context.threads.discard(scope.threadId);
+
+          if (built.context.store.activeThreadId === scope.threadId) {
+            built.context.broadcastSession();
+          }
+        }
+
+        built.context.broadcastWorkspace();
+
+        return;
+      }
+
+      void built.context
+        .syncFromDisk()
+        .then(() => built.context.broadcastWorkspace())
+        .catch(() => {});
+    },
+  });
+
+  watcher.start();
+
+  return watcher;
+}
+
+/** A Node process's telemetry client, configured from the environment (`N8N_LOOP_TELEMETRY`, `DO_NOT_TRACK`…). */
+export function hostTelemetry({
+  runtime,
+  isProduction,
+  appVersion,
+}: {
+  runtime: TelemetryRuntime;
+  isProduction: boolean;
+  appVersion?: string;
+}): TelemetryClient {
+  const config = resolveNodeTelemetryConfig({isProduction});
+
+  return createTelemetryClient({
+    adapter:
+      config.enabled && config.posthogKey
+        ? createPostHogNodeAdapter({
+            apiKey: config.posthogKey,
+            host: config.posthogHost,
+          })
+        : new NoopTelemetryAdapter(),
+    superProperties: {
+      runtime,
+      env: config.env,
+      ...(appVersion ? {app_version: appVersion} : {}),
+      platform: process.platform,
+      arch: process.arch,
+    },
+    enabled: config.enabled,
+    aiObservabilityEnabled: config.aiObservabilityEnabled,
+  });
+}

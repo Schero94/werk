@@ -21,7 +21,6 @@ import {
 } from 'electron';
 
 import {inspectPage} from './page-inspector';
-import {DESKTOP_FLAG_DEFAULTS} from './server-flag';
 import {getMainTelemetry} from './telemetry';
 import type {MainWindow} from './window';
 
@@ -173,19 +172,18 @@ function appSkillsDir(): string {
 
 /**
  * What the host is told about where it runs that plain values can carry, so the server process gets the same as an
- * in-process host: the current userData folder (which the dev build can switch), the app, its skills, flag defaults.
+ * in-process host: the current userData folder (which the dev build can switch), the app and its skills. Flags start
+ * from the host's defaults (`bootHost`).
  */
 export function hostBasics(): Pick<
   HostEnv,
-  'dataDir' | 'homeDir' | 'app' | 'appSkillsDir' | 'featureFlags'
+  'dataDir' | 'homeDir' | 'app' | 'appSkillsDir'
 > & {app: NonNullable<HostEnv['app']>; appSkillsDir: string} {
   return {
     dataDir: app.getPath('userData'),
     homeDir: homedir(),
     app: {version: app.getVersion(), electron: process.versions.electron},
     appSkillsDir: appSkillsDir(),
-    // What the desktop starts with, the dev build included; Settings → Feature flags can change either.
-    featureFlags: DESKTOP_FLAG_DEFAULTS,
   };
 }
 

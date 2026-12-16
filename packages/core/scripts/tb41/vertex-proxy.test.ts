@@ -120,3 +120,48 @@ test('vertex-proxy injects host ADC token, streams SSE, and meters budget.json',
 
   assert.equal(res3.status, 403);
 });
+
+test('vertex-proxy takes the Anthropic API, as loop calls it with --base-url', async t => {
+  const seen: {url: string; body: Record<string, unknown>}[] = [];
+  const proxy = await startVertexProxy({
+    host: '127.0.0.1',
+    port: 0,
+    liveFlag: VERTEX_PROJECT,
+    getAuthToken: async () => 'host-adc-secret-token',
+    upstreamFetch: async (input, init) => {
+      seen.push({url: String(input), body: JSON.parse(String(init?.body))});
+
+      return new Response(sseStream, {
+        status: 200,
+        headers: {'content-type': 'text/event-stream'},
+      });
+    },
+  });
+
+  t.after(() => proxy.close());
+
+  const res = await fetch(`${proxy.url}/v1/messages`, {
+    method: 'POST',
+    headers: {'content-type': 'application/json', 'x-api-key': 'none'},
+    body: JSON.stringify({
+      model: 'claude-opus-5-5',
+      max_tokens: 1024,
+      stream: true,
+      messages: [{role: 'user', content: 'hi'}],
+    }),
+  });
+
+  assert.equal(res.status, 200);
+  assert.match(await res.text(), /"text":"hello"/);
+  assert.match(seen[0]?.url ?? '', /models\/claude-opus-5-5:streamRawPredict$/);
+  assert.equal(seen[0]?.body.model, undefined);
+  assert.equal(seen[0]?.body.anthropic_version, 'vertex-2023-10-16');
+  assert.equal(seen[0]?.body.stream, true);
+
+  const evil = await fetch(`${proxy.url}/v1/messages`, {
+    method: 'POST',
+    body: JSON.stringify({model: 'evil-model', stream: true}),
+  });
+
+  assert.equal(evil.status, 403);
+});

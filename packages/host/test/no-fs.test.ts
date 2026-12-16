@@ -74,11 +74,15 @@ const ALLOWED: Record<string, string> = {
 
   // This computer only
   'data-lock.ts': 'host: one app per data folder',
+  'host-socket.ts': "host: the data folder's socket a local loop attaches to",
   'env.ts': 'host: data directory setup',
   'runtime.ts': 'host: local runtime environment and data folder',
   'host-id.ts': "host: this computer's id",
   'platform.ts': 'host',
   'browser.ts': 'host',
+  'node/images.ts': 'host: an image file previewed as a data URL',
+  'node/playwright-browser.ts':
+    "host: the CLI browser's profile folder on this computer",
   'app-context.ts': "host: learned skills' state folder, opened to the sandbox",
   'stores/settings-store.ts':
     'host: whether the workspace folder it names exists',

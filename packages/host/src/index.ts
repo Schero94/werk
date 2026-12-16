@@ -5,6 +5,13 @@ export {
   type HostHandlers,
   type HostOptions,
 } from './create-host.ts';
+export {
+  bootHost,
+  HOST_FLAG_DEFAULTS,
+  type HostAccount,
+  type HostEdge,
+  hostTelemetry,
+} from './boot.ts';
 export {AppContext, type LocalPlaces, type Place} from './app-context.ts';
 export {
   abortConflicts,
@@ -51,6 +58,11 @@ export {
   subscribeBatched,
 } from './event-batcher.ts';
 export {type PortClient, servePort} from './port-server.ts';
+export {
+  connectHostSocket,
+  type HostSocket,
+  serveHostSocket,
+} from './host-socket.ts';
 export {threadAttachmentsDir} from './stores/workspace/thread-files.ts';
 export {hostId} from './host-id.ts';
 export type {PageInspection, PageInspector} from './canvas/canvas-check.ts';

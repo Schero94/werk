@@ -8,15 +8,18 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p .",
-    "test": "node --import tsx --test test/*.test.ts",
-    "build": "node scripts/build.mjs"
+    "test": "node --import tsx --import @n8n-loop/host/raw-loader --test test/*.test.ts",
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/package.mjs"
   },
   "dependencies": {
-    "@ai-sdk/google-vertex": "^5.0.146",
-    "@n8n-loop/core": "workspace:*",
+    "@electric-sql/pglite": "0.5.17",
+    "@n8n-loop/host": "workspace:*",
     "@n8n-loop/protocol": "workspace:*",
-    "@n8n-loop/sandbox": "workspace:*",
-    "ai": "^7.0.181"
+    "@vscode/ripgrep": "^1.18.0",
+    "embedded-postgres": "17.12.0-beta.19",
+    "playwright-core": "^1.66.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@n8n-loop/config": "workspace:*",

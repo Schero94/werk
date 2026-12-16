@@ -96,6 +96,8 @@ export interface ThreadMeta {
   effort?: string;
   /** Internet access for its commands, kept like `policy`. */
   network?: NetworkAccess;
+  /** Started where nobody answers questions (`loop -p`): it isn't offered `ask_user`, and decides for itself. */
+  unattended?: boolean;
   /** Board stage and gate state when this thread is on its project's board. */
   board?: ThreadBoardState;
   /** Topic checkpoints for threads that shifted across topics. */
@@ -126,6 +128,7 @@ export type ThreadRunOptions = Pick<
   | 'network'
   | 'contextLimit'
   | 'board'
+  | 'unattended'
 > & {
   /** The id to give it, when the caller picked one already; a new one when absent. */
   id?: string;

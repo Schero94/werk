@@ -1,0 +1,323 @@
+import type {HostClient} from '@n8n-loop/host';
+import type {
+  McpServerConfig,
+  McpServerStatus,
+  ModelSummary,
+  SettingsView,
+} from '@n8n-loop/protocol';
+import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
+import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+
+import type {CliOptions} from '../args.ts';
+import {remoteSignInHint} from '../host/oauth.ts';
+import {projectFor} from '../host/project.ts';
+
+type Write = (text: string) => void;
+
+/** How many threads `loop threads` lists. */
+const RECENT = 20;
+
+const json = (write: Write, value: unknown) =>
+  write(`${JSON.stringify(value, null, 2)}\n`);
+
+const when = (ms: number) =>
+  new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+
+/** The threads a user sees in the app's lists, newest first. */
+function listedThreads(
+  threads: readonly ThreadSummary[],
+  projectId?: string,
+): ThreadSummary[] {
+  return threads
+    .filter(
+      t =>
+        !t.archivedAt &&
+        !t.reviewOf &&
+        !t.automationId &&
+        !t.privateTo &&
+        (!projectId || t.projectId === projectId),
+    )
+    .toSorted((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/** `loop threads`: the recent threads of the folder's project, or of every project with `--all`. */
+export async function threads(
+  client: HostClient,
+  options: CliOptions,
+  write: Write,
+): Promise<number> {
+  const workspace = await client.invoke('getWorkspace');
+  const project = options.all
+    ? undefined
+    : projectFor(workspace.projects, options.cwd);
+
+  if (!options.all && !project) {
+    write(
+      `No project has ${options.cwd} yet; run loop there to start one, or loop threads --all.\n`,
+    );
+
+    return 0;
+  }
+
+  const list = listedThreads(workspace.threads, project?.id).slice(
+    0,
+    options.all ? undefined : RECENT,
+  );
+
+  if (options.output !== 'text') {
+    json(write, list);
+
+    return 0;
+  }
+
+  const names = new Map(workspace.projects.map(p => [p.id, p.name]));
+
+  for (const t of list)
+    write(
+      `${t.id}  ${when(t.updatedAt)}  ${t.status === 'idle' ? '      ' : t.status.padEnd(6)}  ${options.all ? `[${names.get(t.projectId) ?? '?'}] ` : ''}${t.title}\n`,
+    );
+
+  if (!list.length) write('No threads yet.\n');
+
+  return 0;
+}
+
+/** `loop bots`. */
+export async function bots(
+  client: HostClient,
+  options: CliOptions,
+  write: Write,
+): Promise<number> {
+  const view = await client.invoke('listBots');
+
+  if (options.output !== 'text') {
+    json(write, view.bots);
+
+    return 0;
+  }
+
+  for (const bot of view.bots)
+    write(
+      `${bot.name}  ${bot.threadId}  ${bot.routines.length} routine${bot.routines.length === 1 ? '' : 's'}${view.status?.[bot.id] ? `  ${view.status[bot.id]}` : ''}\n`,
+    );
+
+  if (!view.bots.length) write('No bots yet.\n');
+
+  return 0;
+}
+
+/** How long `loop mcp sign-in` waits for the user to finish in the browser. */
+const SIGN_IN_WAIT_MS = 3 * 60 * 1000;
+
+/** `loop mcp`, `loop mcp add <name> <url|command> [args…]`, `loop mcp sign-in <name>`. */
+export async function mcp(
+  client: HostClient,
+  options: CliOptions,
+  write: Write,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<number> {
+  const [action, name, target, ...rest] = options.args;
+
+  if (action === 'add') {
+    if (!name || !target)
+      throw new Error('Usage: loop mcp add <name> <url|command> [args...]');
+    const config: McpServerConfig = /^https?:\/\//.test(target)
+      ? {url: target}
+      : {command: target, ...(rest.length && {args: rest})};
+
+    await client.invoke('mcp', {type: 'mcp.save', name, config});
+    write(`Added ${name}.\n`);
+
+    return 0;
+  }
+
+  if (action === 'sign-in') {
+    if (!name) throw new Error('Usage: loop mcp sign-in <name>');
+
+    return signIn(client, name, write, env);
+  }
+
+  if (action) throw new Error(`Unknown mcp command: ${action}.`);
+  const view = await client.invoke('mcp', {type: 'mcp.list'});
+
+  if (options.output !== 'text') {
+    json(write, view.servers);
+
+    return 0;
+  }
+
+  for (const s of view.servers)
+    write(
+      `${s.name}  ${s.state}${s.state === 'connected' ? ` (${s.tools.length} tools)` : ''}${s.error ? `  ${s.error}` : ''}${s.missingSecrets?.length ? `  needs ${s.missingSecrets.join(', ')}` : ''}\n`,
+    );
+
+  if (!view.servers.length) write('No MCP servers yet.\n');
+
+  return 0;
+}
+
+/**
+ * Signs in to an MCP server: prints the page to open, and waits until it's done, as the sign-in's callback may be
+ * served by this process's host.
+ */
+async function signIn(
+  client: HostClient,
+  name: string,
+  write: Write,
+  env: NodeJS.ProcessEnv,
+): Promise<number> {
+  let printed = false;
+
+  let off = () => {};
+
+  let timer: NodeJS.Timeout | undefined;
+
+  try {
+    return await new Promise<number>(resolve => {
+      const check = (servers: readonly McpServerStatus[]) => {
+        const s = servers.find(server => server.name === name);
+        if (!s) return;
+
+        if (s.state === 'authorizing' && s.authorizationUrl && !printed) {
+          printed = true;
+          write(
+            `Open this page to sign in to ${name}:\n  ${s.authorizationUrl}\n`,
+          );
+
+          const hint = remoteSignInHint(s.authorizationUrl, env);
+          if (hint) write(hint);
+        } else if (s.state === 'connected') {
+          write(`Signed in to ${name}.\n`);
+          resolve(0);
+        } else if (
+          s.state === 'error' ||
+          (printed && s.state === 'needs-auth')
+        ) {
+          write(
+            `Couldn't sign in to ${name}${s.error ? `: ${s.error}` : '.'}\n`,
+          );
+
+          resolve(1);
+        }
+      };
+
+      // The push says only that something changed.
+      off = client.on('mcpChanged', () => {
+        void client
+          .invoke('mcp', {type: 'mcp.list'})
+          .then(view => check(view.servers))
+          .catch(() => {});
+      });
+
+      timer = setTimeout(() => {
+        write('Gave up waiting for the sign-in.\n');
+        resolve(1);
+      }, SIGN_IN_WAIT_MS);
+
+      client
+        .invoke('mcp', {type: 'mcp.signIn', name})
+        .then(view => check(view.servers))
+        .catch((err: unknown) => {
+          write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+          resolve(1);
+        });
+    });
+  } finally {
+    off();
+    clearTimeout(timer);
+  }
+}
+
+/** A model by name or id, as `--model` takes it. */
+function findModel(settings: SettingsView, wanted: string): ModelSummary {
+  const lower = wanted.toLowerCase();
+  const model = settings.models.find(
+    m =>
+      m.id === wanted || m.modelId === wanted || m.name.toLowerCase() === lower,
+  );
+
+  if (!model)
+    throw new Error(
+      `No model "${wanted}". Enabled: ${settings.models.map(m => m.name).join(', ') || 'none'}.`,
+    );
+
+  return model;
+}
+
+/** A value as typed: JSON where it parses (numbers, booleans, null), else the text. */
+function typed(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
+const camel = (key: string) =>
+  key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
+
+/** `loop settings` and `loop settings set <key> <value>`, through the host's settings calls. */
+export async function settings(
+  client: HostClient,
+  options: CliOptions,
+  write: Write,
+): Promise<number> {
+  const [action, key, ...values] = options.args;
+  let current = await client.invoke('getSettings');
+
+  if (action === 'set') {
+    const raw = values.join(' ');
+    if (!key || !raw) throw new Error('Usage: loop settings set <key> <value>');
+    const model = current.models.find(m => m.id === current.defaultModelId);
+
+    switch (key) {
+      case 'model':
+        current = await client.invoke(
+          'selectModel',
+          findModel(current, raw).id,
+        );
+
+        break;
+      case 'effort':
+      case 'context-limit':
+      case 'contextLimit':
+        if (!model) throw new Error('There is no model selected.');
+        current = await client.invoke(
+          'updateModel',
+          model.id,
+          key === 'effort'
+            ? {effort: raw}
+            : {contextLimit: raw === 'none' ? null : Number(raw)},
+        );
+
+        break;
+      default:
+        current = await client.invoke('updateSettings', {
+          [camel(key)]: typed(raw),
+        } as SettingsUpdate);
+    }
+  } else if (action) throw new Error(`Unknown settings command: ${action}.`);
+
+  if (options.output !== 'text') {
+    json(write, current);
+
+    return 0;
+  }
+
+  const model = current.models.find(m => m.id === current.defaultModelId);
+
+  write(
+    [
+      `model           ${model ? `${model.name} (${model.id})` : 'none'}`,
+      `effort          ${model?.effort ?? '-'}`,
+      `context-limit   ${model?.contextLimit ?? model?.contextWindow ?? '-'}`,
+      `policy          ${current.policy}`,
+      `network         ${current.network}`,
+      `maxSteps        ${current.maxSteps}`,
+      `memoryAskFirst  ${current.memoryAskFirst}`,
+      `models          ${current.models.map(m => m.name).join(', ') || 'none'}`,
+    ].join('\n') + '\n',
+  );
+
+  return 0;
+}

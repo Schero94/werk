@@ -1,10 +1,30 @@
 import {resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 
-import {HARNESS_DEFAULTS} from '@n8n-loop/core';
-
 export type OutputFormat = 'text' | 'json' | 'stream-json';
-type CliPolicy = 'yolo' | 'auto' | 'read-only';
+type CliPolicy = 'yolo' | 'auto' | 'ask' | 'read-only';
+
+/** What `loop` was asked to do: `run` is `-p`, `chat` the interactive prompt, the rest subcommands. */
+type CliCommand =
+  | 'run'
+  | 'chat'
+  | 'threads'
+  | 'resume'
+  | 'bots'
+  | 'mcp'
+  | 'settings'
+  | 'login'
+  | 'logout';
+
+const SUBCOMMANDS = new Set<string>([
+  'threads',
+  'resume',
+  'bots',
+  'mcp',
+  'settings',
+  'login',
+  'logout',
+]);
 
 function positiveInt(
   flag: string,
@@ -23,26 +43,31 @@ function positiveInt(
 
 export interface CliOptions {
   help: boolean;
+  command: CliCommand;
+  /** What follows the subcommand, e.g. `set model x` for `loop settings set model x`. */
+  args: string[];
   prompt?: string;
   cwd: string;
-  model: string;
+  /** The thread's model, effort, policy and context limit; the app's when absent. */
+  model?: string;
   effort?: string;
-  memoryModel?: string;
-  memory: boolean;
-  scriptMode: boolean;
-  subagents: boolean;
-  policy: CliPolicy;
-  maxSteps: number;
-  /** Caps the context window, like a thread's context limit in the app; the model's default cap (200k) when absent. */
+  policy?: CliPolicy;
+  /** Caps the thread's context window, like a thread's context limit in the app. */
   contextLimit?: number;
   output: OutputFormat;
+  /** The data folder; else `LOOP_DATA_DIR`, else the app's. */
+  dataDir?: string;
+  /** Keep this run's data in the data folder even when signed in. */
+  local: boolean;
+  /** `loop threads --all`: every project's threads. */
+  all: boolean;
+  /** `loop login --server`: the account server; the app's when absent. */
+  server?: string;
+  /** `-p`: the endpoint `--model <provider>/<model>` is reached at, e.g. a proxy (Terminal-Bench). */
   baseUrl?: string;
-  resume?: string;
-  sessionPersistence: boolean;
-  sessionDir?: string;
 }
 
-const VALID_POLICIES = new Set<string>(['yolo', 'auto', 'read-only']);
+const VALID_POLICIES = new Set<string>(['yolo', 'auto', 'ask', 'read-only']);
 const VALID_OUTPUTS = new Set<string>(['text', 'json', 'stream-json']);
 const VALID_EFFORTS = new Set<string>([
   'low',
@@ -52,32 +77,40 @@ const VALID_EFFORTS = new Set<string>([
   'max',
 ]);
 
-export const DEFAULT_MODEL = 'anthropic/claude-opus-5-5';
-export const DEFAULT_MAX_STEPS = HARNESS_DEFAULTS.maxSteps;
+export const HELP_TEXT = `Usage: loop [options]                 Chat in this folder's project
+       loop -p "<prompt>" [options]    One run, then exit with its result
+       loop <command> [options]
 
-export const HELP_TEXT = `Usage: loop -p "<prompt>" [options]
+n8n Loop in the terminal: the app's host, threads, settings and account.
 
-Headless CLI for n8n Loop.
+Commands:
+  threads [--all]             Recent threads in this folder's project (every project with --all)
+  resume <id>                 Carry on a thread in the terminal
+  bots                        List bots
+  mcp                         List MCP servers
+  mcp add <name> <url|command> [args...]
+                              Add an MCP server
+  mcp sign-in <name>          Sign in to an MCP server (prints the URL to open)
+  settings                    Show settings
+  settings set <key> <value>  Change one: model, effort, policy, context-limit, or
+                              any other setting by its name (value as JSON)
+  login [--server <url>]      Sign in to your n8n Loop account
+  logout                      Sign out
 
 Options:
-  -p, --prompt <text>         Prompt to run (reads stdin when omitted)
-  --cwd <dir>                 Workspace directory (default: current directory)
-  --model <provider/model>    Model to run (default: ${DEFAULT_MODEL})
+  -p, --prompt <text>         Prompt to run (reads stdin when omitted and piped)
+  --cwd <dir>                 Project folder (default: current directory)
+  --model <name>              The thread's model, by name or id (default: LOOP_MODEL, else the app's);
+                              -p adds a <provider>/<model> it doesn't have, keyed by the
+                              provider's env var (e.g. ANTHROPIC_API_KEY)
   --effort <level>            Reasoning effort: low | medium | high | xhigh | max
-  --memory-model <prov/mod>   Observer model for observational memory
-  --no-memory                 Disable observational memory
-  --script-mode               Enable run_script mode (default)
-  --no-script-mode            Use standard built-in file/command tools
-  --no-subagents              Disable spawn_agent subagents
-  --policy <mode>             Approval policy: yolo | auto | read-only (default: yolo)
-  --max-steps <n>             Max model steps per turn (default: ${DEFAULT_MAX_STEPS})
-  --context-limit <tokens>    Cap the context window (default: the app's, 200k
-                              for models with a larger window)
-  --output <format>           Output format: text | json | stream-json (default: text)
-  --base-url <url>            Custom API endpoint / proxy URL override
-  --resume <id>               Resume a saved JSONL session by id or path
-  --no-session-persistence    Do not save or load session transcripts
-  --session-dir <dir>         Override session storage directory
+  --policy <mode>             Approval policy: yolo | auto | ask | read-only (default: the app's)
+  --context-limit <tokens>    Cap the thread's context window (default: the model's)
+  --output <format>           -p output: text | json | stream-json (default: text)
+  --base-url <url>            -p: reach --model <provider>/<model> at this endpoint (a proxy);
+                              saved as a connection in the data folder, so use a fresh --data-dir
+  --data-dir <dir>            Data folder (default: LOOP_DATA_DIR, else the app's)
+  --local                     Keep data in the data folder even when signed in
   -h, --help                  Show this help
 `;
 
@@ -97,41 +130,35 @@ export function parseCliArgs(
       cwd: {type: 'string'},
       model: {type: 'string'},
       effort: {type: 'string'},
-      'memory-model': {type: 'string'},
-      memory: {type: 'boolean', default: true},
-      'script-mode': {type: 'boolean', default: true},
-      subagents: {type: 'boolean', default: true},
-      policy: {type: 'string', default: 'yolo'},
-      'max-steps': {type: 'string'},
+      policy: {type: 'string'},
       'context-limit': {type: 'string'},
       output: {type: 'string', default: 'text'},
+      'data-dir': {type: 'string'},
+      local: {type: 'boolean', default: false},
+      all: {type: 'boolean', default: false},
+      server: {type: 'string'},
       'base-url': {type: 'string'},
-      resume: {type: 'string'},
-      'session-persistence': {type: 'boolean', default: true},
-      'session-dir': {type: 'string'},
     },
   });
 
-  if (values.help) {
-    return {
-      help: true,
-      cwd: resolve(defaultCwd, values.cwd ?? '.'),
-      model: values.model ?? env.LOOP_MODEL ?? DEFAULT_MODEL,
-      memory: values.memory,
-      scriptMode: values['script-mode'],
-      subagents: values.subagents,
-      policy: 'yolo',
-      maxSteps: DEFAULT_MAX_STEPS,
-      output: 'text',
-      sessionPersistence: values['session-persistence'],
-    };
-  }
+  const cwd = resolve(defaultCwd, values.cwd ?? '.');
+  const [first, ...rest] = positionals;
+  const sub = first !== undefined && SUBCOMMANDS.has(first) && !values.prompt;
+  const prompt =
+    values.prompt ??
+    (!sub && positionals.length > 0 ? positionals.join(' ') : undefined);
 
-  const policy = values.policy ?? 'yolo';
+  const command: CliCommand = sub
+    ? (first as CliCommand)
+    : prompt !== undefined
+      ? 'run'
+      : 'chat';
 
-  if (!VALID_POLICIES.has(policy)) {
+  const policy = values.policy;
+
+  if (policy !== undefined && !VALID_POLICIES.has(policy)) {
     throw new Error(
-      `Invalid --policy "${policy}". Expected one of: yolo, auto, read-only.`,
+      `Invalid --policy "${policy}". Expected one of: yolo, auto, ask, read-only.`,
     );
   }
 
@@ -151,34 +178,24 @@ export function parseCliArgs(
     );
   }
 
-  const maxSteps =
-    positiveInt('--max-steps', values['max-steps']) ?? DEFAULT_MAX_STEPS;
-
   const contextLimit = positiveInt('--context-limit', values['context-limit']);
-
-  const prompt =
-    values.prompt ??
-    (positionals.length > 0 ? positionals.join(' ') : undefined);
+  const dataDir = values['data-dir'] ?? env.LOOP_DATA_DIR;
 
   return {
-    help: false,
-    prompt,
-    cwd: resolve(defaultCwd, values.cwd ?? '.'),
-    model: values.model ?? env.LOOP_MODEL ?? DEFAULT_MODEL,
-    ...(effort ? {effort} : {}),
-    ...(values['memory-model'] ? {memoryModel: values['memory-model']} : {}),
-    memory: values.memory,
-    scriptMode: values['script-mode'],
-    subagents: values.subagents,
-    policy: policy as CliPolicy,
-    maxSteps,
-    ...(contextLimit ? {contextLimit} : {}),
+    help: values.help,
+    command,
+    args: sub ? rest : [],
+    ...(prompt !== undefined && {prompt}),
+    cwd,
+    ...(values.model && {model: values.model}),
+    ...(effort && {effort}),
+    ...(policy && {policy: policy as CliPolicy}),
+    ...(contextLimit && {contextLimit}),
     output: output as OutputFormat,
-    ...(values['base-url'] ? {baseUrl: values['base-url']} : {}),
-    ...(values.resume ? {resume: values.resume} : {}),
-    sessionPersistence: values['session-persistence'],
-    ...(values['session-dir']
-      ? {sessionDir: resolve(defaultCwd, values['session-dir'])}
-      : {}),
+    ...(dataDir && {dataDir: resolve(defaultCwd, dataDir)}),
+    local: values.local,
+    all: values.all,
+    ...(values.server && {server: values.server}),
+    ...(values['base-url'] && {baseUrl: values['base-url']}),
   };
 }

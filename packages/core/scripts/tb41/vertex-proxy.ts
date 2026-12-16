@@ -105,7 +105,7 @@ function sendJson(res: ServerResponse, status: number, body: object): void {
 
 /**
  * Starts the host-side Vertex HTTP proxy. Containers point `--base-url` at
- * `http://host.docker.internal:<port>` so GCP ADC credentials never enter Docker.
+ * `http://host.docker.internal:<port>/v1` (the Anthropic API) so GCP ADC credentials never enter Docker.
  */
 export async function startVertexProxy(
   opts: VertexProxyOptions = {},
@@ -135,15 +135,28 @@ export async function startVertexProxy(
       }
 
       const pathOnly = req.url.split('?')[0] ?? '';
-      const match = ROUTE_RE.exec(pathOnly);
+      let modelId: string | undefined;
+      let action: string | undefined;
+      let body: string;
 
-      if (!match) {
-        sendJson(res, 404, {error: 'Unknown Vertex route: ' + pathOnly});
+      if (pathOnly === '/v1/messages') {
+        // The Anthropic API, as `loop --model anthropic/<model> --base-url <proxy>/v1` calls it: the same request on
+        // Vertex, with the model in the path and Vertex's API version in the body.
+        const {model, ...request} = JSON.parse(await readBody(req)) as {
+          model?: unknown;
+          stream?: unknown;
+        };
 
-        return;
+        modelId = typeof model === 'string' ? model : undefined;
+        action = request.stream ? 'streamRawPredict' : 'rawPredict';
+        body = JSON.stringify({
+          ...request,
+          anthropic_version: 'vertex-2023-10-16',
+        });
+      } else {
+        [, modelId, action] = ROUTE_RE.exec(pathOnly) ?? [];
+        body = await readBody(req);
       }
-
-      const [, modelId, action] = match;
 
       if (!modelId || !action) {
         sendJson(res, 404, {error: 'Unknown Vertex route: ' + pathOnly});
@@ -159,7 +172,6 @@ export async function startVertexProxy(
         return;
       }
 
-      const body = await readBody(req);
       const token = await getAuthToken();
       const upstreamUrl = `https://${vertexBaseHost(location)}/v1/projects/${project}/locations/${location}/publishers/anthropic/models/${modelId}:${action}`;
 

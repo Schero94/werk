@@ -1,0 +1,72 @@
+import type {HostClient} from '@n8n-loop/host';
+import type {ClientMsg, CoreEvent} from '@n8n-loop/protocol';
+
+export type CardEvent = Extract<CoreEvent, {type: 'approval.request'}>;
+type TurnFinished = Extract<CoreEvent, {type: 'turn.finished'}>;
+/** The user's (or the policy's) answer to a card. */
+export type CardAnswer = Omit<
+  Extract<ClientMsg, {type: 'approval.respond'}>,
+  'type' | 'requestId'
+>;
+
+export interface TurnIo {
+  /** Every event of the thread, in order. */
+  onEvent?(event: CoreEvent): void;
+  /** Answers a card; null leaves it to someone else (e.g. the app, when it's resolved there first). */
+  answer(card: CardEvent): Promise<CardAnswer | null> | CardAnswer | null;
+}
+
+export interface FollowedTurn {
+  /** The thread's turn ending. */
+  done: Promise<TurnFinished>;
+  /** Stops following without waiting for the end. */
+  stop(): void;
+}
+
+/**
+ * Follows a thread's events until its turn finishes, answering its cards one at a time. Call it before starting the
+ * turn, so nothing is missed.
+ */
+export function followTurn(
+  client: HostClient,
+  threadId: string,
+  io: TurnIo,
+): FollowedTurn {
+  let off = () => {};
+
+  let cards = Promise.resolve();
+
+  const done = new Promise<TurnFinished>(resolve => {
+    off = client.on('event', event => {
+      if (event.sessionId !== threadId) return;
+      io.onEvent?.(event);
+
+      if (event.type === 'approval.request')
+        cards = cards.then(async () => {
+          const answer = await io.answer(event);
+          if (!answer) return;
+          await client
+            .invoke('sendToThread', threadId, {
+              type: 'approval.respond',
+              requestId: event.requestId,
+              ...answer,
+            })
+            .catch(() => {});
+        });
+
+      if (event.type === 'turn.finished') {
+        off();
+        resolve(event);
+      }
+    });
+  });
+
+  return {done, stop: () => off()};
+}
+
+/** Stops the thread's running turn. */
+export function cancelTurn(client: HostClient, threadId: string): void {
+  void client
+    .invoke('sendToThread', threadId, {type: 'session.cancel'})
+    .catch(() => {});
+}
