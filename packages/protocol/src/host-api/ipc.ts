@@ -1287,6 +1287,15 @@ export const invokes = {
   voiceRequestMicPermission: returns<VoiceMicStatus>()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
+/**
+ * What a window-wide tab or workspace shortcut asks for:
+ * - `cycle`: step to the next/previous tab in the open thread's strip
+ * - `workspace`: jump to the 1-based workspace in the rail (1…9)
+ */
+export type TabKeyAction =
+  | {kind: 'cycle'; step: 1 | -1}
+  | {kind: 'workspace'; index: number};
+
 export interface Pushes {
   event: CoreEvent;
   sessionChanged: SessionInfo;
@@ -1352,6 +1361,8 @@ export interface Pushes {
   newTabKey: null;
   /** Cmd+, (Ctrl+, elsewhere) was pressed anywhere in the window; the page opens Settings. */
   settingsKey: null;
+  /** Ctrl+Tab, Cmd+Shift+[ / ] (switch tabs) or Cmd+1…9 (switch workspaces) was pressed anywhere in the window. */
+  tabKey: TabKeyAction;
   /** A mouse Back or Forward side button was clicked on the app's window; the page steps through visit history. */
   navHistory: 'back' | 'forward';
   /**

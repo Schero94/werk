@@ -12,6 +12,7 @@ import {
 
 import {type PanelShortcut, panelShortcut} from './panel-shortcut';
 import {isSettingsShortcut} from './settings-shortcut';
+import {tabShortcut} from './tab-shortcut';
 
 interface Options {
   local: LocalApi | undefined;
@@ -31,10 +32,10 @@ interface Options {
   onSplitKey(edge: 'right' | 'bottom'): void;
   /** Cmd+,: Settings. */
   onSettingsKey(): void;
-  /** Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab of the strip. */
+  /** Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+[ / ]: the next or previous tab of the strip. */
   onCycleTab(step: 1 | -1): void;
-  /** Cmd+1 to Cmd+8: that tab of the strip, the chat being the first; Cmd+9: the last. */
-  onPickTab(n: number | 'last'): void;
+  /** Cmd+1 to Cmd+9: that 1-based workspace in the rail. */
+  onPickWorkspace(index: number): void;
 }
 
 const isMac = () => navigator.platform.startsWith('Mac');
@@ -69,7 +70,7 @@ export function useAppShortcuts({
   onSplitKey,
   onSettingsKey,
   onCycleTab,
-  onPickTab,
+  onPickWorkspace,
 }: Options) {
   const palette = useRef<PaletteHandle>(null);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -77,6 +78,8 @@ export function useAppShortcuts({
   const newKey = useLatest(onNewKey);
   const newTabKey = useLatest(onNewTabKey);
   const settingsKey = useLatest(onSettingsKey);
+  const cycleTab = useLatest(onCycleTab);
+  const pickWorkspace = useLatest(onPickWorkspace);
 
   // Ctrl+` flips between the conversation and a terminal, as in most editors. The shell never sees it.
   useCaptureKey(e => {
@@ -102,6 +105,8 @@ export function useAppShortcuts({
     () =>
       local?.onNewKey(() => {
         if (captureWindowShortcut('n')) return;
+        palette.current?.close();
+        setQuickOpen(false);
         newKey.current();
       }),
     [local, newKey],
@@ -111,6 +116,8 @@ export function useAppShortcuts({
     () =>
       local?.onNewTabKey(() => {
         if (captureWindowShortcut('t')) return;
+        palette.current?.close();
+        setQuickOpen(false);
         newTabKey.current();
       }),
     [local, newTabKey],
@@ -164,23 +171,30 @@ export function useAppShortcuts({
     }
   }, !local);
 
-  // Ctrl+Tab moves along the tab strip and Cmd+1…9 jumps to a tab, as in a browser.
+  // Ctrl+Tab / Ctrl+Shift+Tab and Cmd+Shift+[ / ] switch tabs; Cmd+1…9 switches workspaces in the rail (Slack /
+  // Discord style). Sent by main on desktop so focused preview frames or browser tabs don't swallow them; caught here
+  // on the web.
+  useEffect(
+    () =>
+      local?.onTabKey(action => {
+        palette.current?.close();
+        setQuickOpen(false);
+        if (action.kind === 'cycle') cycleTab.current(action.step);
+        else pickWorkspace.current(action.index);
+      }),
+    [local, cycleTab, pickWorkspace],
+  );
+
   useCaptureKey(e => {
-    if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab') {
-      e.preventDefault();
-      e.stopPropagation();
-      onCycleTab(e.shiftKey ? -1 : 1);
-
-      return;
-    }
-
-    const mod = isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
-    if (!mod || e.altKey || e.shiftKey || !/^Digit[1-9]$/.test(e.code)) return;
+    const action = tabShortcut(e, isMac());
+    if (!action) return;
     e.preventDefault();
     e.stopPropagation();
-    const n = Number(e.code.slice(5));
-    onPickTab(n === 9 ? 'last' : n);
-  });
+    palette.current?.close();
+    setQuickOpen(false);
+    if (action.kind === 'cycle') cycleTab.current(action.step);
+    else pickWorkspace.current(action.index);
+  }, !local);
 
   // Cmd+K (Ctrl+K elsewhere) opens the command palette.
   useCaptureKey(e => {

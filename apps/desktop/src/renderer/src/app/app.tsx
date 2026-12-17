@@ -1357,7 +1357,7 @@ export function App() {
     split(edge: 'right' | 'bottom'): void;
     settings(): void;
     cycleTab(step: 1 | -1): void;
-    pickTab(n: number | 'last'): void;
+    pickWorkspace(n: number): void;
     panel(action: PanelShortcut): boolean;
   }>({
     toggleTerminal: () => {},
@@ -1367,7 +1367,7 @@ export function App() {
     split: () => {},
     settings: () => {},
     cycleTab: () => {},
-    pickTab: () => {},
+    pickWorkspace: () => {},
     panel: () => false,
   });
 
@@ -1391,8 +1391,11 @@ export function App() {
       keys.current.split(edge);
     },
     onSettingsKey: () => keys.current.settings(),
-    onCycleTab: step => keys.current.cycleTab(step),
-    onPickTab: n => keys.current.pickTab(n),
+    onCycleTab: step => {
+      flushSync(followFrame);
+      keys.current.cycleTab(step);
+    },
+    onPickWorkspace: n => keys.current.pickWorkspace(n),
   });
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
@@ -2179,10 +2182,11 @@ export function App() {
       const at = Math.max(0, everyStop.indexOf(frontStop));
       goToStop(everyStop[(at + step + everyStop.length) % everyStop.length]!);
     },
-    pickTab: n => {
-      if (!showingStrip) return;
-      const stop = n === 'last' ? everyStop.at(-1) : everyStop[n - 1];
-      if (stop) goToStop(stop);
+    pickWorkspace: n => {
+      const target = listedWorkspace.projects[n - 1];
+      if (!target) return;
+      column.openProject(target.id);
+      dispatch({type: 'leave'});
     },
     panel: action => {
       // Not in a bot's conversation, which has no files panel.
@@ -2959,6 +2963,10 @@ export function App() {
       openBots,
       toggleTerminal:
         project && shells ? () => keys.current.toggleTerminal() : undefined,
+      cycleTab:
+        showingStrip && everyStop.length > 1
+          ? step => keys.current.cycleTab(step)
+          : undefined,
       newThread:
         project && !botProjectIds.has(project.id)
           ? () => {
@@ -3242,8 +3250,8 @@ export function App() {
 
   // The strip of the pane with the focus: closing its stop in front goes back to one of these.
   const stops = stopsOf(panes.panes.find(p => p.id === panes.focus));
-  // Every pane's strip, one after another as the panes are laid out, for the keys that move along the tabs:
-  // Ctrl+Tab goes on from a pane's last tab to the next pane's first, and Cmd+1 to 9 count across them all.
+  // Every pane's strip, one after another as the panes are laid out, for the keys that step along the tabs
+  // (Ctrl+Tab / Cmd+Shift+[ / ] continue from a pane's last tab to the next pane's first).
   const everyStop = panes.panes.flatMap(stopsOf);
 
   const frontStop =
@@ -3275,6 +3283,15 @@ export function App() {
 
   const goToStop = (stop: string) => {
     const page = threadPages.find(p => p.id === stop);
+
+    if (
+      (stop === CHAT || page) &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.closest('.xterm')
+    ) {
+      document.activeElement.blur();
+    }
+
     if (stop === CHAT) toChat();
     else if (page) page.show();
     else selectTab(stop);

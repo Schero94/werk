@@ -23,7 +23,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   keptDrafts,
   useHasDraft,
@@ -77,6 +82,8 @@ import {
   useWorktreeStatus,
 } from './use-worktree-status';
 
+const NEW_THREAD_KEY = navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N';
+
 /** New thread, beside its list's caption; lit while the new thread view is open. */
 function NewThreadAction({
   active,
@@ -86,15 +93,26 @@ function NewThreadAction({
   onClick: () => void;
 }): ReactNode {
   return (
-    <SidebarAction
-      aria-label="New thread"
-      title="New thread"
-      aria-pressed={active}
-      onClick={onClick}
-      className={active ? 'bg-selected text-ink hover:bg-selected' : undefined}
-    >
-      <ComposeIcon size={14} />
-    </SidebarAction>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <SidebarAction
+            aria-label="New thread"
+            aria-pressed={active}
+            onClick={onClick}
+            className={
+              active ? 'bg-selected text-ink hover:bg-selected' : undefined
+            }
+          >
+            <ComposeIcon size={14} />
+          </SidebarAction>
+        }
+      />
+      <TooltipContent side="bottom" sideOffset={6}>
+        <span>New thread</span>
+        <TooltipShortcut>{NEW_THREAD_KEY}</TooltipShortcut>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 

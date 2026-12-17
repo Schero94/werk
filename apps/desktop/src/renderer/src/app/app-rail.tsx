@@ -44,7 +44,12 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {menuItemDangerClass} from '@/components/ui/menu-styles';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
@@ -196,6 +201,7 @@ const Rail = memo(function Rail({
 
   const byId = new Map(projects.map(p => [p.id, p]));
   const fileManager = host.platform === 'darwin' ? 'Finder' : 'file manager';
+  const modKey = host.platform === 'darwin' ? '⌘' : 'Ctrl+';
 
   return (
     <ContextMenu>
@@ -254,9 +260,10 @@ const Rail = memo(function Rail({
               sort.dragging && '[&_*]:pointer-events-none',
             )}
           >
-            {sort.order.map(id => {
+            {sort.order.map((id, index) => {
               const p = byId.get(id);
               if (!p) return null;
+              const shortcut = index < 9 ? `${modKey}${index + 1}` : undefined;
               const threads = threadsByProject.get(id) ?? [];
               const threadIds = threads.map(t => t.id);
               const need = sideNeed(threads);
@@ -289,6 +296,7 @@ const Rail = memo(function Rail({
                         <RailButton
                           label={p.name}
                           showLabel={showNames}
+                          shortcut={shortcut}
                           status={need?.text}
                           active={active}
                           tile
@@ -759,11 +767,7 @@ function RailTooltip({
       {(label || shortcut) && (
         <div className="flex items-center gap-2">
           {label && <span>{label}</span>}
-          {shortcut && (
-            <kbd className="rounded-[3px] border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft">
-              {shortcut}
-            </kbd>
-          )}
+          {shortcut && <TooltipShortcut>{shortcut}</TooltipShortcut>}
         </div>
       )}
       {status && (

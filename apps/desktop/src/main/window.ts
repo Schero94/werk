@@ -7,7 +7,7 @@ import {pushChannels} from '@n8n-loop/protocol/host-api/ipc-channels';
 import {PREVIEW_SCHEME} from '@n8n-loop/protocol/host-api/preview';
 import {BrowserWindow, type IpcMainInvokeEvent, shell} from 'electron';
 
-import {windowKeyPush, windowMouseNav} from './window-keys';
+import {windowKeyPush, windowMouseNav, windowTabKey} from './window-keys';
 
 /**
  * The mascot app icon, rendered from resources/icon.svg. Resolved from the built main folder:
@@ -228,9 +228,18 @@ export class MainWindow {
    */
   takeWindowKeys(e: Electron.Event, input: Electron.Input): boolean {
     const push = windowKeyPush(input, process.platform);
-    if (!push) return false;
+
+    if (push) {
+      e.preventDefault();
+      if (!input.isAutoRepeat) this.push(push, null);
+
+      return true;
+    }
+
+    const tab = windowTabKey(input, process.platform);
+    if (!tab) return false;
     e.preventDefault();
-    if (!input.isAutoRepeat) this.push(push, null);
+    if (!input.isAutoRepeat) this.push('tabKey', tab);
 
     return true;
   }

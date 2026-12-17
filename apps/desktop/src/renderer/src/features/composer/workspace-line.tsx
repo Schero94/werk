@@ -17,7 +17,12 @@ import {CostTag} from '@/components/cost-tag';
 import {TerminalIcon} from '@/components/icons';
 import {PlaceMenu} from '@/components/place-menu';
 import {Button} from '@/components/ui/button';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {SourceIcon, sourceDetail} from '@/features/projects';
 import {
   BranchPicker,
@@ -570,20 +575,32 @@ export function WorkspaceLine({
         </CostTag>
       )}
       {onOpenTerminal && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          // Pulled in vertically so the bigger button doesn't make the line taller.
-          className="-my-1.5 shrink-0 rounded-full text-muted-soft hover:text-ink"
-          title={
-            branch
-              ? `Open a terminal on ${worktree ? `${worktree.name}, ` : ''}${branch} (⌃\`)`
-              : 'Open a terminal (⌃`)'
-          }
-          onClick={onOpenTerminal}
-        >
-          <TerminalIcon size={16} />
-        </Button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                // Pulled in vertically so the bigger button doesn't make the line taller.
+                className="-my-1.5 shrink-0 rounded-full text-muted-soft hover:text-ink"
+                aria-label="Open terminal"
+                onClick={onOpenTerminal}
+              >
+                <TerminalIcon size={16} />
+              </Button>
+            }
+          />
+          <TooltipContent side="top" align="end" sideOffset={6}>
+            <span>
+              {branch
+                ? `Open terminal on ${worktree ? `${worktree.name}, ` : ''}${branch}`
+                : 'Open terminal'}
+            </span>
+            <TooltipShortcut>
+              {navigator.platform.startsWith('Mac') ? '⌃`' : 'Ctrl+`'}
+            </TooltipShortcut>
+          </TooltipContent>
+        </Tooltip>
       )}
       {notice && (
         <GitNotice

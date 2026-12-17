@@ -26,6 +26,11 @@ export interface OpenTabChoice {
 /** Kinds that are coming: listed so the palette shows where it's going, but not selectable yet. */
 const SOON: {key: string; icon: ReactNode; title: string}[] = [];
 
+const IS_MAC = navigator.platform.startsWith('Mac');
+const NEW_THREAD_KEY = IS_MAC ? '⌘N' : 'Ctrl+N';
+const TERMINAL_KEY = IS_MAC ? '⌃`' : 'Ctrl+`';
+const EXPLORER_KEY = IS_MAC ? '⇧⌘E' : 'Ctrl+Shift+E';
+
 const ROW =
   'flex w-full cursor-pointer items-center gap-3 rounded-(--radius-sm) px-3 py-2 text-left outline-none transition-colors duration-(--duration-fast)';
 
@@ -71,6 +76,7 @@ export function NewArtifactPage({
           icon: <ComposeIcon size={16} />,
           title: 'New thread',
           note: '',
+          shortcut: NEW_THREAD_KEY,
           run: onNewThread,
         },
       ]
@@ -84,6 +90,7 @@ export function NewArtifactPage({
         icon: <TerminalIcon size={16} />,
         title: name ? `New terminal in ${name}` : 'New terminal',
         note: '',
+        shortcut: folders.length <= 1 ? TERMINAL_KEY : undefined,
         run: () => onNewTerminal(i),
       })),
     );
@@ -102,6 +109,7 @@ export function NewArtifactPage({
       icon: <ArtifactIcon kind="explorer" size={16} />,
       title: 'File explorer',
       note: '',
+      shortcut: EXPLORER_KEY,
       run: onOpenExplorer,
     });
   const tabs: Item[] = openTabs.map(t => ({
@@ -223,6 +231,7 @@ interface Item {
   icon: ReactNode;
   title: string;
   note: string;
+  shortcut?: string;
   run: () => void;
 }
 
@@ -246,7 +255,18 @@ function Row({
       <span className="shrink-0 text-muted-ink">{item.icon}</span>
       <span className="min-w-0 flex-1 truncate">{item.title}</span>
       {active ? (
-        <kbd className="shrink-0 font-sans text-[12px] text-muted-soft">↵</kbd>
+        <span className="flex shrink-0 items-center gap-2">
+          {item.shortcut && (
+            <kbd className="font-mono text-[11px] font-normal text-muted-soft">
+              {item.shortcut}
+            </kbd>
+          )}
+          <kbd className="font-sans text-[12px] text-muted-soft">↵</kbd>
+        </span>
+      ) : item.shortcut ? (
+        <kbd className="shrink-0 font-mono text-[11px] font-normal text-muted-soft">
+          {item.shortcut}
+        </kbd>
       ) : (
         <span className="shrink-0 text-muted-soft">{item.note}</span>
       )}
