@@ -148,6 +148,7 @@ interface Props {
     git: ComponentProps<typeof ChangesPage>['git'];
     mode: ReviewMode;
     onMode(mode: ReviewMode): void;
+    scope?: ComponentProps<typeof ChangesPage>['scope'];
   };
   threadContext: ReturnType<typeof useThreadContext>;
   running: boolean;
@@ -352,6 +353,7 @@ export function MainPage(props: Props): ReactNode {
           mode={review.mode}
           onMode={review.onMode}
           git={review.git}
+          scope={review.scope}
           onCommitted={() => nav.closePage('changes')}
           onAskAgent={({text, intent}) => {
             // Staging comes first, so another thread may be open by the time the request goes: it's this one's.

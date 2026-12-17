@@ -13,6 +13,12 @@ import {
 } from 'react';
 
 import {PlusIcon, TerminalIcon, XIcon} from '@/components/icons';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {ArtifactIcon} from '@/features/artifacts';
 import {CHAT, type TabDrag} from '@/features/panes';
 import {moveTabFocus} from '@/lib/tab-keys';
@@ -54,6 +60,11 @@ const TAB =
 
 /** How much of a long title's end stays in view when it's cut, so `component-with-a-long-name.tsx` keeps `name.tsx`. */
 const TAIL = 8;
+
+const IS_MAC = navigator.platform.startsWith('Mac');
+const PREV_TAB_KEY = IS_MAC ? '⇧⌘[' : 'Ctrl+Shift+[';
+const NEXT_TAB_KEY = IS_MAC ? '⇧⌘]' : 'Ctrl+Shift+]';
+const NEW_TAB_KEY = IS_MAC ? '⌘T' : 'Ctrl+T';
 
 /**
  * What the thread has open, as tabs along the top of the page: the chat first, then everything else in the order it
@@ -116,6 +127,7 @@ export function TabStrip({
 
   const look = {quiet: focused === false, marked: focused === true};
   const chatActions = actionsOf?.(CHAT);
+  const canCycle = (chat ? 1 : 0) + items.length + pages.length > 1;
 
   // The field takes the tab's place once the menu that asked for it has closed, so the menu's closing can't take
   // the keyboard from it and end the rename.
@@ -178,6 +190,7 @@ export function TabStrip({
               selected={chatInFront}
               color={tabColorValue(chatActions?.color)}
               title="Chat"
+              canCycle={canCycle}
               icon={<MessageSquareIcon size={14} />}
               onSelect={onChat}
               {...look}
@@ -228,6 +241,7 @@ export function TabStrip({
                 {...dragging(i.id)}
                 color={tabColorValue(actions?.color)}
                 title={i.title}
+                canCycle={canCycle}
                 hint={(titles.get(i.title) ?? 0) > 1 ? i.hint : undefined}
                 note={
                   i.unsaved
@@ -264,24 +278,34 @@ export function TabStrip({
             tabbable={p.id === firstTabbableId}
             {...look}
             title={p.label}
+            canCycle={canCycle}
             icon={p.icon}
             onSelect={p.show}
             onClose={p.close}
           />
         ))}
       </div>
-      <button
-        type="button"
-        aria-label="New artefact"
-        title="New artefact"
-        onClick={onNewArtifact}
-        className={cn(
-          'grid w-9 shrink-0 cursor-pointer place-items-center text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover',
-          LINE,
-        )}
-      >
-        <PlusIcon size={14} />
-      </button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label="New artefact"
+              onClick={onNewArtifact}
+              className={cn(
+                'grid w-9 shrink-0 cursor-pointer place-items-center text-muted-ink outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:bg-floor-hover',
+                LINE,
+              )}
+            >
+              <PlusIcon size={14} />
+            </button>
+          }
+        />
+        <TooltipContent side="bottom" sideOffset={6} className="gap-2">
+          <span>New tab</span>
+          <TooltipShortcut>{NEW_TAB_KEY}</TooltipShortcut>
+        </TooltipContent>
+      </Tooltip>
       <div className={cn('min-w-0 flex-1', LINE)} />
     </div>
   );
@@ -300,6 +324,7 @@ function Tab({
   marked,
   color,
   title,
+  canCycle,
   hint,
   note,
   unsaved,
@@ -323,6 +348,8 @@ function Tab({
   /** The colour it was given from its menu, as CSS. */
   color?: string;
   title: string;
+  /** Whether the strip has another tab to cycle to, so the tooltip shows the switch shortcut. */
+  canCycle?: boolean;
   hint?: string;
   note?: string;
   unsaved?: boolean;
@@ -341,6 +368,7 @@ function Tab({
   const head = cut ? title.slice(0, -TAIL) : title;
   const tail = cut ? title.slice(-TAIL) : '';
   const tinted = color !== undefined;
+  const subline = [hint, note, onUnpin && 'Pinned'].filter(Boolean).join(' · ');
 
   return (
     <div
@@ -349,102 +377,128 @@ function Tab({
         shrinks ? 'min-w-[96px]' : 'shrink-0',
       )}
     >
-      <div
-        {...rest}
-        role="tab"
-        tabIndex={selected || tabbable ? 0 : -1}
-        aria-selected={selected}
-        aria-label={[title, hint].filter(Boolean).join(' ')}
-        style={
-          tinted
-            ? ({...rest.style, '--tab-color': color} as CSSProperties)
-            : rest.style
-        }
-        title={[
-          [title, hint, note, onUnpin && 'Pinned'].filter(Boolean).join(' · '),
-          onRename && 'Double-click to rename.',
-        ]
-          .filter(Boolean)
-          .join('\n')}
-        onClick={e => {
-          rest.onClick?.(e);
-          if (!e.defaultPrevented) onSelect();
-        }}
-        onDoubleClick={e => {
-          rest.onDoubleClick?.(e);
-          onRename?.();
-        }}
-        // Middle-click closes, as in a browser.
-        onAuxClick={e => {
-          rest.onAuxClick?.(e);
-
-          if (e.button === 1 && onClose) {
-            e.preventDefault();
-            onClose();
-          }
-        }}
-        onKeyDown={e => {
-          rest.onKeyDown?.(e);
-          // A key on its pin or close button is that button's.
-          if (e.defaultPrevented || e.target !== e.currentTarget) return;
-
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelect();
-          } else if (e.key === 'Delete' && onClose) {
-            e.preventDefault();
-            onClose();
-          } else if (e.key === 'F10' && e.shiftKey) {
-            // Its right-click menu from the keyboard, just under it: a Mac has no key of its own for that.
-            e.preventDefault();
-            const box = e.currentTarget.getBoundingClientRect();
-
-            e.currentTarget.dispatchEvent(
-              new MouseEvent('contextmenu', {
-                bubbles: true,
-                cancelable: true,
-                clientX: box.left + 12,
-                clientY: box.bottom,
-              }),
-            );
-          }
-        }}
-        className={cn(
-          TAB,
-          shrinks && 'shrink min-w-[96px] w-full',
-          (onClose || onUnpin) && 'pr-8',
-          selected
-            ? cn(
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <div
+              {...rest}
+              role="tab"
+              tabIndex={selected || tabbable ? 0 : -1}
+              aria-selected={selected}
+              aria-label={[title, hint].filter(Boolean).join(' ')}
+              style={
                 tinted
-                  ? '[background:color-mix(in_srgb,var(--tab-color)_24%,var(--color-surface))]'
-                  : '[background:var(--color-surface)]',
-                quiet ? 'text-body' : 'font-medium text-ink',
-                marked && 'shadow-[inset_0_2px_0_var(--color-primary)]',
-              )
-            : cn(
-                'text-muted-ink hover:text-ink',
-                tinted
-                  ? '[background:color-mix(in_srgb,var(--tab-color)_13%,transparent)] hover:[background:color-mix(in_srgb,var(--tab-color)_22%,transparent)]'
-                  : 'hover:bg-floor-hover',
-                LINE,
-              ),
-          className,
-        )}
-      >
-        {/* Its icon takes the colour too, so the tab still reads as coloured where the tint is faint. */}
-        <span className={cn('contents', tinted && '[color:var(--tab-color)]')}>
-          {icon}
-        </span>
-        <span className="flex min-w-0 whitespace-pre">
-          <span className="truncate">{head}</span>
-          {tail && <span className="shrink-0">{tail}</span>}
-        </span>
-        {hint && (
-          <span className="max-w-[80px] min-w-0 shrink truncate font-normal text-muted-soft">
-            {hint}
-          </span>
-        )}
-      </div>
+                  ? ({...rest.style, '--tab-color': color} as CSSProperties)
+                  : rest.style
+              }
+              onClick={e => {
+                rest.onClick?.(e);
+                if (!e.defaultPrevented) onSelect();
+              }}
+              onDoubleClick={e => {
+                rest.onDoubleClick?.(e);
+                onRename?.();
+              }}
+              // Middle-click closes, as in a browser.
+              onAuxClick={e => {
+                rest.onAuxClick?.(e);
+
+                if (e.button === 1 && onClose) {
+                  e.preventDefault();
+                  onClose();
+                }
+              }}
+              onKeyDown={e => {
+                rest.onKeyDown?.(e);
+                // A key on its pin or close button is that button's.
+                if (e.defaultPrevented || e.target !== e.currentTarget) return;
+
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect();
+                } else if (e.key === 'Delete' && onClose) {
+                  e.preventDefault();
+                  onClose();
+                } else if (e.key === 'F10' && e.shiftKey) {
+                  // Its right-click menu from the keyboard, just under it: a Mac has no key of its own for that.
+                  e.preventDefault();
+                  const box = e.currentTarget.getBoundingClientRect();
+
+                  e.currentTarget.dispatchEvent(
+                    new MouseEvent('contextmenu', {
+                      bubbles: true,
+                      cancelable: true,
+                      clientX: box.left + 12,
+                      clientY: box.bottom,
+                    }),
+                  );
+                }
+              }}
+              className={cn(
+                TAB,
+                shrinks && 'shrink min-w-[96px] w-full',
+                (onClose || onUnpin) && 'pr-8',
+                selected
+                  ? cn(
+                      tinted
+                        ? '[background:color-mix(in_srgb,var(--tab-color)_24%,var(--color-surface))]'
+                        : '[background:var(--color-surface)]',
+                      quiet ? 'text-body' : 'font-medium text-ink',
+                      marked && 'shadow-[inset_0_2px_0_var(--color-primary)]',
+                    )
+                  : cn(
+                      'text-muted-ink hover:text-ink',
+                      tinted
+                        ? '[background:color-mix(in_srgb,var(--tab-color)_13%,transparent)] hover:[background:color-mix(in_srgb,var(--tab-color)_22%,transparent)]'
+                        : 'hover:bg-floor-hover',
+                      LINE,
+                    ),
+                className,
+              )}
+            >
+              {/* Its icon takes the colour too, so the tab still reads as coloured where the tint is faint. */}
+              <span
+                className={cn('contents', tinted && '[color:var(--tab-color)]')}
+              >
+                {icon}
+              </span>
+              <span className="flex min-w-0 whitespace-pre">
+                <span className="truncate">{head}</span>
+                {tail && <span className="shrink-0">{tail}</span>}
+              </span>
+              {hint && (
+                <span className="max-w-[80px] min-w-0 shrink truncate font-normal text-muted-soft">
+                  {hint}
+                </span>
+              )}
+            </div>
+          }
+        />
+        <TooltipContent
+          side="bottom"
+          sideOffset={6}
+          className="flex-col items-start gap-0.5 text-left"
+        >
+          <span>{title}</span>
+          {subline && (
+            <span className="text-[11px] leading-3.5 font-normal text-muted-soft">
+              {subline}
+            </span>
+          )}
+          {onRename && (
+            <span className="text-[11px] leading-3.5 font-normal text-muted-soft">
+              Double-click to rename
+            </span>
+          )}
+          {canCycle && (
+            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-3.5 font-normal text-muted-soft">
+              <span>Switch tabs</span>
+              <TooltipShortcut>{PREV_TAB_KEY}</TooltipShortcut>
+              <TooltipShortcut>{NEXT_TAB_KEY}</TooltipShortcut>
+            </div>
+          )}
+        </TooltipContent>
+      </Tooltip>
       {onUnpin && (
         <TabButton
           label={`Unpin ${title}`}

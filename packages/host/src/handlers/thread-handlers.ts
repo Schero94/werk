@@ -52,6 +52,7 @@ import {
 type ThreadHandlers = Pick<
   Handlers,
   | 'newThread'
+  | 'createReviewThread'
   | 'openThread'
   | 'openOverview'
   | 'openBoard'
@@ -105,6 +106,7 @@ type ThreadHandlers = Pick<
   | 'unwatchCheckout'
   | 'commitStaged'
   | 'getBranchPr'
+  | 'postPrReview'
 >;
 
 export function threadHandlers(
@@ -273,6 +275,44 @@ export function threadHandlers(
       ctx.activate(projectId, null, effectiveWorktreeId, where);
     },
 
+    createReviewThread(projectId, worktreeId, title) {
+      const project = store.project(projectId);
+      if (!project) throw new Error('Project not found.');
+      if (ctx.bots.ofProject(projectId))
+        throw new Error('A bot has just the one conversation.');
+      const rawWorktree = worktreeId
+        ? project.worktrees?.find(w => w.id === worktreeId)
+        : undefined;
+
+      if (worktreeId && !rawWorktree) throw new Error('Worktree not found.');
+      const worktree =
+        ctx.env.cloudOnly && rawWorktree && rawWorktree.placement !== 'cloud'
+          ? undefined
+          : rawWorktree;
+
+      const where = worktree
+        ? (worktree.placement ?? 'local')
+        : ctx.env.cloudOnly
+          ? 'cloud'
+          : 'local';
+
+      if (where === 'cloud' && !ctx.cloud.enabled) throw new CloudOffError();
+      const modelId = settings.modelFor(null)?.id;
+      const thread = store.createThread(
+        projectId,
+        title?.trim() || 'Code review',
+        modelId,
+        worktree?.id,
+        where,
+        threadOwnSettings(settings, modelId),
+      );
+
+      ctx.broadcastWorkspace();
+      ctx.activate(projectId, thread.id);
+
+      return thread.id;
+    },
+
     openThread(id) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
@@ -336,10 +376,15 @@ export function threadHandlers(
       if (ctx.bots.ofProject(meta.projectId))
         throw new Error('A bot has just the one conversation.');
       const source = await ctx.threads.data(id);
-      const fork = await store.forkThread(id, turns, forkId =>
+      const {
+        thread: fork,
+        data,
+        persist,
+      } = store.prepareFork(id, turns, forkId =>
         forkThreadData(source, turns, forkId),
       );
 
+      ctx.threads.seedFork(fork.id, data, persist);
       ctx.activate(fork.projectId, fork.id);
     },
 
@@ -524,6 +569,8 @@ export function threadHandlers(
               store.thread(draftParentId) && {startedBy: draftParentId}),
           },
         ).id;
+
+        ctx.threads.seedEmpty(threadId);
       }
 
       if (ctx.threads.running(threadId))
@@ -971,6 +1018,10 @@ export function threadHandlers(
       );
     },
 
+    async postPrReview(threadId, input) {
+      return threadGit(threadId).postPrReview(input);
+    },
+
     async commitStaged(at, message) {
       return threadGit(at).commitStaged(message);
     },
@@ -983,8 +1034,8 @@ export function threadHandlers(
       return threadGit(at).diff(path, stage, base);
     },
 
-    async getFileDiffs(threadId, paths) {
-      return threadGit(threadId).diffs(paths);
+    async getFileDiffs(threadId, paths, scope) {
+      return threadGit(threadId).diffs(paths, scope);
     },
 
     async attachmentPreview(threadId, id) {

@@ -17,6 +17,7 @@ import {sandboxMounts} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
 import {
+  appendPrFooter,
   classifyGhError,
   deleteCommentArgs,
   editCommentArgs,
@@ -320,7 +321,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
           '--title',
           input.title,
           '--body',
-          input.body,
+          appendPrFooter(input.body),
           ...(input.base ? ['--base', input.base] : []),
         ],
         r.dir,

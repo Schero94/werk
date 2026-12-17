@@ -1,6 +1,7 @@
 import type {ModelMessage, SystemModelMessage, ToolSet} from 'ai';
 
 import type {ImageLimits} from '../../attachments.ts';
+import type {MemoryModel} from '../../memory/types.ts';
 import type {ModelConfig, ProviderOptions} from '../model-config.ts';
 
 /** Which models a harness layer applies to. Every field given must match; an empty rule matches every model. */
@@ -16,6 +17,10 @@ export interface CallInfo {
   sessionId: string;
   /** Groups calls that share a prompt prefix, for providers that route on it. */
   cacheKey: string;
+  /** Groups sessions that start from the same workspace text, for providers that keep a separate cache per key. */
+  workspaceKey?: string;
+  /** The request stands alone, as in `ModelUse.oneShot`. */
+  oneShot?: boolean;
   /** The step within the turn, from 0. */
   step: number;
   /** The model's context window in tokens, when known. */
@@ -112,6 +117,8 @@ export interface ModelHarnessLayer {
 
 /** The layers that apply to one model, folded into one set of hooks. */
 export interface ModelHarness {
+  /** Output and thinking budgets when this model compacts its own context. */
+  compactionLimits?: Pick<MemoryModel, 'maxOutput' | 'thinkingTokens'>;
   /** The layers applied, outermost first, e.g. ["base", "anthropic"]. */
   layers: string[];
   providerOptions(config: ModelConfig, use?: ModelUse): ProviderOptions;

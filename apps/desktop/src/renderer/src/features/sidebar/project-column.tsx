@@ -14,7 +14,7 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import {type ReactNode, useMemo, useRef, useState} from 'react';
+import {memo, type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {ComposeIcon, MoreIcon, TerminalIcon} from '@/components/icons';
 import {
@@ -23,7 +23,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {
   keptDrafts,
   useHasDraft,
@@ -35,6 +40,7 @@ import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
+import {useRelativeTimeTick} from '@/lib/relative-time';
 import {useThreadPrStatus} from '@/lib/thread-pr-status';
 import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
@@ -76,6 +82,8 @@ import {
   useWorktreeStatus,
 } from './use-worktree-status';
 
+const NEW_THREAD_KEY = navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N';
+
 /** New thread, beside its list's caption; lit while the new thread view is open. */
 function NewThreadAction({
   active,
@@ -85,15 +93,26 @@ function NewThreadAction({
   onClick: () => void;
 }): ReactNode {
   return (
-    <SidebarAction
-      aria-label="New thread"
-      title="New thread"
-      aria-pressed={active}
-      onClick={onClick}
-      className={active ? 'bg-selected text-ink hover:bg-selected' : undefined}
-    >
-      <ComposeIcon size={14} />
-    </SidebarAction>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <SidebarAction
+            aria-label="New thread"
+            aria-pressed={active}
+            onClick={onClick}
+            className={
+              active ? 'bg-selected text-ink hover:bg-selected' : undefined
+            }
+          >
+            <ComposeIcon size={14} />
+          </SidebarAction>
+        }
+      />
+      <TooltipContent side="bottom" sideOffset={6}>
+        <span>New thread</span>
+        <TooltipShortcut>{NEW_THREAD_KEY}</TooltipShortcut>
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -162,8 +181,9 @@ function useProjectThreads(project: Project, all: ThreadSummary[]) {
  * place each works in, Local and then its worktrees (+ makes one), with the branch actions places always had
  * (switching and making branches, new worktrees, terminals, merging back); without git, as one list, newest first.
  * The compose button starts a thread where the user is.
+ * Memoized: it re-renders when the workspace changes, and not each time the open thread's transcript does.
  */
-export function ProjectColumn({
+export const ProjectColumn = memo(function ProjectColumn({
   project,
   workspace,
   footer,
@@ -183,6 +203,8 @@ export function ProjectColumn({
   onOpenTerminal?: (place: Place) => void;
   onOpenCloudSettings?: () => void;
 }): ReactNode {
+  // The ages its places show move on with nothing else to re-render it.
+  useRelativeTimeTick();
   const {threads, signature} = useProjectThreads(project, workspace.threads);
   const own = useMemo(() => [...threads].sort(byRecent), [threads]);
 
@@ -499,7 +521,7 @@ export function ProjectColumn({
       {footer}
     </>
   );
-}
+});
 
 /**
  * The project's threads in the order its column lists them: by place on the side shown (Local, then worktrees in their
@@ -663,48 +685,16 @@ export function HomeColumn({
     );
 
     const {finished, pr} = states.get(t.id) ?? {};
-    const note =
-      finished === 'merged'
-        ? 'Merged'
-        : finished === 'deleted'
-          ? 'Deleted'
-          : null;
 
     return (
-      <ThreadListRow
+      <RecentThreadRow
         key={t.id}
         thread={t}
         active={t.id === workspace.activeThreadId}
-        icon={
-          project && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span
-                    className="flex items-center justify-center"
-                    aria-label={project.name}
-                  />
-                }
-              >
-                <ProjectGlyph icon={project.icon} size={14} />
-              </TooltipTrigger>
-              <TooltipContent side="right" sideOffset={6}>
-                <span>{project.name}</span>
-                {place && (
-                  <span className="ml-1.5 font-mono text-[11px] text-muted-soft">
-                    {place.label}
-                  </span>
-                )}
-              </TooltipContent>
-            </Tooltip>
-          )
-        }
-        title={[t.title, project?.name, place?.label]
-          .filter(Boolean)
-          .join(' · ')}
-        note={note}
+        project={project}
+        place={place?.label}
+        finished={finished}
         pr={pr}
-        dimmed={Boolean(finished)}
         onOpen={onOpenThread}
       />
     );
@@ -834,10 +824,77 @@ export function HomeColumn({
 }
 
 /**
- * The open project's worktrees, mounted out of sight while Home shows, so what they offer outside the sidebar (the
- * palette's New worktree, which opens their dialog) keeps working.
+ * A thread in Home's Recent list: its project's icon before its title, with the project's name and where the thread
+ * works on hover. It takes those as plain values and makes the icon itself, so the memoized row under it re-renders
+ * only when what it shows changed.
  */
-export function HiddenPlaces({
+const RecentThreadRow = memo(function RecentThreadRow({
+  thread,
+  active,
+  project,
+  place,
+  finished,
+  pr,
+  onOpen,
+}: {
+  thread: ThreadSummary;
+  active: boolean;
+  project: Project | undefined;
+  /** Where the thread works: its worktree's name, Cloud, or the branch Local has checked out. */
+  place: string | undefined;
+  finished: ReturnType<typeof recentState>['finished'];
+  pr: BranchPr | null | undefined;
+  onOpen?: () => void;
+}): ReactNode {
+  const note =
+    finished === 'merged'
+      ? 'Merged'
+      : finished === 'deleted'
+        ? 'Deleted'
+        : null;
+
+  return (
+    <ThreadListRow
+      thread={thread}
+      active={active}
+      icon={
+        project && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  className="flex items-center justify-center"
+                  aria-label={project.name}
+                />
+              }
+            >
+              <ProjectGlyph icon={project.icon} size={14} />
+            </TooltipTrigger>
+            <TooltipContent side="right" sideOffset={6}>
+              <span>{project.name}</span>
+              {place && (
+                <span className="ml-1.5 font-mono text-[11px] text-muted-soft">
+                  {place}
+                </span>
+              )}
+            </TooltipContent>
+          </Tooltip>
+        )
+      }
+      title={[thread.title, project?.name, place].filter(Boolean).join(' · ')}
+      note={note}
+      pr={pr}
+      dimmed={Boolean(finished)}
+      onOpen={onOpen}
+    />
+  );
+});
+
+/**
+ * The open project's worktrees, mounted out of sight while Home shows, so what they offer outside the sidebar (the
+ * palette's New worktree, which opens their dialog) keeps working. Memoized like the project column.
+ */
+export const HiddenPlaces = memo(function HiddenPlaces({
   project,
   workspace,
 }: {
@@ -867,4 +924,4 @@ export function HiddenPlaces({
       />
     </div>
   );
-}
+});

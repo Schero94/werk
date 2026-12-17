@@ -219,6 +219,7 @@ export const SourceControl = memo(function SourceControl({
   worktrees,
   onOpenFile,
   onViewAll,
+  onReviewBranch,
   onAskAgent,
   onOpenConflicts,
 }: {
@@ -252,6 +253,7 @@ export const SourceControl = memo(function SourceControl({
     split?: Edge,
   ) => void;
   onViewAll: () => void;
+  onReviewBranch?: (base?: string) => void;
   /** Send a prompt to the agent in the current thread (e.g. to fix a failing CI check). */
   onAskAgent?: (text: string) => void;
   /** Opens the conflicts page for a checkout. */
@@ -1682,7 +1684,17 @@ export const SourceControl = memo(function SourceControl({
                         : `${branchFiles.length} ${branchFiles.length === 1 ? 'file' : 'files'} changed vs ${log?.base}`
                     }
                     right={
-                      !files.length && threadId && staged.length > 0 ? (
+                      onReviewBranch ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onReviewBranch(base ?? log?.base ?? undefined)
+                          }
+                          className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink"
+                        >
+                          Review
+                        </button>
+                      ) : !files.length && threadId && staged.length > 0 ? (
                         <button
                           type="button"
                           onClick={onViewAll}
@@ -1751,6 +1763,11 @@ export const SourceControl = memo(function SourceControl({
             threadId={threadId}
             checks={checks}
             branchPr={branchPr}
+            onReviewBranch={
+              onReviewBranch && branchFiles.length > 0
+                ? () => onReviewBranch(base ?? log?.base ?? undefined)
+                : undefined
+            }
             branch={log?.branch ?? log?.defaultBranch ?? null}
             defaultBase={
               base ??
