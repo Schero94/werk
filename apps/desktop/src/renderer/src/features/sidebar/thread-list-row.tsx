@@ -26,7 +26,7 @@ import {
   SidebarRowActions,
   SidebarRowMain,
 } from './sidebar-parts';
-import {hasMark} from './thread-needs';
+import {hasMark, sideNeed} from './thread-needs';
 import {ThreadPr} from './thread-pr';
 import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
@@ -77,6 +77,7 @@ export function ThreadListRow({
   const projectPrs = useContext(ProjectPrs);
   const linked =
     pr ?? (thread.worktreeId ? projectPrs[thread.worktreeId] : null);
+
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
@@ -117,13 +118,15 @@ export function ThreadListRow({
         dimmed &&
           !active &&
           !needsYou &&
-          'opacity-[0.55] transition-[background-color,opacity] hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none',
+          'opacity-[0.85] transition-[background-color,opacity] hover:opacity-[0.92] focus-within:opacity-[0.92] motion-reduce:transition-none',
       )}
     >
       {renaming ? (
         <RenameInput initial={thread.title} onDone={rename} />
       ) : (
         <SidebarRowMain
+          aria-current={active ? 'page' : undefined}
+          aria-description={mark ? sideNeed([thread])?.label : undefined}
           className="gap-2 pr-1"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
@@ -164,7 +167,7 @@ export function ThreadListRow({
         <SidebarAction
           onClick={() => void archiveThreads([thread.id])}
           title="Archive"
-          aria-label="Archive thread"
+          aria-label={`Archive thread ${thread.title}`}
         >
           <ArchiveIcon size={12} />
         </SidebarAction>
