@@ -308,6 +308,51 @@ export interface ThreadTopic {
   createdAt: number;
 }
 
+/** Where a thread's Linear issue link came from, highest priority first (see `ThreadIssueLink`). */
+export type IssueLinkSource = 'user' | 'start' | 'branch' | 'pr' | 'message';
+
+/**
+ * The Linear issue a thread works on. A source only replaces a link from a lower one; `id: null` with source `user`
+ * means the user unlinked it, so automatic sources don't link it again.
+ */
+export interface ThreadIssueLink {
+  /** The issue's identifier, like `CET-1296`; null once the user unlinked it. */
+  id: string | null;
+  source: IssueLinkSource;
+}
+
+/** A workflow status of a Linear team, like In Progress (type `started`). */
+export interface LinearStatus {
+  name: string;
+  /** Linear's status type: `triage`, `backlog`, `unstarted`, `started`, `completed` or `canceled`. */
+  type: string;
+}
+
+/** A Linear issue as the thread list and Issue tab show it, read through the Linear MCP connection. */
+export interface LinearIssue {
+  /** Its identifier, like `CET-1296`. */
+  id: string;
+  title: string;
+  url: string;
+  status: LinearStatus;
+  team: {key: string; name: string};
+  assignee?: string;
+  priority?: string;
+  labels: string[];
+  description?: string;
+  attachments?: {title: string; url: string}[];
+}
+
+/** The Linear issues a project's threads link to, and the statuses of their teams. */
+export interface ProjectIssues {
+  /** By issue identifier. */
+  issues: Record<string, LinearIssue>;
+  /** By team key, in the team's display order within each status type. */
+  statuses: Record<string, LinearStatus[]>;
+  /** False when Linear isn't connected (or needs sign-in, or failed): nothing to show, and links were left alone. */
+  connected: boolean;
+}
+
 export interface ThreadSummary {
   id: string;
   projectId: string;
@@ -356,6 +401,8 @@ export interface ThreadSummary {
   board?: ThreadBoardState;
   /** Topic checkpoints when a thread has shifted across topics; absent for single-topic threads. */
   topics?: ThreadTopic[];
+  /** The Linear issue it works on, or that the user unlinked; absent until one is found. */
+  issue?: ThreadIssueLink;
 }
 
 export interface Workspace {
@@ -676,6 +723,8 @@ export interface BranchPr {
   headSha?: string;
   /** Unix ms when the PR was merged or closed, when in a terminal state. */
   closedAt?: number;
+  /** Its description, when it has one; issue links are read from it. */
+  body?: string;
 }
 
 /** An open GitHub pull request listed in the worktree / PR picker. */

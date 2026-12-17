@@ -187,6 +187,9 @@ function makeMockCtx() {
 
         return meta;
       },
+      updateThread(threadId: string, patch: Record<string, unknown>) {
+        Object.assign(threads.get(threadId) ?? {}, patch);
+      },
       setThreadProject(threadId: string, projectId: string) {
         const t = threads.get(threadId);
         if (t) t.projectId = projectId;
@@ -483,6 +486,20 @@ describe('TodoService', () => {
 
     assert.equal(teamReviewAfter?.dismissed, false);
     assert.equal(teamReviewAfter?.plannedFor, null);
+  });
+
+  it('links a thread started from a Linear issue to it', async () => {
+    const {ctx, threads} = makeMockCtx();
+    const svc = new TodoService(ctx);
+    await svc.open();
+
+    const [issue] = (await svc.sync('linear')).tasks;
+    const started = await svc.runInLoop(issue!.id);
+
+    assert.deepEqual(
+      (threads.get(started.thread!.id) as {issue?: unknown}).issue,
+      {id: 'ENG-412', source: 'start'},
+    );
   });
 
   it('runs a task in Loop, locks inline workspace switching, and supports move/new-thread/unlink', async () => {

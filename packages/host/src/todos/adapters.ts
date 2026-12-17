@@ -11,6 +11,8 @@ import type {
 } from '@n8n-loop/protocol/host-api/todos';
 
 import {asRecord, asString, parseJsonLoose} from '../mcp-results';
+
+export {asRecord, asString, parseJsonLoose};
 import {LINEAR_DEFAULT_STATUSES, NOTION_DEFAULT_STATUSES} from './capabilities';
 
 const execFileAsync = promisify(execFile);
@@ -75,7 +77,7 @@ export interface TodoAdapter {
   ): Promise<{ok: boolean; error?: string}>;
 }
 
-function mcpConnectionState(
+export function mcpConnectionState(
   mcp: McpService,
   serverName: string,
 ): TodoConnectionState {
@@ -98,7 +100,7 @@ function mcpConnectionState(
   }
 }
 
-function extractArray(parsed: unknown, keys: string[]): unknown[] {
+export function extractArray(parsed: unknown, keys: string[]): unknown[] {
   if (Array.isArray(parsed)) return parsed;
   const obj = asRecord(parsed);
   if (!obj) return [];
@@ -137,7 +139,7 @@ function pickTool(
   return null;
 }
 
-function extractLabels(raw: unknown): string[] | undefined {
+export function extractLabels(raw: unknown): string[] | undefined {
   const arr = Array.isArray(raw)
     ? raw
     : Array.isArray(asRecord(raw)?.nodes)

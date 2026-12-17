@@ -127,6 +127,8 @@ export const invokeChannels = {
   postPrReview: 'thread:post-pr-review',
   getWorktreeStatus: 'worktree:status',
   getWorktreePrs: 'worktree:prs',
+  getProjectIssues: 'issue:project',
+  setThreadIssue: 'issue:set-thread',
   createWorktree: 'worktree:create',
   listLocalBranches: 'worktree:local-branches',
   listBranches: 'worktree:branches',

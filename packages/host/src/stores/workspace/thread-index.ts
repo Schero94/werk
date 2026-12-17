@@ -32,6 +32,7 @@ export type ThreadPatch = Partial<
     | 'placement'
     | 'topics'
     | 'topicsCheckedTurns'
+    | 'issue'
   >
 >;
 
@@ -150,6 +151,8 @@ export class ThreadIndex {
       ...(source.topicsCheckedTurns !== undefined && {
         topicsCheckedTurns: Math.min(source.topicsCheckedTurns, turns),
       }),
+      // A fork carries on the same work, so it keeps the issue (or the user's unlinking) as it was.
+      ...(source.issue && {issue: source.issue}),
       owner: this.owner(now),
     };
 
