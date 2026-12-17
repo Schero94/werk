@@ -4,7 +4,7 @@
 
 Model the read latency of loading threads, messages, events, and thread lists in `n8n-io/loop`'s PostgreSQL storage layer (`PgThreadLog`, `PgRecords`, `SharedPgPool`) as total database volume scales from **1 thread / 1 message** upward until **either**:
 
-1. **Latency ceiling:** Any primary thread-load operation reaches **≥ 5,000 ms (5s)** at `p95` (configurable via `--stop-metric`, defaulting to cold full-thread load on the largest thread bucket `readFull.max.p95`, or median/p95 thread buckets), **or**
+1. **Latency ceiling:** Any primary thread-load operation reaches **≥ 5,000 ms (5s)** at `p95` (configurable via `--stop-metric`, defaulting to cold full-thread load on the largest thread bucket `readFull.max.p95Ms`, or median/p95 thread buckets), **or**
 2. **Storage ceiling:** Total Postgres database size (`pg_database_size(current_database())`, including heap, TOAST, and all B-tree/GIN indexes) reaches **10 GiB (10,737,418,240 bytes)**.
 
 Whichever limit is reached first terminates the run cleanly. If 10 GiB is reached before 5,000 ms (or a bounded test stops earlier), the harness fits linear and power-law regression models (`ms = a · N^b` and `ms = a · GB^b`) to project the 5s crossing point.
@@ -33,10 +33,10 @@ Real workspaces are not uniform — a handful of long-running agent threads domi
 
 - **Stage 0 (`N = 1`):** Exactly **1 thread with 1 message** and **2 events** (`turn.started`, `turn.finished`) — the absolute minimum baseline.
 - **Stages `N ≥ 10`:** Each thread's message count is drawn deterministically from a 4-tier mixture whose expected mean matches **136.1 messages/thread** (and `~3.54` events per message):
-  - **65% small threads:** `12–60` messages (mean ~36)
-  - **25% medium threads:** `61–240` messages (mean ~150)
-  - **8% large threads:** `241–680` messages (mean ~460)
-  - **2% heavy ("whale") threads:** `681–2,200` messages (mean ~1,440; ~4–15 MB JSON each)
+  - **65% small threads:** `12–62` messages (mean ~37)
+  - **25% medium threads:** `63–257` messages (mean ~160)
+  - **8% large threads:** `258–742` messages (mean ~500)
+  - **2% heavy ("whale") threads:** `743–2,457` messages (mean ~1,600; ~4–15 MB JSON each)
 - **Payload realism & TOAST behavior:** Messages alternate between user turns (~250 B), assistant reasoning/markdown replies (~1.5–4 KB), and tool call/result payloads (~0.6–24 KB, heavy-tail). Text is assembled from varied technical vocabulary + unique identifiers per row so Postgres TOAST (`pglz`/`lz4`) and the `search_tsv` GIN index experience realistic compression ratios and posting-list growth rather than collapsing identical repeated strings.
 
 ---
@@ -130,7 +130,9 @@ pnpm --filter @n8n-loop/host bench:db-scale -- --max-threads 1116 --mode cloud
 # 3. Full scale protocol (1 thread -> 5,000 ms OR 10 GiB, whichever hits first)
 pnpm --filter @n8n-loop/host bench:db-scale -- --mode cloud --stop-ms 5000 --max-gb 10
 
-# 4. Against a memory-capped Docker Postgres or staging Cloud SQL instance
+# 4. Against a dedicated memory-capped Docker Postgres or isolated benchmark database
+#    (never point --pg-url at a shared/staging database that already has a memory_api schema;
+#    the harness refuses to run if memory_api already exists)
 pnpm --filter @n8n-loop/host bench:db-scale -- \
   --pg-url "postgres://postgres:bench@127.0.0.1:55432/postgres" \
   --mode cloud \
