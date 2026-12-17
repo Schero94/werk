@@ -75,6 +75,9 @@ export function mapLinearIssue(
 export const linearResolver: LinkPreviewResolver = {
   server: 'linear',
   async fetch(mcp, target, signal) {
+    // Only read through the server; the service doesn't ask without it.
+    if (!mcp) return {state: 'unsupported'};
+
     const call = (args: Record<string, unknown>) =>
       mcp.callToolRaw('linear', 'get_issue', {id: target.key, ...args}, signal);
 

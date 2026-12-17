@@ -7,8 +7,12 @@ import {
   matchLinkPreview,
 } from '@n8n-loop/protocol/host-api/link-preview';
 
-import {mapGitHubIssue, mapGitHubPull} from '../src/link-previews/github';
-import {mapLinearIssue} from '../src/link-previews/linear';
+import {
+  githubResolverWith,
+  mapGitHubIssue,
+  mapGitHubPull,
+} from '../src/link-previews/github';
+import {linearResolver, mapLinearIssue} from '../src/link-previews/linear';
 import {LinkPreviewService} from '../src/link-previews/link-preview-service';
 import type {LinkPreviewMcp} from '../src/link-previews/resolvers';
 
@@ -339,6 +343,12 @@ function fakeMcp(
 const ok = (body: unknown): Promise<RawToolResult> =>
   Promise.resolve({ok: true, text: JSON.stringify(body)});
 
+/** The resolvers with no GitHub CLI token, so a GitHub link only goes to the connection and tests never run `gh`. */
+const WITHOUT_GH = {
+  linear: linearResolver,
+  github: githubResolverWith({token: async () => undefined}),
+};
+
 describe('LinkPreviewService', () => {
   test('reads the issue from get_issue with just the fields the card shows', async () => {
     const {mcp, calls} = fakeMcp(() => ok(GOV_616));
@@ -457,7 +467,7 @@ describe('LinkPreviewService', () => {
         Promise.resolve({ok: false, text: '', error}),
       );
 
-      const previews = new LinkPreviewService(() => mcp);
+      const previews = new LinkPreviewService(() => mcp, WITHOUT_GH);
       assert.equal((await previews.get(url)).state, 'error', error);
       // A failure isn't kept, so the next hover asks again.
       const asked = calls.length;
@@ -481,7 +491,7 @@ describe('LinkPreviewService', () => {
       );
 
       assert.equal(
-        (await new LinkPreviewService(() => mcp).get(url)).state,
+        (await new LinkPreviewService(() => mcp, WITHOUT_GH).get(url)).state,
         'error',
         url,
       );
@@ -583,6 +593,38 @@ describe('LinkPreviewService', () => {
   });
 });
 
+/**
+ * GitHub's REST API, as the GitHub CLI's token reads it: records the paths and tokens it's asked with, and answers
+ * with `respond`'s status and body. A thrown error is a network failure.
+ */
+function fakeGitHubApi(respond: (path: string) => [number, unknown?]) {
+  const asked: Array<{path: string; auth: string | null}> = [];
+
+  const api: typeof fetch = async (url, init) => {
+    const path = String(url).replace('https://api.github.com/', '');
+    asked.push({path, auth: new Headers(init?.headers).get('Authorization')});
+    const [status, body] = respond(path);
+
+    return new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+    });
+  };
+
+  return {api, asked, paths: () => asked.map(a => a.path)};
+}
+
+/**
+ * GitHub previews with stand-ins for the GitHub CLI's token and GitHub's API, so tests never run `gh`. Without `api`
+ * there's no token, as without `gh`; `mcp` undefined is MCP turned off.
+ */
+const githubPreviews = (mcp: LinkPreviewMcp | undefined, api?: typeof fetch) =>
+  new LinkPreviewService(() => mcp, {
+    github: githubResolverWith({
+      token: async () => (api ? 'gho_test' : undefined),
+      fetch: api ?? (() => Promise.reject(new Error('no token, no fetch'))),
+    }),
+  });
+
 describe('LinkPreviewService for GitHub', () => {
   const missing = (): Promise<RawToolResult> =>
     Promise.resolve({
@@ -594,7 +636,7 @@ describe('LinkPreviewService for GitHub', () => {
 
   test('reads a pull request link with pull_request_read', async () => {
     const {mcp, calls} = fakeMcp(() => ok(PULL_20001));
-    const result = await new LinkPreviewService(() => mcp).get(URL_PULL);
+    const result = await githubPreviews(mcp).get(URL_PULL);
 
     assert.equal(githubState(result), 'merged');
 
@@ -608,7 +650,7 @@ describe('LinkPreviewService for GitHub', () => {
 
   test('reads an issue link with issue_read', async () => {
     const {mcp, calls} = fakeMcp(() => ok(ISSUE_20000));
-    const result = await new LinkPreviewService(() => mcp).get(URL_ISSUE);
+    const result = await githubPreviews(mcp).get(URL_ISSUE);
 
     assert.equal(result.state === 'ok' && result.preview.kind, 'issue');
     assert.deepEqual(calls, [
@@ -629,7 +671,7 @@ describe('LinkPreviewService for GitHub', () => {
       ok(tool === 'issue_read' ? PULL_AS_ISSUE : PULL_20001),
     );
 
-    const result = await new LinkPreviewService(() => mcp).get(
+    const result = await githubPreviews(mcp).get(
       'https://github.com/n8n-io/n8n/issues/20001',
     );
 
@@ -653,7 +695,7 @@ describe('LinkPreviewService for GitHub', () => {
           }),
     );
 
-    const result = await new LinkPreviewService(() => mcp).get(
+    const result = await githubPreviews(mcp).get(
       'https://github.com/n8n-io/n8n/issues/20001',
     );
 
@@ -674,7 +716,7 @@ describe('LinkPreviewService for GitHub', () => {
       tool === 'pull_request_read' ? missing() : ok(ISSUE_20000),
     );
 
-    const result = await new LinkPreviewService(() => mcp).get(
+    const result = await githubPreviews(mcp).get(
       'https://github.com/n8n-io/n8n/pull/20000',
     );
 
@@ -687,23 +729,182 @@ describe('LinkPreviewService for GitHub', () => {
 
   test("says when GitHub can't find it, or a link to it can't load", async () => {
     const gone = fakeMcp(() => missing());
-    assert.deepEqual(
-      await new LinkPreviewService(() => gone.mcp).get(URL_PULL),
-      {
-        state: 'not-found',
-        source: 'github',
-        key: 'n8n-io/n8n#20001',
-        kind: 'pull-request',
-      },
-    );
+    assert.deepEqual(await githubPreviews(gone.mcp).get(URL_PULL), {
+      state: 'not-found',
+      source: 'github',
+      key: 'n8n-io/n8n#20001',
+      kind: 'pull-request',
+    });
 
     const down = fakeMcp(() =>
       Promise.resolve({ok: false, text: '', error: 'API rate limit exceeded'}),
     );
 
-    const result = await new LinkPreviewService(() => down.mcp).get(URL_PULL);
+    const result = await githubPreviews(down.mcp).get(URL_PULL);
     assert.equal(result.state, 'error');
     // A failure stops there: the issue tool isn't asked as well.
     assert.equal(down.calls.length, 1);
+  });
+
+  test("reads with the GitHub CLI's token first, without asking the connection", async () => {
+    const {mcp, calls} = fakeMcp(() => ok(PULL_20001));
+    const github = fakeGitHubApi(() => [200, PULL_20001]);
+
+    const result = await githubPreviews(mcp, github.api).get(URL_PULL);
+
+    assert.equal(githubState(result), 'merged');
+    assert.equal(
+      result.state === 'ok' && result.preview.title,
+      PULL_20001.title,
+    );
+
+    assert.deepEqual(github.asked, [
+      {path: 'repos/n8n-io/n8n/pulls/20001', auth: 'Bearer gho_test'},
+    ]);
+
+    assert.equal(calls.length, 0);
+  });
+
+  test("shows a card with the GitHub CLI's token when the connection can't be used", async () => {
+    for (const state of [null, 'disabled', 'needs-auth', 'error']) {
+      const {mcp, calls} = fakeMcp(() => ok(PULL_20001), state);
+      const github = fakeGitHubApi(() => [200, PULL_20001]);
+
+      assert.equal(
+        githubState(await githubPreviews(mcp, github.api).get(URL_PULL)),
+        'merged',
+        String(state),
+      );
+
+      assert.equal(calls.length, 0, String(state));
+    }
+
+    // MCP turned off altogether.
+    const github = fakeGitHubApi(() => [200, PULL_20001]);
+    assert.equal(
+      githubState(await githubPreviews(undefined, github.api).get(URL_PULL)),
+      'merged',
+    );
+  });
+
+  test('shows no card with neither the GitHub CLI nor the connection', async () => {
+    for (const state of [null, 'disabled', 'needs-auth']) {
+      const {mcp, calls} = fakeMcp(() => ok(PULL_20001), state);
+      assert.deepEqual(await githubPreviews(mcp).get(URL_PULL), {
+        state: 'unsupported',
+      });
+
+      assert.equal(calls.length, 0);
+    }
+
+    assert.deepEqual(await githubPreviews(undefined).get(URL_PULL), {
+      state: 'unsupported',
+    });
+  });
+
+  test("falls back to the connection when the token can't load it", async () => {
+    const failures: Array<[string, (path: string) => [number, unknown?]]> = [
+      ['missing for this account', () => [404, {message: 'Not Found'}]],
+      ['token turned down', () => [401, {message: 'Bad credentials'}]],
+      ['rate limited', () => [403, {message: 'API rate limit exceeded'}]],
+      [
+        'network down',
+        () => {
+          throw new TypeError('fetch failed');
+        },
+      ],
+    ];
+
+    for (const [why, respond] of failures) {
+      const {mcp, calls} = fakeMcp(() => ok(PULL_20001));
+      const github = fakeGitHubApi(respond);
+
+      assert.equal(
+        githubState(await githubPreviews(mcp, github.api).get(URL_PULL)),
+        'merged',
+        why,
+      );
+
+      assert.equal(calls[0]?.tool, 'pull_request_read', why);
+    }
+  });
+
+  test("says not found when neither finds it, and the token's answer when the connection can't help", async () => {
+    const notFound = {
+      state: 'not-found',
+      source: 'github',
+      key: 'n8n-io/n8n#20001',
+      kind: 'pull-request',
+    };
+
+    const gone = () => fakeGitHubApi(() => [404, {message: 'Not Found'}]);
+
+    // Both miss it.
+    assert.deepEqual(
+      await githubPreviews(fakeMcp(() => missing()).mcp, gone().api).get(
+        URL_PULL,
+      ),
+      notFound,
+    );
+
+    // No connection to ask.
+    assert.deepEqual(
+      await githubPreviews(undefined, gone().api).get(URL_PULL),
+      notFound,
+    );
+
+    // The connection fails, maybe on a repo its app can't see: the token's answer stands.
+    const down = fakeMcp(() =>
+      Promise.resolve({ok: false, text: '', error: 'API rate limit exceeded'}),
+    );
+
+    assert.deepEqual(
+      await githubPreviews(down.mcp, gone().api).get(URL_PULL),
+      notFound,
+    );
+
+    // A token GitHub turns down, with no connection: no card, as without `gh`.
+    const rejected = fakeGitHubApi(() => [401, {message: 'Bad credentials'}]);
+    assert.deepEqual(
+      await githubPreviews(undefined, rejected.api).get(URL_PULL),
+      {state: 'unsupported'},
+    );
+  });
+
+  test('reads an /issues/ link to a pull request, and a /pull/ link to an issue, with the token', async () => {
+    const toPull = fakeGitHubApi(path => [
+      200,
+      path.includes('/issues/') ? PULL_AS_ISSUE : PULL_20001,
+    ]);
+
+    assert.equal(
+      githubState(
+        await githubPreviews(undefined, toPull.api).get(
+          'https://github.com/n8n-io/n8n/issues/20001',
+        ),
+      ),
+      'merged',
+    );
+
+    assert.deepEqual(toPull.paths(), [
+      'repos/n8n-io/n8n/issues/20001',
+      'repos/n8n-io/n8n/pulls/20001',
+    ]);
+
+    const toIssue = fakeGitHubApi(path =>
+      path.includes('/pulls/')
+        ? [404, {message: 'Not Found'}]
+        : [200, ISSUE_20000],
+    );
+
+    const result = await githubPreviews(undefined, toIssue.api).get(
+      'https://github.com/n8n-io/n8n/pull/20000',
+    );
+
+    assert.equal(result.state === 'ok' && result.preview.kind, 'issue');
+    assert.deepEqual(toIssue.paths(), [
+      'repos/n8n-io/n8n/pulls/20000',
+      'repos/n8n-io/n8n/issues/20000',
+    ]);
   });
 });

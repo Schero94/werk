@@ -9,11 +9,12 @@ import {parseJsonLoose} from '../mcp-results';
 /** The part of the MCP service previews use, so tests can stand in for it. */
 export type LinkPreviewMcp = Pick<McpService, 'server' | 'callToolRaw'>;
 
-/** What a resolver found; the service adds the source and key. */
+/** What a resolver found; the service adds the source and key. `unsupported`: no way to read it here, so no card. */
 export type ResolverOutcome =
   | {state: 'ok'; preview: LinkPreview}
   | {state: 'needs-auth'}
   | {state: 'not-found'}
+  | {state: 'unsupported'}
   | {state: 'error'; error?: string};
 
 /**
@@ -24,8 +25,14 @@ export type ResolverOutcome =
 export interface LinkPreviewResolver {
   /** The MCP server's name, as the catalog registers it. */
   server: string;
+  /**
+   * Whether it can read items without its MCP server too (GitHub with the GitHub CLI's sign-in). It is then asked
+   * while the server is off or signed out, with no `mcp`, and answers `unsupported` when it can't read them either.
+   */
+  standalone?: boolean;
+  /** `mcp` is left out when the server can't be used: not set up, off, signed out or failed. */
   fetch(
-    mcp: LinkPreviewMcp,
+    mcp: LinkPreviewMcp | undefined,
     target: PreviewTarget,
     signal: AbortSignal,
   ): Promise<ResolverOutcome>;
