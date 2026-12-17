@@ -1,3 +1,4 @@
+import {matchLinkPreview} from '@n8n-loop/protocol/host-api/link-preview';
 import {
   Children,
   createContext,
@@ -15,6 +16,7 @@ import ReactMarkdown, {
 } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import {PreviewLink} from '@/features/link-previews';
 import {kindOf, targetId} from '@/features/mentions/mention';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
@@ -183,6 +185,7 @@ const MarkdownBaseContext = createContext<MarkdownBase | undefined>(undefined);
 // Opening in a new window routes the link through the main process, which hands it to the system browser.
 // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
 // A link to a thread opens it here, even one hidden from the sidebar (a bot's own background thread).
+// A link to an item in a connected app (a Linear issue, a GitHub issue or pull request) shows its details on hover.
 function MarkdownLink({
   node: _node,
   className,
@@ -228,6 +231,20 @@ function MarkdownLink({
       </FileLink>
     );
   }
+
+  const preview = matchLinkPreview(props.href);
+
+  if (preview && props.href)
+    return (
+      <PreviewLink
+        className={cn(LINK, className)}
+        {...props}
+        href={props.href}
+        match={preview}
+        target="_blank"
+        rel="noreferrer"
+      />
+    );
 
   return (
     <a

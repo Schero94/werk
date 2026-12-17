@@ -96,8 +96,28 @@ pnpm loopctl wait-settle --task t
 End state: an `alert` with "Turn failed", "The provider had an error (500). Try again in a moment." and
 `button "Continue"`.
 
+Link hover cards (a Linear issue, GitHub issue or pull request link in a reply shows the item). Register a stand-in
+server under the name the app looks for (`linear` answering `get_issue`, `github` answering `issue_read` and
+`pull_request_read`) with
+`call mcp '{"type":"mcp.save","name":"linear","config":{"command":"<node>","args":["<script>"]}}'` (a stdio
+JSON-RPC script), script a reply with a `https://linear.app/<ws>/issue/KEY-1` link, then:
+
+```sh
+pnpm loopctl hover link KEY-1 --task t        # the card opens after 400 ms
+pnpm loopctl eval 'document.querySelector("[data-slot=preview-card-content]")?.innerText' --task t
+pnpm loopctl hover button Overview --task t   # moves away; the card closes
+```
+
+End state: the card shows the key, status and title, then the item's details: for a Linear issue its assignee,
+priority and team; for a GitHub issue its assignees and who opened it; for a pull request who opened it and the
+lines it adds and removes. With no `linear` server, or one that's turned off, waiting for a sign-in or failed, there's
+no card and the link is unchanged; a hover never restarts the server.
+
 ## Gotchas
 
+- The host keeps a link preview for 5 minutes by item, so a second link to the same item (`/issues/5` after
+  `/pull/5`) never reaches the stand-in server. Use a fresh item number for each path you want to see live, or
+  relaunch the app, which clears it.
 - The app retries provider errors three times; `error-500.json` has four error turns so the card shows. With
   fewer, a retry eats a later turn.
 - `send` sends into whatever thread is open. Click "New thread" first for a clean transcript; `Meta+N` did not
