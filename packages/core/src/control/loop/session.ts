@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 
 import {
   type ApprovalPolicy,
@@ -26,12 +26,12 @@ import {
   announcedContext,
   buildContext,
   type ContextSection,
-  renderContext,
   renderWorkspace,
   renderNotes,
   renderReminder,
   stateOf,
   withContextState,
+  workspaceKeyOf,
 } from '../../intelligence/context/context-block.ts';
 import {
   type PromptSizes,
@@ -53,11 +53,13 @@ import {
 import {buildSystemPrompt} from '../../intelligence/context/system-prompt.ts';
 import {workspaceWatch} from '../../intelligence/context/workspace-watch.ts';
 import {modelView, withTime} from '../../intelligence/memory/index.ts';
+import {marksOf, withoutCompaction} from '../../intelligence/memory/marks.ts';
 import type {
   CallInfo,
   ModelHarness,
 } from '../../intelligence/models/harness/harness.ts';
 import {baseModelHarness} from '../../intelligence/models/harness/registry.ts';
+import {withUsage} from '../../intelligence/models/usage/meter.ts';
 import {modelToolSet} from '../../intelligence/tool-view.ts';
 import {
   DEFAULT_MODEL_INPUTS,
@@ -82,6 +84,7 @@ import {
 } from '../capabilities/tools/registry.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
+import {reviewRole} from '../review-profile.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
   classifyEmptyReply,
@@ -192,6 +195,11 @@ export class Session {
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
+
+    if (opts.reviewProfile) {
+      opts.role = reviewRole(opts.role);
+    }
+
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
     this.historyTool = historyTool(() => this.messages, opts.loadThreadHistory);
 
@@ -218,6 +226,7 @@ export class Session {
       harness: () => this.harness,
       lastCallAt: () => this.lastCallAt,
       running: () => this.running,
+      signal: () => this.abort?.signal,
       emit,
       changedFrom: index => this.changedFrom(index),
       checkpoint: () => this.checkpoint(),
@@ -309,7 +318,18 @@ export class Session {
 
   /** The conversation so far, in a form that can be passed back as `history`. */
   get history(): readonly ModelMessage[] {
-    return this.messages;
+    return this.memory.compactionOnly ? this.savedHistory(0) : this.messages;
+  }
+
+  private savedHistory(at: number): ModelMessage[] {
+    const messages = this.messages.slice(at);
+    if (!this.memory.compactionOnly) return messages;
+    // Thinking signed against a compacted prompt can't be replayed against the full transcript.
+    const first = this.messages.find(m => marksOf(m).resume);
+    const resume = marksOf(first).resume;
+    if (resume) dropSignedThinking(messages, resume.from - at);
+
+    return messages.map(withoutCompaction);
   }
 
   /** Entry point for all client messages, regardless of transport. */
@@ -392,14 +412,18 @@ export class Session {
     const child = new Session({
       id: opts.id,
       model: opts.model ?? this.opts.model,
-      providerOptions: opts.providerOptions ?? this.opts.providerOptions,
+      providerOptions:
+        opts.providerOptions ??
+        (opts.model ? undefined : this.opts.providerOptions),
       // A child on another model mustn't inherit this model's quirks.
       modelHarness:
         opts.modelHarness ?? (opts.model ? undefined : this.opts.modelHarness),
-      ...(opts.contextWindow && {contextWindow: opts.contextWindow}),
+      contextWindow: opts.contextWindow ?? this.opts.contextWindow,
       sandbox: opts.sandbox ?? this.opts.sandbox,
       ...(opts.jobs && {jobs: opts.jobs}),
       policy: narrowerPolicy(asked, this.opts.policy),
+      ephemeral: this.opts.ephemeral,
+      reviewProfile: this.opts.reviewProfile,
       maxSteps: opts.maxSteps,
       // A subagent's job is often only reading, and it has its own step and time limits; nobody is there to continue it.
       readLoopGuard: false,
@@ -407,14 +431,15 @@ export class Session {
         maxImages: this.opts.maxImages,
       }),
       tools: opts.tools,
+      memory: 'compaction-only',
       // A catalog of its own, without what else comes with extra tools: it's still a child, not a main agent.
       ...(deferred && {
         loadTools: async () => ({tools: {}, deferred}),
         watchWorkspace: false,
-        memory: false,
       }),
       role: opts.role,
       cacheKey: opts.cacheKey,
+      ...(this.opts.workspaceKey && {workspaceKey: this.opts.workspaceKey}),
       // Images its tools return are stored with this thread's; on another model, what it takes isn't known here.
       ...(!opts.model && {
         readAttachment: this.opts.readAttachment,
@@ -587,7 +612,7 @@ export class Session {
     this.checkpointed = this.messages.length;
     this.opts.onCheckpoint({
       at,
-      messages: this.messages.slice(at),
+      messages: this.savedHistory(at),
       pending: [...pending],
     });
   }
@@ -655,8 +680,13 @@ export class Session {
       // Before the turn reports finishing, which can start the next one right away.
       await this.watch?.snapshot();
 
-      // When post-turn observation is skipped, wait for any in-flight mid-turn observation before reporting finished.
-      if (!observeOnFinish && status !== 'failed' && !abort.signal.aborted) {
+      // One-shot threads drain a mid-turn observation. A child discards it when the run ends.
+      if (
+        !observeOnFinish &&
+        !this.memory.compactionOnly &&
+        status !== 'failed' &&
+        !abort.signal.aborted
+      ) {
         await this.memory.drain(abort.signal);
       }
 
@@ -727,7 +757,14 @@ export class Session {
 
       // Over the window, continuing from observations is the one way to fit, whether or not the cache expired: they're
       // brought up to date first, so they cover everything before this message.
-      const over = this.budget.overLimit() > 0 || this.overflowed;
+      // A resumed child has the raw transcript but none of the previous run's private summaries.
+      const over =
+        this.budget.overLimit() > 0 ||
+        this.overflowed ||
+        (turnStart > 0 &&
+          this.memory.compactionOnly &&
+          this.memory.atWaitThreshold());
+
       this.overflowed = false;
 
       if (over) {
@@ -818,6 +855,13 @@ export class Session {
             m => m.model,
             {sessionId: this.id, step, usage: {...usage}, signal: abort.signal},
             async () => {
+              const call = () =>
+                this.modelStep(abort.signal, usage, step, false, 0, retryHint);
+
+              // After compaction the prompt includes the child's private summary.
+              const privateView =
+                this.memory.compactionOnly && this.memory.compactions() > 0;
+
               ({
                 calls,
                 answered,
@@ -826,14 +870,9 @@ export class Session {
                 finishReason,
                 servedModelId,
                 safetyMarker,
-              } = await this.modelStep(
-                abort.signal,
-                usage,
-                step,
-                false,
-                0,
-                retryHint,
-              ));
+              } = await (privateView
+                ? withUsage({privateContent: true}, call)
+                : call()));
             },
           );
         } catch (err) {
@@ -1149,6 +1188,8 @@ export class Session {
         errorSource(err),
       );
     } finally {
+      // An unused background summary mustn't hold up the report or write after the child returns.
+      if (this.memory.compactionOnly && this.memory.observing) abort.abort();
       this.abort = undefined;
       this.pendingResults = [];
       for (const steer of this.steers.splice(0)) steer.asking?.abort();
@@ -1172,10 +1213,15 @@ export class Session {
     );
 
     // Always offered when memory or cross-thread history reading is on, so the tool list doesn't change (and break the cache) on a resume.
-    if (this.memory.settings || this.opts.loadThreadHistory)
+    if (
+      !this.memory.compactionOnly &&
+      (this.memory.settings || this.opts.loadThreadHistory)
+    )
       this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
-      catalog: Boolean(this.opts.loadTools),
+      catalog:
+        Boolean(this.opts.loadTools) &&
+        (!this.opts.reviewProfile || Boolean(this.extra.deferred?.length)),
     });
 
     return this.systemPrompt;
@@ -1233,17 +1279,33 @@ export class Session {
       ),
     ]);
 
-    // Siblings start with the same workspace and different briefs. Keep each
-    // snapshot after the shared part, even if the files changed between calls.
-    const workspace =
-      !before && this.opts.parentPolicy ? renderWorkspace(sections) : undefined;
+    const ephemeral = Boolean(this.opts.ephemeral || this.opts.reviewProfile);
+    // Siblings start with the same rules and different file lists, seconds apart, so theirs are cached too.
+    // Ephemeral runs share only rules and catalog across independent checkouts.
+    const workspace = before
+      ? undefined
+      : renderWorkspace(sections, {
+          cacheRules: Boolean(this.opts.parentPolicy),
+          ephemeral,
+        });
+
+    let ephemeralKey: string | undefined;
+
+    if (ephemeral && workspace && workspace.prefixChars > 0) {
+      // Route matching prefixes together without a thread id or absolute checkout path.
+      const hash = createHash('sha256')
+        .update(workspace.text.slice(0, workspace.prefixChars))
+        .digest('hex');
+
+      ephemeralKey = `ephemeral:${this.opts.parentPolicy ? 'child' : 'parent'}:${hash.slice(0, 24)}`;
+      this.opts.cacheKey = ephemeralKey;
+    }
 
     const block = before
       ? renderReminder(before, sections, notes)
-      : [
-          workspace?.text ?? renderContext(sections),
-          ...(notes.length ? [renderNotes(notes)] : []),
-        ].join('\n');
+      : [workspace?.text, ...(notes.length ? [renderNotes(notes)] : [])].join(
+          '\n',
+        );
 
     const message = this.messages[index];
     if (!block || message?.role !== ROLE.user) return sections;
@@ -1257,6 +1319,7 @@ export class Session {
       stateOf(sections),
       !before,
       workspace?.prefixChars,
+      ephemeral ? ephemeralKey : this.opts.workspaceKey,
     );
 
     this.messages[index] =
@@ -1377,9 +1440,11 @@ export class Session {
    */
   private async request(step: number, retryHint?: string) {
     const harness = this.harness;
+    const workspaceKey = workspaceKeyOf(this.messages);
     const call: CallInfo = {
       sessionId: this.id,
       cacheKey: this.opts.cacheKey ?? this.id,
+      ...(workspaceKey && {workspaceKey}),
       step,
       ...(this.opts.contextWindow
         ? {contextWindow: this.opts.contextWindow}

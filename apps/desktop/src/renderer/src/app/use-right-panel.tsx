@@ -57,6 +57,7 @@ export interface UseRightPanelOptions {
   projectWorktrees: {id: string; name: string}[];
   onOpenDiffFile: SourceControlProps['onOpenFile'];
   onViewAllChanges: () => void;
+  onReviewBranch: (base?: string) => void;
   onAskAgentText: (prompt: string) => void;
   onOpenConflicts?: SourceControlProps['onOpenConflicts'];
   onOpenPortUrl: (url: string, split?: Edge) => void;
@@ -109,6 +110,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     projectWorktrees,
     onOpenDiffFile,
     onViewAllChanges,
+    onReviewBranch,
     onAskAgentText,
     onOpenConflicts,
     onOpenPortUrl,
@@ -174,6 +176,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           worktrees={projectWorktrees}
           onOpenFile={onOpenDiffFile}
           onViewAll={onViewAllChanges}
+          onReviewBranch={onReviewBranch}
           onAskAgent={onAskAgentText}
           onOpenConflicts={onOpenConflicts}
         />
@@ -241,6 +244,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       projectWorktrees,
       onOpenDiffFile,
       onViewAllChanges,
+      onReviewBranch,
       onAskAgentText,
       onOpenConflicts,
       onOpenPortUrl,

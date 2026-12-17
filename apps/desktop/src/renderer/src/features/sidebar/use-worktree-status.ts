@@ -6,6 +6,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
+import {shareStructure} from '@/app/share-structure';
 import {host} from '@/lib/host';
 
 type ThreadPrs = Record<string, BranchPr | null>;
@@ -23,7 +24,28 @@ const prCacheKeyOf = (projectId: string, placement: Placement) =>
     ? `rokura.worktreePrs.cloud.${projectId}`
     : `rokura.worktreePrs.${projectId}`;
 
-/** The pull requests of the listed threads' worktrees, by worktree id: what was cached, then what's read again. */
+/** What each cache key last parsed to, by its saved text. */
+const parsed = new Map<string, {raw: string; value: unknown}>();
+
+/**
+ * A cached value, or null when there is none. Lists read these on render, once per thread, so the same saved text is
+ * parsed once and gives the same object again: rows memoized on it stay as they are.
+ */
+function readCache<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const last = parsed.get(key);
+    if (last?.raw === raw) return last.value as T;
+    const value = JSON.parse(raw) as T;
+    parsed.set(key, {raw, value});
+
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs {
   const [prs, setPrs] = useState<ThreadPrs>({});
   useRefreshThreadPrs(shown, setPrs);
@@ -128,7 +150,8 @@ function useRefreshThreadPrs(
           ...next,
         });
 
-        setPrs(prev => ({...prev, ...next}));
+        // An answer that changed nothing keeps the object the list already drew from.
+        setPrs(prev => shareStructure(prev, {...prev, ...next}));
       }
 
       loading = false;
@@ -164,13 +187,11 @@ export function cachedWorktreePrs(
   projectId: string,
   placement: Placement,
 ): Record<string, BranchPr | null> {
-  try {
-    const saved = localStorage.getItem(prCacheKeyOf(projectId, placement));
-
-    return saved ? (JSON.parse(saved) as Record<string, BranchPr | null>) : {};
-  } catch {
-    return {};
-  }
+  return (
+    readCache<Record<string, BranchPr | null>>(
+      prCacheKeyOf(projectId, placement),
+    ) ?? {}
+  );
 }
 
 /**
@@ -213,9 +234,10 @@ export function useWorktreePrs(
         );
 
         const merged = {...kept, ...next};
-        saveWorktreePrs(projectId, placement, merged);
+        const stable = shareStructure(prev, merged);
+        if (stable !== prev) saveWorktreePrs(projectId, placement, stable);
 
-        return merged;
+        return stable;
       });
     }
   }, [projectId, placement]);
@@ -253,13 +275,7 @@ export function cachedWorktreeStatus(
   projectId: string,
   placement: Placement,
 ): WorktreeStatus | null {
-  try {
-    const saved = localStorage.getItem(cacheKeyOf(projectId, placement));
-
-    return saved ? (JSON.parse(saved) as WorktreeStatus) : null;
-  } catch {
-    return null;
-  }
+  return readCache<WorktreeStatus>(cacheKeyOf(projectId, placement));
 }
 
 /**
@@ -293,7 +309,9 @@ export function useWorktreeStatus(
       .catch(() => undefined);
 
     if (next && id === latest.current) {
-      setStatus(next);
+      // Git is read again after each burst of changes, mostly to the same answer: that keeps the object the places
+      // already drew from, so they don't draw again.
+      setStatus(prev => shareStructure(prev, next));
 
       try {
         localStorage.setItem(cacheKey, JSON.stringify(next));

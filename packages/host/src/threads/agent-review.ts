@@ -16,6 +16,7 @@ import {
   type ReviewState,
 } from '@n8n-loop/protocol/host-api/review';
 import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
+import type {DiffScope} from '@n8n-loop/protocol/host-api/types';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
@@ -26,6 +27,7 @@ import {
   diffText,
   numberedDiff,
   readReview,
+  type ScopeContext,
   updateReview,
 } from './review';
 import {threadOwnSettings} from './thread-defaults';
@@ -222,12 +224,15 @@ export class AgentReviews {
     return {...review, agentReview: orphaned(run)};
   }
 
+  scopeContext: ScopeContext | undefined;
+
   /** Starts a review of the parent's changed files in a new hidden thread, replacing the last one and its findings. */
   async start(
     parentId: string,
     paths: string[],
     fingerprint: string,
     diffs: Diffs,
+    scope?: DiffScope,
   ): Promise<AgentReviewRun> {
     const {store, settings} = this.ctx;
     this.diffs = diffs;
@@ -246,7 +251,7 @@ export class AgentReviews {
         'The agent is still working. Review its changes once it’s done.',
       );
 
-    const loaded = await diffs(parentId, paths);
+    const loaded = await diffs(parentId, paths, scope);
     const counts = lineCounts(paths, loaded);
 
     this.removeReviewers(parentId);
@@ -283,9 +288,20 @@ export class AgentReviews {
       agentReview: run,
     }));
 
+    const [conv, branchCtx] = await Promise.all([
+      conversation(this.ctx, parentId),
+      scope && this.scopeContext
+        ? this.scopeContext(parentId, scope).catch(() => '')
+        : '',
+    ]);
+
+    const contextBody = [branchCtx, conv].filter(Boolean).join('\n\n');
+
     const text = [
-      `Review the change made in the thread "${parent.title}".`,
-      `<conversation>\n${await conversation(this.ctx, parentId)}\n</conversation>`,
+      scope
+        ? `Review the branch changes against ${scope.base}.`
+        : `Review the change made in the thread "${parent.title}".`,
+      `<conversation>\n${contextBody}\n</conversation>`,
       `<diff>\n${diffText(paths, loaded, numberedDiff)}\n</diff>`,
       `Changed files (report findings on these only, with the path exactly as written):\n${paths.join('\n')}`,
     ].join('\n\n');

@@ -724,12 +724,49 @@ export interface BranchPr {
   };
   /** The names of failed checks, at most a few, when `checkCounts` has failures. */
   failedChecks?: string[];
+  /** GitHub login of the PR author, when known. */
+  author?: string;
+  /** Base branch name the PR targets (e.g. `main`), when known. */
+  baseRefName?: string;
   /** Head commit SHA the PR points at, when known. */
   headSha?: string;
   /** Unix ms when the PR was merged or closed, when in a terminal state. */
   closedAt?: number;
   /** Its description, when it has one; issue links are read from it. */
   body?: string;
+}
+
+/** An open GitHub pull request listed in the worktree / PR picker. */
+export interface PullRequestChoice {
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  branch: string;
+  base: string;
+  additions: number;
+  deletions: number;
+  /** Unix ms when the PR was last updated. */
+  updatedAt: number;
+  isDraft: boolean;
+  /** True when the signed-in GitHub user was requested to review this PR. */
+  reviewRequested: boolean;
+  /** True when the signed-in GitHub user authored this PR. */
+  authoredByMe: boolean;
+  /** Existing worktree id if this PR's branch is already open in a worktree. */
+  worktreeId?: string | null;
+}
+
+export type PrReviewEvent = 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES';
+
+export interface PostPrReviewResult {
+  url?: string;
+}
+
+/** Optional scope for diffs and review: compares the branch's commits against `base`. */
+export interface DiffScope {
+  stage: 'branch';
+  base: string;
 }
 
 /** A file a thread changed that another thread working in the same checkout changed too. */

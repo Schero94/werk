@@ -17,6 +17,7 @@ import {commitMessageHandlers} from './handlers/commit-message-handlers';
 import {fileHandlers} from './handlers/file-handlers';
 import {importHandlers} from './handlers/import-handlers';
 import {issueHandlers} from './handlers/issue-handlers';
+import {linkPreviewHandlers} from './handlers/link-preview-handlers';
 import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
@@ -51,7 +52,43 @@ function hostHandlers(ctx: AppContext) {
     ...settingsHandlers(ctx),
     ...projectHandlers(ctx),
     ...threads,
-    ...reviewHandlers(ctx, threads.getFileDiffs),
+    ...reviewHandlers(ctx, threads.getFileDiffs, async (threadId, scope) => {
+      const [log, pr] = await Promise.all([
+        Promise.resolve(threads.getBranchLog(threadId, scope.base)).catch(
+          () => null,
+        ),
+        Promise.resolve(threads.getBranchPr(threadId)).catch(() => null),
+      ]);
+
+      const lines: string[] = [];
+
+      if (pr) {
+        lines.push(
+          `Pull request #${pr.number}: ${pr.title}${pr.author ? ` (by @${pr.author})` : ''}`,
+        );
+      }
+
+      if (log) {
+        lines.push(
+          `Branch: ${log.branch ?? 'HEAD'} vs ${log.base ?? scope.base} (${log.ahead} commit${log.ahead === 1 ? '' : 's'} ahead)`,
+        );
+
+        const branchCommits =
+          log.ahead > 0 ? log.commits.slice(0, log.ahead) : log.commits;
+
+        if (branchCommits.length > 0) {
+          lines.push(
+            'Commits:\n' +
+              branchCommits
+                .slice(0, 20)
+                .map(c => `- ${c.hash.slice(0, 7)} ${c.subject} (${c.author})`)
+                .join('\n'),
+          );
+        }
+      }
+
+      return lines.join('\n');
+    }),
     ...bundleHandlers(ctx),
     ...mcpHandlers(ctx),
     ...skillHandlers(ctx),
@@ -69,6 +106,7 @@ function hostHandlers(ctx: AppContext) {
     ...threadRoutineHandlers(ctx),
     ...boardHandlers(ctx),
     ...todoHandlers(ctx),
+    ...linkPreviewHandlers(ctx),
     ...checksHandlers(ctx),
     ...portsHandlers(ctx),
     ...scriptsHandlers(ctx),

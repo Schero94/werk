@@ -1,15 +1,25 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
+import type {PostPrReviewInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {
+  BranchPr,
+  PostPrReviewResult,
+  PrReviewEvent,
+} from '@n8n-loop/protocol/host-api/types';
 import {
   ArrowUpIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   CircleCheckIcon,
   CircleIcon,
+  ExternalLinkIcon,
   FileDiffIcon,
   FileTextIcon,
+  GitBranchIcon,
   GitCommitHorizontalIcon,
+  GitPullRequestIcon,
   LoaderIcon,
   MessageSquareIcon,
   SparklesIcon,
@@ -25,12 +35,15 @@ import {
   useState,
 } from 'react';
 
+import {useStoredState} from '@/app/use-stored-state';
 import {CopyButton} from '@/components/copy-button';
 import {scrollParent} from '@/components/scroll-row-into-view';
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {useArtifacts} from '@/features/artifacts/context';
 import {WithSplitMenu} from '@/features/panes';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {AgentReview} from './agent-review';
@@ -91,6 +104,19 @@ const FIELD =
 export const ERROR_BANNER =
   'rounded-(--radius-control) border border-error-ink/25 bg-error-soft px-3 py-2 type-small whitespace-pre-wrap text-error-ink';
 
+export type ChangesScopeMode = 'uncommitted' | 'branch';
+
+export interface ChangesScopeProps {
+  mode: ChangesScopeMode;
+  onMode: (mode: ChangesScopeMode) => void;
+  uncommittedCount: number;
+  branchCount: number;
+  baseLabel?: string;
+  basePicker?: ReactNode;
+  pr?: BranchPr | null;
+  onPostPrReview?: (input: PostPrReviewInput) => Promise<PostPrReviewResult>;
+}
+
 export function ChangesPage({
   diffs,
   changes,
@@ -103,6 +129,7 @@ export function ChangesPage({
   git,
   onAskAgent,
   onCommitted,
+  scope,
 }: {
   git: GitActions;
   /** A commit made from the page went through, or the agent was asked to make it. */
@@ -119,12 +146,19 @@ export function ChangesPage({
   running: boolean;
   onSend: (summary: string) => void;
   onSelect: ReviewMenuProps['onSelect'];
+  /** Optional Uncommitted vs Branch-vs-base scope switcher and PR review posting. */
+  scope?: ChangesScopeProps;
 }) {
   const {comments, viewed, setComments: onComments} = review;
   const [diffLayout, setDiffLayout] = useDiffLayout();
   const onToggleViewed = review.toggleViewed;
-  // The guide and the review cover the agent's edits; "View all" adds the checkout's other files, which have none.
-  const own = useMemo(() => changes.filter(c => c.hunks.length > 0), [changes]);
+  const isBranchScope = scope?.mode === 'branch';
+  // In branch scope every changed file on the branch belongs to the guide/review (including committed work or PRs).
+  // In uncommitted scope the guide covers the agent's edits; "View all" adds the checkout's other files, which have none.
+  const own = useMemo(
+    () => (isBranchScope ? changes : changes.filter(c => c.hunks.length > 0)),
+    [changes, isBranchScope],
+  );
 
   // The guide is the user's call; opening its tab is what makes it, never a turn ending. So is an agent review.
   const openMode = (next: ReviewMode) => {
@@ -133,7 +167,10 @@ export function ChangesPage({
       review.generateGuide();
   };
 
-  const drafts = review.drafts.filter(d => !d.stage);
+  const drafts = review.drafts.filter(d =>
+    isBranchScope ? !d.stage || d.stage === 'branch' : !d.stage,
+  );
+
   const tree = useMemo(() => buildTree(changes), [changes]);
   const {additions, deletions} = totalStats(changes, diffs);
   // Files the user folded (true) or opened (false) by hand. Otherwise a file is open until it's marked viewed, so
@@ -164,18 +201,99 @@ export function ChangesPage({
   };
 
   return (
-    <div className="min-h-full text-[14px] text-ink">
+    <div className="min-h-full min-w-0 overflow-x-clip text-[14px] text-ink">
       <div
         className={cn(
           TOOLBAR,
-          'sticky top-0 z-30 @container/toolbar flex min-w-0 items-center gap-3 bg-surface px-4 max-md:h-auto max-md:flex-wrap max-md:gap-2 max-md:py-2',
+          'sticky top-0 z-30 @container/toolbar flex h-auto min-h-12 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 bg-surface px-4 py-1.5',
         )}
       >
         <ModeTabs mode={mode} onMode={openMode} />
+        {scope && (scope.branchCount > 0 || scope.mode === 'branch') && (
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+            <div
+              role="tablist"
+              aria-label="Diff scope"
+              className="flex items-center rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scope.mode === 'uncommitted'}
+                disabled={
+                  scope.uncommittedCount === 0 && scope.mode !== 'uncommitted'
+                }
+                title={
+                  scope.uncommittedCount === 0
+                    ? 'No uncommitted changes'
+                    : undefined
+                }
+                onClick={() => scope.onMode('uncommitted')}
+                className={cn(
+                  'flex items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
+                  scope.mode === 'uncommitted'
+                    ? 'cursor-pointer bg-surface font-medium text-ink shadow-xs'
+                    : scope.uncommittedCount === 0
+                      ? 'cursor-not-allowed text-muted-soft opacity-50'
+                      : 'cursor-pointer text-muted-ink hover:text-ink',
+                )}
+              >
+                <span>Uncommitted</span>
+                {scope.uncommittedCount > 0 && (
+                  <span className="font-mono text-[11px] text-muted-soft tabular-nums">
+                    {scope.uncommittedCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={scope.mode === 'branch'}
+                disabled={scope.branchCount === 0 && scope.mode !== 'branch'}
+                title={
+                  scope.branchCount === 0
+                    ? 'No committed branch changes'
+                    : undefined
+                }
+                onClick={() => scope.onMode('branch')}
+                className={cn(
+                  'flex items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
+                  scope.mode === 'branch'
+                    ? 'cursor-pointer bg-surface font-medium text-ink shadow-xs'
+                    : scope.branchCount === 0
+                      ? 'cursor-not-allowed text-muted-soft opacity-50'
+                      : 'cursor-pointer text-muted-ink hover:text-ink',
+                )}
+              >
+                {scope.pr ? (
+                  <GitPullRequestIcon size={12} className="shrink-0" />
+                ) : (
+                  <GitBranchIcon size={12} className="shrink-0" />
+                )}
+                <span>{scope.pr ? `PR #${scope.pr.number}` : 'Branch'}</span>
+                {scope.branchCount > 0 && (
+                  <span className="font-mono text-[11px] text-muted-soft tabular-nums">
+                    {scope.branchCount}
+                  </span>
+                )}
+              </button>
+            </div>
+            {scope.mode === 'branch' &&
+              (scope.basePicker ? (
+                <div className="min-w-0 max-w-36 truncate">
+                  {scope.basePicker}
+                </div>
+              ) : scope.baseLabel ? (
+                <span className="hidden truncate font-mono text-[11px] text-muted-soft @3xl/toolbar:inline">
+                  vs {scope.baseLabel}
+                </span>
+              ) : null)}
+          </div>
+        )}
         {/* As the panel narrows, labels give way first, then the line counts, then the whole chip. */}
-        <span className="hidden shrink-0 items-center gap-2 rounded-(--radius-pill) border border-hairline px-2.5 py-1 text-[12px] whitespace-nowrap @lg/toolbar:flex">
+        <span className="hidden shrink-0 items-center gap-2 rounded-(--radius-pill) border border-hairline px-2.5 py-1 text-[12px] whitespace-nowrap @2xl/toolbar:flex">
           {changes.length} {changes.length === 1 ? 'file' : 'files'}
-          <span className="hidden @xl/toolbar:contents">
+          <span className="hidden @3xl/toolbar:contents">
             <DiffStat
               additions={additions}
               deletions={deletions}
@@ -219,19 +337,23 @@ export function ChangesPage({
             <ChevronsDownUpIcon size={14} />
           )}
         </Button>
-        <div className={ACTIONS}>
+        <div className={cn(ACTIONS, 'ml-auto')}>
           <AgentReview
             review={review}
             disabled={changes.length === 0}
             className={cn(IN_GROUP, GROUP_START)}
           />
-          <GroupSeparator />
-          <CommitMenu
-            git={git}
-            running={running}
-            onAskAgent={onAskAgent}
-            onCommitted={onCommitted}
-          />
+          {(!isBranchScope || (scope?.uncommittedCount ?? 0) > 0) && (
+            <>
+              <GroupSeparator />
+              <CommitMenu
+                git={git}
+                running={running}
+                onAskAgent={onAskAgent}
+                onCommitted={onCommitted}
+              />
+            </>
+          )}
           <GroupSeparator />
           <ReviewMenu
             key={review.threadId}
@@ -240,6 +362,9 @@ export function ChangesPage({
             grouped
             running={running}
             onSend={onSend}
+            pr={scope?.pr}
+            defaultDestination={isBranchScope && scope?.pr ? 'github' : 'agent'}
+            onPostPrReview={scope?.onPostPrReview}
           />
         </div>
       </div>
@@ -262,7 +387,9 @@ export function ChangesPage({
                 No changes to review
               </span>
               <span className="text-[12px]">
-                Files the agent edits in this thread show up here.
+                {isBranchScope
+                  ? `No files differ from ${scope?.baseLabel ?? 'the base branch'}.`
+                  : 'Files the agent edits in this thread show up here.'}
               </span>
             </div>
           )}
@@ -312,7 +439,11 @@ export function ChangesPage({
         open={isOpen(path)}
         onToggleOpen={() => toggleOpen(path)}
         onToggleViewed={() => toggleViewed(path)}
-        comments={comments.filter(c => c.path === path && c.stage !== 'branch')}
+        comments={comments.filter(c =>
+          isBranchScope
+            ? c.path === path && c.stage === 'branch'
+            : c.path === path && c.stage !== 'branch',
+        )}
         reviewing={comments.length > 0}
         drafts={drafts.filter(d => d.path === path)}
         onStartDraft={d => review.startDraft(path, d)}
@@ -949,7 +1080,19 @@ export interface ReviewMenuProps {
   onSend: (summary: string) => void;
   onSelect: (comment: ReviewComment) => void;
   grouped?: boolean;
+  pr?: BranchPr | null;
+  defaultDestination?: 'agent' | 'github';
+  onPostPrReview?: (input: PostPrReviewInput) => Promise<PostPrReviewResult>;
 }
+
+const isDestination = (v: unknown): v is 'agent' | 'github' =>
+  v === 'agent' || v === 'github';
+
+const PR_EVENTS: {value: PrReviewEvent; label: string}[] = [
+  {value: 'COMMENT', label: 'Comment'},
+  {value: 'APPROVE', label: 'Approve'},
+  {value: 'REQUEST_CHANGES', label: 'Request changes'},
+];
 
 export function ReviewMenu({
   review,
@@ -957,11 +1100,28 @@ export function ReviewMenu({
   onSend,
   onSelect,
   grouped,
+  pr,
+  defaultDestination = 'agent',
+  onPostPrReview,
 }: ReviewMenuProps): ReactNode {
   const {threadId, comments, quotes} = review;
   const count = comments.length + quotes.length;
   const [open, setOpen] = useState(false);
   const [summary, setSummary] = useState('');
+  const canPostPr = Boolean(
+    pr && pr.state !== 'merged' && pr.state !== 'closed' && onPostPrReview,
+  );
+
+  const [savedDest, setSavedDest] = useStoredState<'agent' | 'github'>(
+    'n8n-loop:review-destination',
+    defaultDestination,
+    isDestination,
+  );
+
+  const dest: 'agent' | 'github' = canPostPr ? savedDest : 'agent';
+  const [event, setEvent] = useState<PrReviewEvent>('COMMENT');
+  const [posting, setPosting] = useState(false);
+  const [postError, setPostError] = useState<string | null>(null);
 
   const updateSummary = (text: string) => {
     setSummary(text);
@@ -984,10 +1144,48 @@ export function ReviewMenu({
   }, [comments]);
 
   const fileCount = new Set(comments.map(c => c.path)).size;
-  const canSend = !running && (count > 0 || summary.trim() !== '');
+  const canSendAgent = !running && (count > 0 || summary.trim() !== '');
+  const canPostGithub =
+    canPostPr &&
+    !posting &&
+    (event === 'APPROVE' || comments.length > 0 || summary.trim() !== '');
 
-  const send = () => {
-    if (!canSend) return;
+  const canSubmit = dest === 'github' ? canPostGithub : canSendAgent;
+
+  const submit = () => {
+    if (dest === 'github') {
+      if (!canPostGithub || !pr || !onPostPrReview) return;
+      setPosting(true);
+      setPostError(null);
+      void onPostPrReview({
+        prNumber: pr.number,
+        event,
+        body: summary.trim(),
+        comments: comments.map(c => ({
+          path: c.path,
+          side: c.side === 'old' ? 'LEFT' : 'RIGHT',
+          line: c.endLine,
+          ...(c.startLine < c.endLine ? {startLine: c.startLine} : {}),
+          body: c.text,
+        })),
+      })
+        .then(res => {
+          review.setComments([]);
+          updateSummary('');
+          setOpen(false);
+          notify(
+            res.url
+              ? `Posted review to PR #${pr.number}`
+              : `Submitted review on PR #${pr.number}`,
+          );
+        })
+        .catch(err => setPostError(ipcErrorMessage(err)))
+        .finally(() => setPosting(false));
+
+      return;
+    }
+
+    if (!canSendAgent) return;
     onSend(summary);
     updateSummary('');
     setOpen(false);
@@ -1035,6 +1233,72 @@ export function ReviewMenu({
                 {fileCount === 1 ? 'file' : 'files'}
               </span>
             </div>
+            {canPostPr && pr && (
+              <div className="border-b border-hairline px-3 py-2">
+                <div
+                  role="tablist"
+                  aria-label="Review destination"
+                  className="grid grid-cols-2 rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={dest === 'github'}
+                    onClick={() => {
+                      setSavedDest('github');
+                      setPostError(null);
+                    }}
+                    className={cn(
+                      'flex cursor-pointer items-center justify-center gap-1.5 rounded-[calc(var(--radius-control)-2px)] px-2 py-1 transition-colors',
+                      dest === 'github'
+                        ? 'bg-surface font-medium text-ink shadow-xs'
+                        : 'text-muted-ink hover:text-ink',
+                    )}
+                  >
+                    <GitPullRequestIcon size={12} />
+                    <span>GitHub PR #{pr.number}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={dest === 'agent'}
+                    onClick={() => {
+                      setSavedDest('agent');
+                      setPostError(null);
+                    }}
+                    className={cn(
+                      'flex cursor-pointer items-center justify-center gap-1.5 rounded-[calc(var(--radius-control)-2px)] px-2 py-1 transition-colors',
+                      dest === 'agent'
+                        ? 'bg-surface font-medium text-ink shadow-xs'
+                        : 'text-muted-ink hover:text-ink',
+                    )}
+                  >
+                    <SparklesIcon size={12} />
+                    <span>Local agent</span>
+                  </button>
+                </div>
+                {dest === 'github' && (
+                  <div className="mt-2 flex items-center gap-1">
+                    {PR_EVENTS.map(opt => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setEvent(opt.value)}
+                        className={cn(
+                          'flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-(--radius-sm) border px-2 py-1 text-[11.5px] transition-colors',
+                          event === opt.value
+                            ? 'border-hairline-strong bg-selected font-medium text-ink'
+                            : 'border-hairline bg-surface text-muted-ink hover:bg-floor-hover hover:text-ink',
+                        )}
+                      >
+                        {event === opt.value && <CheckIcon size={11} />}
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="max-h-48 overflow-y-auto px-1.5 py-1.5">
               {groups.map(({first, total}) => {
                 const parts = first.path.split('/');
@@ -1083,19 +1347,26 @@ export function ReviewMenu({
                   {quotes.length} from the thread
                 </div>
               )}
-              {running && (
+              {dest === 'agent' && running && (
                 <p className="px-2.5 py-1 type-caption text-muted-ink">
                   Send when the agent finishes working.
                 </p>
               )}
             </div>
+            {postError && (
+              <div className={cn(ERROR_BANNER, 'mx-3 mb-2')}>{postError}</div>
+            )}
             <div className="mx-3 mb-3 rounded-(--radius-sm) border border-hairline bg-surface transition-shadow focus-within:ring-1 focus-within:ring-hairline">
               <textarea
                 value={summary}
                 rows={2}
                 autoFocus
                 aria-label="Review note"
-                placeholder="Add a note for the agent…"
+                placeholder={
+                  dest === 'github' && pr
+                    ? `Leave a review summary on PR #${pr.number}…`
+                    : 'Add a note for the agent…'
+                }
                 className="block w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[12.5px] leading-[1.45] text-ink placeholder:text-muted-soft focus:outline-none"
                 onChange={e => updateSummary(e.target.value)}
                 onKeyDown={e => {
@@ -1106,7 +1377,7 @@ export function ReviewMenu({
 
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
-                    send();
+                    submit();
                   }
                 }}
               />
@@ -1122,8 +1393,16 @@ export function ReviewMenu({
                 >
                   Cancel
                 </Button>
-                <Button size="sm" disabled={!canSend} onClick={send}>
-                  Send to agent
+                <Button size="sm" disabled={!canSubmit} onClick={submit}>
+                  {posting && <LoaderIcon size={13} className="animate-spin" />}
+                  {dest === 'github' ? (
+                    <>
+                      <span>Post to GitHub</span>
+                      <ExternalLinkIcon size={12} />
+                    </>
+                  ) : (
+                    'Send to agent'
+                  )}
                 </Button>
               </div>
             </div>

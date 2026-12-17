@@ -106,6 +106,7 @@ const LOCAL_ONLY_PUSHES = [
   'newKey',
   'newTabKey',
   'settingsKey',
+  'tabKey',
   'navHistory',
   'browserChanged',
   'findShow',
