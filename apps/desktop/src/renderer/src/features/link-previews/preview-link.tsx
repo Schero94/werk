@@ -15,18 +15,18 @@ import {
   useState,
 } from 'react';
 
-import {host} from '@/lib/host';
-import {cn} from '@/lib/utils';
-
-import {SpinnerIcon} from './icons';
-import {githubPresenter} from './link-preview-github';
-import {linearPresenter} from './link-preview-linear';
-import {SourceIcon} from './source-icons';
+import {SpinnerIcon} from '@/components/icons';
+import {SourceIcon} from '@/components/source-icons';
 import {
   PreviewCard,
   PreviewCardContent,
   PreviewCardTrigger,
-} from './ui/preview-card';
+} from '@/components/ui/preview-card';
+import {host} from '@/lib/host';
+import {cn} from '@/lib/utils';
+
+import {githubPresenter} from './github';
+import {linearPresenter} from './linear';
 
 /**
  * How one connector's items show on the card. Every card has the same layout (the app's logo and the item's key, the

@@ -16,6 +16,7 @@ import ReactMarkdown, {
 } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
+import {PreviewLink} from '@/features/link-previews';
 import {kindOf, targetId} from '@/features/mentions/mention';
 import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
@@ -31,7 +32,6 @@ import {
   openableUrl,
   resolveMarkdownPaths,
 } from './file-paths';
-import {PreviewLink} from './link-preview';
 import {
   endsInOpenFence,
   type HastNode,

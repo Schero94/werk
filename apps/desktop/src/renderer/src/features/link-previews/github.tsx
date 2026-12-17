@@ -17,7 +17,7 @@ import {
 
 import {cn} from '@/lib/utils';
 
-import type {LinkPreviewPresenter} from './link-preview';
+import type {LinkPreviewPresenter} from './preview-link';
 
 interface Look {
   icon: LucideIcon;

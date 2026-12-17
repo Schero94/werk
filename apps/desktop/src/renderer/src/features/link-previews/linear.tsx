@@ -2,7 +2,7 @@ import type {LinearIssuePreview} from '@n8n-loop/protocol/host-api/link-preview'
 import type {WorkflowStatusType} from '@n8n-loop/protocol/host-api/workflow-status';
 import type {ReactElement} from 'react';
 
-import type {LinkPreviewPresenter} from './link-preview';
+import type {LinkPreviewPresenter} from './preview-link';
 
 /** A Linear issue's card: Linear's status ring and the team's own status name, then who has it, its priority and team. */
 export const linearPresenter: LinkPreviewPresenter<LinearIssuePreview> = {
