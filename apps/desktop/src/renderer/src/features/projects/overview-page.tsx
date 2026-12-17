@@ -158,7 +158,7 @@ function ThreadListRow({
                     <span aria-hidden className="shrink-0 text-muted-soft">
                       ·
                     </span>
-                    <ThreadPr pr={pr} inline />
+                    <ThreadPr pr={pr} />
                   </>
                 )}
               {importedFrom && (
@@ -447,7 +447,7 @@ export function OverviewPage({
               <ThreadListRow
                 key={t.id}
                 thread={t}
-                pr={t.worktreeId ? prs?.[t.worktreeId] : null}
+                pr={t.worktreeId ? prs[t.worktreeId] : null}
                 project={project}
                 localBranch={localBranch}
                 cloudBranch={cloudBranch}

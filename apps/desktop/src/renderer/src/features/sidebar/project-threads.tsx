@@ -47,11 +47,7 @@ import {
 } from './project-places';
 import {ProjectThreadRow} from './project-thread-row';
 import {useGitActions} from './use-git-actions';
-import {
-  ProjectPrs,
-  useWorktreePrs,
-  useWorktreeStatus,
-} from './use-worktree-status';
+import {useWorktreePrs, useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
 
 /** What a place's row says while a blocked change runs again with the go-ahead. */
@@ -136,6 +132,7 @@ export function ProjectThreads({
     open && !cloudHome && localStatus?.git === true && hasLocalWorktrees,
     signature,
     'local',
+    project.worktrees.map(w => w.id),
   );
 
   const hasCloudWorktrees = project.worktrees.some(
@@ -168,6 +165,7 @@ export function ProjectThreads({
       hasCloudWorktrees,
     signature,
     'cloud',
+    project.worktrees.map(w => w.id),
   );
 
   // The Linear issues the threads link to, read on the machines whose places show, like their pull requests.
@@ -197,12 +195,6 @@ export function ProjectThreads({
       ),
     }),
     [localIssues, cloudIssues, project.worktrees, threads],
-  );
-
-  // Every thread row reads its pull request from here: a new object on each render would re-render them all.
-  const projectPrs = useMemo(
-    () => ({...localPrs, ...cloudPrs}),
-    [localPrs, cloudPrs],
   );
 
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
@@ -619,11 +611,9 @@ export function ProjectThreads({
   return (
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
-      <ProjectPrs.Provider value={projectPrs}>
-        <ProjectIssuesContext.Provider value={issues}>
-          <div aria-busy={busy}>{nodes}</div>
-        </ProjectIssuesContext.Provider>
-      </ProjectPrs.Provider>
+      <ProjectIssuesContext.Provider value={issues}>
+        <div aria-busy={busy}>{nodes}</div>
+      </ProjectIssuesContext.Provider>
 
       {editingSecrets && (
         <CloudSecretsDialog

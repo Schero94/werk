@@ -715,6 +715,15 @@ export interface BranchPr {
   state: 'open' | 'draft' | 'merged' | 'closed';
   review?: 'approved' | 'changes' | 'awaiting';
   checks?: 'success' | 'failure' | 'pending';
+  /** How the latest run of each check on the head commit ended, when `gh` listed them (not for cloud lookups). */
+  checkCounts?: {
+    failed: number;
+    pending: number;
+    passed: number;
+    skipped: number;
+  };
+  /** The names of failed checks, at most a few, when `checkCounts` has failures. */
+  failedChecks?: string[];
   /** GitHub login of the PR author, when known. */
   author?: string;
   /** Base branch name the PR targets (e.g. `main`), when known. */

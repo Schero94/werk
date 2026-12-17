@@ -4,21 +4,12 @@ import type {
   ThreadSummary,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {
-  createContext,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {shareStructure} from '@/app/share-structure';
 import {host} from '@/lib/host';
-import {useThreadPrStatus} from '@/lib/thread-pr-status';
 
 type ThreadPrs = Record<string, BranchPr | null>;
-export const ProjectPrs = createContext<ThreadPrs>({});
 
 /** Aligned with `useGitState` and `useCheckoutGit` so turn-end bursts coalesce. */
 const REFRESH_DELAY_MS = 400;
@@ -55,13 +46,11 @@ function readCache<T>(key: string): T | null {
   }
 }
 
-export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs | null {
-  const enabled = useThreadPrStatus();
+export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs {
   const [prs, setPrs] = useState<ThreadPrs>({});
-  useRefreshThreadPrs(enabled ? shown : [], setPrs);
+  useRefreshThreadPrs(shown, setPrs);
 
   const cached = useMemo(() => {
-    if (!enabled) return {};
     const out: ThreadPrs = {};
     const seen = new Set<string>();
 
@@ -74,9 +63,9 @@ export function useThreadPrs(shown: ThreadSummary[]): ThreadPrs | null {
     }
 
     return out;
-  }, [enabled, shown]);
+  }, [shown]);
 
-  return enabled ? {...cached, ...prs} : null;
+  return {...cached, ...prs};
 }
 
 /** Slightly longer than the host's 60s per-branch cache so focus polls don't land inside the cache window. */
@@ -98,7 +87,7 @@ function watchPrs(load: () => Promise<void>, poll: boolean) {
 }
 
 /** Refresh only visible worktrees, one project at a time (the host parallelizes branches). */
-export function useRefreshThreadPrs(
+function useRefreshThreadPrs(
   shown: ThreadSummary[],
   setPrs: React.Dispatch<React.SetStateAction<Record<string, BranchPr | null>>>,
 ): void {
@@ -214,11 +203,17 @@ export function useWorktreePrs(
   enabled: boolean,
   signature: string,
   placement: Placement,
+  /** The project's worktrees now: a failed lookup keeps a worktree's last PR, a removed worktree's is dropped. */
+  ids: readonly string[],
 ): Record<string, BranchPr | null> {
-  const showPrStatus = useThreadPrStatus();
   const [prs, setPrs] = useState<Record<string, BranchPr | null>>(() =>
     cachedWorktreePrs(projectId, placement),
   );
+
+  const worktreeIds = useRef(ids);
+  useEffect(() => {
+    worktreeIds.current = ids;
+  });
 
   const latest = useRef(0);
   const load = useCallback(async () => {
@@ -228,10 +223,22 @@ export function useWorktreePrs(
       .catch(() => undefined);
 
     if (next && id === latest.current) {
-      // An answer that changed nothing keeps the object the places already drew from.
-      setPrs(prev => shareStructure(prev, next));
+      // The host leaves out worktrees whose lookup failed (offline, rate limited): keep what they showed, so a
+      // merged worktree doesn't leave Finished over a failed request. Worktrees since removed are left out for good.
+      const current = new Set(worktreeIds.current);
+      setPrs(prev => {
+        const kept = Object.fromEntries(
+          Object.entries(prev).filter(
+            ([wid]) => !(wid in next) && current.has(wid),
+          ),
+        );
 
-      saveWorktreePrs(projectId, placement, next);
+        const merged = {...kept, ...next};
+        const stable = shareStructure(prev, merged);
+        if (stable !== prev) saveWorktreePrs(projectId, placement, stable);
+
+        return stable;
+      });
     }
   }, [projectId, placement]);
 
@@ -254,8 +261,8 @@ export function useWorktreePrs(
   useEffect(() => {
     if (!enabled) return;
 
-    return watchPrs(load, showPrStatus);
-  }, [enabled, load, showPrStatus]);
+    return watchPrs(load, true);
+  }, [enabled, load]);
 
   return prs;
 }

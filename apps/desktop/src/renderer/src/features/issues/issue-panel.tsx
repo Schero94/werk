@@ -3,15 +3,7 @@ import type {
   LinearIssue,
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
-import {
-  ArrowUpRightIcon,
-  GitMergeIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  GitPullRequestIcon,
-  Link2OffIcon,
-  ReplaceIcon,
-} from 'lucide-react';
+import {ArrowUpRightIcon, Link2OffIcon, ReplaceIcon} from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
 import {MoreIcon} from '@/components/icons';
@@ -25,6 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {PrStateIcon} from '@/features/sidebar/pr-mark';
 import {cachedWorktreePrs} from '@/features/sidebar/use-worktree-status';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -281,17 +274,4 @@ function NoPriorityIcon() {
       ))}
     </svg>
   );
-}
-
-const PR_ICON = {
-  draft: {icon: GitPullRequestDraftIcon, tone: 'text-muted-soft'},
-  open: {icon: GitPullRequestIcon, tone: 'text-success-ink'},
-  merged: {icon: GitMergeIcon, tone: 'text-violet-500'},
-  closed: {icon: GitPullRequestClosedIcon, tone: 'text-danger'},
-} as const;
-
-function PrStateIcon({state}: {state: BranchPr['state']}) {
-  const {icon: Icon, tone} = PR_ICON[state];
-
-  return <Icon size={12} className={`shrink-0 ${tone}`} />;
 }

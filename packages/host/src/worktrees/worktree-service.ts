@@ -4,6 +4,7 @@ import {basename} from 'node:path';
 
 import type {
   BranchChoice,
+  BranchPr,
   BranchStatus,
   GitJob,
   Placement,
@@ -16,10 +17,10 @@ import type {AppContext} from '../app-context';
 import {type Handlers, ProjectNotFoundError} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {
-  branchPr,
-  branchPrFromGitHub,
   inspectPullRequest,
   listPullRequests,
+  lookUpBranchPr,
+  lookUpBranchPrFromGitHub,
   prMatchesCheckout,
 } from '../git/branch-pr';
 import {gitRoots, refreshWorktreeBranches} from '../git/branch-sync';
@@ -402,6 +403,18 @@ function synced(
 }
 
 /** A branch name from the first words of a message, e.g. `fix-the-login-redirect`; null when nothing usable is left. */
+/** Each worktree's pull request by id, leaving out those whose lookup couldn't tell, so readers keep what they had. */
+function told(
+  worktrees: readonly StoredWorktree[],
+  found: readonly (BranchPr | null | undefined)[],
+): Record<string, BranchPr | null> {
+  return Object.fromEntries(
+    worktrees.flatMap((w, i) =>
+      found[i] === undefined ? [] : [[w.id, found[i] ?? null]],
+    ),
+  );
+}
+
 function branchFromMessage(text: string): string | null {
   const words = text
     .toLowerCase()
@@ -1840,26 +1853,29 @@ export function worktreeService(ctx: AppContext) {
         const repo = w.repos[0];
         if (!repo?.branch || repo.branch === repo.baseBranch) return null;
 
-        const pr = await branchPrFromGitHub(slug, repo.branch, token).catch(
-          () => null,
-        );
+        const pr = await lookUpBranchPrFromGitHub(
+          slug,
+          repo.branch,
+          token,
+        ).catch(() => undefined);
+
+        if (pr === undefined) return undefined;
 
         return pr && prMatchesCheckout(pr, {worktreeCreatedAt: w.createdAt})
           ? pr
           : null;
       });
 
-      return Object.fromEntries(own.map((w, i) => [w.id, found[i] ?? null]));
+      return told(own, found);
     }
 
     const found = await mapLimit(own, STATUS_CONCURRENCY, async w => {
       const repo = w.repos[0];
       if (!repo?.branch || repo.branch === repo.baseBranch) return null;
 
-      const pr = await branchPr(repo.repoRoot, repo.branch);
+      const pr = await lookUpBranchPr(repo.repoRoot, repo.branch);
+      if (pr === undefined) return undefined;
       if (!pr) return null;
-      // The checkout's head only tells whether a pull request that ended is still this checkout's: an open one always
-      // is, so git isn't asked for it. This runs for every worktree on each window focus and turn end.
       const head =
         pr.state === 'open' || pr.state === 'draft'
           ? null
@@ -1874,7 +1890,7 @@ export function worktreeService(ctx: AppContext) {
         : null;
     });
 
-    return Object.fromEntries(own.map((w, i) => [w.id, found[i] ?? null]));
+    return told(own, found);
   };
 
   return {

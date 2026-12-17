@@ -39,7 +39,6 @@ import {
   subscribeTheme,
   themeMode,
 } from '@/lib/theme';
-import {setThreadPrStatus, useThreadPrStatus} from '@/lib/thread-pr-status';
 import {linkTarget, setLinkTarget} from '@/lib/transcript-links';
 import {cn} from '@/lib/utils';
 import {markExplicitWebSignOut} from '@/lib/web-session';
@@ -474,7 +473,6 @@ export function EditorTab({
   const picked = themes.find(t => t.id === themeId);
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
-  const showPrStatus = useThreadPrStatus();
   const showScratchpad = useRailScratchpad();
   const sendKey = useSendKey();
   const sendOptions = sendKeyOptions();
@@ -530,24 +528,6 @@ export function EditorTab({
               aria-label="Show Scratchpad in rail"
               checked={showScratchpad}
               onCheckedChange={setRailScratchpad}
-            />
-          </SettingsRow>
-        </SettingsCard>
-      </SettingsSection>
-
-      <SettingsSection
-        title="Thread lists"
-        hint="How threads appear in the sidebar and overview."
-      >
-        <SettingsCard>
-          <SettingsRow
-            title="Show PR status in thread lists"
-            description="Showing pull request status makes rows taller. Leave this off to keep rows compact."
-          >
-            <Switch
-              aria-label="Show PR status in thread lists"
-              checked={showPrStatus}
-              onCheckedChange={setThreadPrStatus}
             />
           </SettingsRow>
         </SettingsCard>

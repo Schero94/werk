@@ -13,7 +13,13 @@ const GH_TIMEOUT_MS = 10_000;
 /** The panel asks again after every commit and push; GitHub is asked at most this often per branch. */
 const CACHE_MS = 60_000;
 
-const cache = new Map<string, {at: number; pr: Promise<BranchPr | null>}>();
+/** A lookup's answer: the pull request, null when there is none, undefined when it couldn't be told. */
+type Lookup = Promise<BranchPr | null | undefined>;
+
+const cache = new Map<string, {at: number; pr: Lookup}>();
+
+const orNull = (lookup: Lookup): Promise<BranchPr | null> =>
+  lookup.then(pr => pr ?? null);
 
 /**
  * The pull request opened from `branch` in the repository at `root`, the newest when there were several, as the GitHub
@@ -23,6 +29,14 @@ export function branchPr(
   root: string,
   branch: string,
 ): Promise<BranchPr | null> {
+  return orNull(lookUpBranchPr(root, branch));
+}
+
+/**
+ * Like `branchPr`, but undefined when `gh` couldn't tell (offline, timed out, rate limited, not set up), so a reader
+ * that showed a PR before can keep it rather than take the failure for "no PR".
+ */
+export function lookUpBranchPr(root: string, branch: string): Lookup {
   const key = localKey(root, branch);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.pr;
@@ -45,7 +59,9 @@ export function cachedBranchPr(
   root: string,
   branch: string,
 ): Promise<BranchPr | null> | undefined {
-  return cache.get(localKey(root, branch))?.pr;
+  const hit = cache.get(localKey(root, branch));
+
+  return hit && orNull(hit.pr);
 }
 
 /** Like `cachedBranchPr`, for lookups made with `branchPrFromGitHub`. */
@@ -53,7 +69,9 @@ export function cachedBranchPrFromGitHub(
   slug: string,
   branch: string,
 ): Promise<BranchPr | null> | undefined {
-  return cache.get(gitHubKey(slug, branch))?.pr;
+  const hit = cache.get(gitHubKey(slug, branch));
+
+  return hit && orNull(hit.pr);
 }
 
 const BASE_GH_FIELDS =
@@ -81,15 +99,25 @@ function runGhPr(
   );
 }
 
-async function ghPr(root: string, branch: string): Promise<BranchPr | null> {
+/** What `gh pr view` says, and exits with an error, when the branch has no pull request. */
+const NO_PR = /no (open )?pull requests? found/i;
+
+/** A failed `gh` run's answer: none when it said there's no PR, otherwise it couldn't tell. */
+export const failedAnswer = (stderr: string) =>
+  NO_PR.test(stderr) ? null : undefined;
+
+async function ghPr(root: string, branch: string): Lookup {
   const full = await runGhPr(root, branch, FULL_GH_FIELDS);
   if (!full.failed) return full.pr;
 
   // Restricted tokens or older GitHub servers can reject optional review/check fields; keep the PR itself.
-  if (/statusCheckRollup|reviewDecision|not accessible/i.test(full.stderr))
-    return (await runGhPr(root, branch, BASE_GH_FIELDS)).pr;
+  if (/statusCheckRollup|reviewDecision|not accessible/i.test(full.stderr)) {
+    const base = await runGhPr(root, branch, BASE_GH_FIELDS);
 
-  return null;
+    return base.failed ? failedAnswer(base.stderr) : base.pr;
+  }
+
+  return failedAnswer(full.stderr);
 }
 
 /**
@@ -101,6 +129,15 @@ export function branchPrFromGitHub(
   branch: string,
   token: string,
 ): Promise<BranchPr | null> {
+  return orNull(lookUpBranchPrFromGitHub(slug, branch, token));
+}
+
+/** Like `branchPrFromGitHub`, but undefined when GitHub couldn't be asked, as `lookUpBranchPr` is. */
+export function lookUpBranchPrFromGitHub(
+  slug: string,
+  branch: string,
+  token: string,
+): Lookup {
   const key = gitHubKey(slug, branch);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.pr;
@@ -108,7 +145,7 @@ export function branchPrFromGitHub(
   const pr = fetchGitHubPr(slug, branch, token).then(result => {
     if (result.failed) cache.delete(key);
 
-    return result.pr;
+    return result.failed ? undefined : result.pr;
   });
 
   cache.set(key, {at: Date.now(), pr});
@@ -322,31 +359,61 @@ function latestChecks(checks: RollupEntry[]): RollupEntry[] {
   return [...unnamed, ...Array.from(byKey.values(), entry => entry.check)];
 }
 
-// gh pr view expands the rollup into individual CheckRuns and legacy StatusContexts.
-function checkState(checks: unknown): BranchPr['checks'] {
-  if (!Array.isArray(checks) || !checks.length) return undefined;
-  let pending = false;
+const FAILED = new Set([
+  'FAILURE',
+  'ERROR',
+  'TIMED_OUT',
+  'ACTION_REQUIRED',
+  'CANCELLED',
+  'STARTUP_FAILURE',
+]);
+
+const SKIPPED = new Set(['SKIPPED', 'NEUTRAL', 'STALE']);
+
+/** How many failed checks a PR names in its tooltip. */
+const FAILED_NAMES = 3;
+
+/** The overall CI state, how the latest run of each check ended, and the first failed checks' names. */
+function checkSummary(
+  checks: unknown,
+): Pick<BranchPr, 'checks' | 'checkCounts' | 'failedChecks'> {
+  if (!Array.isArray(checks) || !checks.length) return {};
+  const counts = {failed: 0, pending: 0, passed: 0, skipped: 0};
+  const failedChecks: string[] = [];
 
   for (const check of latestChecks(checks as RollupEntry[])) {
     const state = String(check.state || check.conclusion || check.status || '');
 
-    if (
-      [
-        'FAILURE',
-        'ERROR',
-        'TIMED_OUT',
-        'ACTION_REQUIRED',
-        'CANCELLED',
-        'STARTUP_FAILURE',
-      ].includes(state)
-    )
-      return 'failure';
-
-    if (!['SUCCESS', 'SKIPPED', 'NEUTRAL', 'STALE'].includes(state))
-      pending = true;
+    if (FAILED.has(state)) {
+      counts.failed++;
+      const name = checkName(check);
+      if (name && failedChecks.length < FAILED_NAMES) failedChecks.push(name);
+    } else if (state === 'SUCCESS') counts.passed++;
+    else if (SKIPPED.has(state)) counts.skipped++;
+    else counts.pending++;
   }
 
-  return pending ? 'pending' : 'success';
+  let state: BranchPr['checks'] = 'success';
+  if (counts.failed) state = 'failure';
+  else if (counts.pending) state = 'pending';
+
+  return {
+    checks: state,
+    checkCounts: counts,
+    ...(failedChecks.length && {failedChecks}),
+  };
+}
+
+function checkName(check: RollupEntry): string | null {
+  if (typeof check.name === 'string' && check.name) return check.name;
+  if (typeof check.context === 'string' && check.context) return check.context;
+
+  return null;
+}
+
+// gh pr view expands the rollup into individual CheckRuns and legacy StatusContexts.
+function checkState(checks: unknown): BranchPr['checks'] {
+  return checkSummary(checks).checks;
 }
 
 export function parsePr(json: string): BranchPr | null {
@@ -391,7 +458,7 @@ export function parsePr(json: string): BranchPr | null {
 
     const active = state === 'open' || state === 'draft';
     const review = active ? reviewState(raw.reviewDecision) : undefined;
-    const checks = active ? checkState(raw.statusCheckRollup) : undefined;
+    const checks = active ? checkSummary(raw.statusCheckRollup) : {};
 
     const author =
       typeof raw.author?.login === 'string' && raw.author.login
@@ -405,7 +472,7 @@ export function parsePr(json: string): BranchPr | null {
 
     return {
       ...(review && {review}),
-      ...(checks && {checks}),
+      ...checks,
       number: raw.number,
       title: raw.title,
       url: raw.url,
