@@ -26,8 +26,9 @@ const MAX_ENTRIES = 200;
 const FETCH_TIMEOUT_MS = 15_000;
 
 /**
- * Server states that get no card, so the link stays a plain link: an app the user hasn't signed in to, or turned off,
- * and one that failed. A hover doesn't restart a failed server; the next message to the model does.
+ * Server states in which the server isn't asked: an app the user hasn't signed in to, or turned off, and one that
+ * failed. The link stays a plain link, unless its resolver can read it another way. A hover doesn't restart a failed
+ * server; the next message to the model does.
  */
 const NO_CARD_STATES: ReadonlySet<string> = new Set([
   'disabled',
@@ -48,8 +49,9 @@ export class LinkPreviewService {
 
   private readonly pending = new Map<string, Promise<LinkPreviewResult>>();
 
+  /** `mcp` is undefined when MCP is off or overridden, with no connected apps to read from. */
   constructor(
-    private readonly mcp: () => LinkPreviewMcp,
+    private readonly mcp: () => LinkPreviewMcp | undefined,
     private readonly resolvers: Record<
       string,
       LinkPreviewResolver
@@ -64,19 +66,23 @@ export class LinkPreviewService {
     const resolver = match && this.resolvers[match.source];
     if (!match || !resolver) return {state: 'unsupported'};
 
-    const status = this.mcp().server(resolver.server);
+    const mcp = this.mcp();
+    const status = mcp?.server(resolver.server);
+    const usable =
+      status && !NO_CARD_STATES.has(status.state) ? mcp : undefined;
 
-    if (!status || NO_CARD_STATES.has(status.state))
-      return {state: 'unsupported'};
+    if (!usable && !resolver.standalone) return {state: 'unsupported'};
 
-    const id = `${match.source}:${match.key}`;
+    // An answer read without the server is kept apart from one read with it, so signing in to the app asks again
+    // instead of showing what was found without it, such as "not found" for a repo only the app can see.
+    const id = `${match.source}:${match.key}${usable ? '' : ':without-server'}`;
     const hit = this.cache.get(id);
     if (hit && this.now() - hit.at < TTL_MS) return hit.result;
 
     let request = this.pending.get(id);
 
     if (!request) {
-      request = this.load(id, resolver, match, url).finally(() =>
+      request = this.load(id, resolver, usable, match, url).finally(() =>
         this.pending.delete(id),
       );
 
@@ -89,6 +95,7 @@ export class LinkPreviewService {
   private async load(
     id: string,
     resolver: LinkPreviewResolver,
+    mcp: LinkPreviewMcp | undefined,
     match: LinkPreviewMatch,
     url: string,
   ): Promise<LinkPreviewResult> {
@@ -99,7 +106,7 @@ export class LinkPreviewService {
 
     try {
       outcome = await untilAborted(
-        resolver.fetch(this.mcp(), {...match, url}, timeout),
+        resolver.fetch(mcp, {...match, url}, timeout),
         timeout,
       );
     } catch (err) {
@@ -109,8 +116,10 @@ export class LinkPreviewService {
       };
     }
 
-    // A sign-in that ran out during the call gets no card either, as if the app had been signed out already.
-    if (outcome.state === 'needs-auth') return {state: 'unsupported'};
+    // A sign-in that ran out during the call gets no card either, as if the app had been signed out already; nor
+    // does an item with no way to read it.
+    if (outcome.state === 'needs-auth' || outcome.state === 'unsupported')
+      return {state: 'unsupported'};
 
     const result: LinkPreviewResult =
       outcome.state === 'ok' ? outcome : {...outcome, ...match};

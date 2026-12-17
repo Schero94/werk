@@ -64,8 +64,8 @@ const QUICK_ANSWER_MS = 150;
 
 /**
  * A link to an item in a connected app (a Linear issue, a GitHub issue or pull request) that shows the item's details
- * on hover. The details are only fetched once the card opens. When the app isn't connected or signed in no card shows,
- * and the link works as any other.
+ * on hover. The details are only fetched once the card opens. When the host has no way to read the item (the app isn't
+ * connected or signed in, and for GitHub no `gh` sign-in either) no card shows, and the link works as any other.
  *
  * `open` always follows Base UI's own choice, so its hover-out and Escape handling stay in charge; the card is held
  * back while the answer loads by hiding it, not by keeping it closed.
