@@ -32,6 +32,7 @@ import {
   openableUrl,
   resolveMarkdownPaths,
 } from './file-paths';
+import {LinkMenu} from './link-menu';
 import {
   endsInOpenFence,
   type HastNode,
@@ -142,9 +143,11 @@ function renderCode(
     // A web address put in backticks still opens, like a bare one; the browser gets it through the main process.
     if (openableUrl(text))
       return (
-        <a className={LINK} href={text} target="_blank" rel="noreferrer">
-          {code}
-        </a>
+        <LinkMenu href={text}>
+          <a className={LINK} href={text} target="_blank" rel="noreferrer">
+            {code}
+          </a>
+        </LinkMenu>
       );
 
     // A file path the agent mentions can be opened, once it's found in the project.
@@ -186,6 +189,7 @@ const MarkdownBaseContext = createContext<MarkdownBase | undefined>(undefined);
 // A link to a local file gets the file menu instead; one that isn't in the project is left as plain text.
 // A link to a thread opens it here, even one hidden from the sidebar (a bot's own background thread).
 // A link to an item in a connected app (a Linear issue, a GitHub issue or pull request) shows its details on hover.
+// Right-clicking a web or thread link offers to open it or copy its address (LinkMenu).
 function MarkdownLink({
   node: _node,
   className,
@@ -199,16 +203,18 @@ function MarkdownLink({
 
   if (thread) {
     return (
-      <a
-        className={cn(LINK, 'cursor-pointer', className)}
-        href={props.href}
-        onClick={e => {
-          e.preventDefault();
-          void host.openThread(thread);
-        }}
-      >
-        {props.children}
-      </a>
+      <LinkMenu href={props.href}>
+        <a
+          className={cn(LINK, 'cursor-pointer', className)}
+          href={props.href}
+          onClick={e => {
+            e.preventDefault();
+            void host.openThread(thread);
+          }}
+        >
+          {props.children}
+        </a>
+      </LinkMenu>
     );
   }
 
@@ -236,23 +242,27 @@ function MarkdownLink({
 
   if (preview && props.href)
     return (
-      <PreviewLink
-        className={cn(LINK, className)}
-        {...props}
-        href={props.href}
-        match={preview}
-        target="_blank"
-        rel="noreferrer"
-      />
+      <LinkMenu href={props.href}>
+        <PreviewLink
+          className={cn(LINK, className)}
+          {...props}
+          href={props.href}
+          match={preview}
+          target="_blank"
+          rel="noreferrer"
+        />
+      </LinkMenu>
     );
 
   return (
-    <a
-      className={cn(LINK, className)}
-      {...props}
-      target="_blank"
-      rel="noreferrer"
-    />
+    <LinkMenu href={props.href}>
+      <a
+        className={cn(LINK, className)}
+        {...props}
+        target="_blank"
+        rel="noreferrer"
+      />
+    </LinkMenu>
   );
 }
 

@@ -45,6 +45,23 @@ printf '# Notes\n\n- Keep **bold** and `code`.' | cmp - <(LC_ALL=en_US.UTF-8 pbp
 `cmp` exits 0 for an exact match. Check the system clipboard, not `navigator.clipboard.readText()`: Loop permits
 writes but not reads.
 
+Right-click a link in a reply and copy its address (`scripts/markdown-link.json`). This replaces the system clipboard.
+Start in a new thread:
+
+```sh
+pnpm loopctl model .agents/skills/verify-loop/scripts/markdown-link.json --task t
+pnpm loopctl send 'Show a link' --task t
+pnpm loopctl wait-settle --task t
+printf 'clipboard check' | pbcopy
+pnpm loopctl click link "release notes" --right --task t
+pnpm loopctl click menuitem "Copy link" --task t
+printf 'https://example.com/releases/v2?ref=loop' | cmp - <(pbpaste)
+```
+
+End state: the menu shows the URL, `Open link` and `Copy link`, and no Quote/Comment/Copy pill; then "Copied link"
+and the URL on the clipboard. (macOS selects a link's text on right-click; without the link menu the pill's Copy
+copied that text.)
+
 ask_user (`scripts/ask-user.json`):
 
 ```sh
