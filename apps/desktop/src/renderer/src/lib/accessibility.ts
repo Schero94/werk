@@ -2,7 +2,7 @@ import {useSyncExternalStore} from 'react';
 
 const KEY = 'rokura:accessibility';
 const CONTRAST_STYLE_ID = 'accessibility-contrast';
-/** Unlayered, so Increase contrast overrides tokens set by unlayered `#user-theme` styles and Tailwind utilities. */
+/** Unlayered, so Increase contrast overrides tokens set by unlayered `#user-theme` styles. */
 const CONTRAST_CSS = `
 :root[data-increased-contrast] {
   --color-prose: var(--color-ink);
@@ -20,13 +20,8 @@ const CONTRAST_CSS = `
   --color-floor: var(--floor-solid);
 }
 
-:root[data-increased-contrast] [aria-current='page'],
-:root[data-increased-contrast] [aria-selected='true'] {
-  box-shadow: inset 0 -2px var(--color-ink);
-}
-
-:root[data-increased-contrast] ::-webkit-scrollbar-thumb {
-  background-color: var(--color-hairline);
+:root[data-increased-contrast].dark [data-slot='switch-thumb']:not([data-checked]) {
+  background-color: var(--color-canvas);
 }
 `;
 

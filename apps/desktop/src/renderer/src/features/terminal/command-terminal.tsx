@@ -216,13 +216,17 @@ export function CommandTerminal({
 
   useEffect(() => {
     const el = host.current!;
+    const look = terminalLook();
     const t = new Terminal({
-      ...terminalLook(),
+      ...look,
       rows: MAX_ROWS,
       disableStdin: true,
       convertEol: true,
       cursorBlink: false,
-      minimumContrastRatio: increasedContrast() ? 7 : 1,
+      minimumContrastRatio: Math.max(
+        increasedContrast() ? 7 : 1,
+        look.minimumContrastRatio,
+      ),
       screenReaderMode: screenReaderEnabled(),
       cursorInactiveStyle: 'none',
       scrollback: 5_000,
@@ -276,11 +280,16 @@ export function CommandTerminal({
       t.options.fontFamily = next.fontFamily;
       t.options.fontSize = next.fontSize;
       t.options.lineHeight = next.lineHeight;
+      t.options.minimumContrastRatio = Math.max(
+        increasedContrast() ? 7 : 1,
+        next.minimumContrastRatio,
+      );
+
       if (metricsChanged) refit(t, fit);
     };
 
     const offAccessibility = subscribeAccessibility(() => {
-      t.options.minimumContrastRatio = increasedContrast() ? 7 : 1;
+      applyLook();
       t.options.screenReaderMode = screenReaderEnabled();
     });
 
