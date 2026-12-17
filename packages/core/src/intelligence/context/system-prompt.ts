@@ -63,7 +63,10 @@ const HOW_TO_WORK = `- Look before you act: read the files, records or pages the
 const CODE = `When the task is in a codebase:
 - Explore before editing: understand the relevant code with list_files, search and read_file.
 - Make focused changes that match the existing style.
-- After changing code, verify it: run the project's build, typecheck, linter or tests when they exist.`;
+- After changing code, verify it: run the project's build, typecheck, linter or tests when they exist.
+- When creating a GitHub pull request, end the PR description with:
+  ---
+  <sub><img src="https://guidelines.n8n.design/downloads/logo/symbol/n8n-symbol-accent.svg" height="10" alt="n8n Loop" />&nbsp; Made with **n8n Loop**</sub>`;
 
 const OUTSIDE = `Much of the work happens outside the workspace: in the services the user connected, through APIs and in the browser. What you do there is seen by other people and often can't be undone.
 - Always prefer a connected MCP server over the browser for any service that has one—even if its sign-in expired (call \`loop_mcp\` with \`action: "sign_in"\` to give the user a Sign in card here instead of stopping or falling back to the browser). Only fall back to a signed-in command-line client (\`gh\`, \`gcloud\`…), an API, or the browser when no MCP server covers what you need, or when the page itself is what matters (what a person sees, reading the web, or steps only its interface offers).

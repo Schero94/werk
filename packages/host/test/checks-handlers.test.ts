@@ -14,6 +14,7 @@ import {tmpdir} from 'node:os';
 import {delimiter, join} from 'node:path';
 import {test} from 'node:test';
 
+import {appendPrFooter} from '../src/handlers/checks-gh.ts';
 import {createHost} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
@@ -144,7 +145,16 @@ test('each pull request action runs in the place’s checkout and names the repo
   const actions: [() => unknown, string[]][] = [
     [
       () => h.createPullRequest(feat, {title: 'T', body: 'B', base: 'main'}),
-      ['pr', 'create', '--title', 'T', '--body', 'B', '--base', 'main'],
+      [
+        'pr',
+        'create',
+        '--title',
+        'T',
+        '--body',
+        appendPrFooter('B'),
+        '--base',
+        'main',
+      ],
     ],
     [
       () => h.postPrComment(feat, url, 'hi'),
