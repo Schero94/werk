@@ -58,6 +58,8 @@ import {isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
   ChangesBar,
+  type ChangesScopeMode,
+  CompareBase,
   fileChanges,
   formatReview,
   getReviewDrafts,
@@ -66,6 +68,8 @@ import {
   fileStatus,
   GuideNav,
   type ReviewMode,
+  useBranchLog,
+  useBranchPr,
   useFileDiffs,
   useGitState,
   useIndex,
@@ -197,7 +201,7 @@ import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {focusComposerIn, paneContentOf} from '@/lib/focus';
-import {useLatest} from '@/lib/hooks';
+import {useLatest, useStableCallback} from '@/lib/hooks';
 import {
   host,
   local as localApi,
@@ -243,6 +247,7 @@ import {
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
 import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
+import {shareStructure} from './share-structure';
 import {type TabSlot, ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
@@ -423,12 +428,10 @@ export function App() {
   const [isSidebarOpen, toggleSidebarIn] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
   const railNames = useRailNames();
-  const windowWidth = useWindowWidth();
   const railWidth = railNames ? 72 : 56;
-  const sidebarDrawnWidth = fitSidebarWidth(
-    sidebarWidth.width,
-    windowWidth,
-    railWidth,
+  // Read from the window as fitted, so a resize re-renders the app only while it narrows the sidebar.
+  const sidebarDrawnWidth = useWindowWidth(windowWidth =>
+    fitSidebarWidth(sidebarWidth.width, windowWidth, railWidth),
   );
 
   // The editor-style panel on the page's right: the project's files, agent sessions, source control, checks and ports.
@@ -460,9 +463,8 @@ export function App() {
 
   const panelHeight = usePanelHeight();
   // The page under the window bar (h-10) and above the card's bottom margin (mb-2).
-  const panelDrawnHeight = fitPanelHeight(
-    panelHeight.width,
-    useWindowHeight() - 48,
+  const panelDrawnHeight = useWindowHeight(windowHeight =>
+    fitPanelHeight(panelHeight.width, windowHeight - 48),
   );
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
@@ -498,6 +500,17 @@ export function App() {
     setPanelOpen(before.open);
     setPanelTab(before.tab);
   }, [showChanges, setPanelOpen, setPanelTab]);
+
+  const [savedChangesScope, setSavedChangesScope] =
+    useStoredState<ChangesScopeMode>(
+      'n8n-loop:changes-scope',
+      'uncommitted',
+      (v): v is ChangesScopeMode => v === 'uncommitted' || v === 'branch',
+    );
+
+  const [changesCompareBase, setChangesCompareBase] = useStoredState<
+    string | null
+  >('n8n-loop:changes-compare-base', null, isNullableString);
 
   const openChanges = () => {
     openPage({kind: 'changes'});
@@ -588,6 +601,58 @@ export function App() {
 
   const allBotPeers = useMemo(() => botPeers(botsView), [botsView]);
   const botProjectIds = useBotProjectIds(botsView);
+  // Bots' places and conversations live under Bots, not in the project lists. Kept from one render to the next, so the
+  // sidebar's lists re-render when the workspace changes and not with every update of the transcript.
+  const listed = useMemo(
+    () =>
+      !workspace || botProjectIds.size === 0
+        ? workspace
+        : {
+            ...workspace,
+            projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
+            threads: workspace.threads.filter(
+              t => !botProjectIds.has(t.projectId),
+            ),
+          },
+    [workspace, botProjectIds],
+  );
+
+  // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or project as open.
+  const listedCovered = useMemo(
+    () =>
+      listed && {
+        ...listed,
+        activeProjectId: null,
+        activeThreadId: null,
+        overview: false,
+        board: false,
+      },
+    [listed],
+  );
+
+  // Each project's threads, for the dot on its rail icon, and the bots' own. Reviews live inside the thread they
+  // review, and a bot's own threads in its conversation. Made again only when the threads change, so the rail and the
+  // Bots section keep theirs from one render to the next.
+  const threadLists = useMemo(() => {
+    const byProject = new Map<string, ThreadSummary[]>();
+    const ofBots: ThreadSummary[] = [];
+
+    for (const t of workspace?.threads ?? []) {
+      if (t.archivedAt || t.reviewOf || t.privateTo) continue;
+
+      if (botProjectIds.has(t.projectId)) {
+        ofBots.push(t);
+        continue;
+      }
+
+      const list = byProject.get(t.projectId);
+      if (list) list.push(t);
+      else byProject.set(t.projectId, [t]);
+    }
+
+    return {threadsByProject: byProject, botThreads: ofBots};
+  }, [workspace?.threads, botProjectIds]);
+
   const draftPlace = useMemo(
     () =>
       session?.projectId && !session.threadId
@@ -625,7 +690,9 @@ export function App() {
 
       return sendMessage(...args);
     },
-    [session, blankKey, sendMessage],
+    // By the thread and not the whole session: that one is made again with each model call (its spend), and every
+    // tool row and file link of the transcript reads what this is part of.
+    [session?.threadId, blankKey, sendMessage],
   );
 
   /** Sends a prompt to the agent, or always queues it behind the running turn (never steering or interrupting). */
@@ -835,9 +902,10 @@ export function App() {
     [newArtifactSplit, pickingNew, tabs.order],
   );
 
+  const goneTab = tabs.gone;
   const tabGoneWithNew = useCallback(
-    (id: string) => id === NEW_ARTIFACT_TAB || tabs.gone(id),
-    [tabs],
+    (id: string) => id === NEW_ARTIFACT_TAB || goneTab(id),
+    [goneTab],
   );
 
   // The thread area's panes: the chat and the tabs can sit side by side or stacked, each pane with its own strip. The
@@ -1088,10 +1156,13 @@ export function App() {
     ],
   );
 
+  // A subagent that edited a file changes its item with each later tool call, to the same list of changes: that keeps
+  // the list the panel and the changes bar already drew from.
   const allChanges = useItemsDerived(
     transcript.items,
     touchesFiles,
     fileChanges,
+    shareStructure,
   );
 
   // Open files check whether they changed under them each time the agent edits a file, and when a turn ends (a
@@ -1195,17 +1266,84 @@ export function App() {
     ? mobileToolsOpen && activePanelTab === 'changes'
     : panelOpen && activePanelTab === 'changes';
 
+  const changesPageOpen = view.page.kind === 'changes';
+  const branchCheckoutKey = gitAt
+    ? typeof gitAt === 'string'
+      ? `thread:${gitAt}`
+      : `place:${gitAt.projectId}:${gitAt.worktreeId ?? ''}`
+    : null;
+
+  const branchLog = useBranchLog(
+    gitAt,
+    git,
+    changesCompareBase,
+    changes,
+    branchCheckoutKey,
+    changesPageOpen || sourceControlOpen,
+  );
+
+  const branchPr = useBranchPr(
+    readOnlyLocal ? null : (session?.threadId ?? null),
+    branchLog?.branch ?? null,
+    git.version,
+    branchCheckoutKey,
+    changesPageOpen,
+  );
+
+  const branchChanges = useMemo(
+    () =>
+      (branchLog?.files ?? []).map(f => ({
+        path: f.path,
+        additions: f.lines?.additions ?? 0,
+        deletions: f.lines?.deletions ?? 0,
+        hunks: [],
+        written: false,
+      })),
+    [branchLog?.files],
+  );
+
+  const effectiveChangesScope: ChangesScopeMode = !changesPageOpen
+    ? 'uncommitted'
+    : savedChangesScope === 'branch'
+      ? branchLog !== null &&
+        branchChanges.length === 0 &&
+        pageChanges.length > 0
+        ? 'uncommitted'
+        : 'branch'
+      : pageChanges.length === 0 && branchChanges.length > 0
+        ? 'branch'
+        : 'uncommitted';
+
+  const activeReviewChanges =
+    effectiveChangesScope === 'branch' ? branchChanges : pageChanges;
+
+  const activeDiffScope = useMemo(
+    () =>
+      effectiveChangesScope === 'branch' && branchLog?.base
+        ? {stage: 'branch' as const, base: branchLog.base}
+        : undefined,
+    [effectiveChangesScope, branchLog?.base],
+  );
+
   const diffs = useFileDiffs(
     readOnlyLocal ? null : (session?.threadId ?? null),
-    pageChanges,
+    activeReviewChanges,
     git.version,
-    view.page.kind === 'changes' || sourceControlOpen,
+    changesPageOpen || sourceControlOpen,
+    activeDiffScope,
   );
 
   const reviewState = useReview(
     session?.threadId ?? null,
     diffs,
-    useMemo(() => changes.map(c => c.path), [changes]),
+    useMemo(
+      () =>
+        (effectiveChangesScope === 'branch' ? branchChanges : changes).map(
+          c => c.path,
+        ),
+      [effectiveChangesScope, branchChanges, changes],
+    ),
+    activeDiffScope,
   );
 
   const review = reviewState.comments;
@@ -1301,7 +1439,7 @@ export function App() {
     split(edge: 'right' | 'bottom'): void;
     settings(): void;
     cycleTab(step: 1 | -1): void;
-    pickTab(n: number | 'last'): void;
+    pickWorkspace(n: number): void;
     panel(action: PanelShortcut): boolean;
   }>({
     toggleTerminal: () => {},
@@ -1311,7 +1449,7 @@ export function App() {
     split: () => {},
     settings: () => {},
     cycleTab: () => {},
-    pickTab: () => {},
+    pickWorkspace: () => {},
     panel: () => false,
   });
 
@@ -1335,8 +1473,11 @@ export function App() {
       keys.current.split(edge);
     },
     onSettingsKey: () => keys.current.settings(),
-    onCycleTab: step => keys.current.cycleTab(step),
-    onPickTab: n => keys.current.pickTab(n),
+    onCycleTab: step => {
+      flushSync(followFrame);
+      keys.current.cycleTab(step);
+    },
+    onPickWorkspace: n => keys.current.pickWorkspace(n),
   });
 
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
@@ -1535,10 +1676,38 @@ export function App() {
     [setActiveTabId, openFileTab, openInSplit, isFileTabDirty],
   );
 
-  const onViewAllChanges = useCallback(
-    () => openPage({kind: 'changes', all: true}),
-    [openPage],
-  );
+  const onViewAllChanges = useCallback(() => {
+    setSavedChangesScope('uncommitted');
+    openPage({kind: 'changes', all: true});
+  }, [openPage, setSavedChangesScope]);
+
+  const onReviewBranch = useStableCallback((base?: string) => {
+    if (base) setChangesCompareBase(base);
+    setSavedChangesScope('branch');
+
+    if (!session?.threadId && currentProject) {
+      const label = branchLog?.branch
+        ? `Review ${branchLog.branch}`
+        : 'Code review';
+
+      void host
+        .createReviewThread(
+          currentProject.id,
+          placeWorktreeId ?? undefined,
+          label,
+        )
+        .then(id => {
+          openReviews.current.set(id, {mode: 'files', behind: false});
+          openPage({kind: 'changes'});
+          showPanelForReview();
+        });
+
+      return;
+    }
+
+    openPage({kind: 'changes'});
+    showPanelForReview();
+  });
 
   const onAskAgentText = useCallback(
     (text: string) => {
@@ -1579,6 +1748,11 @@ export function App() {
 
   const localPlace = cloudHere ? null : place;
   const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
+  // With one identity, or the panel's memoized contents would be made again on every render; it calls the function
+  // this render defines further down.
+  const onOpenConflicts = useStableCallback((target: Place) =>
+    openConflicts(target),
+  );
 
   const {panelContents, rightPanelHeader, rightPanelTabs} = useRightPanel({
     explorerKey,
@@ -1619,8 +1793,9 @@ export function App() {
     projectWorktrees,
     onOpenDiffFile,
     onViewAllChanges,
+    onReviewBranch,
     onAskAgentText,
-    onOpenConflicts: target => openConflicts(target),
+    onOpenConflicts,
     onOpenPortUrl,
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
@@ -1662,34 +1837,15 @@ export function App() {
   // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
 
-  // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or
-  // project as open.
-  // Bots' places and conversations live under Bots, not in the project lists.
-  const listedWorkspace =
-    botProjectIds.size === 0
-      ? workspace
-      : {
-          ...workspace,
-          projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
-          threads: workspace.threads.filter(
-            t => !botProjectIds.has(t.projectId),
-          ),
-        };
-
+  const listedWorkspace = listed ?? workspace;
   const activeIsBot = Boolean(
     workspace.activeProjectId && botProjectIds.has(workspace.activeProjectId),
   );
 
   const sidebarWorkspace =
-    hubPage || showingUsage || editingProject === null || activeIsBot
-      ? {
-          ...listedWorkspace,
-          activeProjectId: null,
-          activeThreadId: null,
-          overview: false,
-          board: false,
-        }
-      : listedWorkspace;
+    (hubPage || showingUsage || editingProject === null || activeIsBot
+      ? listedCovered
+      : listed) ?? workspace;
 
   // The conflicts page belongs to one checkout, and shows while that checkout is in view.
   const conflictsOpen =
@@ -1703,7 +1859,9 @@ export function App() {
   const changesOpen =
     showingThreadArea &&
     showChanges &&
-    pageChanges.length > 0 &&
+    (pageChanges.length > 0 ||
+      branchChanges.length > 0 ||
+      (effectiveChangesScope === 'branch' && branchLog === null)) &&
     Boolean(session.threadId);
 
   // An open page shows when it's the one in front and the chat wasn't brought in front of it; it stays a tab either way.
@@ -1784,24 +1942,7 @@ export function App() {
     return hasItems ? 'transcript' : 'new-thread';
   })();
 
-  // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review, and a bot's own
-  // threads in its conversation.
-  const threadsByProject = new Map<string, ThreadSummary[]>();
-
-  const botThreads: ThreadSummary[] = [];
-
-  for (const t of workspace.threads) {
-    if (t.archivedAt || t.reviewOf || t.privateTo) continue;
-
-    if (botProjectIds.has(t.projectId)) {
-      botThreads.push(t);
-      continue;
-    }
-
-    const list = threadsByProject.get(t.projectId);
-    if (list) list.push(t);
-    else threadsByProject.set(t.projectId, [t]);
-  }
+  const {threadsByProject, botThreads} = threadLists;
 
   // The bot whose conversation is open, if one is.
   const openBotOf =
@@ -2154,10 +2295,11 @@ export function App() {
       const at = Math.max(0, everyStop.indexOf(frontStop));
       goToStop(everyStop[(at + step + everyStop.length) % everyStop.length]!);
     },
-    pickTab: n => {
-      if (!showingStrip) return;
-      const stop = n === 'last' ? everyStop.at(-1) : everyStop[n - 1];
-      if (stop) goToStop(stop);
+    pickWorkspace: n => {
+      const target = listedWorkspace.projects[n - 1];
+      if (!target) return;
+      column.openProject(target.id);
+      dispatch({type: 'leave'});
     },
     panel: action => {
       // Not in a bot's conversation, which has no files panel.
@@ -2925,7 +3067,7 @@ export function App() {
           }
         : undefined,
       openChanges:
-        session.threadId && changes.length > 0
+        session.threadId && (changes.length > 0 || branchChanges.length > 0)
           ? () => {
               toThread();
               openChanges();
@@ -2934,6 +3076,10 @@ export function App() {
       openBots,
       toggleTerminal:
         project && shells ? () => keys.current.toggleTerminal() : undefined,
+      cycleTab:
+        showingStrip && everyStop.length > 1
+          ? step => keys.current.cycleTab(step)
+          : undefined,
       newThread:
         project && !botProjectIds.has(project.id)
           ? () => {
@@ -3217,8 +3363,8 @@ export function App() {
 
   // The strip of the pane with the focus: closing its stop in front goes back to one of these.
   const stops = stopsOf(panes.panes.find(p => p.id === panes.focus));
-  // Every pane's strip, one after another as the panes are laid out, for the keys that move along the tabs:
-  // Ctrl+Tab goes on from a pane's last tab to the next pane's first, and Cmd+1 to 9 count across them all.
+  // Every pane's strip, one after another as the panes are laid out, for the keys that step along the tabs
+  // (Ctrl+Tab / Cmd+Shift+[ / ] continue from a pane's last tab to the next pane's first).
   const everyStop = panes.panes.flatMap(stopsOf);
 
   const frontStop =
@@ -3250,6 +3396,15 @@ export function App() {
 
   const goToStop = (stop: string) => {
     const page = threadPages.find(p => p.id === stop);
+
+    if (
+      (stop === CHAT || page) &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.closest('.xterm')
+    ) {
+      document.activeElement.blur();
+    }
+
     if (stop === CHAT) toChat();
     else if (page) page.show();
     else selectTab(stop);
@@ -3550,11 +3705,33 @@ export function App() {
                   artifacts={artifacts}
                   review={{
                     diffs,
-                    changes: pageChanges,
+                    changes: activeReviewChanges,
                     menu: reviewMenu,
                     git,
                     mode: reviewMode,
                     onMode: setReviewMode,
+                    scope: {
+                      mode: effectiveChangesScope,
+                      onMode: setSavedChangesScope,
+                      uncommittedCount: pageChanges.length,
+                      branchCount: branchChanges.length,
+                      baseLabel: branchLog?.base ?? undefined,
+                      basePicker:
+                        place && branchLog ? (
+                          <CompareBase
+                            projectId={place.projectId}
+                            placement={cloudHere ? 'cloud' : 'local'}
+                            log={branchLog}
+                            value={changesCompareBase}
+                            onChange={setChangesCompareBase}
+                          />
+                        ) : undefined,
+                      pr: branchPr,
+                      onPostPrReview:
+                        session.threadId && !readOnlyLocal
+                          ? input => host.postPrReview(session.threadId!, input)
+                          : undefined,
+                    },
                   }}
                   threadContext={threadContext}
                   running={transcript.running}
@@ -4105,7 +4282,7 @@ export function App() {
                               files: (
                                 <GuideNav
                                   review={reviewState}
-                                  changes={changes}
+                                  changes={activeReviewChanges}
                                   diffs={diffs}
                                   onSelect={scrollToFile}
                                 />

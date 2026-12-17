@@ -3,12 +3,13 @@ import {existsSync, mkdirSync, readFileSync} from 'node:fs';
 import {createServer, type Server} from 'node:http';
 import path from 'node:path';
 
-import type {OAuthClientProvider} from '@modelcontextprotocol/sdk/client/auth.js';
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
+  OAuthClientProvider,
+  OAuthDiscoveryState,
   OAuthTokens,
-} from '@modelcontextprotocol/sdk/shared/auth.js';
+} from '@modelcontextprotocol/client';
 import {writeFileAtomic} from '@n8n-loop/core';
 import {
   DESKTOP_OAUTH_REDIRECT_URI,
@@ -121,6 +122,7 @@ export interface PresetClient {
  */
 export class OAuthProvider implements OAuthClientProvider {
   private verifier = '';
+  private discovery?: OAuthDiscoveryState;
   readonly stateValue = randomBytes(16).toString('hex');
 
   constructor(
@@ -217,6 +219,15 @@ export class OAuthProvider implements OAuthClientProvider {
     this.onAuthorize?.(url);
   }
 
+  // Bind the callback to the issuer discovered for this sign-in, like the PKCE verifier.
+  saveDiscoveryState(state: OAuthDiscoveryState): void {
+    this.discovery = state;
+  }
+
+  discoveryState(): OAuthDiscoveryState | undefined {
+    return this.discovery;
+  }
+
   saveCodeVerifier(verifier: string): void {
     this.verifier = verifier;
   }
@@ -243,7 +254,8 @@ export class OAuthProvider implements OAuthClientProvider {
       clearRefreshCache(this.store, this.key);
     }
 
-    if (scope === 'verifier') this.verifier = '';
+    if (scope === 'all' || scope === 'verifier') this.verifier = '';
+    if (scope === 'all' || scope === 'discovery') this.discovery = undefined;
   }
 
   private load(): Saved {
@@ -638,12 +650,21 @@ export interface OAuthCallbackReservation {
   release(): void;
 }
 
+interface OAuthResponse {
+  code: string;
+  iss?: string;
+}
+
 /** Where the user's browser returns after signing in to an MCP server, carrying the authorization code. */
 export interface OAuthCallback {
   /** Reserves the redirect URI registered with the OAuth server; the callback stays available until the reservation is released. */
   reserve(): Promise<OAuthCallbackReservation>;
-  /** Resolves with the authorization code for the sign-in started with `state`. */
-  wait(state: string, timeoutMs: number, signal?: AbortSignal): Promise<string>;
+  /** Returns the code and optional RFC 9207 issuer for the SDK to verify. */
+  wait(
+    state: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<OAuthResponse>;
   /** Cancels any pending sign-ins and releases resources. */
   close(): void;
 }
@@ -655,7 +676,7 @@ export interface OAuthCallback {
 export class ExternalOAuthCallback implements OAuthCallback {
   private readonly waiting = new Map<
     string,
-    {resolve: (code: string) => void; reject: (err: Error) => void}
+    {resolve: (response: OAuthResponse) => void; reject: (err: Error) => void}
   >();
 
   constructor(private readonly redirectUrl: string) {}
@@ -668,7 +689,7 @@ export class ExternalOAuthCallback implements OAuthCallback {
     state: string,
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<OAuthResponse> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(cancelledError());
 
@@ -687,10 +708,10 @@ export class ExternalOAuthCallback implements OAuthCallback {
       signal?.addEventListener('abort', onAbort, {once: true});
 
       this.waiting.set(state, {
-        resolve: code => {
+        resolve: response => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
-          resolve(code);
+          resolve(response);
         },
         reject: err => {
           clearTimeout(timer);
@@ -714,7 +735,7 @@ export class ExternalOAuthCallback implements OAuthCallback {
     const code = params.get('code');
     const error = params.get('error_description') ?? params.get('error');
 
-    if (code) pending.resolve(code);
+    if (code) pending.resolve({code, iss: params.get('iss') ?? undefined});
     else
       pending.reject(
         new Error(
@@ -751,7 +772,7 @@ export class OAuthCallbackServer implements OAuthCallback {
   private readonly reservations = new Set<object>();
   private readonly waiting = new Map<
     string,
-    {resolve: (code: string) => void; reject: (err: Error) => void}
+    {resolve: (response: OAuthResponse) => void; reject: (err: Error) => void}
   >();
 
   /** Reserves the redirect URL, starting the server if it isn't running; it stays open until every reservation is released and no sign-in is waiting. */
@@ -782,7 +803,7 @@ export class OAuthCallbackServer implements OAuthCallback {
     state: string,
     timeoutMs: number,
     signal?: AbortSignal,
-  ): Promise<string> {
+  ): Promise<OAuthResponse> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(cancelledError());
 
@@ -801,10 +822,10 @@ export class OAuthCallbackServer implements OAuthCallback {
       signal?.addEventListener('abort', onAbort, {once: true});
 
       this.waiting.set(state, {
-        resolve: code => {
+        resolve: response => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
-          resolve(code);
+          resolve(response);
         },
         reject: err => {
           clearTimeout(timer);
@@ -868,7 +889,8 @@ export class OAuthCallbackServer implements OAuthCallback {
         );
 
       this.finish(state);
-      if (code) pending.resolve(code);
+      if (code)
+        pending.resolve({code, iss: url.searchParams.get('iss') ?? undefined});
       else
         pending.reject(
           new Error(

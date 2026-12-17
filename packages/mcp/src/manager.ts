@@ -1,19 +1,15 @@
 import {
+  type CallToolResult,
+  Client,
   type OAuthClientProvider,
-  UnauthorizedError,
-} from '@modelcontextprotocol/sdk/client/auth.js';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {SSEClientTransport} from '@modelcontextprotocol/sdk/client/sse.js';
-import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {
+  SdkHttpError,
+  SSEClientTransport,
   StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js';
-import type {
-  CallToolResult,
-  Tool as McpToolInfo,
-} from '@modelcontextprotocol/sdk/types.js';
+  type Tool as McpToolInfo,
+  type Transport,
+  UnauthorizedError,
+} from '@modelcontextprotocol/client';
+import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {
   decideMcp,
   fail,
@@ -338,7 +334,7 @@ export class McpManager {
       }
 
       conn.client = client;
-      conn.tools = await listAllTools(client);
+      conn.tools = (await client.listTools()).tools;
       conn.skillsExtension = supportsSkillsExtension(client);
 
       if (conn.skillsExtension) {
@@ -392,7 +388,14 @@ export class McpManager {
 async function connectClient(transport: Transport): Promise<Client> {
   const client = new Client(
     {name: 'rokura', version: '0.1.0'},
-    {capabilities: {extensions: {[SKILLS_EXTENSION_ID]: {}}}},
+    {
+      capabilities: {extensions: {[SKILLS_EXTENSION_ID]: {}}},
+      // Auto-probing stdio would start the command twice.
+      versionNegotiation:
+        transport instanceof StreamableHTTPClientTransport
+          ? {mode: 'auto'}
+          : undefined,
+    },
   );
 
   let timer: NodeJS.Timeout | undefined;
@@ -413,20 +416,6 @@ async function connectClient(transport: Transport): Promise<Client> {
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function listAllTools(client: Client): Promise<McpToolInfo[]> {
-  if (!client.getServerCapabilities()?.tools) return [];
-  const all: McpToolInfo[] = [];
-  let cursor: string | undefined;
-
-  do {
-    const page = await client.listTools(cursor ? {cursor} : undefined);
-    all.push(...page.tools);
-    cursor = page.nextCursor;
-  } while (cursor);
-
-  return all;
 }
 
 const REFUSAL_BODY_MAX = 300;
@@ -501,10 +490,14 @@ function jsonReason(body: string): string | undefined {
 
   const obj = parsed as {
     error?: {message?: unknown} | string;
+    error_description?: unknown;
     result?: unknown;
   } | null;
 
-  if (typeof obj?.error === 'string') return obj.error;
+  if (typeof obj?.error === 'string')
+    return typeof obj.error_description === 'string'
+      ? `${obj.error}: ${obj.error_description}`
+      : obj.error;
   if (typeof obj?.error?.message === 'string') return obj.error.message;
   // Google's way: a refusal carrying an ordinary answer, with no reason in it.
   if (obj?.result !== undefined)
@@ -515,10 +508,10 @@ function jsonReason(body: string): string | undefined {
 
 const isUnauthorized = (err: unknown) =>
   err instanceof UnauthorizedError ||
-  (err as {code?: unknown} | null)?.code === 401;
+  (err instanceof SdkHttpError && err.status === 401);
 
 const isSessionExpired = (err: unknown) =>
-  err instanceof StreamableHTTPError && err.code === 404;
+  err instanceof SdkHttpError && err.status === 404;
 
 const IMAGE_MEDIA_TYPES = new Set([
   'image/png',
@@ -553,7 +546,20 @@ function needsSignInMessage(
 }
 
 function describeError(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
+  let message = err instanceof Error ? err.message : String(err);
+
+  // Negotiation keeps the refusal in data.text instead of the error message.
+  if (err instanceof SdkHttpError && typeof err.data.text === 'string') {
+    const text = err.data.text;
+
+    if (!message.includes(text)) {
+      const reason = (jsonReason(text) ?? text).slice(0, REFUSAL_BODY_MAX);
+      message = reason.startsWith(`HTTP ${err.status}`)
+        ? reason
+        : `${message}: ${reason}`;
+    }
+  }
+
   if ((err as NodeJS.ErrnoException)?.code === 'ENOENT')
     return `Command not found. ${message}`;
   if (/connection closed/i.test(message))
@@ -792,11 +798,14 @@ export async function callTool(
 
   const label = `${active.server} › ${tool}`;
   const invoke = (c: Client) =>
-    c.callTool({name: tool, arguments: input}, undefined, {
-      signal,
-      timeout: CALL_TIMEOUT_MS,
-      resetTimeoutOnProgress: true,
-    }) as Promise<CallToolResult>;
+    c.callTool(
+      {name: tool, arguments: input},
+      {
+        signal,
+        timeout: CALL_TIMEOUT_MS,
+        resetTimeoutOnProgress: true,
+      },
+    );
 
   type CallOutcome =
     | {ok: true; result: CallToolResult}
@@ -921,11 +930,14 @@ export async function callToolRaw(
   }
 
   const invoke = (c: Client) =>
-    c.callTool({name: tool, arguments: input}, undefined, {
-      ...(signal ? {signal} : {}),
-      timeout: CALL_TIMEOUT_MS,
-      resetTimeoutOnProgress: true,
-    }) as Promise<CallToolResult>;
+    c.callTool(
+      {name: tool, arguments: input},
+      {
+        ...(signal ? {signal} : {}),
+        timeout: CALL_TIMEOUT_MS,
+        resetTimeoutOnProgress: true,
+      },
+    );
 
   let result: CallToolResult;
 

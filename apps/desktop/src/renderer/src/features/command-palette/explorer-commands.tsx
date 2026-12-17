@@ -11,6 +11,11 @@ import {host} from '@/lib/host';
 
 import type {PaletteCommand} from './command-palette';
 
+const IS_MAC = navigator.platform.startsWith('Mac');
+const QUICK_OPEN_KEY = IS_MAC ? '⌘P' : 'Ctrl+P';
+const SEARCH_FILES_KEY = IS_MAC ? '⇧⌘F' : 'Ctrl+Shift+F';
+const SHOW_FILES_KEY = IS_MAC ? '⇧⌘E' : 'Ctrl+Shift+E';
+
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
 const CONTEXT = 6;
@@ -163,6 +168,7 @@ export function explorerCommands(files: ProjectFiles): PaletteCommand[] {
       group: 'Explorer',
       label: 'Search file names…',
       icon: <FileSearchIcon />,
+      meta: QUICK_OPEN_KEY,
       keywords: 'find files go to open quick',
       placeholder: 'Search the workspace’s files by name…',
       emptyHint: 'Type to search files by name.',
@@ -174,6 +180,7 @@ export function explorerCommands(files: ProjectFiles): PaletteCommand[] {
       group: 'Explorer',
       label: 'Search file contents…',
       icon: <TextSearchIcon />,
+      meta: SEARCH_FILES_KEY,
       keywords: 'code grep find in files text',
       placeholder: 'Search inside the workspace’s files…',
       emptyHint: 'Type to search inside files.',
@@ -203,6 +210,7 @@ export function explorerCommands(files: ProjectFiles): PaletteCommand[] {
       group: 'Explorer',
       label: 'Show files',
       icon: <FolderTreeIcon />,
+      meta: SHOW_FILES_KEY,
       keywords: 'files tree explorer panel',
       run: () => files.show(),
     },

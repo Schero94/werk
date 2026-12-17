@@ -3,6 +3,7 @@ import {
   CloudIcon,
   DownloadIcon,
   FlaskConicalIcon,
+  KeyboardIcon,
   MonitorIcon,
   PlugIcon,
   SparklesIcon,
@@ -45,6 +46,15 @@ export const SETTINGS_TABS = [
     blurb: 'Colors, fonts, rendering, and shell settings for terminal tabs.',
     keywords:
       'terminal automatic sync ghostty iterm2 kitty alacritty wezterm warp vscode cursor zed theme colors padding contrast rendering bold weight gpu images clipboard copy paste osc 52 mouse pointer scrolling font nerd font family size line height cursor blink shell zsh bash fish startup command env environment scrollback option meta',
+  },
+  {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    icon: KeyboardIcon,
+    blurb:
+      'Hover or click a highlighted key — or press a key on your keyboard — to see what it does.',
+    keywords:
+      'keyboard shortcuts hotkeys keybindings keys cmd ctrl palette panel terminal tabs find composer',
   },
   {
     id: 'models',

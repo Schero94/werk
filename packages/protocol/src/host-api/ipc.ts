@@ -91,6 +91,7 @@ import {
   CreateWorktreeInput,
   CredentialInput,
   CredentialUpdate,
+  DiffScopeInput,
   Id,
   ListDirOptions,
   LocalBranchName,
@@ -102,6 +103,7 @@ import {
   ModelUpdate,
   Place,
   Placement,
+  PostPrReviewInput,
   ProjectInput,
   QueueMessageInput,
   RemoveWorktreeInput,
@@ -115,6 +117,7 @@ import {
   WorktreeName,
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
+import {type LinkPreviewResult, LinkPreviewUrl} from './link-preview.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -172,6 +175,8 @@ import type {
   GitState,
   InstalledFont,
   LocalBranch,
+  PostPrReviewResult,
+  PullRequestChoice,
   PlaceTabs,
   ProjectIssues,
   ProviderSummary,
@@ -317,6 +322,14 @@ export const invokes = {
       Id.nullable().optional(),
       Placement.optional(),
       Id.nullable().optional(),
+    ]),
+  ),
+  /** Creates an empty thread in a checkout so code review (guide, comments, agent review) has a place to live. */
+  createReviewThread: returns<string>()(
+    z.tuple([
+      Id,
+      Id.nullable().optional(),
+      z.string().min(1).max(200).optional(),
     ]),
   ),
   openThread: returns()(z.tuple([Id])),
@@ -483,14 +496,24 @@ export const invokes = {
   saveReview: returns()(z.tuple([Id, ReviewState])),
   /** Puts these changed files in reading order with the thread's model, and saves it under the fingerprint. */
   generateReviewGuide: returns<ReviewGuide>()(
-    z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
+    z.tuple([
+      Id,
+      Paths.min(1),
+      z.string().min(1).max(200),
+      DiffScopeInput.optional(),
+    ]),
   ),
   /**
    * Starts an agent review of these changed files in a hidden thread of its own, replacing the last one's findings.
    * Returns at once; the run and its findings are saved in the thread's review as they come.
    */
   startAgentReview: returns<AgentReviewRun>()(
-    z.tuple([Id, Paths.min(1), z.string().min(1).max(200)]),
+    z.tuple([
+      Id,
+      Paths.min(1),
+      z.string().min(1).max(200),
+      DiffScopeInput.optional(),
+    ]),
   ),
   /** Stops the thread's running agent review, keeping what it found so far. */
   stopAgentReview: returns()(z.tuple([Id])),
@@ -515,7 +538,11 @@ export const invokes = {
   ),
   /** getFileDiff for many files in one call, in the same order; a file that fails gets its error instead. */
   getFileDiffs: returns<(FileDiff | {error: string})[]>()(
-    z.tuple([Id, z.array(z.string().min(1).max(4096)).max(10_000)]),
+    z.tuple([
+      Id,
+      z.array(z.string().min(1).max(4096)).max(10_000),
+      DiffScopeInput.optional(),
+    ]),
   ),
   /** Whether a thread's changed files (paths as the agent wrote them) are committed and pushed. */
   getGitState: returns<GitState>()(
@@ -578,6 +605,8 @@ export const invokes = {
    * branch, without `gh` or its sign-in, and for cloud threads.
    */
   getBranchPr: returns<BranchPr | null>()(z.tuple([Id])),
+  /** Posts a GitHub pull request review (summary + inline comments) using `gh`. */
+  postPrReview: returns<PostPrReviewResult>()(z.tuple([Id, PostPrReviewInput])),
   /**
    * The files in the real git index of the thread's folders, across their repositories. `paths` are the thread's changed
    * files, so staged ones come back named as the thread names them. Empty for cloud threads.
@@ -632,6 +661,10 @@ export const invokes = {
   /** Local and remote branches whose name has the query in it, the most recently committed to first; a few dozen each. */
   listBranches: returns<BranchChoice[]>()(
     z.tuple([Id, z.string().max(200), Placement.optional()]),
+  ),
+  /** Open GitHub pull requests for the project's first repository, prioritized by review-requested then authored. */
+  listPullRequests: returns<PullRequestChoice[]>()(
+    z.tuple([Id, Placement.optional()]),
   ),
   /** Worktrees on this computer git knows for the project's repository but the sidebar doesn't have. */
   listOutsideWorktrees: returns<OutsideWorktree[]>()(z.tuple([Id])),
@@ -1290,6 +1323,8 @@ export const invokes = {
   todosUpdateSource: returns<TodoSourceStatus>()(
     z.tuple([TodoSourceUpdateInput]),
   ),
+  /** A hover card's details for a link to an item in a connected app (a Linear issue, a GitHub issue or pull request), read from its MCP server. */
+  linkPreview: returns<LinkPreviewResult>()(z.tuple([LinkPreviewUrl])),
   /** Exchanges a WebRTC SDP offer for an OpenAI Realtime SDP answer using the host's configured OpenAI API key. */
   voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(
     z.tuple([VoiceRealtimeConnectInput]),
@@ -1299,6 +1334,15 @@ export const invokes = {
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */
   voiceRequestMicPermission: returns<VoiceMicStatus>()(none),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
+
+/**
+ * What a window-wide tab or workspace shortcut asks for:
+ * - `cycle`: step to the next/previous tab in the open thread's strip
+ * - `workspace`: jump to the 1-based workspace in the rail (1…9)
+ */
+export type TabKeyAction =
+  | {kind: 'cycle'; step: 1 | -1}
+  | {kind: 'workspace'; index: number};
 
 export interface Pushes {
   event: CoreEvent;
@@ -1365,6 +1409,8 @@ export interface Pushes {
   newTabKey: null;
   /** Cmd+, (Ctrl+, elsewhere) was pressed anywhere in the window; the page opens Settings. */
   settingsKey: null;
+  /** Ctrl+Tab, Cmd+Shift+[ / ] (switch tabs) or Cmd+1…9 (switch workspaces) was pressed anywhere in the window. */
+  tabKey: TabKeyAction;
   /** A mouse Back or Forward side button was clicked on the app's window; the page steps through visit history. */
   navHistory: 'back' | 'forward';
   /**

@@ -1,6 +1,11 @@
-import {execFile} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
 
-import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+import type {PostPrReviewInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {
+  BranchPr,
+  PostPrReviewResult,
+  PullRequestChoice,
+} from '@n8n-loop/protocol/host-api/types';
 
 /** `gh` asks GitHub, so a slow network mustn't hold the panel. */
 const GH_TIMEOUT_MS = 10_000;
@@ -52,7 +57,7 @@ export function cachedBranchPrFromGitHub(
 }
 
 const BASE_GH_FIELDS =
-  'number,title,body,url,state,isDraft,headRefOid,mergedAt,closedAt';
+  'number,title,body,url,state,isDraft,author,baseRefName,headRefOid,mergedAt,closedAt';
 
 const FULL_GH_FIELDS = `${BASE_GH_FIELDS},reviewDecision,statusCheckRollup`;
 
@@ -355,6 +360,8 @@ export function parsePr(json: string): BranchPr | null {
       isDraft?: unknown;
       reviewDecision?: unknown;
       statusCheckRollup?: unknown;
+      author?: {login?: unknown};
+      baseRefName?: unknown;
       headRefOid?: unknown;
       mergedAt?: unknown;
       closedAt?: unknown;
@@ -386,6 +393,16 @@ export function parsePr(json: string): BranchPr | null {
     const review = active ? reviewState(raw.reviewDecision) : undefined;
     const checks = active ? checkState(raw.statusCheckRollup) : undefined;
 
+    const author =
+      typeof raw.author?.login === 'string' && raw.author.login
+        ? raw.author.login
+        : undefined;
+
+    const baseRefName =
+      typeof raw.baseRefName === 'string' && raw.baseRefName
+        ? raw.baseRefName
+        : undefined;
+
     return {
       ...(review && {review}),
       ...(checks && {checks}),
@@ -393,6 +410,8 @@ export function parsePr(json: string): BranchPr | null {
       title: raw.title,
       url: raw.url,
       state,
+      ...(author && {author}),
+      ...(baseRefName && {baseRefName}),
       ...(headSha && {headSha}),
       ...(closedAt != null && {closedAt}),
       ...prBody(raw.body),
@@ -405,6 +424,314 @@ export function parsePr(json: string): BranchPr | null {
 /** The PR's description as a field to spread in; nothing when it has none, as GitHub gives empty or null then. */
 function prBody(body: unknown): {body?: string} {
   return typeof body === 'string' && body.trim() ? {body} : {};
+}
+
+function runGh(
+  root: string,
+  args: string[],
+  stdin?: string,
+): Promise<{ok: boolean; stdout: string; stderr: string}> {
+  return new Promise(done => {
+    const child = spawn('gh', args, {
+      cwd: root,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+    let finished = false;
+
+    const finish = (ok: boolean) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      done({ok, stdout, stderr});
+    };
+
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(false);
+    }, GH_TIMEOUT_MS);
+
+    child.stdout.on('data', chunk => {
+      stdout += String(chunk);
+    });
+
+    child.stderr.on('data', chunk => {
+      stderr += String(chunk);
+    });
+
+    child.on('error', err => {
+      stderr += err.message;
+      finish(false);
+    });
+
+    child.on('close', code => finish(code === 0));
+
+    if (stdin !== undefined) child.stdin.end(stdin);
+    else child.stdin.end();
+  });
+}
+
+let cachedViewer: Promise<string | null> | null = null;
+
+function ghViewer(root: string): Promise<string | null> {
+  if (!cachedViewer) {
+    cachedViewer = runGh(root, ['api', 'user', '--jq', '.login']).then(r =>
+      r.ok ? r.stdout.trim() || null : null,
+    );
+  }
+
+  return cachedViewer;
+}
+
+const PR_LIST_FIELDS =
+  'number,title,url,author,headRefName,baseRefName,additions,deletions,updatedAt,isDraft,reviewRequests';
+
+const prListCache = new Map<
+  string,
+  {at: number; list: Promise<PullRequestChoice[]>}
+>();
+
+interface RawPrListItem {
+  number?: unknown;
+  title?: unknown;
+  url?: unknown;
+  author?: {login?: unknown};
+  headRefName?: unknown;
+  baseRefName?: unknown;
+  additions?: unknown;
+  deletions?: unknown;
+  updatedAt?: unknown;
+  isDraft?: unknown;
+  reviewRequests?: unknown;
+}
+
+function parsePrList(
+  json: string,
+  viewer: string | null,
+  forceReviewRequested = false,
+): PullRequestChoice[] {
+  try {
+    const arr = JSON.parse(json) as RawPrListItem[];
+    if (!Array.isArray(arr)) return [];
+    const out: PullRequestChoice[] = [];
+
+    for (const item of arr) {
+      if (
+        typeof item.number !== 'number' ||
+        typeof item.title !== 'string' ||
+        typeof item.url !== 'string' ||
+        typeof item.headRefName !== 'string' ||
+        typeof item.baseRefName !== 'string'
+      )
+        continue;
+      const author =
+        typeof item.author?.login === 'string' ? item.author.login : '';
+
+      const reqs = Array.isArray(item.reviewRequests)
+        ? item.reviewRequests
+        : [];
+
+      const requestedByLogin =
+        Boolean(viewer) &&
+        reqs.some(
+          (r: unknown) =>
+            r &&
+            typeof r === 'object' &&
+            'login' in r &&
+            (r as {login?: unknown}).login === viewer,
+        );
+
+      out.push({
+        number: item.number,
+        title: item.title,
+        url: item.url,
+        author,
+        branch: item.headRefName,
+        base: item.baseRefName,
+        additions: typeof item.additions === 'number' ? item.additions : 0,
+        deletions: typeof item.deletions === 'number' ? item.deletions : 0,
+        updatedAt: parseTimestamp(item.updatedAt) ?? 0,
+        isDraft: Boolean(item.isDraft),
+        reviewRequested: forceReviewRequested || requestedByLogin,
+        authoredByMe: Boolean(viewer && author === viewer),
+      });
+    }
+
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Lists open pull requests for `root` using `gh`, prioritizing review-requested PRs first, then the user's own PRs,
+ * then recently updated open PRs. Returns empty when `gh` isn't available or the repository isn't on GitHub.
+ */
+export function listPullRequests(root: string): Promise<PullRequestChoice[]> {
+  const hit = prListCache.get(root);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.list;
+
+  const list = (async () => {
+    const [viewer, rrRes, openRes] = await Promise.all([
+      ghViewer(root),
+      runGh(root, [
+        'pr',
+        'list',
+        '--state',
+        'open',
+        '--search',
+        'review-requested:@me',
+        '--limit',
+        '25',
+        '--json',
+        PR_LIST_FIELDS,
+      ]),
+      runGh(root, [
+        'pr',
+        'list',
+        '--state',
+        'open',
+        '--limit',
+        '50',
+        '--json',
+        PR_LIST_FIELDS,
+      ]),
+    ]);
+
+    const byNum = new Map<number, PullRequestChoice>();
+
+    if (openRes.ok) {
+      for (const pr of parsePrList(openRes.stdout, viewer, false))
+        byNum.set(pr.number, pr);
+    }
+
+    if (rrRes.ok) {
+      for (const pr of parsePrList(rrRes.stdout, viewer, true)) {
+        const existing = byNum.get(pr.number);
+        byNum.set(
+          pr.number,
+          existing ? {...existing, reviewRequested: true} : pr,
+        );
+      }
+    }
+
+    const rank = (p: PullRequestChoice) =>
+      p.reviewRequested ? 0 : p.authoredByMe ? 1 : 2;
+
+    return [...byNum.values()].sort(
+      (a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt,
+    );
+  })();
+
+  prListCache.set(root, {at: Date.now(), list});
+
+  return list;
+}
+
+/** Reads minimal PR metadata needed to create a worktree for `prNumber`. */
+export async function inspectPullRequest(
+  root: string,
+  prNumber: number,
+): Promise<{headRefName: string; baseRefName: string; title: string} | null> {
+  const res = await runGh(root, [
+    'pr',
+    'view',
+    String(prNumber),
+    '--json',
+    'headRefName,baseRefName,title',
+  ]);
+
+  if (!res.ok) return null;
+
+  try {
+    const raw = JSON.parse(res.stdout) as {
+      headRefName?: unknown;
+      baseRefName?: unknown;
+      title?: unknown;
+    };
+
+    if (typeof raw.headRefName !== 'string' || !raw.headRefName) return null;
+
+    return {
+      headRefName: raw.headRefName,
+      baseRefName:
+        typeof raw.baseRefName === 'string' && raw.baseRefName
+          ? raw.baseRefName
+          : '',
+      title: typeof raw.title === 'string' ? raw.title : `PR #${prNumber}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Posts a GitHub pull request review (summary + inline comments) using `gh api`.
+ */
+export async function postPullRequestReview(
+  root: string,
+  input: PostPrReviewInput,
+): Promise<PostPrReviewResult> {
+  const slugRes = await runGh(root, [
+    'repo',
+    'view',
+    '--json',
+    'nameWithOwner',
+    '--jq',
+    '.nameWithOwner',
+  ]);
+
+  if (!slugRes.ok || !slugRes.stdout.trim()) {
+    throw new Error(
+      'Could not determine the GitHub repository. Make sure `gh` is installed and signed in.',
+    );
+  }
+
+  const slug = slugRes.stdout.trim();
+  const payload = {
+    event: input.event,
+    ...(input.body.trim() && {body: input.body}),
+    ...(input.comments.length > 0 && {
+      comments: input.comments.map(c => ({
+        path: c.path,
+        line: c.line,
+        side: c.side,
+        body: c.body,
+      })),
+    }),
+  };
+
+  const res = await runGh(
+    root,
+    [
+      'api',
+      '--method',
+      'POST',
+      '-H',
+      'Accept: application/vnd.github+json',
+      `repos/${slug}/pulls/${input.prNumber}/reviews`,
+      '--input',
+      '-',
+    ],
+    JSON.stringify(payload),
+  );
+
+  if (!res.ok) {
+    const detail = res.stderr.trim() || res.stdout.trim() || 'gh api failed.';
+    throw new Error(`Could not post review to GitHub: ${detail}`);
+  }
+
+  try {
+    const parsed = JSON.parse(res.stdout) as {html_url?: unknown};
+
+    return {
+      ...(typeof parsed.html_url === 'string' && {url: parsed.html_url}),
+    };
+  } catch {
+    return {};
+  }
 }
 
 function parseTimestamp(value: unknown): number | undefined {

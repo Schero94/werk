@@ -10,7 +10,9 @@ import {
 } from '@n8n-loop/protocol/host-api/checks';
 
 import {
+  appendPrFooter,
   classifyGhError,
+  PR_FOOTER,
   deleteCommentArgs,
   editCommentArgs,
   parseChecks,
@@ -339,6 +341,15 @@ test('hasConflicts is true when gh reports the pull request conflicting', () => 
 test('hasConflicts is false when the pull request can merge', () => {
   assert.equal(hasConflicts({mergeable: 'MERGEABLE'}), false);
   assert.equal(hasConflicts({mergeable: null}), false);
+});
+
+test('appendPrFooter appends the n8n Loop footer once and omits the rule on empty bodies', () => {
+  assert.equal(appendPrFooter('Summary'), `Summary\n\n---\n${PR_FOOTER}`);
+  assert.equal(appendPrFooter('Summary\n\n'), `Summary\n\n---\n${PR_FOOTER}`);
+  assert.equal(appendPrFooter(''), PR_FOOTER);
+  assert.equal(appendPrFooter('   \n'), PR_FOOTER);
+  const once = appendPrFooter('Summary');
+  assert.equal(appendPrFooter(once), once);
 });
 
 test('postCommentArgs builds `gh pr comment`', () => {

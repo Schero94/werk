@@ -24,6 +24,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {menuMetaClass} from '@/components/ui/menu-styles';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {canExport, openExport} from '@/features/thread-bundle';
 import {ThreadSchedules} from '@/features/threads/thread-schedules';
@@ -313,6 +314,9 @@ function ThreadStep({
                   <DropdownMenuItem onClick={onNewThread}>
                     <ComposeIcon size={13} />
                     New thread
+                    <span className={menuMetaClass}>
+                      {navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N'}
+                    </span>
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </>
