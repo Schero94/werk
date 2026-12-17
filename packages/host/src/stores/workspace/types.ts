@@ -6,7 +6,11 @@ import type {
 } from '@n8n-loop/protocol';
 import type {ThreadBoardState} from '@n8n-loop/protocol/host-api/board';
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
-import type {Project, ThreadTopic} from '@n8n-loop/protocol/host-api/types';
+import type {
+  Project,
+  ThreadIssueLink,
+  ThreadTopic,
+} from '@n8n-loop/protocol/host-api/types';
 
 import type {StoredSource, StoredWorktree} from '../../sources';
 
@@ -106,6 +110,8 @@ export interface ThreadMeta {
   topics?: ThreadTopic[];
   /** Number of `turn.started` turns already checked for topic shifts (prevents re-running backfill). */
   topicsCheckedTurns?: number;
+  /** The Linear issue it works on, and where that link came from (see issues/issue-link.ts). */
+  issue?: ThreadIssueLink;
 }
 
 /**

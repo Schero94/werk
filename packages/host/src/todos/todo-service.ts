@@ -18,6 +18,7 @@ import type {
 
 import type {AppContext} from '../app-context';
 import {JsonDoc} from '../data/json-doc';
+import {parseIssueRef} from '../issues/issue-link';
 import {sandboxMounts} from '../sources';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import {type RemoteTodoRecord, TODO_ADAPTERS} from './adapters';
@@ -167,6 +168,11 @@ export class TodoService {
 
   private async save(): Promise<void> {
     await this.doc.write(this.data);
+  }
+
+  /** The MCP server Linear is read through: the one the Linear source names, else `linear`. */
+  linearServer(): string {
+    return this.sourceConfig('linear').mcpServer ?? 'linear';
   }
 
   private sourceConfig(id: TodoSourceId): TodoSourceConfig {
@@ -813,6 +819,17 @@ export class TodoService {
       this.ctx.effectivePlacement('local'),
       threadOwnSettings(this.ctx.settings, modelId),
     );
+
+    // A thread started from a Linear issue works on it; that link outranks any found later (see issues/issue-link.ts).
+    const issueId =
+      item.source === 'linear'
+        ? parseIssueRef(item.key ?? item.externalId ?? '')
+        : null;
+
+    if (issueId)
+      this.ctx.store.updateThread(thread.id, {
+        issue: {id: issueId, source: 'start'},
+      });
 
     this.setLinkedThread(id, thread.id);
     await this.save();

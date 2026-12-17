@@ -97,7 +97,7 @@ function mcpConnectionState(
   }
 }
 
-function parseJsonLoose(text: string, structured?: unknown): unknown {
+export function parseJsonLoose(text: string, structured?: unknown): unknown {
   if (structured !== undefined) return structured;
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -120,17 +120,17 @@ function parseJsonLoose(text: string, structured?: unknown): unknown {
   }
 }
 
-function asRecord(v: unknown): Record<string, unknown> | null {
+export function asRecord(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v)
     ? (v as Record<string, unknown>)
     : null;
 }
 
-function asString(v: unknown): string | undefined {
+export function asString(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v.trim() : undefined;
 }
 
-function extractArray(parsed: unknown, keys: string[]): unknown[] {
+export function extractArray(parsed: unknown, keys: string[]): unknown[] {
   if (Array.isArray(parsed)) return parsed;
   const obj = asRecord(parsed);
   if (!obj) return [];
@@ -169,7 +169,7 @@ function pickTool(
   return null;
 }
 
-function extractLabels(raw: unknown): string[] | undefined {
+export function extractLabels(raw: unknown): string[] | undefined {
   const arr = Array.isArray(raw)
     ? raw
     : Array.isArray(asRecord(raw)?.nodes)

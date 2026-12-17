@@ -94,7 +94,7 @@ function classifyCloudGitError(err: unknown): Error {
 }
 
 /** Resolves a GitHub `owner/repo` slug from a project's sources, when present. */
-function projectGitHubSlug(p: StoredProject): string | null {
+export function projectGitHubSlug(p: StoredProject): string | null {
   for (const s of p.sources) {
     const remote = s.repo?.remote ?? (s.kind === 'repo' ? s.url : undefined);
     if (!remote) continue;

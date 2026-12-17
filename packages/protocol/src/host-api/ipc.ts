@@ -173,6 +173,7 @@ import type {
   InstalledFont,
   LocalBranch,
   PlaceTabs,
+  ProjectIssues,
   ProviderSummary,
   QueuedMessage,
   SecretFileChoice,
@@ -607,6 +608,21 @@ export const invokes = {
   /** Pull requests for a project's worktree branches, by worktree id. */
   getWorktreePrs: returns<Record<string, BranchPr | null>>()(
     z.tuple([Id, Placement.optional(), z.array(Id).optional()]),
+  ),
+  /**
+   * The Linear issues a project's threads (on the placement, this computer by default) link to, and their teams'
+   * statuses. Links found in branch names, pull requests and first messages are saved first; `connected` is false, and
+   * nothing changes, when Linear isn't connected.
+   */
+  getProjectIssues: returns<ProjectIssues>()(
+    z.tuple([Id, Placement.optional()]),
+  ),
+  /**
+   * Links a thread to a Linear issue by hand, by its ID (`CET-1296`) or URL; null unlinks it, so automatic sources
+   * don't link it again. Fails on anything else.
+   */
+  setThreadIssue: returns()(
+    z.tuple([Id, z.string().trim().min(1).max(2000).nullable()]),
   ),
   /**
    * A worktree on a new branch, or on an existing local or remote one, with a blank thread open in it. Uncommitted work

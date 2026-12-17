@@ -18,7 +18,7 @@ export function branchPr(
   root: string,
   branch: string,
 ): Promise<BranchPr | null> {
-  const key = `${root}\0${branch}`;
+  const key = localKey(root, branch);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.pr;
 
@@ -28,8 +28,31 @@ export function branchPr(
   return pr;
 }
 
+const localKey = (root: string, branch: string) => `${root}\0${branch}`;
+
+const gitHubKey = (slug: string, branch: string) => `gh:${slug}\0${branch}`;
+
+/**
+ * The pull request last looked up for `branch` (with `branchPr`), however long ago, without asking GitHub again;
+ * undefined when it never was. For readers that ride along on the sidebar's lookups rather than adding their own.
+ */
+export function cachedBranchPr(
+  root: string,
+  branch: string,
+): Promise<BranchPr | null> | undefined {
+  return cache.get(localKey(root, branch))?.pr;
+}
+
+/** Like `cachedBranchPr`, for lookups made with `branchPrFromGitHub`. */
+export function cachedBranchPrFromGitHub(
+  slug: string,
+  branch: string,
+): Promise<BranchPr | null> | undefined {
+  return cache.get(gitHubKey(slug, branch))?.pr;
+}
+
 const BASE_GH_FIELDS =
-  'number,title,url,state,isDraft,headRefOid,mergedAt,closedAt';
+  'number,title,body,url,state,isDraft,headRefOid,mergedAt,closedAt';
 
 const FULL_GH_FIELDS = `${BASE_GH_FIELDS},reviewDecision,statusCheckRollup`;
 
@@ -73,7 +96,7 @@ export function branchPrFromGitHub(
   branch: string,
   token: string,
 ): Promise<BranchPr | null> {
-  const key = `gh:${slug}\0${branch}`;
+  const key = gitHubKey(slug, branch);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.pr;
 
@@ -113,6 +136,7 @@ async function fetchGitHubPr(
     const list = (await res.json()) as {
       number?: unknown;
       title?: unknown;
+      body?: unknown;
       html_url?: unknown;
       state?: unknown;
       draft?: unknown;
@@ -160,6 +184,7 @@ async function fetchGitHubPr(
         state,
         ...(headSha && {headSha}),
         ...(closedAt != null && {closedAt}),
+        ...prBody(first.body),
       },
       failed: false,
     };
@@ -271,6 +296,7 @@ function latestChecks(checks: RollupEntry[]): RollupEntry[] {
     string,
     {check: RollupEntry; time: number | undefined}
   >();
+
   const unnamed: RollupEntry[] = [];
 
   for (const check of checks) {
@@ -323,6 +349,7 @@ export function parsePr(json: string): BranchPr | null {
     const raw = JSON.parse(json) as {
       number?: unknown;
       title?: unknown;
+      body?: unknown;
       url?: unknown;
       state?: unknown;
       isDraft?: unknown;
@@ -368,10 +395,16 @@ export function parsePr(json: string): BranchPr | null {
       state,
       ...(headSha && {headSha}),
       ...(closedAt != null && {closedAt}),
+      ...prBody(raw.body),
     };
   } catch {
     return null;
   }
+}
+
+/** The PR's description as a field to spread in; nothing when it has none, as GitHub gives empty or null then. */
+function prBody(body: unknown): {body?: string} {
+  return typeof body === 'string' && body.trim() ? {body} : {};
 }
 
 function parseTimestamp(value: unknown): number | undefined {

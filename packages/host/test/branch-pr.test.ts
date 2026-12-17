@@ -177,6 +177,9 @@ test('reads the pull request gh reports, with draft, merged and closed told apar
     state: 'open',
   });
 
+  assert.equal(parsePr(pr({body: 'Fixes CET-12'}))?.body, 'Fixes CET-12');
+  assert.equal('body' in parsePr(pr({body: ''}))!, false);
+  assert.equal('body' in parsePr(pr({body: null}))!, false);
   assert.equal(parsePr(pr({isDraft: true}))?.state, 'draft');
   assert.equal(parsePr(pr({state: 'MERGED'}))?.state, 'merged');
   assert.equal(parsePr(pr({state: 'CLOSED', isDraft: true}))?.state, 'closed');

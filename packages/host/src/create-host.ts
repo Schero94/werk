@@ -16,6 +16,7 @@ import {cloudHandlers} from './handlers/cloud-handlers';
 import {commitMessageHandlers} from './handlers/commit-message-handlers';
 import {fileHandlers} from './handlers/file-handlers';
 import {importHandlers} from './handlers/import-handlers';
+import {issueHandlers} from './handlers/issue-handlers';
 import {mcpHandlers} from './handlers/mcp-handlers';
 import {memoryHandlers} from './handlers/memory-handlers';
 import {portsHandlers} from './handlers/ports-handlers';
@@ -62,6 +63,7 @@ function hostHandlers(ctx: AppContext) {
     ...usageHandlers(ctx),
     ...viewStateHandlers(ctx),
     ...worktreeHandlers(ctx, worktrees),
+    ...issueHandlers(ctx),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
     ...threadRoutineHandlers(ctx),
