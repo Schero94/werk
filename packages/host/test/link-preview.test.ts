@@ -2,15 +2,21 @@ import assert from 'node:assert/strict';
 import {describe, test} from 'node:test';
 
 import type {RawToolResult} from '@n8n-loop/mcp';
-import {matchLinkPreview} from '@n8n-loop/protocol/host-api/link-preview';
-
-import {LinkPreviews} from '../src/link-preview/link-previews';
 import {
-  type LinkPreviewMcp,
-  mapGitHubIssue,
-  mapGitHubPull,
-  mapLinearIssue,
-} from '../src/link-preview/resolvers';
+  type LinkPreviewResult,
+  matchLinkPreview,
+} from '@n8n-loop/protocol/host-api/link-preview';
+
+import {mapGitHubIssue, mapGitHubPull} from '../src/link-preview/github';
+import {mapLinearIssue} from '../src/link-preview/linear';
+import {LinkPreviews} from '../src/link-preview/link-previews';
+import type {LinkPreviewMcp} from '../src/link-preview/resolvers';
+
+/** The GitHub state of a result, when it's a GitHub item. */
+const githubState = (result: LinkPreviewResult) =>
+  result.state === 'ok' && result.preview.source === 'github'
+    ? result.preview.state
+    : undefined;
 
 const URL_GOV =
   'https://linear.app/n8n/issue/GOV-616/return-the-policy-as-a-nested-object';
@@ -231,35 +237,25 @@ describe('mapGitHubIssue and mapGitHubPull', () => {
       url: URL_ISSUE,
       author: 'ickyr819',
       updatedAt: Date.parse('2025-11-25T05:20:03Z'),
-      status: {name: 'Closed', type: 'completed'},
+      state: 'closed',
     });
   });
 
   test("tells an issue's states apart", () => {
-    const status = (r: Record<string, unknown>) =>
-      mapGitHubIssue({...ISSUE_20000, ...r}, issueTarget)?.status;
+    const state = (r: Record<string, unknown>) =>
+      mapGitHubIssue({...ISSUE_20000, ...r}, issueTarget)?.state;
 
-    assert.deepEqual(status({state: 'open', state_reason: null}), {
-      name: 'Open',
-      type: 'unstarted',
-    });
+    assert.equal(state({state: 'open', state_reason: null}), 'open');
+    assert.equal(state({state_reason: 'not_planned'}), 'not-planned');
+    assert.equal(state({state_reason: 'duplicate'}), 'duplicate');
+    assert.equal(state({state_reason: null}), 'closed');
 
-    assert.deepEqual(status({state_reason: 'not_planned'}), {
-      name: 'Not planned',
-      type: 'canceled',
-    });
-
-    assert.deepEqual(status({state_reason: 'duplicate'}), {
-      name: 'Duplicate',
-      type: 'canceled',
-    });
-
-    assert.equal(
+    assert.deepEqual(
       mapGitHubIssue(
-        {...ISSUE_20000, assignees: [{login: 'ana'}, 'bo']},
+        {...ISSUE_20000, assignees: [{login: 'ana'}, 'bo', {}]},
         issueTarget,
-      )?.assignee,
-      'ana, bo',
+      )?.assignees,
+      ['ana', 'bo'],
     );
   });
 
@@ -272,16 +268,20 @@ describe('mapGitHubIssue and mapGitHubPull', () => {
       url: URL_PULL,
       author: 'autologie',
       updatedAt: Date.parse('2025-10-06T13:35:57Z'),
-      status: {name: 'Merged', type: 'completed'},
+      state: 'merged',
       diff: {additions: 51, deletions: 227},
     });
 
-    const status = (r: Record<string, unknown>) =>
-      mapGitHubPull({...PULL_20001, ...r}, pullTarget)?.status?.name;
+    const state = (r: Record<string, unknown>) =>
+      mapGitHubPull({...PULL_20001, ...r}, pullTarget)?.state;
 
-    assert.equal(status({merged: false}), 'Closed');
-    assert.equal(status({merged: false, state: 'open'}), 'Open');
-    assert.equal(status({merged: false, state: 'open', draft: true}), 'Draft');
+    assert.equal(state({merged: false}), 'closed');
+    assert.equal(state({merged: false, state: 'open'}), 'open');
+    assert.equal(state({merged: false, state: 'open', draft: true}), 'draft');
+    assert.equal(
+      state({merged: undefined, merged_at: '2025-10-06T13:35:57Z'}),
+      'merged',
+    );
 
     // The MCP leaves out a zero count, as for a pull request that only adds lines.
     const {deletions: _, ...onlyAdds} = {...PULL_20001, additions: 4};
@@ -567,10 +567,7 @@ describe('LinkPreviews for GitHub', () => {
     const {mcp, calls} = fakeMcp(() => ok(PULL_20001));
     const result = await new LinkPreviews(() => mcp).get(URL_PULL);
 
-    assert.equal(
-      result.state === 'ok' && result.preview.status?.name,
-      'Merged',
-    );
+    assert.equal(githubState(result), 'merged');
 
     assert.deepEqual(calls, [
       {
@@ -608,10 +605,7 @@ describe('LinkPreviews for GitHub', () => {
     );
 
     assert.equal(result.state === 'ok' && result.preview.kind, 'pull-request');
-    assert.equal(
-      result.state === 'ok' && result.preview.status?.name,
-      'Merged',
-    );
+    assert.equal(githubState(result), 'merged');
 
     assert.deepEqual(
       calls.map(c => c.tool),

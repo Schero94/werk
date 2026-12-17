@@ -1,15 +1,23 @@
 import {
   type LinkPreviewMatch,
   type LinkPreviewResult,
+  type LinkPreviewSource,
   matchLinkPreview,
 } from '@n8n-loop/protocol/host-api/link-preview';
 
-import {
-  LINK_PREVIEW_RESOLVERS,
-  type LinkPreviewMcp,
-  type LinkPreviewResolver,
-  type ResolverOutcome,
+import {githubResolver} from './github';
+import {linearResolver} from './linear';
+import type {
+  LinkPreviewMcp,
+  LinkPreviewResolver,
+  ResolverOutcome,
 } from './resolvers';
+
+/** Each connector's resolver, in its own file. */
+const LINK_PREVIEW_RESOLVERS: Record<LinkPreviewSource, LinkPreviewResolver> = {
+  linear: linearResolver,
+  github: githubResolver,
+};
 
 /** How long an answer is shown again without asking the app. */
 const TTL_MS = 5 * 60_000;

@@ -1,14 +1,28 @@
+import type {LinearIssuePreview} from '@n8n-loop/protocol/host-api/link-preview';
 import type {WorkflowStatusType} from '@n8n-loop/protocol/host-api/workflow-status';
 import type {ReactElement} from 'react';
 
-/** A tracker status as a ring, Linear style: its shape says the stage, so it reads without the colour. */
-export function WorkflowRing({
-  type,
-  size = 15,
-}: {
-  type: WorkflowStatusType | undefined;
-  size?: number;
-}): ReactElement {
+import type {LinkPreviewPresenter} from './link-preview';
+
+/** A Linear issue's card: Linear's status ring and the team's own status name, then who has it, its priority and team. */
+export const linearPresenter: LinkPreviewPresenter<LinearIssuePreview> = {
+  app: 'Linear',
+  status: issue =>
+    issue.status && {
+      icon: workflowRing(issue.status.type),
+      label: issue.status.name,
+    },
+  details: issue => [
+    issue.assignee ?? 'Unassigned',
+    issue.priority && `${issue.priority} priority`,
+    issue.team,
+  ],
+};
+
+/** A Linear status as a ring, Linear style: its shape says the stage, so it reads without the colour. */
+function workflowRing(type: WorkflowStatusType | undefined): ReactElement {
+  const size = 13;
+
   switch (type) {
     case 'completed':
       return (

@@ -1,20 +1,11 @@
 import type {
-  LinkPreviewIssue,
+  LinkPreview,
   LinkPreviewKind,
   LinkPreviewMatch,
+  LinkPreviewOf,
   LinkPreviewResult,
   LinkPreviewSource,
 } from '@n8n-loop/protocol/host-api/link-preview';
-import {
-  CircleCheckIcon,
-  CircleDotIcon,
-  CircleSlashIcon,
-  GitMergeIcon,
-  GitPullRequestClosedIcon,
-  GitPullRequestDraftIcon,
-  GitPullRequestIcon,
-  type LucideIcon,
-} from 'lucide-react';
 import {
   type ComponentProps,
   Fragment,
@@ -28,18 +19,39 @@ import {host} from '@/lib/host';
 import {cn} from '@/lib/utils';
 
 import {SpinnerIcon} from './icons';
+import {githubPresenter} from './link-preview-github';
+import {linearPresenter} from './link-preview-linear';
 import {SourceIcon} from './source-icons';
 import {
   PreviewCard,
   PreviewCardContent,
   PreviewCardTrigger,
 } from './ui/preview-card';
-import {WorkflowRing} from './workflow-ring';
 
-const SOURCE_LABEL: Record<LinkPreviewSource, string> = {
-  linear: 'Linear',
-  github: 'GitHub',
+/**
+ * How one connector's items show on the card. Every card has the same layout (the app's logo and the item's key, the
+ * status at the top right, the title, then a line of details); the connector picks what goes in it.
+ */
+export interface LinkPreviewPresenter<P extends LinkPreview> {
+  /** The app's name, as the card's notes say it: "Linear can't find this issue". */
+  app: string;
+  /** The status at the top right: its icon and the words beside it. */
+  status(item: P): {icon: ReactElement; label: string} | undefined;
+  /** The facts under the title, shown joined with " · "; empty ones are left out. */
+  details(item: P): ReactNode[];
+}
+
+/** One per connector, in its own file; a connector without one doesn't typecheck. */
+const PRESENTERS: {
+  [S in LinkPreviewSource]: LinkPreviewPresenter<LinkPreviewOf<S>>;
+} = {
+  linear: linearPresenter,
+  github: githubPresenter,
 };
+
+/** The presenter for an item's connector. TypeScript can't tie the registry's entry to the item's own type. */
+const presenterFor = <P extends LinkPreview>(item: P) =>
+  PRESENTERS[item.source] as unknown as LinkPreviewPresenter<P>;
 
 const NOUN: Record<LinkPreviewKind, string> = {
   issue: 'issue',
@@ -125,7 +137,7 @@ function PreviewBody({
   match: LinkPreviewMatch;
   result: LinkPreviewResult | undefined;
 }) {
-  const app = SOURCE_LABEL[match.source];
+  const app = PRESENTERS[match.source].app;
   const noun = NOUN[match.kind];
 
   switch (result?.state) {
@@ -137,7 +149,7 @@ function PreviewBody({
         </Note>
       );
     case 'ok':
-      return <IssueCard issue={result.preview} />;
+      return <ItemCard item={result.preview} />;
     case 'not-found':
       return (
         <Note match={match}>
@@ -186,62 +198,22 @@ function Note({
   );
 }
 
-/** GitHub's own state icons and colours, as people know them from github.com. */
-const GITHUB_STATE: Record<
-  LinkPreviewKind,
-  Partial<Record<string, [LucideIcon, string]>>
-> = {
-  issue: {
-    unstarted: [CircleDotIcon, 'text-success-ink'],
-    completed: [CircleCheckIcon, 'text-[#8957e5]'],
-    canceled: [CircleSlashIcon, 'text-muted-ink'],
-  },
-  'pull-request': {
-    unstarted: [GitPullRequestDraftIcon, 'text-muted-ink'],
-    started: [GitPullRequestIcon, 'text-success-ink'],
-    completed: [GitMergeIcon, 'text-[#8957e5]'],
-    canceled: [GitPullRequestClosedIcon, 'text-error-ink'],
-  },
-};
-
-function StatusIcon({issue}: {issue: LinkPreviewIssue}) {
-  const type = issue.status?.type;
-  const github =
-    issue.source === 'github' && type && GITHUB_STATE[issue.kind][type];
-
-  if (!github) return <WorkflowRing type={type} size={13} />;
-  const [Icon, colour] = github;
-
-  return <Icon size={13} className={cn('shrink-0', colour)} />;
-}
-
-function IssueCard({issue}: {issue: LinkPreviewIssue}) {
-  const details: ReactNode[] = [
-    issue.assignee ?? (issue.kind === 'issue' ? 'Unassigned' : undefined),
-    issue.author && `opened by ${issue.author}`,
-    issue.priority && `${issue.priority} priority`,
-    issue.team,
-    issue.diff && (
-      <span key="diff">
-        <span className="text-diff-insert-ink">+{issue.diff.additions}</span>{' '}
-        <span className="text-diff-delete-ink">−{issue.diff.deletions}</span>
-      </span>
-    ),
-  ].filter(Boolean);
+function ItemCard({item}: {item: LinkPreview}) {
+  const presenter = presenterFor(item);
+  const status = presenter.status(item);
+  const details = presenter.details(item).filter(Boolean);
 
   return (
     <>
-      <Heading source={issue.source} label={issue.key}>
-        {issue.status && (
+      <Heading source={item.source} label={item.key}>
+        {status && (
           <span className="ml-auto flex min-w-0 items-center gap-1 text-body">
-            <StatusIcon issue={issue} />
-            <span className="truncate">{issue.status.name}</span>
+            {status.icon}
+            <span className="truncate">{status.label}</span>
           </span>
         )}
       </Heading>
-      <div className="line-clamp-2 type-body-strong text-ink">
-        {issue.title}
-      </div>
+      <div className="line-clamp-2 type-body-strong text-ink">{item.title}</div>
       <div className="truncate type-caption text-muted-ink">
         {details.map((detail, i) => (
           <Fragment key={i}>
