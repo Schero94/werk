@@ -16,11 +16,11 @@ function save(dir: string, flags: unknown): void {
   );
 }
 
-test('the desktop starts with cloud mode, board, script mode, todos, and voice control off', () => {
+test('the desktop starts with script mode on and the other feature flags off', () => {
   assert.deepEqual(HOST_FLAG_DEFAULTS, {
     cloud: false,
     board: false,
-    scriptMode: false,
+    scriptMode: true,
     todos: false,
     voiceControl: false,
   });

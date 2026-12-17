@@ -522,7 +522,18 @@ test('yolo cannot call a server tool outside the allowlist', async t => {
 test('agent shell commands cannot inherit the HTTP credential', async t => {
   const f = await fixture(t);
   const command = 'test -z "$LOOP_MCP_TOKEN" && echo isolated-"ok"';
-  const shell = {tools: [{name: 'run_command', args: {command}}]};
+  const shell = {
+    tools: [
+      {
+        name: 'run_script',
+        args: {
+          title: 'check isolated env',
+          code: `return (await sh(${JSON.stringify(command)})).output;`,
+        },
+      },
+    ],
+  };
+
   const result = await f.run(f.server, [shell, done]);
   assert.equal(result.text, done.say);
   assert.match(f.requests.at(-1) ?? '', /isolated-ok/);

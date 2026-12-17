@@ -180,7 +180,15 @@ test('loop -p answers cards by --policy: refused unless yolo', async () => {
   const writeTurns = (file: string) => [
     {
       expect: `write ${file}`,
-      tools: [{name: 'write_file', args: {path: file, content: 'hi\n'}}],
+      tools: [
+        {
+          name: 'run_script',
+          args: {
+            title: `write ${file}`,
+            code: `await fs.write(${JSON.stringify(file)}, 'hi\\n');`,
+          },
+        },
+      ],
     },
     {say: 'Done.'},
   ];
