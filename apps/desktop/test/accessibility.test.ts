@@ -14,6 +14,9 @@ import {flash, scrollBehavior} from '../src/renderer/src/lib/motion.ts';
 import {
   getWords,
   setWorkingWords,
+  DEFAULT_PHRASES,
+  getPhrases,
+  setPhrases,
 } from '../src/renderer/src/lib/working-words.ts';
 
 const values = new Map<string, string>();
@@ -128,7 +131,7 @@ test('Loop follows device changes, then keeps an explicit preference across wind
 test('Use the existing word preferences and save Off separately from motion', () => {
   const key = 'rokura:working-words';
 
-  for (const value of ['plain', 'playful', 'off']) {
+  for (const value of ['plain', 'playful', 'custom', 'off']) {
     values.set(key, value);
     assert.equal(getWords(), value);
   }
@@ -138,6 +141,19 @@ test('Use the existing word preferences and save Off separately from motion', ()
   setWorkingWords('off');
   assert.equal(values.get(key), 'off');
   assert.equal(reducedMotion(), false);
+});
+
+test('Custom phrases fall back to defaults and persist', () => {
+  const key = 'rokura:working-words-list';
+
+  assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
+  assert.equal(DEFAULT_PHRASES.length, 5);
+  setPhrases([' One ', '', 'Two']);
+  assert.deepEqual(getPhrases(), ['One', 'Two']);
+  values.set(key, 'not json');
+  assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
+  setPhrases(['']);
+  assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
 });
 
 test('Increase contrast style stays after user theme styles in document head', async () => {

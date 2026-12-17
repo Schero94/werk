@@ -51,7 +51,9 @@ import {parsePreviewErrorMessage} from '@/lib/preview-error-message';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
+  BUILT_IN_PHRASES,
   markWorkingWordsHintSeen,
+  useWorkingPhrases,
   useWorkingWords,
   useWorkingWordsHintSeen,
 } from '@/lib/working-words';
@@ -135,30 +137,6 @@ const ViewCard = deferred(() =>
   import('@/features/views/view-card').then(m => m.ViewCard),
 );
 
-/** What the working row says while the agent runs, rotated so a long turn feels alive. */
-const WORKING_LINES = [
-  'Pinning data…',
-  'Herding nodes…',
-  'Bribing the IF…',
-  'Flipping Switches…',
-  'Poking the Webhook…',
-  'Nudging the Trigger…',
-  'Looping items…',
-  'Splitting Out…',
-  'Mowing Fields…',
-  'Whispering $json…',
-  'Code node cooking…',
-  'Knocking on APIs…',
-  'Wait-ing…',
-  'Calling backup…',
-  'Jiggling creds…',
-  'Sticky-noting…',
-  'Hyping the Agent…',
-  'Webhook-ing back…',
-  'Dodging errors…',
-  'Tickling the Cron…',
-];
-
 const WORKING_INTERVAL_MS = 4000;
 
 /**
@@ -173,24 +151,26 @@ const STACK_USER_BUBBLES = cn(
 );
 
 /** Only mount the timer when the user wants rotating words. */
-function RotatingWords() {
+function RotatingWords({lines}: {lines: readonly string[]}) {
   const [index, setIndex] = useState(() =>
-    Math.floor(Math.random() * WORKING_LINES.length),
+    Math.floor(Math.random() * lines.length),
   );
 
   useEffect(() => {
+    if (lines.length < 2) return;
+
     const id = setInterval(() => {
       setIndex(
         i =>
-          (i + 1 + Math.floor(Math.random() * (WORKING_LINES.length - 1))) %
-          WORKING_LINES.length,
+          (i + 1 + Math.floor(Math.random() * (lines.length - 1))) %
+          lines.length,
       );
     }, WORKING_INTERVAL_MS);
 
     return () => clearInterval(id);
-  }, []);
+  }, [lines]);
 
-  return <span aria-hidden="true">{WORKING_LINES[index]}</span>;
+  return <span aria-hidden="true">{lines[index % lines.length]}</span>;
 }
 
 function WorkingLabel({
@@ -203,8 +183,9 @@ function WorkingLabel({
   onEdit?: () => void;
 }) {
   const words = useWorkingWords();
+  const custom = useWorkingPhrases();
   const reduced = useReducedMotion();
-  const rotate = words === 'playful' && !reduced;
+  const rotate = (words === 'playful' || words === 'custom') && !reduced;
 
   return (
     <>
@@ -214,7 +195,10 @@ function WorkingLabel({
         expression={rotate ? 'thinking' : 'default'}
       />
       {rotate ? (
-        <RotatingWords />
+        <RotatingWords
+          key={words}
+          lines={words === 'custom' ? custom : BUILT_IN_PHRASES}
+        />
       ) : (
         words !== 'off' && <span aria-hidden="true">Thinking…</span>
       )}
@@ -2863,7 +2847,9 @@ function BotStatusLine({
             <span
               className={cn(
                 'type-body',
-                awaiting || reduced || words !== 'playful'
+                awaiting ||
+                  reduced ||
+                  (words !== 'playful' && words !== 'custom')
                   ? 'text-muted-ink'
                   : // Light passing over the words, left to right, while it works.
                     'animate-shimmer bg-[linear-gradient(90deg,var(--color-muted-soft)_0%,var(--color-muted-soft)_40%,var(--color-ink)_50%,var(--color-muted-soft)_60%,var(--color-muted-soft)_100%)] bg-size-[250%_100%] bg-clip-text text-transparent',
@@ -2889,7 +2875,7 @@ function BotStatusLine({
         <span className="type-small">
           <ModelStatusNote
             status={modelStatus}
-            reduced={reduced || words !== 'playful'}
+            reduced={reduced || (words !== 'playful' && words !== 'custom')}
           />
         </span>
       )}

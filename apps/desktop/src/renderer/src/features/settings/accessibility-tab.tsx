@@ -1,11 +1,12 @@
 import {
   CheckIcon,
   EyeOffIcon,
+  ListIcon,
   MonitorIcon,
   RepeatIcon,
   TypeIcon,
 } from 'lucide-react';
-import {type ReactElement, useId} from 'react';
+import {type ReactElement, useId, useState} from 'react';
 
 import {
   SettingsCard,
@@ -14,7 +15,9 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
+import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
+import {Textarea} from '@/components/ui/textarea';
 import {
   setAccessibility,
   useAccessibility,
@@ -22,8 +25,12 @@ import {
   useReducedMotion,
 } from '@/lib/accessibility';
 import {
+  DEFAULT_PHRASES,
   isWorkingWords,
+  resetPhrases,
+  setPhrases,
   setWorkingWords,
+  useWorkingPhrases,
   useWorkingWords,
 } from '@/lib/working-words';
 
@@ -46,7 +53,52 @@ const wordOptions = {
     description: 'Change the phrase every four seconds.',
     icon: <RepeatIcon size={12} />,
   },
+  custom: {
+    value: 'custom',
+    label: 'Custom',
+    description: 'Rotate through your own phrases every four seconds.',
+    icon: <ListIcon size={12} />,
+  },
 };
+
+function PhraseList(): ReactElement {
+  const saved = useWorkingPhrases();
+  // Keep the raw text so blank lines and a trailing newline survive while typing.
+  const [text, setText] = useState(() => saved.join('\n'));
+  const id = useId();
+
+  return (
+    <SettingsRow
+      title="Your phrases"
+      description="One phrase per line. Blank lines are ignored."
+      descriptionId={id}
+    >
+      <div className="flex w-72 flex-col items-start gap-1.5">
+        <Textarea
+          aria-label="Your phrases"
+          aria-describedby={id}
+          rows={5}
+          spellCheck={false}
+          value={text}
+          onChange={e => {
+            setText(e.target.value);
+            setPhrases(e.target.value.split('\n'));
+          }}
+        />
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            resetPhrases();
+            setText(DEFAULT_PHRASES.join('\n'));
+          }}
+        >
+          Reset to defaults
+        </Button>
+      </div>
+    </SettingsRow>
+  );
+}
 
 function DeviceSetting({
   title,
@@ -120,7 +172,7 @@ export function AccessibilityTab({blurb}: {blurb: string}): ReactElement {
             title="Spinner words"
             descriptionId={wordsId}
             description={
-              reduced && words === 'playful'
+              reduced && (words === 'playful' || words === 'custom')
                 ? 'n8n Werk shows “Thinking…” while reduced motion is on.'
                 : selected.description
             }
@@ -136,6 +188,7 @@ export function AccessibilityTab({blurb}: {blurb: string}): ReactElement {
               }}
             />
           </SettingsRow>
+          {words === 'custom' && <PhraseList />}
         </SettingsCard>
       </SettingsSection>
 
