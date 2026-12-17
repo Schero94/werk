@@ -174,7 +174,12 @@ import {
   openExport,
   openImport,
 } from '@/features/thread-bundle';
-import {TodosNav, type TodosView, useTodos} from '@/features/todos';
+import {
+  TodoRightSidebar,
+  TodosNav,
+  type TodosView,
+  useTodos,
+} from '@/features/todos';
 import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {KeyFixContext} from '@/features/transcript/key-fix';
@@ -1843,8 +1848,17 @@ export function App() {
     ? botsView?.requests?.[openBotOf.id]
     : undefined;
 
+  const selectedTodo =
+    showingTodos && todos.selectedId
+      ? (todos.snapshot?.tasks.find(t => t.id === todos.selectedId) ?? null)
+      : null;
+
+  const todoPanelAllowed = showingTodos && Boolean(selectedTodo);
+
   const rightOpen =
-    (panelOpen && panelAllowed) || (requestsOpen && requestsAllowed);
+    (panelOpen && panelAllowed) ||
+    (requestsOpen && requestsAllowed) ||
+    (todos.inspectorOpen && todoPanelAllowed);
 
   // A thread a bot started works in the bot's place, whose own folder is named by the bot's id on disk: it reads as the
   // bot's name instead. Folders the bot was given to work in keep theirs.
@@ -1938,10 +1952,19 @@ export function App() {
   const todosLabel =
     todos.view === 'today'
       ? 'Today'
-      : todos.view === 'all'
-        ? 'All tasks'
-        : (todos.snapshot?.sources.find(s => `source:${s.id}` === todos.view)
-            ?.label ?? 'Tasks');
+      : todos.view === 'tomorrow'
+        ? 'Tomorrow'
+        : todos.view === 'week'
+          ? 'This week'
+          : todos.view === 'last-week'
+            ? 'Last week'
+            : todos.view === 'nodate'
+              ? 'No date'
+              : todos.view === 'all'
+                ? 'All tasks'
+                : (todos.snapshot?.sources.find(
+                    s => `source:${s.id}` === todos.view,
+                  )?.label ?? 'Tasks');
 
   const openMemory = () => {
     if (!showingMemory)
@@ -3816,7 +3839,9 @@ export function App() {
                       ? () => setPanelOpen(open => !open)
                       : requestsAllowed
                         ? () => setRequestsOpen(open => !open)
-                        : undefined
+                        : todoPanelAllowed
+                          ? () => todos.setInspectorOpen(open => !open)
+                          : undefined
                   }
                 >
                   <Titlebar
@@ -4151,6 +4176,55 @@ export function App() {
                         </div>
                       </PanelAside>
                     )}
+                    {todos.inspectorOpen &&
+                      todoPanelAllowed &&
+                      selectedTodo && (
+                        <PanelAside
+                          dock={panelDock}
+                          size={{
+                            ...panelSize,
+                            width: Math.max(panelSize.width, 320),
+                          }}
+                        >
+                          <TodoRightSidebar
+                            task={selectedTodo}
+                            capabilities={
+                              todos.snapshot?.sources.find(
+                                s => s.id === selectedTodo.source,
+                              )?.capabilities
+                            }
+                            projects={listedWorkspace.projects}
+                            onUpdate={async patch => {
+                              await todos.update({
+                                id: selectedTodo.id,
+                                ...patch,
+                              });
+                            }}
+                            onDelete={async () => {
+                              await todos.remove(selectedTodo.id);
+                              todos.selectTask(null, false);
+                            }}
+                            onRunInLoop={async projectId => {
+                              await todos.runInLoop(
+                                selectedTodo.id,
+                                projectId ??
+                                  project?.id ??
+                                  listedWorkspace.projects[0]?.id,
+                              );
+                            }}
+                            onMoveThread={async projectId => {
+                              await todos.moveThread(
+                                selectedTodo.id,
+                                projectId,
+                              );
+                            }}
+                            onOpenThread={id => {
+                              dispatch({type: 'uncover', kind: 'rail'});
+                              void host.openThread(id);
+                            }}
+                          />
+                        </PanelAside>
+                      )}
                     {panelOpen && panelAllowed && (
                       <RightPanel
                         tab={activePanelTab}
