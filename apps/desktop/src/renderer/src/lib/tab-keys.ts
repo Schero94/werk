@@ -11,7 +11,8 @@ export function moveTabFocus(event: KeyboardEvent<HTMLElement>): void {
   )
     return;
   const target = event.target;
-  if (!(target instanceof HTMLElement) || target.role !== 'tab') return;
+  if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'tab')
+    return;
   const list = event.currentTarget;
   const vertical = list.getAttribute('aria-orientation') === 'vertical';
   const tabs = Array.from(

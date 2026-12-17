@@ -11,7 +11,11 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useArtifacts} from '@/features/artifacts/context';
 import {offerSelection} from '@/features/comments/offer';
 import {type Edge, WithSplitMenu} from '@/features/panes';
-import {subscribeAccessibility, screenReaderEnabled} from '@/lib/accessibility';
+import {
+  increasedContrast,
+  screenReaderEnabled,
+  subscribeAccessibility,
+} from '@/lib/accessibility';
 import {describeQuote} from '@/lib/comments-message';
 import {host as rokura} from '@/lib/host';
 import {subscribeTerminalSettings} from '@/lib/terminal-settings';
@@ -218,6 +222,7 @@ export function CommandTerminal({
       disableStdin: true,
       convertEol: true,
       cursorBlink: false,
+      minimumContrastRatio: increasedContrast() ? 7 : 1,
       screenReaderMode: screenReaderEnabled(),
       cursorInactiveStyle: 'none',
       scrollback: 5_000,
@@ -275,6 +280,7 @@ export function CommandTerminal({
     };
 
     const offAccessibility = subscribeAccessibility(() => {
+      t.options.minimumContrastRatio = increasedContrast() ? 7 : 1;
       t.options.screenReaderMode = screenReaderEnabled();
     });
 

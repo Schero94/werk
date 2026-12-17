@@ -109,6 +109,11 @@ export function TabStrip({
   const active = items.find(i => i.id === activeId) ?? null;
   const pageInFront = active ? undefined : pages.find(p => p.shown);
   const chatInFront = chat && !active && !pageInFront;
+  const noneSelected = !chatInFront && !active && !pageInFront;
+  const firstTabbableId = noneSelected
+    ? (items.find(item => item.id !== renaming)?.id ?? pages[0]?.id ?? null)
+    : null;
+
   const look = {quiet: focused === false, marked: focused === true};
   const chatActions = actionsOf?.(CHAT);
 
@@ -218,6 +223,7 @@ export function TabStrip({
                 id={tabId(i.id)}
                 shrinks
                 selected={i === active}
+                tabbable={i.id === firstTabbableId}
                 {...look}
                 {...dragging(i.id)}
                 color={tabColorValue(actions?.color)}
@@ -255,6 +261,7 @@ export function TabStrip({
             id={tabId(p.id)}
             shrinks
             selected={p === pageInFront}
+            tabbable={p.id === firstTabbableId}
             {...look}
             title={p.label}
             icon={p.icon}
@@ -288,6 +295,7 @@ function Tab({
   className,
   shrinks,
   selected,
+  tabbable,
   quiet,
   marked,
   color,
@@ -306,6 +314,8 @@ function Tab({
   /** Narrows, like a browser's tabs, before the strip has to scroll. */
   shrinks?: boolean;
   selected: boolean;
+  /** Fallback roving tabindex target when no tab in the strip is selected. */
+  tabbable?: boolean;
   /** In front in a pane that doesn't have the focus. */
   quiet?: boolean;
   /** In front in the pane with the focus, where there are others. */
@@ -342,7 +352,7 @@ function Tab({
       <div
         {...rest}
         role="tab"
-        tabIndex={selected ? 0 : -1}
+        tabIndex={selected || tabbable ? 0 : -1}
         aria-selected={selected}
         aria-label={[title, hint].filter(Boolean).join(' ')}
         style={

@@ -88,6 +88,9 @@ export function codeEditorOptions(): Pick<
     defineCodeTheme();
     defined = true;
     subscribeAccessibility(() => {
+      defineCodeTheme();
+      monaco.editor.setTheme(CODE_THEME);
+
       for (const editor of monaco.editor.getEditors()) {
         editor.updateOptions({
           accessibilitySupport: screenReaderEnabled() ? 'on' : 'auto',

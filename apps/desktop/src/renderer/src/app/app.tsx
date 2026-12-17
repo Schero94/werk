@@ -3445,7 +3445,10 @@ export function App() {
   const mainColumn = (
     <main
       id="main-content"
-      tabIndex={-1}
+      onBlur={event => {
+        if (event.target === event.currentTarget)
+          event.currentTarget.removeAttribute('tabindex');
+      }}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       {/* Over every pane, whichever tab is in front: it's about the thread, not the conversation's box. */}
@@ -3838,9 +3841,12 @@ export function App() {
                 <button
                   type="button"
                   className="sr-only focus:fixed focus:top-2 focus:left-1/2 focus:z-50 focus:m-0 focus:h-auto focus:w-auto focus:overflow-visible focus:rounded-md bg-surface focus:px-4 focus:py-2 focus:text-ink focus:[clip:auto] focus:[clip-path:none] [-webkit-app-region:no-drag]"
-                  onClick={() =>
-                    document.getElementById('main-content')?.focus()
-                  }
+                  onClick={() => {
+                    const main = document.getElementById('main-content');
+                    if (!main) return;
+                    main.tabIndex = -1;
+                    main.focus();
+                  }}
                 >
                   Skip to main content
                 </button>

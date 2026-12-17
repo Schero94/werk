@@ -1,6 +1,35 @@
 import {useSyncExternalStore} from 'react';
 
 const KEY = 'rokura:accessibility';
+const CONTRAST_STYLE_ID = 'accessibility-contrast';
+/** Unlayered, so Increase contrast overrides tokens set by unlayered `#user-theme` styles and Tailwind utilities. */
+const CONTRAST_CSS = `
+:root[data-increased-contrast] {
+  --color-prose: var(--color-ink);
+  --color-muted: var(--color-ink);
+  --color-muted-soft: var(--color-ink);
+  --color-hairline-soft: color-mix(in srgb, var(--color-ink) 38%, transparent);
+  --color-hairline: color-mix(in srgb, var(--color-ink) 55%, transparent);
+  --color-hairline-strong: var(--color-ink);
+  --color-input-border: var(--color-ink);
+  --color-focus-ring: var(--color-ink);
+  --focus-ring-width: 3px;
+}
+
+:root[data-increased-contrast] body[data-platform='darwin'] {
+  --color-floor: var(--floor-solid);
+}
+
+:root[data-increased-contrast] [aria-current='page'],
+:root[data-increased-contrast] [aria-selected='true'] {
+  box-shadow: inset 0 -2px var(--color-ink);
+}
+
+:root[data-increased-contrast] ::-webkit-scrollbar-thumb {
+  background-color: var(--color-hairline);
+}
+`;
+
 const defaults = {
   reduceMotion: false,
   increaseContrast: false,
@@ -13,6 +42,7 @@ type Preferences = typeof defaults;
 let preferences = defaults;
 let motion: MediaQueryList | undefined;
 let contrast: MediaQueryList | undefined;
+let contrastStyle: HTMLStyleElement | undefined;
 const listeners = new Set<() => void>();
 
 function read(): Preferences {
@@ -49,10 +79,19 @@ function update(): void {
   for (const listener of listeners) listener();
 }
 
+function ensureContrastStyle(): void {
+  if (contrastStyle || !document.head || !document.createElement) return;
+  contrastStyle = document.createElement('style');
+  contrastStyle.id = CONTRAST_STYLE_ID;
+  contrastStyle.textContent = CONTRAST_CSS;
+  document.head.append(contrastStyle);
+}
+
 /** Apply preferences before the first frame. Keep all open windows in sync. */
 export function applyAccessibility(): void {
   if (motion) return;
   preferences = read();
+  ensureContrastStyle();
   motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   contrast = window.matchMedia('(prefers-contrast: more)');
   motion.addEventListener('change', update);

@@ -334,11 +334,21 @@ function ModelStatusNote({
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (reduced) return;
+    if (reduced) {
+      if (status.phase !== 'waiting' || status.attempt > 1) return;
+      const target = status.at + SLOW_WAIT_MS;
+      const id = setTimeout(
+        () => setNow(Math.max(Date.now(), target)),
+        Math.max(0, target - Date.now()),
+      );
+
+      return () => clearTimeout(id);
+    }
+
     const id = setInterval(() => setNow(Date.now()), 1_000);
 
     return () => clearInterval(id);
-  }, [reduced]);
+  }, [reduced, status.at, status.phase, status.attempt]);
 
   const elapsedMs = Math.max(0, now - status.at);
 
@@ -381,12 +391,16 @@ function ModelStatusNote({
     );
   }
 
-  if (reduced || elapsedMs < SLOW_WAIT_MS) return null;
+  if (elapsedMs < SLOW_WAIT_MS) return null;
 
   return (
     <span className="inline-flex items-center gap-1.5 text-muted-soft tabular-nums">
       <span aria-hidden="true">·</span>
-      <span>Waiting for response ({Math.floor(elapsedMs / 1_000)}s)</span>
+      <span>
+        {reduced
+          ? 'Waiting for response'
+          : `Waiting for response (${Math.floor(elapsedMs / 1_000)}s)`}
+      </span>
     </span>
   );
 }

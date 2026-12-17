@@ -18,6 +18,13 @@ import {
 
 const values = new Map<string, string>();
 const attributes = new Map<string, boolean>();
+const styles: {
+  id: string;
+  textContent: string;
+  before: (el: StyleEl) => void;
+}[] = [];
+
+type StyleEl = (typeof styles)[number];
 const motion = Object.assign(new EventTarget(), {matches: false});
 const contrast = Object.assign(new EventTarget(), {matches: false});
 const view = Object.assign(new EventTarget(), {
@@ -27,6 +34,20 @@ const view = Object.assign(new EventTarget(), {
 const storage = {
   getItem: (key: string) => values.get(key) ?? null,
   setItem: (key: string, value: string) => values.set(key, value),
+  removeItem: (key: string) => void values.delete(key),
+};
+
+const makeStyle = (): StyleEl => {
+  const el: StyleEl = {
+    id: '',
+    textContent: '',
+    before: (other: StyleEl) => {
+      const idx = styles.indexOf(el);
+      if (idx >= 0) styles.splice(idx, 0, other);
+    },
+  };
+
+  return el;
 };
 
 Object.defineProperties(globalThis, {
@@ -34,7 +55,14 @@ Object.defineProperties(globalThis, {
   window: {value: view},
   document: {
     value: {
-      documentElement: {toggleAttribute: attributes.set.bind(attributes)},
+      documentElement: {
+        dataset: {} as Record<string, string>,
+        classList: {toggle: () => {}},
+        toggleAttribute: attributes.set.bind(attributes),
+      },
+      head: {append: (el: StyleEl) => styles.push(el)},
+      createElement: () => makeStyle(),
+      getElementById: (id: string) => styles.find(s => s.id === id) ?? null,
     },
   },
 });
@@ -44,6 +72,14 @@ test('Loop follows device changes, then keeps an explicit preference across wind
   values.set(key, '{"screenReader":true,"reduceMotion":"false"}');
   applyAccessibility();
   applyAccessibility();
+  assert.equal(styles.length, 1);
+  assert.equal(styles[0]?.id, 'accessibility-contrast');
+  assert.match(
+    styles[0]?.textContent ?? '',
+    /--color-muted:\s*var\(--color-ink\)/,
+  );
+
+  assert.match(styles[0]?.textContent ?? '', /--focus-ring-width:\s*3px/);
   assert.equal(screenReaderEnabled(), true);
   assert.equal(scrollBehavior(), 'smooth');
   let changes = 0;
@@ -102,6 +138,20 @@ test('Use the existing word preferences and save Off separately from motion', ()
   setWorkingWords('off');
   assert.equal(values.get(key), 'off');
   assert.equal(reducedMotion(), false);
+});
+
+test('Increase contrast style stays after user theme styles in document head', async () => {
+  values.set('rokura:theme-name', 'custom');
+  values.set('rokura:theme-css', ':root { --color-muted: #888; }');
+  const {applyTheme} = (await import(
+    `../src/renderer/src/lib/theme.ts?a11y=${Date.now()}`
+  )) as typeof import('../src/renderer/src/lib/theme.ts');
+
+  applyTheme();
+  assert.deepEqual(
+    styles.map(s => s.id),
+    ['user-theme', 'accessibility-contrast'],
+  );
 });
 
 test('Preferences still work when the browser blocks storage', t => {

@@ -208,14 +208,26 @@ function Pending({
   const count = d.choices.length + (d.text.trim() ? 1 : 0);
   const nextLabel = last ? (multi ? 'Send' : 'Answer') : 'Next';
 
+  const moveCursor = (nextAt: number, fieldset: HTMLElement | null) => {
+    setCursor(nextAt);
+    fieldset?.querySelectorAll<HTMLButtonElement>('button')[nextAt]?.focus();
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (busy || e.nativeEvent.isComposing) return;
-    // A focused button handles its own Enter and Space keys.
-    if (e.target instanceof HTMLElement && e.target.closest('button')) return;
+    const target = e.target instanceof HTMLElement ? e.target : null;
+    // A focused button handles its own Space and unmodified Enter keys.
+    if (
+      target?.closest('button') &&
+      (e.key === ' ' || (e.key === 'Enter' && !e.metaKey && !e.ctrlKey))
+    )
+      return;
+    const fieldset = target?.closest('fieldset') ?? null;
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) next();
     else if (e.key === 'ArrowDown' && rows.length)
-      setCursor(Math.min(rows.length - 1, at + 1));
-    else if (e.key === 'ArrowUp' && rows.length) setCursor(Math.max(0, at - 1));
+      moveCursor(Math.min(rows.length - 1, at + 1), fieldset);
+    else if (e.key === 'ArrowUp' && rows.length)
+      moveCursor(Math.max(0, at - 1), fieldset);
     else if (e.key === 'Enter' && !e.shiftKey) {
       // In a long text answer, Enter is a new line.
       if (q.type === 'text' && q.multiline) return;
