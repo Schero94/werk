@@ -380,6 +380,15 @@ describe('LinkPreviews', () => {
     }
   });
 
+  test('shows no card for an app whose server failed, without restarting it', async () => {
+    const {mcp, calls} = fakeMcp(() => ok(GOV_616), 'error');
+    assert.deepEqual(await new LinkPreviews(() => mcp).get(URL_GOV), {
+      state: 'unsupported',
+    });
+
+    assert.equal(calls.length, 0);
+  });
+
   test('a sign-in that runs out during the call shows no card, and is asked again', async () => {
     let signedIn = false;
     const {mcp, calls} = fakeMcp(() =>
@@ -424,6 +433,46 @@ describe('LinkPreviews', () => {
     const thrown = fakeMcp(() => Promise.reject(new Error('boom')));
     const result = await new LinkPreviews(() => thrown.mcp).get(URL_GOV);
     assert.equal(result.state === 'error' && result.error, 'boom');
+  });
+
+  test('an error that only mentions 404 or a missing tool is a failure, not a missing item', async () => {
+    const errors: Array<[string, string]> = [
+      [
+        'https://github.com/o/r/pull/404',
+        'failed to get pull request: GET https://api.github.com/repos/o/r/pulls/404: 502 Bad Gateway []',
+      ],
+      [
+        'https://linear.app/n8n/issue/ENG-404',
+        'Something went wrong loading ENG-404',
+      ],
+      [URL_PULL, 'MCP error -32602: Tool pull_request_read not found'],
+      [URL_GOV, 'MCP error -32602: Tool get_issue not found'],
+    ];
+
+    for (const [url, error] of errors) {
+      const {mcp, calls} = fakeMcp(() =>
+        Promise.resolve({ok: false, text: '', error}),
+      );
+
+      const previews = new LinkPreviews(() => mcp);
+      assert.equal((await previews.get(url)).state, 'error', error);
+      // A failure isn't kept, so the next hover asks again.
+      const asked = calls.length;
+      await previews.get(url);
+      assert.equal(calls.length, asked * 2, error);
+    }
+  });
+
+  test('gives up on a fetch that takes too long, including the wait for the server', async () => {
+    const {mcp} = fakeMcp(() => new Promise<RawToolResult>(() => {}));
+    const result = await new LinkPreviews(
+      () => mcp,
+      undefined,
+      undefined,
+      20,
+    ).get(URL_GOV);
+
+    assert.equal(result.state, 'error');
   });
 
   test('asks again without fields when an older server rejects them', async () => {
@@ -562,6 +611,33 @@ describe('LinkPreviews for GitHub', () => {
     assert.equal(
       result.state === 'ok' && result.preview.status?.name,
       'Merged',
+    );
+
+    assert.deepEqual(
+      calls.map(c => c.tool),
+      ['issue_read', 'pull_request_read'],
+    );
+  });
+
+  test("an /issues/ link to a pull request falls back to the issue when the pull request can't load", async () => {
+    const {mcp, calls} = fakeMcp((_args, tool) =>
+      tool === 'issue_read'
+        ? ok(PULL_AS_ISSUE)
+        : Promise.resolve({
+            ok: false,
+            text: '',
+            error: 'API rate limit exceeded',
+          }),
+    );
+
+    const result = await new LinkPreviews(() => mcp).get(
+      'https://github.com/n8n-io/n8n/issues/20001',
+    );
+
+    assert.equal(result.state, 'ok');
+    assert.equal(
+      result.state === 'ok' && result.preview.title,
+      PULL_AS_ISSUE.title,
     );
 
     assert.deepEqual(

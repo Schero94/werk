@@ -37,7 +37,11 @@ export interface LinkPreviewResolver {
 /** The link being previewed: what its URL matched, and the URL itself. */
 export type PreviewTarget = LinkPreviewMatch & {url: string};
 
-const NOT_FOUND = /could not find|not found|\b404\b/i;
+/**
+ * The servers' own words for a missing item: GitHub's HTTP status (`…/pulls/1: 404 Not Found`) and Linear's message.
+ * Kept this narrow so a 404 in an item's number or key, or a missing tool, isn't kept as a missing item.
+ */
+const NOT_FOUND = /\b404 Not Found\b|Could not find referenced/i;
 
 /** A tool's answer as an outcome: `map` reads a successful one, and `missing` is said when it can't. */
 function outcome(
@@ -300,13 +304,16 @@ const githubResolver: LinkPreviewResolver = {
       signal,
     );
 
-    // An /issues/ link to a pull request: only the pull request tool says whether it's a draft or merged.
+    // An /issues/ link to a pull request: only the pull request tool says whether it's a draft or merged. If it
+    // can't say, the issue's answer still fills the card.
     if (
       target.kind === 'issue' &&
       res.ok &&
       isPull(parseJsonLoose(res.text, res.structuredContent))
-    )
-      return readPull();
+    ) {
+      const pull = await readPull();
+      if (pull.state === 'ok') return pull;
+    }
 
     return outcome(
       res,

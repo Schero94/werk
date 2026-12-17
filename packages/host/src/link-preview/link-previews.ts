@@ -18,6 +18,17 @@ const MAX_ENTRIES = 200;
 const FETCH_TIMEOUT_MS = 15_000;
 
 /**
+ * Server states that get no card, so the link stays a plain link: an app the user hasn't signed in to, or turned off,
+ * and one that failed. A hover doesn't restart a failed server; the next message to the model does.
+ */
+const NO_CARD_STATES: ReadonlySet<string> = new Set([
+  'disabled',
+  'needs-auth',
+  'authorizing',
+  'error',
+]);
+
+/**
  * Hover-card details for links to items in connected apps, read straight from their MCP servers. Answers are kept for
  * a few minutes, and hovering the same item twice while it loads asks once.
  */
@@ -36,6 +47,7 @@ export class LinkPreviews {
       LinkPreviewResolver
     > = LINK_PREVIEW_RESOLVERS,
     private readonly now: () => number = Date.now,
+    private readonly timeoutMs = FETCH_TIMEOUT_MS,
   ) {}
 
   /** `signal` stops this caller waiting; a fetch others are waiting on goes on. */
@@ -46,13 +58,7 @@ export class LinkPreviews {
 
     const status = this.mcp().server(resolver.server);
 
-    // No card for an app the user hasn't connected or signed in to: the link stays a plain link.
-    if (
-      !status ||
-      status.state === 'disabled' ||
-      status.state === 'needs-auth' ||
-      status.state === 'authorizing'
-    )
+    if (!status || NO_CARD_STATES.has(status.state))
       return {state: 'unsupported'};
 
     const id = `${match.source}:${match.key}`;
@@ -80,11 +86,13 @@ export class LinkPreviews {
   ): Promise<LinkPreviewResult> {
     let outcome: ResolverOutcome;
 
+    // The timeout covers the whole fetch: the MCP service waits for a server that is still connecting without it.
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+
     try {
-      outcome = await resolver.fetch(
-        this.mcp(),
-        {...match, url},
-        AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      outcome = await untilAborted(
+        resolver.fetch(this.mcp(), {...match, url}, timeout),
+        timeout,
       );
     } catch (err) {
       outcome = {
