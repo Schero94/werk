@@ -3443,7 +3443,11 @@ export function App() {
   };
 
   const mainColumn = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       {/* Over every pane, whichever tab is in front: it's about the thread, not the conversation's box. */}
       {isArchived &&
         thread &&
@@ -3495,8 +3499,12 @@ export function App() {
               className="pointer-events-none absolute inset-0"
             />
             <BackdropHostContext.Provider value={backdropHost}>
-              {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- Delegated anchor clicks include keyboard activation; main itself isn't interactive. */}
-              <main
+              {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- Delegated anchor clicks include keyboard activation; The page itself is not interactive. */}
+              <div
+                role="region"
+                aria-label={
+                  mainKind === 'transcript' ? 'Conversation' : 'Page content'
+                }
                 ref={pageRef}
                 onClick={event => {
                   if (mainKind !== 'transcript' || !local) return;
@@ -3565,7 +3573,7 @@ export function App() {
                   rewind={rewind}
                   nav={mainNav}
                 />
-              </main>
+              </div>
             </BackdropHostContext.Provider>
 
             {/* Only while the chat is in front: a tab drawn over it would hide the peek, which would still
@@ -3686,7 +3694,7 @@ export function App() {
           </div>
         )}
       </div>
-    </div>
+    </main>
   );
 
   const hubTitle = hubPage
@@ -3827,6 +3835,15 @@ export function App() {
                   } as CSSProperties
                 }
               >
+                <button
+                  type="button"
+                  className="sr-only focus:fixed focus:top-2 focus:left-1/2 focus:z-50 focus:m-0 focus:h-auto focus:w-auto focus:overflow-visible focus:rounded-md bg-surface focus:px-4 focus:py-2 focus:text-ink focus:[clip:auto] focus:[clip-path:none] [-webkit-app-region:no-drag]"
+                  onClick={() =>
+                    document.getElementById('main-content')?.focus()
+                  }
+                >
+                  Skip to main content
+                </button>
                 <WindowBar
                   sidebarOpen={columnShown}
                   onToggleSidebar={toggleSidebar}
@@ -3990,7 +4007,8 @@ export function App() {
                   />
                   {/* Stays mounted so state like scroll position is kept; hidden snaps immediately without animating width,
           avoiding per-frame layout reflows across the main pane and its ResizeObservers. */}
-                  <div
+                  <aside
+                    aria-label="Sidebar"
                     className="relative mb-2 w-(--sidebar-width) shrink-0 overflow-hidden rounded-l-(--radius-frame) shadow-(--shadow-card-edge) [clip-path:inset(-4px_0_-4px_-4px)] group-data-[sidebar=hidden]/app:hidden"
                     inert={!columnShown}
                   >
@@ -4125,7 +4143,7 @@ export function App() {
                       ref={setArtifactSidebarHost}
                       className="absolute inset-0 z-10 empty:hidden"
                     />
-                  </div>
+                  </aside>
 
                   {/* The background shorthand also overrides any image layers a theme gives [data-chrome]. With the
           sidebar hidden the page is the whole card, so its left corners round too. */}

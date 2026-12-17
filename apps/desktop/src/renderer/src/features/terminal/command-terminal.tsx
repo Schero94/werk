@@ -11,6 +11,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useArtifacts} from '@/features/artifacts/context';
 import {offerSelection} from '@/features/comments/offer';
 import {type Edge, WithSplitMenu} from '@/features/panes';
+import {subscribeAccessibility, screenReaderEnabled} from '@/lib/accessibility';
 import {describeQuote} from '@/lib/comments-message';
 import {host as rokura} from '@/lib/host';
 import {subscribeTerminalSettings} from '@/lib/terminal-settings';
@@ -217,6 +218,7 @@ export function CommandTerminal({
       disableStdin: true,
       convertEol: true,
       cursorBlink: false,
+      screenReaderMode: screenReaderEnabled(),
       cursorInactiveStyle: 'none',
       scrollback: 5_000,
     });
@@ -271,6 +273,10 @@ export function CommandTerminal({
       t.options.lineHeight = next.lineHeight;
       if (metricsChanged) refit(t, fit);
     };
+
+    const offAccessibility = subscribeAccessibility(() => {
+      t.options.screenReaderMode = screenReaderEnabled();
+    });
 
     const offTheme = subscribeTheme(applyLook);
     const offSettings = subscribeTerminalSettings(applyLook);
@@ -332,6 +338,7 @@ export function CommandTerminal({
       document.removeEventListener('mouseup', onUp);
       offSelection.dispose();
       observer.disconnect();
+      offAccessibility();
       offTheme();
       offSettings();
       t.dispose();
