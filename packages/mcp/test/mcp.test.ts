@@ -243,7 +243,11 @@ test('a command that exits instead of serving MCP says so', async () => {
 
 test('a server that answers 401 asks for a sign-in, unless a token header was set', async () => {
   const http = createServer((_, res) =>
-    res.writeHead(401, {'content-type': 'text/plain'}).end('No token provided'),
+    res
+      .writeHead(401, {'content-type': 'application/json'})
+      .end(
+        JSON.stringify({error: 'invalid_token', error_description: 'Expired'}),
+      ),
   );
 
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
@@ -263,6 +267,7 @@ test('a server that answers 401 asks for a sign-in, unless a token header was se
     assert.equal(oauth?.state, 'needs-auth');
     assert.equal(oauth?.signedIn, false);
     assert.equal(token?.state, 'error');
+    assert.match(token?.error ?? '', /invalid_token: Expired/);
     assert.match(token?.error ?? '', /check the Authorization header/);
     assert.match(
       (await service.forSession()).sections?.[0]?.context ?? '',
@@ -327,14 +332,14 @@ test('a server that lists its tools to anyone but refuses the calls asks for a s
 test("the sign-in callback only accepts the sign-in it's waiting for", async () => {
   const callback = new OAuthCallbackServer();
   const {redirectUrl: redirect} = await callback.reserve();
-  const code = callback.wait('expected', 5_000);
+  const response = callback.wait('expected', 5_000);
   assert.equal((await fetch(`${redirect}?state=other&code=x`)).status, 404);
   assert.match(
     await (await fetch(`${redirect}?state=expected&code=abc`)).text(),
     /Signed in/,
   );
 
-  assert.equal(await code, 'abc');
+  assert.deepEqual(await response, {code: 'abc', iss: undefined});
 
   const denied = assert.rejects(callback.wait('again', 5_000), /access_denied/);
   await fetch(`${redirect}?state=again&error=access_denied`);
@@ -711,16 +716,19 @@ async function retryServer(t: TestContext, onFailure?: (key: string) => void) {
     for await (const chunk of req) body += chunk;
     const msg = JSON.parse(body || '{}');
     if (msg.id === undefined) return res.writeHead(202).end();
-    let result: unknown;
+    let result: object;
 
-    if (msg.method === 'initialize') {
+    if (msg.method === 'server/discover') {
       result = {
-        protocolVersion: '2025-06-18',
+        ttlMs: 0,
+        cacheScope: 'private',
+        supportedVersions: ['2026-07-28'],
         capabilities: {tools: {}},
-        serverInfo: {name: 'records', version: '1'},
       };
     } else if (msg.method === 'tools/list') {
       result = {
+        ttlMs: 0,
+        cacheScope: 'private',
         tools: [
           {name: 'read', annotations: {readOnlyHint: true}},
           {name: 'write', annotations: {readOnlyHint: false}},
@@ -751,9 +759,13 @@ async function retryServer(t: TestContext, onFailure?: (key: string) => void) {
       };
     }
 
-    res
-      .writeHead(200, {'content-type': 'application/json'})
-      .end(JSON.stringify({jsonrpc: '2.0', id: msg.id, result}));
+    res.writeHead(200, {'content-type': 'application/json'}).end(
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {resultType: 'complete', ...result},
+      }),
+    );
   });
 
   await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
@@ -771,7 +783,8 @@ async function retryServer(t: TestContext, onFailure?: (key: string) => void) {
 }
 
 test('agent and direct reads recover from temporary HTTP errors', async t => {
-  const {service, calls} = await retryServer(t);
+  const {conn, service, calls} = await retryServer(t);
+  assert.equal(conn.client?.getNegotiatedProtocolVersion(), '2026-07-28');
   const tools = catalogTools((await service.forSession()).deferred ?? []);
   const call = tools.call_tool;
   assert.ok(call);
@@ -1475,7 +1488,7 @@ async function until(check: () => boolean) {
 }
 
 async function oauthSetup(onOpen?: () => void) {
-  const oauth = await startOAuthServer();
+  const oauth = await startOAuthServer({issuerParameter: true});
   after(() => oauth.close());
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
   after(() => rmSync(base, {recursive: true, force: true}));
@@ -1501,10 +1514,9 @@ async function oauthSetup(onOpen?: () => void) {
   const finishInBrowser = async () => {
     await until(() => opened.length > 0);
     const state = new URL(opened.at(-1)!).searchParams.get('state')!;
-    await until(
-      () =>
-        callback.receive(new URLSearchParams({state, code: 'code-1'})) !== null,
-    );
+    const iss = new URL(oauth.url).origin;
+    const params = new URLSearchParams({state, code: 'code-1', iss});
+    await until(() => callback.receive(params) !== null);
   };
 
   return {oauth, auth, globalFile, service, opened, finishInBrowser};
@@ -1681,7 +1693,7 @@ test('the loopback callback refuses a sign-in that was cancelled', async () => {
 });
 
 test("cancelling one server's sign-in leaves another server's sign-in able to finish", async () => {
-  const first = await startOAuthServer();
+  const first = await startOAuthServer({issuerParameter: true});
   const second = await startOAuthServer();
   after(() => Promise.all([first.close(), second.close()]));
   const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
@@ -1716,6 +1728,7 @@ test("cancelling one server's sign-in leaves another server's sign-in able to fi
   const callback = new URL(authorization.get('redirect_uri')!);
   callback.searchParams.set('state', authorization.get('state')!);
   callback.searchParams.set('code', 'code-1');
+  callback.searchParams.set('iss', new URL(first.url).origin);
   assert.equal((await fetch(callback)).status, 200);
   await firstSignIn;
 
@@ -1748,4 +1761,147 @@ test("abortableFetch aborts on its own signal or the caller's, and passes the re
 
   own.abort();
   assert.equal(plain.aborted, true);
+});
+
+test('OAuth sign-in rejects missing or mismatched RFC 9207 issuer', async () => {
+  const oauth = await startOAuthServer({issuerParameter: true});
+  after(() => oauth.close());
+  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-iss-'));
+  after(() => rmSync(base, {recursive: true, force: true}));
+  const globalFile = path.join(base, 'home', 'mcp.json');
+  const opened: string[] = [];
+
+  const service = new McpService({
+    globalFile,
+    auth: new FileAuthStore(path.join(base, 'home', 'auth.json')),
+    oauthBrokerUrl: null,
+    openUrl: url => void opened.push(url),
+  });
+
+  services.push(service);
+  writeJson(globalFile, {mcpServers: {gated: {url: oauth.url}}});
+
+  const completeCallback = async (iss?: string) => {
+    const count = opened.length;
+    await until(() => opened.length > count);
+    const authorization = new URL(opened.at(-1)!).searchParams;
+    const callback = new URL(authorization.get('redirect_uri')!);
+    callback.searchParams.set('state', authorization.get('state')!);
+    callback.searchParams.set('code', 'code-1');
+    if (iss !== undefined) callback.searchParams.set('iss', iss);
+    assert.equal((await fetch(callback)).status, 200);
+  };
+
+  // Missing iss must be rejected when the server advertises RFC 9207 support.
+  const missingIss = assert.rejects(service.signIn('gated'), /issuer/i);
+  await completeCallback();
+  await missingIss;
+  assert.notEqual(service.server('gated')?.state, 'connected');
+
+  // Mismatched iss must also be rejected.
+  const wrongIss = assert.rejects(service.signIn('gated'), /issuer/i);
+  await completeCallback('https://attacker.example.com');
+  await wrongIss;
+  assert.notEqual(service.server('gated')?.state, 'connected');
+
+  // Matching iss succeeds and connects.
+  const issuer = new URL(oauth.url).origin;
+  const matchingIss = service.signIn('gated');
+  await completeCallback(issuer);
+  await matchingIss;
+  assert.equal(service.server('gated')?.state, 'connected');
+});
+
+test('Streamable HTTP falls back to SSEClientTransport for legacy SSE-only servers', async t => {
+  let sseRes: import('node:http').ServerResponse | undefined;
+  let postRejects = 0;
+
+  const http = createServer(async (req, res) => {
+    const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1');
+
+    if (req.method === 'POST' && reqUrl.pathname === '/sse') {
+      postRejects++;
+
+      return res.writeHead(405).end('Method Not Allowed');
+    }
+
+    if (req.method === 'GET' && reqUrl.pathname === '/sse') {
+      sseRes = res;
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+      });
+
+      res.write('event: endpoint\ndata: /messages\n\n');
+
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/messages') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const msg = JSON.parse(body || '{}');
+      res.writeHead(202).end();
+      if (msg.id === undefined || !sseRes) return;
+
+      let result: object;
+
+      if (msg.method === 'initialize') {
+        result = {
+          protocolVersion: '2024-11-05',
+          capabilities: {tools: {}},
+          serverInfo: {name: 'legacy-sse', version: '1.0.0'},
+        };
+      } else if (msg.method === 'tools/list') {
+        result = {
+          tools: [
+            {
+              name: 'ping',
+              inputSchema: {type: 'object'},
+              annotations: {readOnlyHint: true},
+            },
+          ],
+        };
+      } else if (msg.method === 'tools/call') {
+        result = {content: [{type: 'text', text: 'pong'}]};
+      } else {
+        return;
+      }
+
+      sseRes.write(
+        `event: message\ndata: ${JSON.stringify({jsonrpc: '2.0', id: msg.id, result})}\n\n`,
+      );
+
+      return;
+    }
+
+    res.writeHead(404).end();
+  });
+
+  await new Promise<void>(resolve => http.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    sseRes?.end();
+    http.closeAllConnections();
+    http.close();
+  });
+
+  const {port} = http.address() as AddressInfo;
+  const {globalFile, service} = setup();
+  writeJson(globalFile, {
+    mcpServers: {legacy: {url: `http://127.0.0.1:${port}/sse`}},
+  });
+
+  const [conn] = await service.connections();
+  assert.ok(conn);
+  assert.ok(postRejects > 0);
+  assert.equal(conn.state, 'connected');
+  assert.deepEqual(
+    conn.tools.map(tool => tool.name),
+    ['ping'],
+  );
+
+  const out = await callTool(conn, 'ping', {}, new AbortController().signal);
+  assert.equal(out.ok, true);
+  assert.equal(out.output, 'pong');
 });
