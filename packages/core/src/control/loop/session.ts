@@ -197,7 +197,7 @@ export class Session {
     this.learnedLimits = opts.learnedLimits ?? new Map();
 
     if (opts.reviewProfile) {
-      opts.role = reviewRole(opts.reviewProfile, opts.role);
+      opts.role = reviewRole(opts.role);
     }
 
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
