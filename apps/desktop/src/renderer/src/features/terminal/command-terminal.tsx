@@ -155,6 +155,8 @@ export function CommandTerminal({
   running,
   failed,
   fill = false,
+  flush = false,
+  padding,
   onOpenTab,
   onSplitTab,
   quoteItem,
@@ -175,6 +177,10 @@ export function CommandTerminal({
   failed?: boolean;
   /** Takes the whole area it's in, for the command's own tab, instead of at most MAX_ROWS in the transcript. */
   fill?: boolean;
+  /** Drops its own frame, for a terminal shown inside another card that already has one. */
+  flush?: boolean;
+  /** Replaces the default padding around the text, e.g. to line it up with the card it sits in. */
+  padding?: string;
   /** Opens the output full size in its own tab; absent hides Open in tab. */
   onOpenTab?: () => void;
   onSplitTab?: (edge: Edge) => void;
@@ -398,12 +404,13 @@ export function CommandTerminal({
   return (
     <div
       className={cn(
-        'overflow-hidden rounded-(--radius-card) border border-hairline bg-code-bg',
+        'overflow-hidden bg-code-bg',
+        !flush && 'rounded-(--radius-card) border border-hairline',
         fill && 'flex size-full flex-col',
       )}
     >
       {/* Padding goes around the terminal's element, not on it, so the fit measures only the space for text. */}
-      <div className={cn('px-3.5 py-3', fill && 'min-h-0 flex-1')}>
+      <div className={cn(padding ?? 'px-3.5 py-3', fill && 'min-h-0 flex-1')}>
         <div
           ref={host}
           className={fill ? 'size-full' : undefined}
