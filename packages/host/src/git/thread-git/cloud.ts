@@ -65,6 +65,12 @@ export class CloudThreadGit implements ThreadGit {
     return this.git.branchPr();
   }
 
+  async postPrReview(): Promise<never> {
+    throw new Error(
+      'Posting PR reviews is only supported for local checkouts.',
+    );
+  }
+
   async staged(): Promise<StagedChange[]> {
     return [];
   }

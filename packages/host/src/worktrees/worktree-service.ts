@@ -18,6 +18,8 @@ import {requireDesktop} from '../env';
 import {
   branchPr,
   branchPrFromGitHub,
+  inspectPullRequest,
+  listPullRequests,
   prMatchesCheckout,
 } from '../git/branch-pr';
 import {gitRoots, refreshWorktreeBranches} from '../git/branch-sync';
@@ -973,21 +975,52 @@ export function worktreeService(ctx: AppContext) {
         let repos: WorktreeRepo[] | undefined;
 
         try {
+          let prBranch: string | undefined;
+
           if (input.adopt) {
             if (placement !== 'local')
               throw new Error(
                 'Only worktrees on this computer can be added from disk.',
               );
             repos = await adoptCheckout(projectId, roots, input.adopt, m);
+          } else if (input.pr) {
+            if (placement !== 'local')
+              throw new Error(
+                'Checking out a pull request is only supported for local worktrees.',
+              );
+            const firstRoot = roots[0];
+            if (!firstRoot)
+              throw new Error(
+                "None of this project's folders is a git repository.",
+              );
+            const prInfo = await inspectPullRequest(firstRoot, input.pr);
+            const desired = prInfo?.headRefName || `pr-${input.pr}`;
+            const target = (await m.g.branchExists(firstRoot, desired))
+              ? `pr-${input.pr}`
+              : desired;
+
+            await m.g.git(
+              firstRoot,
+              [
+                'fetch',
+                '-f',
+                'origin',
+                `pull/${input.pr}/head:refs/heads/${target}`,
+              ],
+              {GIT_TERMINAL_PROMPT: '0'},
+            );
+
+            prBranch = target;
           } else if (!input.existing && !input.from) {
             await wt.fetchDefaultBranches(roots, m.g);
           }
 
-          repos ??= input.existing
+          const existingRef = prBranch ?? input.existing;
+          repos ??= existingRef
             ? await wt.existingBranchWorktrees(
                 roots,
-                m.placeFor(id, input.existing.replace(/^origin\//, '')),
-                input.existing,
+                m.placeFor(id, existingRef.replace(/^origin\//, '')),
+                existingRef,
                 m.g,
                 m.copy,
               )
@@ -1032,6 +1065,11 @@ export function worktreeService(ctx: AppContext) {
 
         if (input.adopt)
           return result(`Added ${name ?? on} from ${repos[0]?.path}.`, {
+            worktreeId: id,
+          });
+
+        if (input.pr)
+          return result(`Checked out PR #${input.pr} on ${on}.`, {
             worktreeId: id,
           });
 
@@ -1852,6 +1890,27 @@ export function worktreeService(ctx: AppContext) {
     createForNewThread,
     fetch,
     branches,
+    pullRequests: (async (projectId, placement) => {
+      const effective = placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
+      if (effective !== 'local') return [];
+      const m = machineFor(projectId, effective);
+      const root = (await m.roots())[0];
+      if (!root) return [];
+      const list = await listPullRequests(root);
+      const proj = store.projects.find(p => p.id === projectId);
+      const byBranch = new Map<string, string>();
+
+      for (const w of proj?.worktrees ?? []) {
+        if (placementOf(w) !== effective) continue;
+        const b = w.repos[0]?.branch;
+        if (b) byBranch.set(b, w.id);
+      }
+
+      return list.map(pr => ({
+        ...pr,
+        worktreeId: byBranch.get(pr.branch) ?? null,
+      }));
+    }) satisfies Handlers['listPullRequests'],
     outside,
     importMany,
     deleteOutside,

@@ -1,10 +1,17 @@
 import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
-import type {BranchChoice, Placement} from '@n8n-loop/protocol/host-api/types';
+import type {
+  BranchChoice,
+  Placement,
+  PullRequestChoice,
+} from '@n8n-loop/protocol/host-api/types';
 import {
+  ChevronRightIcon,
   CloudDownloadIcon,
   FolderGit2Icon,
   GitBranchIcon,
   GitBranchPlusIcon,
+  GitPullRequestDraftIcon,
+  GitPullRequestIcon,
 } from 'lucide-react';
 import {
   Fragment,
@@ -15,6 +22,7 @@ import {
   useState,
 } from 'react';
 
+import {useStoredState} from '@/app/use-stored-state';
 import {SpinnerIcon} from '@/components/icons';
 import {
   CommandFooter,
@@ -33,6 +41,7 @@ import {
 } from '@/features/command-palette/command-palette';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
+import {cn} from '@/lib/utils';
 
 type Fetch = 'fetching' | 'done' | 'failed';
 
@@ -78,6 +87,62 @@ function useBranches(
 
   return branches;
 }
+
+function usePullRequests(
+  projectId: string,
+  placement: Placement,
+): PullRequestChoice[] | null {
+  const [prs, setPrs] = useState<PullRequestChoice[] | null>(null);
+  useEffect(() => {
+    if (placement !== 'local') return;
+
+    let live = true;
+    host
+      .listPullRequests(projectId, placement)
+      .then(list => live && setPrs(list))
+      .catch(() => live && setPrs(prev => prev ?? []));
+
+    return () => {
+      live = false;
+    };
+  }, [projectId, placement]);
+
+  return placement === 'local' ? prs : [];
+}
+
+/** Recognizes `#482`, `482`, or a GitHub pull request URL. */
+function parsePrNumber(raw: string): number | null {
+  const q = raw.trim();
+  const urlMatch = q.match(/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)/i);
+  if (urlMatch) return Number(urlMatch[1]);
+  const numMatch = q.match(/^#?(\d{1,7})$/);
+
+  if (numMatch) {
+    const n = Number(numMatch[1]);
+
+    return n >= 1 ? n : null;
+  }
+
+  return null;
+}
+
+function matchesPr(pr: PullRequestChoice, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const parsed = parsePrNumber(q);
+  if (parsed !== null && pr.number === parsed) return true;
+
+  return (
+    `#${pr.number}`.includes(q) ||
+    pr.title.toLowerCase().includes(q) ||
+    pr.author.toLowerCase().includes(q.replace(/^@/, '')) ||
+    pr.branch.toLowerCase().includes(q)
+  );
+}
+
+type PickerTab = 'all' | 'prs';
+const isPickerTab = (v: unknown): v is PickerTab => v === 'all' || v === 'prs';
+const ALL_TAB_PR_CAP = 3;
 
 /** Rows shown of each kind, local and remote-only, so a long list stays quick to draw; typing narrows it. */
 const SHOWN = 60;
@@ -154,7 +219,14 @@ const rank = (b: Branch) => (b.remote ? 2 : b.path ? 1 : 0);
 const tildify = (path: string) =>
   path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
 
-type Row = {kind: 'create'; name: string} | {kind: 'branch'; branch: Branch};
+type PrGroup = 'Review requested' | 'Yours' | 'All open' | 'Pull requests';
+
+type Row =
+  | {kind: 'pr'; pr: PullRequestChoice; group: PrGroup}
+  | {kind: 'pr-number'; number: number}
+  | {kind: 'more-prs'; remaining: number}
+  | {kind: 'create'; name: string}
+  | {kind: 'branch'; branch: Branch};
 
 /**
  * Starts a worktree, in the command palette's look: pick a branch, or type a name to make a new one from Local's
@@ -178,10 +250,19 @@ export function NewWorktreeDialog({
 }): ReactNode {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const [savedTab, setSavedTab] = useStoredState<PickerTab>(
+    'n8n-loop:worktree-picker-tab',
+    'all',
+    isPickerTab,
+  );
+
   const list = useRef<HTMLDivElement>(null);
 
   const fetched = useFetch(projectId, placement);
   const found = useBranches(projectId, placement, fetched);
+  const prs = usePullRequests(projectId, placement);
+  const hasPrs = placement === 'local' && (prs?.length ?? 0) > 0;
+  const tab: PickerTab = hasPrs ? savedTab : 'all';
   const all = useMemo(() => merge(found ?? []), [found]);
   const matches = useMemo(() => filter(all, query.trim()), [all, query]);
 
@@ -205,12 +286,64 @@ export function NewWorktreeDialog({
   }, [current, found]);
 
   // Spaces become dashes, since a branch name can't have them.
-  const name = query.trim().replace(/\s+/g, '-');
+  const trimmed = query.trim();
+  const parsedPr = placement === 'local' ? parsePrNumber(trimmed) : null;
+  const prMatches = useMemo(
+    () => (prs ?? []).filter(pr => matchesPr(pr, trimmed)),
+    [prs, trimmed],
+  );
+
+  const name = trimmed.replace(/\s+/g, '-');
   const same = all.find(b => b.name === name);
-  const rows: Row[] = [
-    ...matches.map(b => ({kind: 'branch' as const, branch: b})),
-    ...(name && !same ? [{kind: 'create' as const, name}] : []),
-  ];
+  const prRows: Row[] = useMemo(() => {
+    const out: Row[] = [];
+
+    if (parsedPr !== null && !prMatches.some(p => p.number === parsedPr)) {
+      out.push({kind: 'pr-number', number: parsedPr});
+    }
+
+    if (tab === 'prs') {
+      const reviewReq = prMatches.filter(p => p.reviewRequested);
+      const yours = prMatches.filter(p => !p.reviewRequested && p.authoredByMe);
+      const rest = prMatches.filter(p => !p.reviewRequested && !p.authoredByMe);
+      for (const pr of reviewReq)
+        out.push({kind: 'pr', pr, group: 'Review requested'});
+      for (const pr of yours) out.push({kind: 'pr', pr, group: 'Yours'});
+      for (const pr of rest) out.push({kind: 'pr', pr, group: 'All open'});
+
+      return out;
+    }
+
+    if (trimmed) {
+      for (const pr of prMatches.slice(0, 5))
+        out.push({kind: 'pr', pr, group: 'Pull requests'});
+
+      return out;
+    }
+
+    const capped = prMatches.slice(0, ALL_TAB_PR_CAP);
+    for (const pr of capped) out.push({kind: 'pr', pr, group: 'Pull requests'});
+
+    if (prMatches.length > ALL_TAB_PR_CAP) {
+      out.push({
+        kind: 'more-prs',
+        remaining: prMatches.length - ALL_TAB_PR_CAP,
+      });
+    }
+
+    return out;
+  }, [parsedPr, prMatches, tab, trimmed]);
+
+  const rows: Row[] =
+    tab === 'prs'
+      ? prRows
+      : [
+          ...prRows,
+          ...matches.map(b => ({kind: 'branch' as const, branch: b})),
+          ...(name && !same && parsedPr === null
+            ? [{kind: 'create' as const, name}]
+            : []),
+        ];
 
   // Rows arrive as the search returns, so the highlight stays within them.
   const at = Math.min(active, Math.max(rows.length - 1, 0));
@@ -224,12 +357,24 @@ export function NewWorktreeDialog({
 
   const choose = (r: Row | undefined) => {
     if (!r) return;
+
+    if (r.kind === 'more-prs') {
+      setSavedTab('prs');
+      setActive(0);
+
+      return;
+    }
+
     onCreate(
-      r.kind === 'create'
-        ? {branch: r.name, placement}
-        : r.branch.path
-          ? {adopt: r.branch.path, placement}
-          : {existing: r.branch.ref, placement},
+      r.kind === 'pr'
+        ? {pr: r.pr.number, placement}
+        : r.kind === 'pr-number'
+          ? {pr: r.number, placement}
+          : r.kind === 'create'
+            ? {branch: r.name, placement}
+            : r.branch.path
+              ? {adopt: r.branch.path, placement}
+              : {existing: r.branch.ref, placement},
     );
 
     onClose();
@@ -257,6 +402,26 @@ export function NewWorktreeDialog({
   else if (query.trim()) empty = 'No matches';
 
   const meta = (r: Row) => {
+    if (r.kind === 'pr') {
+      const tag = r.pr.worktreeId
+        ? 'Checked out'
+        : r.pr.reviewRequested
+          ? 'Review requested'
+          : r.pr.authoredByMe
+            ? 'Yours'
+            : null;
+
+      const parts = [
+        `@${r.pr.author}`,
+        tag,
+        r.pr.updatedAt ? relativeTime(r.pr.updatedAt) : null,
+      ].filter(Boolean);
+
+      return parts.join(' · ');
+    }
+
+    if (r.kind === 'pr-number') return 'Check out PR';
+    if (r.kind === 'more-prs') return '';
     if (r.kind === 'create') return createFrom && `from ${createFrom}`;
 
     if (r.branch.path) return tildify(r.branch.path);
@@ -266,7 +431,11 @@ export function NewWorktreeDialog({
 
   // Local branches and ones only on a remote are listed under their own labels.
   const group = (r: Row | undefined) => {
-    if (r?.kind !== 'branch') return null;
+    if (!r) return null;
+    if (r.kind === 'pr') return r.group;
+    if (r.kind === 'pr-number') return 'Pull requests';
+    if (r.kind === 'more-prs') return 'Pull requests';
+    if (r.kind !== 'branch') return null;
     if (r.branch.path) return 'Worktrees on disk';
     if (r.branch.remote) return `On ${r.branch.remote}`;
 
@@ -274,6 +443,14 @@ export function NewWorktreeDialog({
   };
 
   const icon = (r: Row) => {
+    if (r.kind === 'pr')
+      return r.pr.isDraft ? (
+        <GitPullRequestDraftIcon />
+      ) : (
+        <GitPullRequestIcon />
+      );
+    if (r.kind === 'pr-number') return <GitPullRequestIcon />;
+    if (r.kind === 'more-prs') return <ChevronRightIcon />;
     if (r.kind === 'create') return <GitBranchPlusIcon />;
     if (r.branch.path) return <FolderGit2Icon />;
 
@@ -281,11 +458,15 @@ export function NewWorktreeDialog({
   };
 
   const enter =
-    row?.kind === 'create'
-      ? 'Create'
-      : row?.branch.path
-        ? 'Add to sidebar'
-        : 'Open';
+    row?.kind === 'pr' || row?.kind === 'pr-number'
+      ? 'Check out PR'
+      : row?.kind === 'more-prs'
+        ? 'Show all PRs'
+        : row?.kind === 'create'
+          ? 'Create'
+          : row?.branch.path
+            ? 'Add to sidebar'
+            : 'Open';
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
@@ -300,6 +481,51 @@ export function NewWorktreeDialog({
           <span className="flex-1">
             {placement === 'cloud' ? 'New cloud worktree' : 'New worktree'}
           </span>
+          {hasPrs && (
+            <div
+              role="tablist"
+              aria-label="Worktree source"
+              className="flex items-center rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[11px]"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'all'}
+                onClick={() => {
+                  setSavedTab('all');
+                  setActive(0);
+                }}
+                className={cn(
+                  'cursor-pointer rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
+                  tab === 'all'
+                    ? 'bg-surface font-medium text-ink shadow-xs'
+                    : 'text-muted-ink hover:text-ink',
+                )}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'prs'}
+                onClick={() => {
+                  setSavedTab('prs');
+                  setActive(0);
+                }}
+                className={cn(
+                  'flex cursor-pointer items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
+                  tab === 'prs'
+                    ? 'bg-surface font-medium text-ink shadow-xs'
+                    : 'text-muted-ink hover:text-ink',
+                )}
+              >
+                <span>PRs</span>
+                <span className="font-mono text-[10px] text-muted-soft tabular-nums">
+                  {prs?.length}
+                </span>
+              </button>
+            </div>
+          )}
           {fetched === 'fetching' && (
             <>
               <SpinnerIcon size={11} />
@@ -315,7 +541,11 @@ export function NewWorktreeDialog({
             setQuery(e.target.value);
             setActive(0);
           }}
-          placeholder="Find a branch, or name a new one…"
+          placeholder={
+            placement === 'local'
+              ? 'Find a branch, PR # or URL, or name a new one…'
+              : 'Find a branch, or name a new one…'
+          }
         />
         {/* No scrollbar track, as in the palette. */}
         <div
@@ -326,8 +556,19 @@ export function NewWorktreeDialog({
           {rows.map((r, i) => {
             const label = group(r);
 
+            const rowKey =
+              r.kind === 'pr'
+                ? `pr:${r.pr.number}`
+                : r.kind === 'pr-number'
+                  ? `pr-num:${r.number}`
+                  : r.kind === 'more-prs'
+                    ? 'more-prs'
+                    : r.kind === 'create'
+                      ? 'create'
+                      : r.branch.ref;
+
             return (
-              <Fragment key={r.kind === 'create' ? 'create' : r.branch.ref}>
+              <Fragment key={rowKey}>
                 {label && label !== group(rows[i - 1]) && (
                   <CommandLabel>{label}</CommandLabel>
                 )}
@@ -340,7 +581,24 @@ export function NewWorktreeDialog({
                 >
                   {icon(r)}
                   <span className="min-w-0 flex-1 truncate text-left">
-                    {r.kind === 'create' ? (
+                    {r.kind === 'pr' ? (
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="shrink-0 font-mono text-[11.5px] text-muted-soft tabular-nums">
+                          #{r.pr.number}
+                        </span>
+                        <span className="truncate">{r.pr.title}</span>
+                      </span>
+                    ) : r.kind === 'pr-number' ? (
+                      <>
+                        Check out{' '}
+                        <span className="font-medium">PR #{r.number}</span>
+                      </>
+                    ) : r.kind === 'more-prs' ? (
+                      <span className="text-muted-ink">
+                        Show {r.remaining} more open PR
+                        {r.remaining === 1 ? '' : 's'}…
+                      </span>
+                    ) : r.kind === 'create' ? (
                       <>
                         Create <span className="font-medium">{r.name}</span>
                       </>

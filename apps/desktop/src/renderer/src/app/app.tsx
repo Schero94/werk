@@ -58,6 +58,8 @@ import {isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
   anchor,
   ChangesBar,
+  type ChangesScopeMode,
+  CompareBase,
   fileChanges,
   formatReview,
   getReviewDrafts,
@@ -66,6 +68,8 @@ import {
   fileStatus,
   GuideNav,
   type ReviewMode,
+  useBranchLog,
+  useBranchPr,
   useFileDiffs,
   useGitState,
   useIndex,
@@ -496,6 +500,17 @@ export function App() {
     setPanelOpen(before.open);
     setPanelTab(before.tab);
   }, [showChanges, setPanelOpen, setPanelTab]);
+
+  const [savedChangesScope, setSavedChangesScope] =
+    useStoredState<ChangesScopeMode>(
+      'n8n-loop:changes-scope',
+      'uncommitted',
+      (v): v is ChangesScopeMode => v === 'uncommitted' || v === 'branch',
+    );
+
+  const [changesCompareBase, setChangesCompareBase] = useStoredState<
+    string | null
+  >('n8n-loop:changes-compare-base', null, isNullableString);
 
   const openChanges = () => {
     openPage({kind: 'changes'});
@@ -1251,17 +1266,84 @@ export function App() {
     ? mobileToolsOpen && activePanelTab === 'changes'
     : panelOpen && activePanelTab === 'changes';
 
+  const changesPageOpen = view.page.kind === 'changes';
+  const branchCheckoutKey = gitAt
+    ? typeof gitAt === 'string'
+      ? `thread:${gitAt}`
+      : `place:${gitAt.projectId}:${gitAt.worktreeId ?? ''}`
+    : null;
+
+  const branchLog = useBranchLog(
+    gitAt,
+    git,
+    changesCompareBase,
+    changes,
+    branchCheckoutKey,
+    changesPageOpen || sourceControlOpen,
+  );
+
+  const branchPr = useBranchPr(
+    readOnlyLocal ? null : (session?.threadId ?? null),
+    branchLog?.branch ?? null,
+    git.version,
+    branchCheckoutKey,
+    changesPageOpen,
+  );
+
+  const branchChanges = useMemo(
+    () =>
+      (branchLog?.files ?? []).map(f => ({
+        path: f.path,
+        additions: f.lines?.additions ?? 0,
+        deletions: f.lines?.deletions ?? 0,
+        hunks: [],
+        written: false,
+      })),
+    [branchLog?.files],
+  );
+
+  const effectiveChangesScope: ChangesScopeMode = !changesPageOpen
+    ? 'uncommitted'
+    : savedChangesScope === 'branch'
+      ? branchLog !== null &&
+        branchChanges.length === 0 &&
+        pageChanges.length > 0
+        ? 'uncommitted'
+        : 'branch'
+      : pageChanges.length === 0 && branchChanges.length > 0
+        ? 'branch'
+        : 'uncommitted';
+
+  const activeReviewChanges =
+    effectiveChangesScope === 'branch' ? branchChanges : pageChanges;
+
+  const activeDiffScope = useMemo(
+    () =>
+      effectiveChangesScope === 'branch' && branchLog?.base
+        ? {stage: 'branch' as const, base: branchLog.base}
+        : undefined,
+    [effectiveChangesScope, branchLog?.base],
+  );
+
   const diffs = useFileDiffs(
     readOnlyLocal ? null : (session?.threadId ?? null),
-    pageChanges,
+    activeReviewChanges,
     git.version,
-    view.page.kind === 'changes' || sourceControlOpen,
+    changesPageOpen || sourceControlOpen,
+    activeDiffScope,
   );
 
   const reviewState = useReview(
     session?.threadId ?? null,
     diffs,
-    useMemo(() => changes.map(c => c.path), [changes]),
+    useMemo(
+      () =>
+        (effectiveChangesScope === 'branch' ? branchChanges : changes).map(
+          c => c.path,
+        ),
+      [effectiveChangesScope, branchChanges, changes],
+    ),
+    activeDiffScope,
   );
 
   const review = reviewState.comments;
@@ -1594,10 +1676,38 @@ export function App() {
     [setActiveTabId, openFileTab, openInSplit, isFileTabDirty],
   );
 
-  const onViewAllChanges = useCallback(
-    () => openPage({kind: 'changes', all: true}),
-    [openPage],
-  );
+  const onViewAllChanges = useCallback(() => {
+    setSavedChangesScope('uncommitted');
+    openPage({kind: 'changes', all: true});
+  }, [openPage, setSavedChangesScope]);
+
+  const onReviewBranch = useStableCallback((base?: string) => {
+    if (base) setChangesCompareBase(base);
+    setSavedChangesScope('branch');
+
+    if (!session?.threadId && currentProject) {
+      const label = branchLog?.branch
+        ? `Review ${branchLog.branch}`
+        : 'Code review';
+
+      void host
+        .createReviewThread(
+          currentProject.id,
+          placeWorktreeId ?? undefined,
+          label,
+        )
+        .then(id => {
+          openReviews.current.set(id, {mode: 'files', behind: false});
+          openPage({kind: 'changes'});
+          showPanelForReview();
+        });
+
+      return;
+    }
+
+    openPage({kind: 'changes'});
+    showPanelForReview();
+  });
 
   const onAskAgentText = useCallback(
     (text: string) => {
@@ -1683,6 +1793,7 @@ export function App() {
     projectWorktrees,
     onOpenDiffFile,
     onViewAllChanges,
+    onReviewBranch,
     onAskAgentText,
     onOpenConflicts,
     onOpenPortUrl,
@@ -1748,7 +1859,9 @@ export function App() {
   const changesOpen =
     showingThreadArea &&
     showChanges &&
-    pageChanges.length > 0 &&
+    (pageChanges.length > 0 ||
+      branchChanges.length > 0 ||
+      (effectiveChangesScope === 'branch' && branchLog === null)) &&
     Boolean(session.threadId);
 
   // An open page shows when it's the one in front and the chat wasn't brought in front of it; it stays a tab either way.
@@ -2954,7 +3067,7 @@ export function App() {
           }
         : undefined,
       openChanges:
-        session.threadId && changes.length > 0
+        session.threadId && (changes.length > 0 || branchChanges.length > 0)
           ? () => {
               toThread();
               openChanges();
@@ -3592,11 +3705,33 @@ export function App() {
                   artifacts={artifacts}
                   review={{
                     diffs,
-                    changes: pageChanges,
+                    changes: activeReviewChanges,
                     menu: reviewMenu,
                     git,
                     mode: reviewMode,
                     onMode: setReviewMode,
+                    scope: {
+                      mode: effectiveChangesScope,
+                      onMode: setSavedChangesScope,
+                      uncommittedCount: pageChanges.length,
+                      branchCount: branchChanges.length,
+                      baseLabel: branchLog?.base ?? undefined,
+                      basePicker:
+                        place && branchLog ? (
+                          <CompareBase
+                            projectId={place.projectId}
+                            placement={cloudHere ? 'cloud' : 'local'}
+                            log={branchLog}
+                            value={changesCompareBase}
+                            onChange={setChangesCompareBase}
+                          />
+                        ) : undefined,
+                      pr: branchPr,
+                      onPostPrReview:
+                        session.threadId && !readOnlyLocal
+                          ? input => host.postPrReview(session.threadId!, input)
+                          : undefined,
+                    },
                   }}
                   threadContext={threadContext}
                   running={transcript.running}
@@ -4147,7 +4282,7 @@ export function App() {
                               files: (
                                 <GuideNav
                                   review={reviewState}
-                                  changes={changes}
+                                  changes={activeReviewChanges}
                                   diffs={diffs}
                                   onSelect={scrollToFile}
                                 />
