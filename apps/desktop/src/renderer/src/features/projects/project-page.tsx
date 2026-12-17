@@ -54,6 +54,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
+import {WorkspaceMcpSection} from '@/features/mcp';
 import {useSettings} from '@/features/settings';
 import {cachedWorktreeStatus} from '@/features/sidebar/use-worktree-status';
 import {host, local} from '@/lib/host';
@@ -580,6 +581,8 @@ export function ProjectPage({
               )}
             </SettingsCard>
           </SettingsGroup>
+
+          <WorkspaceMcpSection projectId={project.id} />
 
           {error && (
             <Alert variant="destructive">

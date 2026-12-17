@@ -7,9 +7,9 @@ export interface ServerRowActions {
   signIn: () => void;
   cancelSignIn: () => void;
   signOut: () => void;
-  toggle: () => void;
-  edit: () => void;
-  remove: () => void;
+  toggle?: () => void;
+  edit?: () => void;
+  remove?: () => void;
 }
 
 /** What the user can do with a server. */
