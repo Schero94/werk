@@ -45,6 +45,13 @@ export function curatedIcon(config: McpServerConfig): string | undefined {
   return CURATED.find(e => e.icon && e.config.url === config.url)?.icon;
 }
 
+/** The display name of the curated server a config came from, matched by its URL. */
+export function curatedName(config: McpServerConfig): string | undefined {
+  if (!config.url) return undefined;
+
+  return CURATED.find(e => e.config.url === config.url)?.name;
+}
+
 const oauth = {auth: 'oauth' as const, secrets: []};
 const none = {auth: 'none' as const, secrets: []};
 

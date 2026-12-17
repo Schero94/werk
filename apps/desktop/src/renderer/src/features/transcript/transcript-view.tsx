@@ -39,6 +39,7 @@ import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import type {WaitingSource} from '@/features/bots/bot-tree';
+import {parseGitErrorFixPrompt} from '@/features/changes/git-error-summary';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
@@ -73,6 +74,7 @@ import {
   setWorked,
   workedOpen,
 } from './expanded';
+import {GitErrorRequestCard} from './git-error-request';
 import {
   formatDuration,
   type GroupCache,
@@ -2043,6 +2045,9 @@ function GroupedItemBody({
 
       const comments = parseCommentsMessage(item.text);
       const review = comments ? null : parseReviewMessage(item.text);
+      const gitError =
+        comments || review ? null : parseGitErrorFixPrompt(item.text);
+
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
       const resolve = item.intent?.kind === 'resolve' ? item.intent : null;
 
@@ -2084,6 +2089,8 @@ function GroupedItemBody({
             />
           ) : review ? (
             <ReviewMessageCard review={review} />
+          ) : gitError ? (
+            <GitErrorRequestCard error={gitError} />
           ) : (
             item.text && (
               <UserMessage

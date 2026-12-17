@@ -327,7 +327,7 @@ test('staged selection defaults to all, [] selects none, unknown skills fail bef
   assert.match(f.requests.at(-1)!, /staged-only summary/);
 });
 
-test('review defaults reach the CLI agent and its child without allowing writes', async t => {
+test('review profile runs in script mode for the CLI agent and its child without allowing writes', async t => {
   const f = await fixture(t);
   const path = 'sample.txt';
   const file = join(f.home, 'work', path);
@@ -335,9 +335,31 @@ test('review defaults reach the CLI agent and its child without allowing writes'
   writeFileSync(file, contents);
   const inspect = {
     tools: [
-      {name: 'read_file', args: {path}},
-      {name: 'search', args: {pattern: 'hit', path, context: 25}},
-      {name: 'run_command', args: {command: `echo edited > ${path}`}},
+      {
+        name: 'run_script',
+        args: {
+          title: 'inspect sample',
+          code: `
+            const [text, hits] = await Promise.all([
+              fs.read(${JSON.stringify(path)}, {lineNumbers: true, offset: 201, limit: 1}),
+              fs.search('hit', ${JSON.stringify(path)}),
+            ]);
+            let shErr = '';
+            try {
+              await sh(${JSON.stringify(`echo edited > ${path}`)});
+            } catch (e) {
+              shErr = String(e);
+            }
+            let writeErr = '';
+            try {
+              await fs.write(${JSON.stringify(path)}, 'edited\\n');
+            } catch (e) {
+              writeErr = String(e);
+            }
+            return {text, count: hits.length, shErr, writeErr};
+          `,
+        },
+      },
     ],
   };
 
@@ -346,10 +368,9 @@ test('review defaults reach the CLI agent and its child without allowing writes'
     args: {description: 'Check sample', task: 'Verify sample'},
   };
 
-  const range = {name: 'read_file', args: {path, limit: 201}};
   await f.run(
     undefined,
-    [inspect, {tools: [spawn, range]}, inspect, done, done],
+    [inspect, {tools: [spawn]}, inspect, done, done],
     'read-only',
     0,
     ['--review-profile'],
@@ -357,16 +378,17 @@ test('review defaults reach the CLI agent and its child without allowing writes'
 
   for (const request of [f.requests[1], f.requests[3]]) {
     assert.ok(request);
-    assert.match(request, /1 more lines; continue with offset=201/);
-    assert.match(request, /Clamped context from 25 to 20/);
-    assert.match(request, /Truncated at 30 matches.*raise max_results/);
-    assert.doesNotMatch(request, /sample.txt:31:hit/);
+    assert.ok(request.includes('201|hit'));
     assert.ok(request.includes('policy runs no command with redirects'));
+    assert.match(
+      request,
+      /writeErr.*read-only|writeErr.*not allowed|writeErr.*refused/i,
+    );
   }
 
-  assert.ok(f.requests.at(-1)?.includes('201|hit'));
   assert.equal(readFileSync(file, 'utf8'), contents);
   const first = f.requests[0]!;
+  assert.match(first, /"name":"run_script"/);
   assert.doesNotMatch(first, /"name":"write_file"/);
   assert.doesNotMatch(first, /"name":"edit_file"/);
   assert.doesNotMatch(first, /"name":"ask_user"/);
@@ -397,6 +419,9 @@ test('review profile with MCP keeps tool catalog guidance and staged required sk
 
   const userText = typeof user === 'string' ? user : JSON.stringify(user);
   assert.match(system, /# Tool catalog/);
+  assert.match(system, /# Script mode/);
+  assert.match(system, /# Working unattended/);
+  assert.doesNotMatch(system, /unattended read-only review/);
   assert.doesNotMatch(system, /call load_skill for audit/);
   assert.match(
     userText,

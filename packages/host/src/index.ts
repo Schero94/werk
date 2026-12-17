@@ -51,6 +51,8 @@ export {
   ExternalOAuthCallback,
   type McpRuntime,
   type OAuthCallback,
+  oauthCallbackPage,
+  type OAuthCallbackPageOptions,
   readRunConfig,
   type RunMcp,
 } from '@n8n-loop/mcp';

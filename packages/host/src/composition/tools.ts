@@ -238,13 +238,12 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         namespaces: mcp.deferred ?? [],
         live: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],
       },
-      // Review profile enforces bounded read_file/search/run_command defaults that run_script bypasses.
-      scriptMode: !env.reviewProfile && settings.featureFlag('scriptMode'),
+      scriptMode: settings.featureFlag('scriptMode'),
     });
 
     // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
     if (headless) {
-      return env.reviewProfile ? harness : mergeProviders(harness, UNATTENDED);
+      return mergeProviders(harness, UNATTENDED);
     }
 
     return mergeProviders(

@@ -84,7 +84,6 @@ import {
 } from '../capabilities/tools/registry.ts';
 import type {ToolNamespace} from '../capabilities/tools/tool-catalog.ts';
 import {ApprovalFlow, narrowerPolicy} from '../policy/approval-flow.ts';
-import {reviewRole} from '../review-profile.ts';
 import {ContextBudget} from './context-budget.ts';
 import {
   classifyEmptyReply,
@@ -195,10 +194,6 @@ export class Session {
   constructor({id, history, firstSeq, ...opts}: SessionOptions) {
     this.id = id ?? randomUUID();
     this.learnedLimits = opts.learnedLimits ?? new Map();
-
-    if (opts.reviewProfile) {
-      opts.role = reviewRole(opts.role);
-    }
 
     this.opts = {policy: 'ask', maxSteps: 200, ...opts};
     this.historyTool = historyTool(() => this.messages, opts.loadThreadHistory);

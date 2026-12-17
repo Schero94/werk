@@ -11,6 +11,7 @@ import {createServer} from 'node:http';
 import {hostname} from 'node:os';
 import {join} from 'node:path';
 
+import {oauthCallbackPage} from '@n8n-loop/host';
 import {API_ROUTES} from '@n8n-loop/protocol/constants';
 
 /** The account server the app signs in to by default (its `DEFAULT_SERVER_URL`). */
@@ -84,9 +85,17 @@ function loopbackCode(start: (redirect: string) => void): Promise<string> {
 
       const code = url.searchParams.get('code');
       const error = url.searchParams.get('error');
-      res.writeHead(200, {'content-type': 'text/html; charset=utf-8'});
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+
       res.end(
-        `<!doctype html><meta charset="utf-8"><title>n8n Loop</title><body style="font:15px/1.5 system-ui,sans-serif;padding:48px"><h2>${code ? 'Signed in to n8n Loop' : 'Sign-in cancelled'}</h2><p>${code ? 'You can close this tab and go back to the terminal.' : 'No code came back.'}</p></body>`,
+        oauthCallbackPage({
+          ok: Boolean(code),
+          error: error ?? undefined,
+          returnTo: 'the terminal',
+        }),
       );
 
       finish(() =>

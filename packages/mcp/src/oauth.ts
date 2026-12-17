@@ -17,6 +17,7 @@ import {
 } from '@n8n-loop/protocol/constants';
 
 import {loopHome} from './config.ts';
+import {oauthCallbackPage} from './oauth-page.ts';
 
 /** Saved OAuth registrations and tokens, by server URL. Desktop encrypts them; `FileAuthStore` keeps a private file. */
 export interface AuthStore {
@@ -659,11 +660,13 @@ interface OAuthResponse {
 export interface OAuthCallback {
   /** Reserves the redirect URI registered with the OAuth server; the callback stays available until the reservation is released. */
   reserve(): Promise<OAuthCallbackReservation>;
-  /** Returns the code and optional RFC 9207 issuer for the SDK to verify. */
+  /** Returns the code and optional RFC 9207 issuer for the sign-in started with `state`. */
   wait(
     state: string,
     timeoutMs: number,
     signal?: AbortSignal,
+    label?: string,
+    icon?: string,
   ): Promise<OAuthResponse>;
   /** Cancels any pending sign-ins and releases resources. */
   close(): void;
@@ -676,7 +679,12 @@ export interface OAuthCallback {
 export class ExternalOAuthCallback implements OAuthCallback {
   private readonly waiting = new Map<
     string,
-    {resolve: (response: OAuthResponse) => void; reject: (err: Error) => void}
+    {
+      resolve: (response: OAuthResponse) => void;
+      reject: (err: Error) => void;
+      label?: string;
+      icon?: string;
+    }
   >();
 
   constructor(private readonly redirectUrl: string) {}
@@ -689,6 +697,8 @@ export class ExternalOAuthCallback implements OAuthCallback {
     state: string,
     timeoutMs: number,
     signal?: AbortSignal,
+    label?: string,
+    icon?: string,
   ): Promise<OAuthResponse> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(cancelledError());
@@ -708,6 +718,8 @@ export class ExternalOAuthCallback implements OAuthCallback {
       signal?.addEventListener('abort', onAbort, {once: true});
 
       this.waiting.set(state, {
+        label,
+        icon,
         resolve: response => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
@@ -745,11 +757,12 @@ export class ExternalOAuthCallback implements OAuthCallback {
 
     return {
       status: 200,
-      html: page(
-        code
-          ? 'Signed in. You can close this tab and go back to n8n Loop.'
-          : "Sign-in didn't finish.",
-      ),
+      html: oauthCallbackPage({
+        ok: Boolean(code),
+        service: pending.label,
+        serviceIcon: pending.icon,
+        error: error ?? undefined,
+      }),
     };
   }
 
@@ -772,7 +785,12 @@ export class OAuthCallbackServer implements OAuthCallback {
   private readonly reservations = new Set<object>();
   private readonly waiting = new Map<
     string,
-    {resolve: (response: OAuthResponse) => void; reject: (err: Error) => void}
+    {
+      resolve: (response: OAuthResponse) => void;
+      reject: (err: Error) => void;
+      label?: string;
+      icon?: string;
+    }
   >();
 
   /** Reserves the redirect URL, starting the server if it isn't running; it stays open until every reservation is released and no sign-in is waiting. */
@@ -803,6 +821,8 @@ export class OAuthCallbackServer implements OAuthCallback {
     state: string,
     timeoutMs: number,
     signal?: AbortSignal,
+    label?: string,
+    icon?: string,
   ): Promise<OAuthResponse> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(cancelledError());
@@ -822,6 +842,8 @@ export class OAuthCallbackServer implements OAuthCallback {
       signal?.addEventListener('abort', onAbort, {once: true});
 
       this.waiting.set(state, {
+        label,
+        icon,
         resolve: response => {
           clearTimeout(timer);
           signal?.removeEventListener('abort', onAbort);
@@ -878,14 +900,16 @@ export class OAuthCallbackServer implements OAuthCallback {
       res
         .writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
           connection: 'close',
         })
         .end(
-          page(
-            code
-              ? 'Signed in. You can close this tab and go back to n8n Loop.'
-              : "Sign-in didn't finish.",
-          ),
+          oauthCallbackPage({
+            ok: Boolean(code),
+            service: pending.label,
+            serviceIcon: pending.icon,
+            error: error ?? undefined,
+          }),
         );
 
       this.finish(state);
@@ -918,8 +942,4 @@ export class OAuthCallbackServer implements OAuthCallback {
 
     return `http://${desktopCallback.hostname}:${port}${CALLBACK_PATH}`;
   }
-}
-
-function page(message: string): string {
-  return `<!doctype html><meta charset="utf-8"><title>n8n Loop</title><body style="font:16px system-ui;display:grid;place-items:center;height:90vh;color:#333"><p>${message}</p>`;
 }

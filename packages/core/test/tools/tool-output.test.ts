@@ -169,6 +169,50 @@ test('parallel sessions use shared output limits and separate files for the same
   assert.equal(readFileSync(searchFile, 'utf8'), matches);
 });
 
+test('reviewProfile caps default read_file lines and search matches when script mode is off', async t => {
+  const {sandbox, dir} = tempSandbox();
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  writeFileSync(path.join(dir, 'sample.txt'), 'hit\n'.repeat(201));
+
+  const results = new Map<string, string>();
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: [
+        callsStep(
+          ['read_file', {path: 'sample.txt'}, 'read'],
+          [
+            'search',
+            {pattern: 'hit', path: 'sample.txt', context: 25},
+            'search',
+          ],
+        ),
+        textStep('done'),
+      ],
+    }),
+    sandbox,
+    policy: 'read-only',
+    reviewProfile: REVIEW_PROFILE,
+    onEvent(e) {
+      if (e.type === 'tool.finished' && e.output)
+        results.set(e.callId, e.output);
+    },
+  });
+
+  await session.run('inspect');
+
+  assert.match(
+    results.get('read') ?? '',
+    /1 more lines; continue with offset=201/,
+  );
+  assert.match(results.get('search') ?? '', /Clamped context from 25 to 20/);
+  assert.match(
+    results.get('search') ?? '',
+    /Truncated at 30 matches.*raise max_results/,
+  );
+
+  assert.doesNotMatch(results.get('search') ?? '', /sample\.txt:31:hit/);
+});
+
 test('small outputs pass through whole, minifying inline JSON', async () => {
   assert.equal(await spillLargeOutput('short'), 'short');
   assert.equal(

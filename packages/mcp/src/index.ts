@@ -14,6 +14,10 @@ export {
   ExternalOAuthCallback,
   type OAuthCallback,
 } from './oauth.ts';
+export {
+  oauthCallbackPage,
+  type OAuthCallbackPageOptions,
+} from './oauth-page.ts';
 export type {RawToolResult} from './manager.ts';
 export {
   connectRunMcp,

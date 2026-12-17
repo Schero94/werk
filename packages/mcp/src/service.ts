@@ -20,6 +20,7 @@ import {APP_TOOLS, mcpToolName} from '@n8n-loop/protocol';
 import {
   CURATED,
   curatedIcon,
+  curatedName,
   type McpCatalogOptions,
   McpCatalogSource,
 } from './catalog.ts';
@@ -648,10 +649,16 @@ export class McpService {
       signal.throwIfAborted();
 
       if (authResult === 'REDIRECT') {
+        const serviceIcon =
+          (plan.launch ? curatedIcon(plan.launch.config) : undefined) ??
+          this.icons?.get(url);
+
         const {code, iss} = await this.callback.wait(
           provider.stateValue,
           SIGN_IN_TIMEOUT_MS,
           signal,
+          (plan.launch ? curatedName(plan.launch.config) : undefined) ?? name,
+          serviceIcon,
         );
 
         await auth(provider, {
