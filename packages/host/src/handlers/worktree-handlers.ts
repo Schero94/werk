@@ -11,6 +11,7 @@ type WorktreeHandlers = Pick<
   | 'getWorktreePrs'
   | 'createWorktree'
   | 'listBranches'
+  | 'listPullRequests'
   | 'fetchBranches'
   | 'listOutsideWorktrees'
   | 'importWorktrees'
@@ -53,6 +54,7 @@ export function worktreeHandlers(
       return result;
     },
     listBranches: s.branches,
+    listPullRequests: s.pullRequests,
     fetchBranches: s.fetch,
     listOutsideWorktrees: s.outside,
     importWorktrees: s.importMany,

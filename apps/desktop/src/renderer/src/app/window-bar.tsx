@@ -13,7 +13,12 @@ import {
   SidebarIcon,
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
 import {cn} from '@/lib/utils';
@@ -152,10 +157,12 @@ export function WindowBar({
               </span>
             </TooltipTrigger>
             <TooltipContent side="bottom" align="end">
-              {voiceActive ? 'Stop voice control' : 'Voice control'}{' '}
-              <span className="ml-1 text-muted-ink">
-                {MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space'}
+              <span>
+                {voiceActive ? 'Stop voice control' : 'Voice control'}
               </span>
+              <TooltipShortcut>
+                {MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space'}
+              </TooltipShortcut>
             </TooltipContent>
           </Tooltip>
         ) : null}
@@ -199,12 +206,7 @@ export function WindowBar({
             <div className="flex items-center gap-1.5">
               <span>{toggleTitle}</span>
               {panelToggleShortcut && (
-                <kbd
-                  data-slot="kbd"
-                  className="border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft"
-                >
-                  {panelToggleShortcut}
-                </kbd>
+                <TooltipShortcut>{panelToggleShortcut}</TooltipShortcut>
               )}
             </div>
             {toggleNote && (

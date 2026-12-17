@@ -57,6 +57,10 @@ test('bootHost starts on the host flag defaults, which the shell can override', 
       id === 'board' ? true : on,
     );
 
+  assert.equal(host.context.settings.featureFlag('scriptMode'), true);
+  await host.context.settings.update({featureFlags: {scriptMode: false}});
+  assert.equal(host.context.settings.featureFlag('scriptMode'), false);
+
   await host.dispose(100);
 });
 

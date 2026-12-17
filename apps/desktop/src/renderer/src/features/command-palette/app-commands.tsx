@@ -3,6 +3,8 @@ import type {
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
   BotIcon,
   BrainIcon,
   CpuIcon,
@@ -74,11 +76,15 @@ const ago = (t: number) => {
 /** The palette row that lists every thread, which Cmd+E (Ctrl+E elsewhere) opens straight onto. */
 export const THREADS_PAGE = 'threads';
 
-const THREADS_KEY = navigator.platform.startsWith('Mac') ? '⌘E' : 'Ctrl+E';
+const IS_MAC = navigator.platform.startsWith('Mac');
 
-export const SETTINGS_KEY = navigator.platform.startsWith('Mac')
-  ? '⌘,'
-  : 'Ctrl+,';
+const THREADS_KEY = IS_MAC ? '⌘E' : 'Ctrl+E';
+const NEW_THREAD_KEY = IS_MAC ? '⌘N' : 'Ctrl+N';
+const PREV_TAB_KEY = IS_MAC ? '⇧⌘[' : 'Ctrl+Shift+[';
+const NEXT_TAB_KEY = IS_MAC ? '⇧⌘]' : 'Ctrl+Shift+]';
+const WORKSPACE_MOD = IS_MAC ? '⌘' : 'Ctrl+';
+
+export const SETTINGS_KEY = IS_MAC ? '⌘,' : 'Ctrl+,';
 
 /** Threads listed under each project before the rest fold into a "more" row. */
 const THREADS_PER_PROJECT = 4;
@@ -110,6 +116,8 @@ export interface AppCommandsInput {
   openChanges?: () => void;
   /** Set when a terminal can open here. */
   toggleTerminal?: () => void;
+  /** Set when the open thread has more than one tab to step between. */
+  cycleTab?: (step: 1 | -1) => void;
   newThread?: () => void;
   /** Set when the open project is a git repository: picks or names a branch for a new worktree. */
   newWorktree?: () => void;
@@ -205,6 +213,7 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       group: 'Actions',
       label: 'New thread',
       icon: <PlusIcon />,
+      meta: NEW_THREAD_KEY,
       run: a.newThread,
     });
 
@@ -239,12 +248,17 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       meta: current?.name,
       placeholder: 'Pick a workspace…',
       items: () =>
-        a.projects!.map(p => ({
+        a.projects!.map((p, i) => ({
           id: p.id,
           group: 'Workspace',
           label: p.name,
           icon: <FolderIcon />,
-          meta: p.id === current?.id ? 'Current' : undefined,
+          meta:
+            p.id === current?.id
+              ? 'Current'
+              : i < 9
+                ? `${WORKSPACE_MOD}${i + 1}`
+                : undefined,
           back: true,
           run: () => {
             if (p.id !== current?.id) a.switchProject!(p.id);
@@ -252,14 +266,19 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
         })),
     });
 
-    for (const p of a.projects!)
+    for (const [i, p] of a.projects!.entries())
       projects.push({
         id: `project:${p.id}`,
         group: 'Workspaces',
         label: p.name,
         icon: <FolderIcon />,
         keywords: 'workspace project',
-        meta: p.id === current?.id ? 'Current workspace' : 'Workspace',
+        meta:
+          p.id === current?.id
+            ? 'Current workspace'
+            : i < 9
+              ? `${WORKSPACE_MOD}${i + 1}`
+              : 'Workspace',
         searchOnly: true,
         run: () => {
           if (p.id !== current?.id) a.switchProject!(p.id);
@@ -379,6 +398,30 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
           })),
         ],
       });
+  }
+
+  if (a.cycleTab) {
+    const cycle = a.cycleTab;
+    actions.push(
+      {
+        id: 'next-tab',
+        group: 'Actions',
+        label: 'Next tab',
+        icon: <ArrowRightIcon />,
+        keywords: 'switch tab strip page chat cycle',
+        meta: NEXT_TAB_KEY,
+        run: () => cycle(1),
+      },
+      {
+        id: 'prev-tab',
+        group: 'Actions',
+        label: 'Previous tab',
+        icon: <ArrowLeftIcon />,
+        keywords: 'switch tab strip page chat cycle',
+        meta: PREV_TAB_KEY,
+        run: () => cycle(-1),
+      },
+    );
   }
 
   if (a.toggleTerminal)

@@ -19,13 +19,13 @@ import {hostId} from './host-id';
 import {adoptLoginShellPath, appendBundledBinToPath} from './platform';
 
 /**
- * What a host starts with, released and dev builds alike, until the user changes a flag in Settings: Cloud mode and
- * Board off. A shell's `env.featureFlags` overrides them.
+ * What a host starts with, released and dev builds alike, until the user changes a flag in Settings: Script mode on,
+ * the rest off. A shell's `env.featureFlags` overrides them.
  */
 export const HOST_FLAG_DEFAULTS: Record<FeatureFlagId, boolean> = {
   cloud: false,
   board: false,
-  scriptMode: false,
+  scriptMode: true,
   todos: false,
   voiceControl: false,
 };

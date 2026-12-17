@@ -5,6 +5,7 @@ export type FindKey = 'open' | 'next' | 'previous' | 'close';
 export interface KeyInput {
   type: string;
   key: string;
+  code?: string;
   meta: boolean;
   control: boolean;
   alt: boolean;

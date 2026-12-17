@@ -9,6 +9,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
+import {shareStructure} from '@/app/share-structure';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
 import {worktreeIssueId} from '@/features/issues/issue-link';
@@ -224,8 +225,9 @@ export function ProjectThreads({
     let live = true;
     host
       .listOutsideWorktrees(project.id)
-      .then(list => live && setOutside(list))
-      .catch(() => live && setOutside([]));
+      // The same list keeps the one already drawn from, so the places don't draw again.
+      .then(list => live && setOutside(prev => shareStructure(prev, list)))
+      .catch(() => live && setOutside(prev => shareStructure(prev, [])));
 
     return () => {
       live = false;

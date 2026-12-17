@@ -3,7 +3,7 @@ import {
   type Question,
   type QuestionAnswer,
 } from '@n8n-loop/protocol';
-import {MessageCircleQuestionIcon} from 'lucide-react';
+import {MessageCircleQuestionIcon, SearchIcon} from 'lucide-react';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -242,12 +242,13 @@ function Pending({
     // Shrinks to fit when its container caps the height: the question and the footer stay put, the rows scroll.
     <div
       ref={card}
+      data-question-card=""
       role="presentation"
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none"
+      className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none transition-[border-color] duration-(--duration-fast) ease-(--ease-out) has-[[data-question-input]:focus]:border-hairline-strong/30"
     >
-      <div className="flex shrink-0 items-baseline gap-2 px-4 pt-3.5 pb-1">
+      <div className="flex shrink-0 items-baseline gap-2 px-4 pt-3.5 pb-1.5">
         {step > 0 && (
           <button
             type="button"
@@ -304,7 +305,7 @@ function Pending({
       {rows.length > 0 && (
         <fieldset
           disabled={busy}
-          className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-1.5"
+          className="flex min-h-0 min-w-0 flex-col overflow-y-auto p-2"
         >
           <legend className="sr-only">{q.prompt}</legend>
           {rows.map((row, n) => (
@@ -384,22 +385,27 @@ function QuestionInput({
   onChange: (value: string) => void;
 }) {
   if (q.type === 'confirm') return null;
-  const line =
-    'mx-4 shrink-0 border-b border-hairline-soft bg-transparent type-small text-ink outline-none placeholder:text-muted-soft';
+  const bare =
+    'bg-transparent type-small text-ink outline-none placeholder:text-muted-soft';
 
   if (q.type === 'choice')
     return (
-      <input
-        value={value}
-        disabled={disabled}
-        aria-label="Filter the answers, or type your own"
-        placeholder="Filter, or type your own…"
-        onChange={e => onChange(e.target.value)}
-        className={cn(line, 'h-9')}
-      />
+      <div className="flex h-9 shrink-0 items-center gap-2.5 border-b border-hairline-soft px-4 text-muted-soft">
+        <SearchIcon className="size-3.5 shrink-0" aria-hidden />
+        <input
+          data-question-input=""
+          value={value}
+          disabled={disabled}
+          aria-label="Filter the answers, or type your own"
+          placeholder="Filter, or type your own…"
+          onChange={e => onChange(e.target.value)}
+          className={cn(bare, 'h-full min-w-0 flex-1')}
+        />
+      </div>
     );
 
   const props = {
+    'data-question-input': '',
     value,
     disabled,
     'aria-label': q.prompt,
@@ -410,13 +416,13 @@ function QuestionInput({
     <textarea
       {...props}
       onChange={e => onChange(e.target.value)}
-      className={cn(line, 'mb-2 min-h-20 resize-none py-2')}
+      className={cn(bare, 'min-h-20 shrink-0 resize-none px-4 pt-1 pb-3')}
     />
   ) : (
     <input
       {...props}
       onChange={e => onChange(e.target.value)}
-      className={cn(line, 'mb-2 h-9')}
+      className={cn(bare, 'h-10 shrink-0 px-4 pb-1')}
     />
   );
 }
@@ -446,7 +452,7 @@ function MenuRow({
       onMouseMove={onHover}
       onClick={onPick}
       className={cn(
-        'flex min-h-8 min-w-0 shrink-0 items-start gap-2.5 rounded-(--radius-control) px-2.5 py-1.5 text-left type-small outline-none',
+        'flex min-h-8 min-w-0 shrink-0 items-start gap-2.5 rounded-(--radius-control) px-2 py-1.5 text-left type-small outline-none',
         current && CURSOR,
       )}
     >

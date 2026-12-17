@@ -39,6 +39,7 @@ import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {ArtifactCard} from '@/features/artifacts';
 import type {WaitingSource} from '@/features/bots/bot-tree';
+import {parseGitErrorFixPrompt} from '@/features/changes/git-error-summary';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
@@ -73,6 +74,7 @@ import {
   setWorked,
   workedOpen,
 } from './expanded';
+import {GitErrorRequestCard} from './git-error-request';
 import {
   formatDuration,
   type GroupCache,
@@ -1722,6 +1724,18 @@ function ResolveRequest({
   );
 }
 
+/**
+ * A user's message, which can't be edited while a turn runs. It reads that itself, like the commit card: read in every
+ * transcript item, each turn's start and end would re-render them all.
+ */
+function UserMessage(
+  props: Omit<React.ComponentProps<typeof EditableUserMessage>, 'disabled'>,
+) {
+  const {running} = useContext(CommitsContext);
+
+  return <EditableUserMessage {...props} disabled={running} />;
+}
+
 /** A reply; while it's the one streaming, a code block it ends in is left unhighlighted until it closes. */
 function AssistantText({id, text}: {id: string; text: string}) {
   const streaming = useContext(StreamingContext) === id;
@@ -1792,7 +1806,6 @@ function GroupedItemBody({
   marks,
   activityMemory,
 }: GroupedItemProps) {
-  const {running} = useContext(CommitsContext);
   const inBot = useContext(InBotContext);
   const {color: botColor, name: botName} = useContext(BotColorContext);
   const botAvatar = useContext(BotAvatarContext);
@@ -2032,6 +2045,9 @@ function GroupedItemBody({
 
       const comments = parseCommentsMessage(item.text);
       const review = comments ? null : parseReviewMessage(item.text);
+      const gitError =
+        comments || review ? null : parseGitErrorFixPrompt(item.text);
+
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
       const resolve = item.intent?.kind === 'resolve' ? item.intent : null;
 
@@ -2073,12 +2089,13 @@ function GroupedItemBody({
             />
           ) : review ? (
             <ReviewMessageCard review={review} />
+          ) : gitError ? (
+            <GitErrorRequestCard error={gitError} />
           ) : (
             item.text && (
-              <EditableUserMessage
+              <UserMessage
                 tint={botColor}
                 text={item.text}
-                disabled={running}
                 onRewind={
                   onRewind &&
                   rewindTurn !== undefined &&

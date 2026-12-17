@@ -327,6 +327,110 @@ test('staged selection defaults to all, [] selects none, unknown skills fail bef
   assert.match(f.requests.at(-1)!, /staged-only summary/);
 });
 
+test('review profile runs in script mode for the CLI agent and its child without allowing writes', async t => {
+  const f = await fixture(t);
+  const path = 'sample.txt';
+  const file = join(f.home, 'work', path);
+  const contents = 'hit\n'.repeat(201);
+  writeFileSync(file, contents);
+  const inspect = {
+    tools: [
+      {
+        name: 'run_script',
+        args: {
+          title: 'inspect sample',
+          code: `
+            const [text, hits] = await Promise.all([
+              fs.read(${JSON.stringify(path)}, {lineNumbers: true, offset: 201, limit: 1}),
+              fs.search('hit', ${JSON.stringify(path)}),
+            ]);
+            let shErr = '';
+            try {
+              await sh(${JSON.stringify(`echo edited > ${path}`)});
+            } catch (e) {
+              shErr = String(e);
+            }
+            let writeErr = '';
+            try {
+              await fs.write(${JSON.stringify(path)}, 'edited\\n');
+            } catch (e) {
+              writeErr = String(e);
+            }
+            return {text, count: hits.length, shErr, writeErr};
+          `,
+        },
+      },
+    ],
+  };
+
+  const spawn = {
+    name: 'spawn_agent',
+    args: {description: 'Check sample', task: 'Verify sample'},
+  };
+
+  await f.run(
+    undefined,
+    [inspect, {tools: [spawn]}, inspect, done, done],
+    'read-only',
+    0,
+    ['--review-profile'],
+  );
+
+  for (const request of [f.requests[1], f.requests[3]]) {
+    assert.ok(request);
+    assert.ok(request.includes('201|hit'));
+    assert.ok(request.includes('policy runs no command with redirects'));
+    assert.match(
+      request,
+      /writeErr.*read-only|writeErr.*not allowed|writeErr.*refused/i,
+    );
+  }
+
+  assert.equal(readFileSync(file, 'utf8'), contents);
+  const first = f.requests[0]!;
+  assert.match(first, /"name":"run_script"/);
+  assert.doesNotMatch(first, /"name":"write_file"/);
+  assert.doesNotMatch(first, /"name":"edit_file"/);
+  assert.doesNotMatch(first, /"name":"ask_user"/);
+  assert.doesNotMatch(first, /"name":"scratchpad"/);
+});
+
+test('review profile with MCP keeps tool catalog guidance and staged required skills in context', async t => {
+  const f = await fixture(t);
+  const dir = join(f.home, 'bundle');
+  stage(dir, 'audit', 'review-skill');
+  await f.run(f.server, [done], 'read-only', 0, [
+    '--review-profile',
+    '--skills-dir',
+    dir,
+    '--skills',
+    JSON.stringify([{name: 'audit', required: true}]),
+  ]);
+
+  const raw = f.requests[0]!;
+  const body = JSON.parse(raw.slice(raw.indexOf('}{') + 1));
+  const system = body.messages.find(
+    (m: {role: string}) => m.role === 'system',
+  )?.content;
+
+  const user = body.messages.find(
+    (m: {role: string}) => m.role === 'user',
+  )?.content;
+
+  const userText = typeof user === 'string' ? user : JSON.stringify(user);
+  assert.match(system, /# Tool catalog/);
+  assert.match(system, /# Script mode/);
+  assert.match(system, /# Working unattended/);
+  assert.doesNotMatch(system, /unattended read-only review/);
+  assert.doesNotMatch(system, /call load_skill for audit/);
+  assert.match(
+    userText,
+    /Before starting this task, call load_skill for audit/,
+  );
+
+  assert.match(userText, /fixture \(MCP server\): lookup/);
+});
+
 test('ephemeral ignores HOME MCP without --mcp-config', async t => {
   const f = await fixture(t);
   assert.equal((await f.run()).status, 'completed');
@@ -443,7 +547,18 @@ test('yolo cannot call a server tool outside the allowlist', async t => {
 test('agent shell commands cannot inherit the HTTP credential', async t => {
   const f = await fixture(t);
   const command = 'test -z "$LOOP_MCP_TOKEN" && echo isolated-"ok"';
-  const shell = {tools: [{name: 'run_command', args: {command}}]};
+  const shell = {
+    tools: [
+      {
+        name: 'run_script',
+        args: {
+          title: 'check isolated env',
+          code: `return (await sh(${JSON.stringify(command)})).output;`,
+        },
+      },
+    ],
+  };
+
   const result = await f.run(f.server, [shell, done]);
   assert.equal(result.text, done.say);
   assert.match(f.requests.at(-1) ?? '', /isolated-ok/);

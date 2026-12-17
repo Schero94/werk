@@ -25,7 +25,12 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs';
-import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipShortcut,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import {SidebarResizeHandle} from '@/features/sidebar';
 import {cn} from '@/lib/utils';
 
@@ -143,14 +148,7 @@ export function PanelTabs({
                 </TooltipTrigger>
                 <TooltipContent side={side ? 'left' : 'bottom'}>
                   <span>{title}</span>
-                  {shortcut && (
-                    <kbd
-                      data-slot="kbd"
-                      className="border border-hairline-soft bg-surface-card px-1 py-px font-mono text-[10px] leading-3.5 font-normal text-muted-soft"
-                    >
-                      {shortcut}
-                    </kbd>
-                  )}
+                  {shortcut && <TooltipShortcut>{shortcut}</TooltipShortcut>}
                 </TooltipContent>
               </Tooltip>
             );

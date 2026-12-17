@@ -6,7 +6,7 @@ import {
   LinkIcon,
   PencilIcon,
 } from 'lucide-react';
-import {type ReactNode, useContext, useState} from 'react';
+import {memo, type ReactNode, useContext, useState} from 'react';
 
 import {ComposeIcon} from '@/components/icons';
 import {
@@ -23,7 +23,7 @@ import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
-import {relativeTime} from '@/lib/relative-time';
+import {relativeTime, useRelativeTimeTick} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
 
 import {
@@ -46,8 +46,10 @@ import {useThreadTopicHover} from './use-thread-topic-hover';
  * `title` is the row's tooltip, the thread's title by default. `note` is a quiet word after the title, such as its
  * board stage. A right-click opens its menu: a new sub-thread drafted under it, rename, copy its ID, and
  * archive.
+ * Memoized, so a busy workspace re-renders only the rows that changed: each row mounts a context menu, and a list of
+ * them is the most costly part of the sidebar to draw again.
  */
-export function ThreadListRow({
+export const ThreadListRow = memo(function ThreadListRow({
   thread,
   active,
   prefix,
@@ -84,6 +86,8 @@ export function ThreadListRow({
   const [renaming, setRenaming] = useState(false);
   const [linking, setLinking] = useState(false);
   const topicHover = useThreadTopicHover(thread, renaming);
+  // Its age moves on with nothing else to re-render the row.
+  useRelativeTimeTick();
 
   // Sub-threads go one level deep, so a sub-thread can't take one of its own; nor can a bot's own threads or archived
   // ones. The host says so for any other it refuses.
@@ -266,7 +270,7 @@ export function ThreadListRow({
       {children}
     </li>
   );
-}
+});
 
 /** The title, editable in place: Enter or leaving it saves, Escape keeps the old one. */
 function RenameInput({
