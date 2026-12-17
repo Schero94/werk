@@ -238,7 +238,6 @@ export function MainPage(props: Props): ReactNode {
         <MemoryPage
           data={props.memory}
           view={props.memoryView}
-          onView={props.onMemoryView}
           threads={workspace.threads}
           settings={settings}
           onSave={save}

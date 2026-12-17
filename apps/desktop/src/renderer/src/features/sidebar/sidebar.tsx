@@ -36,6 +36,7 @@ export function Sidebar({
   onSettingsTab,
   todosNav,
   railNav,
+  onCloseRail,
   botsSection,
   projectTab,
   projectName,
@@ -65,6 +66,8 @@ export function Sidebar({
   todosNav?: ReactNode;
   /** Navigation shared with the mobile sheet for Memory and Scratchpad. */
   railNav?: {title: string; content: ReactNode} | null;
+  /** Leaves the open rail page (Tasks, Memory, Scratchpad, Settings) back to what's under it. */
+  onCloseRail?: () => void;
   /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
   botsSection?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
@@ -201,10 +204,20 @@ export function Sidebar({
     );
   }
 
+  const railBack = onCloseRail && (
+    <div className="shrink-0 px-2 pb-2">
+      <SidebarNav onClick={onCloseRail}>
+        <ChevronLeftIcon size={14} />
+        Back
+      </SidebarNav>
+    </div>
+  );
+
   if (todosNav) {
     return (
       <SidebarFrame>
         <SidebarTop title="Tasks" />
+        {railBack}
         <SidebarScroll>{todosNav}</SidebarScroll>
       </SidebarFrame>
     );
@@ -214,6 +227,7 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title={railNav.title} />
+        {railBack}
         <SidebarScroll>{railNav.content}</SidebarScroll>
       </SidebarFrame>
     );
@@ -223,6 +237,7 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title="Settings" />
+        {railBack}
         <SidebarScroll className="pt-0.5">
           <div className="flex flex-col gap-0.5">
             {settingsTabs.map(t => (

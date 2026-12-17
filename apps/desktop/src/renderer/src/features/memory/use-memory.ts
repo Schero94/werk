@@ -20,8 +20,8 @@ export interface MemoryPlace {
   project?: Project;
 }
 
-/** What the Memory page shows: what waits for approval, the open thread's notes, or one place's entries. */
-export type MemoryView = 'pending' | 'thread' | `scope:${string}`;
+/** What the Memory page shows: what waits for approval, or one place's entries. */
+export type MemoryView = 'pending' | `scope:${string}`;
 
 export const placeView = (key: string): MemoryView => `scope:${key}`;
 
@@ -61,10 +61,9 @@ export function placesOf(
 export function useMemory(options: {
   projects: Project[];
   projectId: string | null;
-  threadId: string | null;
   active: boolean;
 }) {
-  const {projects, projectId, threadId, active} = options;
+  const {projects, projectId, active} = options;
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
   const [pending, setPending] = useState<MemoryProposal[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -148,7 +147,6 @@ export function useMemory(options: {
     counts,
     pending,
     error,
-    threadId: threadProject?.memoryOff ? null : threadId,
     threadProject,
   };
 }

@@ -374,9 +374,7 @@ export function App() {
     'rokura.memoryView',
     'scope:user',
     (v): v is MemoryView =>
-      v === 'pending' ||
-      v === 'thread' ||
-      (typeof v === 'string' && v.startsWith('scope:')),
+      v === 'pending' || (typeof v === 'string' && v.startsWith('scope:')),
   );
 
   const [contextOpen, setContextOpen] = useState(false);
@@ -675,7 +673,6 @@ export function App() {
   const memory = useMemory({
     projects: memoryProjects,
     projectId: session?.projectId ?? null,
-    threadId: session?.threadId ?? null,
     active: showingMemory,
   });
 
@@ -1959,10 +1956,8 @@ export function App() {
   const memoryLabel =
     memoryView === 'pending'
       ? 'Overview'
-      : memoryView === 'thread'
-        ? 'This thread'
-        : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
-          'You');
+      : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
+        'You');
 
   const railNav = showingScratchpad
     ? {
@@ -2067,6 +2062,7 @@ export function App() {
     });
 
   const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
+  const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
 
   /** Opens the conflicts page for a checkout, going to it first (as it was left) if it isn't in view. */
   const openConflicts = (target: Place) => {
@@ -4024,6 +4020,7 @@ export function App() {
                         showingTodos ? <TodosNav todos={todos} /> : null
                       }
                       railNav={railNav}
+                      onCloseRail={closeRail}
                       projectTab={editingProject ? projectTab : null}
                       projectName={editingProject?.name ?? ''}
                       onProjectTab={selectProjectTab}
