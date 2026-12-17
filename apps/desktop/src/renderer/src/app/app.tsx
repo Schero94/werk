@@ -2616,7 +2616,8 @@ export function App() {
         panelTab === 'agents' ||
         panelTab === 'ports' ||
         panelTab === 'scripts' ||
-        panelTab === 'schedules'
+        panelTab === 'schedules' ||
+        panelTab === 'issue'
           ? panelTab
           : 'changes',
       modelId: session.modelId ?? null,

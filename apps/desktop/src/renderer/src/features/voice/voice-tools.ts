@@ -248,7 +248,15 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
         },
         panel_tab: {
           type: 'string',
-          enum: ['changes', 'files', 'agents', 'ports', 'scripts', 'schedules'],
+          enum: [
+            'changes',
+            'files',
+            'agents',
+            'ports',
+            'scripts',
+            'schedules',
+            'issue',
+          ],
         },
       },
       required: ['action'],

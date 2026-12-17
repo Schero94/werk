@@ -412,7 +412,7 @@ export function PlaceHeader({
                           ref={nameRef}
                           type="button"
                           data-place-name
-                          aria-label={name}
+                          aria-label={shortName ?? name}
                           aria-expanded={fold ? !fold.folded : undefined}
                           className="min-w-0 shrink cursor-pointer truncate text-left"
                         />

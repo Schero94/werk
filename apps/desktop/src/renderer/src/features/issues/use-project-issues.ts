@@ -31,6 +31,10 @@ interface Entry {
   listeners: Set<() => void>;
   readers: number;
   loading: Promise<void> | null;
+  /** Asked for again while loading: the running read started before what changed, so it reads once more after. */
+  again: boolean;
+  /** Issues no live thread links to that a reader asked for, like an archived thread's; read with the rest. */
+  extras: Set<string>;
   loadedAt: number;
   stop: (() => void) | null;
 }
@@ -63,6 +67,8 @@ function entryOf(projectId: string, placement: Placement): Entry {
       listeners: new Set(),
       readers: 0,
       loading: null,
+      again: false,
+      extras: new Set(),
       loadedAt: 0,
       stop: null,
     };
@@ -75,11 +81,17 @@ function entryOf(projectId: string, placement: Placement): Entry {
 
 function load(projectId: string, placement: Placement): Promise<void> {
   const entry = entryOf(projectId, placement);
-  if (entry.loading) return entry.loading;
+
+  if (entry.loading) {
+    entry.again = true;
+
+    return entry.loading;
+  }
+
   entry.loadedAt = Date.now();
 
   entry.loading = host
-    .getProjectIssues(projectId, placement)
+    .getProjectIssues(projectId, placement, [...entry.extras])
     .then(next => {
       entry.data = next;
 
@@ -98,6 +110,11 @@ function load(projectId: string, placement: Placement): Promise<void> {
     .catch(() => {})
     .finally(() => {
       entry.loading = null;
+
+      if (entry.again) {
+        entry.again = false;
+        void load(projectId, placement);
+      }
     });
 
   return entry.loading;
@@ -134,13 +151,15 @@ function watch(projectId: string, placement: Placement): () => void {
 /**
  * The Linear issues a project's threads on `placement` link to, and their teams' statuses: read every ~65s while the
  * window is focused, on focus, and when the issues `threads` link to change. Null until first read. Readers of the same
- * project and machine share one read.
+ * project and machine share one read. `extra` is an issue no live thread may link to, like an archived thread's, read
+ * along with the rest from then on.
  */
 export function useProjectIssues(
   projectId: string | null,
   placement: Placement,
   threads: readonly ThreadSummary[],
   enabled = true,
+  extra: string | null = null,
 ): ProjectIssues | null {
   /** The project read, or null while off. */
   const pid = enabled ? projectId : null;
@@ -173,6 +192,14 @@ export function useProjectIssues(
 
     return watch(pid, placement);
   }, [pid, placement]);
+
+  useEffect(() => {
+    if (!pid || !extra) return;
+    const entry = entryOf(pid, placement);
+    if (entry.extras.has(extra)) return;
+    entry.extras.add(extra);
+    void load(pid, placement);
+  }, [pid, placement, extra]);
 
   // Read on mount (unless another reader just did) and whenever the linked issues change.
   const lastLinked = useRef<string | null>(null);

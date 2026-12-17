@@ -45,6 +45,8 @@ export function IssuePanel({thread}: {thread: ThreadSummary}): ReactNode {
     thread.placement,
     [thread],
     id !== null,
+    // The project's read skips archived threads, so an archived one asks for its issue itself.
+    thread.archivedAt ? id : null,
   );
 
   const [changing, setChanging] = useState(false);
