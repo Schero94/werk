@@ -246,7 +246,7 @@ function Pending({
       role="presentation"
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none transition-[border-color] duration-(--duration-fast) ease-(--ease-out) has-[[data-question-input]:focus-visible]:border-focus-ring"
+      className="flex min-h-0 flex-col overflow-hidden rounded-(--radius-card) border border-hairline bg-surface shadow-(--shadow-md) outline-none transition-[border-color] duration-(--duration-fast) ease-(--ease-out) has-[[data-question-input]:focus]:border-hairline-strong/30"
     >
       <div className="flex shrink-0 items-baseline gap-2 px-4 pt-3.5 pb-1.5">
         {step > 0 && (

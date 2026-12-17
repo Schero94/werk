@@ -596,7 +596,7 @@ export function Composer({
           data-composer-box=""
           className={cn(
             // Relative so it sits over anything above that tucks under its top edge, like the changes bar.
-            'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 max-md:pt-2.5 max-md:pr-2.5 max-md:pb-2 max-md:pl-3 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus-visible]:border-focus-ring',
+            'relative flex flex-col gap-1 rounded-[16px] border border-hairline bg-surface pt-3 pr-3 pb-2 pl-4 max-md:pt-2.5 max-md:pr-2.5 max-md:pb-2 max-md:pl-3 shadow-(--shadow-md) transition-[border-color,box-shadow] duration-(--duration-fast) ease-(--ease-out) has-[[data-composer-input]:focus]:border-hairline-strong/30',
             disabled && 'bg-surface-soft shadow-none',
           )}
         >
