@@ -83,6 +83,8 @@ export interface ShortcutCatalogOptions {
   readonly sendKey?: 'enter' | 'mod-enter';
   /** Whether the `voiceControl` feature flag is enabled. Defaults to `false`. */
   readonly voiceControl?: boolean;
+  /** Whether running in the local desktop Electron app (`true`) or web build (`false`). Defaults to `true`. */
+  readonly local?: boolean;
 }
 
 export const SHORTCUT_CATEGORIES: readonly {
@@ -118,6 +120,8 @@ export function buildShortcutEntries(
   options: ShortcutCatalogOptions = {},
 ): readonly ShortcutEntry[] {
   const sendWithMod = options.sendKey === 'mod-enter';
+  const isLocal = options.local ?? true;
+  const windowMod: ShortcutModifier = isLocal ? 'primary' : 'alt';
 
   const entries: ShortcutEntry[] = [
     // Navigation
@@ -151,7 +155,7 @@ export function buildShortcutEntries(
       label: 'New thread',
       description: 'Start a fresh thread in the current project or worktree.',
       icon: 'compose',
-      ...same(['primary'], ['n'], 'N'),
+      ...same([windowMod], ['n'], 'N'),
     },
     {
       id: 'settings',
@@ -177,7 +181,7 @@ export function buildShortcutEntries(
       label: 'New tab',
       description: 'Open the New Artefact tab in the focused pane.',
       icon: 'tab-plus',
-      ...same(['primary'], ['t'], 'T'),
+      ...same([windowMod], ['t'], 'T'),
     },
     {
       id: 'close-tab',
@@ -186,7 +190,7 @@ export function buildShortcutEntries(
       description:
         'Close the active tab or covering view, or start a new thread from chat.',
       icon: 'close',
-      ...same(['primary'], ['w'], 'W'),
+      ...same([windowMod], ['w'], 'W'),
     },
     {
       id: 'split-right',
@@ -280,30 +284,35 @@ export function buildShortcutEntries(
       mac: {modifiers: ['primary', 'shift'], keyIds: ['i'], keyLabel: 'I'},
       win: null,
     },
-    {
-      id: 'find',
-      category: 'panels',
-      label: 'Find',
-      description: 'Search in the current page, open file, or browser tab.',
-      icon: 'find',
-      ...same(['primary'], ['f'], 'F'),
-    },
-    {
-      id: 'find-next',
-      category: 'panels',
-      label: 'Find next',
-      description: 'Jump to the next search match.',
-      icon: 'arrow-down',
-      ...same(['primary'], ['g'], 'G'),
-    },
-    {
-      id: 'find-prev',
-      category: 'panels',
-      label: 'Find previous',
-      description: 'Jump to the previous search match.',
-      icon: 'arrow-up',
-      ...same(['primary', 'shift'], ['g'], 'G'),
-    },
+    ...(isLocal
+      ? ([
+          {
+            id: 'find',
+            category: 'panels',
+            label: 'Find',
+            description:
+              'Search in the current page, open file, or browser tab.',
+            icon: 'find',
+            ...same(['primary'], ['f'], 'F'),
+          },
+          {
+            id: 'find-next',
+            category: 'panels',
+            label: 'Find next',
+            description: 'Jump to the next search match.',
+            icon: 'arrow-down',
+            ...same(['primary'], ['g'], 'G'),
+          },
+          {
+            id: 'find-prev',
+            category: 'panels',
+            label: 'Find previous',
+            description: 'Jump to the previous search match.',
+            icon: 'arrow-up',
+            ...same(['primary', 'shift'], ['g'], 'G'),
+          },
+        ] satisfies ShortcutEntry[])
+      : []),
 
     // Chat & Composer
     {
@@ -788,6 +797,39 @@ export function formatShortcutKeys(
   return parts;
 }
 
+const CODE_EVENT_MAP: Readonly<Record<string, string>> = {
+  Escape: 'esc',
+  Backquote: 'backquote',
+  Minus: 'minus',
+  Equal: 'equal',
+  Backspace: 'backspace',
+  Tab: 'tab',
+  BracketLeft: 'bracket-left',
+  BracketRight: 'bracket-right',
+  Backslash: 'backslash',
+  CapsLock: 'caps',
+  Semicolon: 'semicolon',
+  Quote: 'quote',
+  Enter: 'enter',
+  NumpadEnter: 'enter',
+  ShiftLeft: 'shift-left',
+  ShiftRight: 'shift-right',
+  Comma: 'comma',
+  Period: 'period',
+  Slash: 'slash',
+  ControlLeft: 'ctrl-left',
+  ControlRight: 'ctrl-left',
+  AltLeft: 'alt-left',
+  AltRight: 'alt-right',
+  MetaLeft: 'meta-left',
+  MetaRight: 'meta-right',
+  Space: 'space',
+  ArrowLeft: 'arrow-left',
+  ArrowUp: 'arrow-up',
+  ArrowDown: 'arrow-down',
+  ArrowRight: 'arrow-right',
+};
+
 const KEY_EVENT_MAP: Readonly<Record<string, string>> = {
   Escape: 'esc',
   '`': 'backquote',
@@ -819,15 +861,12 @@ const KEY_EVENT_MAP: Readonly<Record<string, string>> = {
 export function eventToKeyId(
   event: Pick<KeyboardEvent, 'key' | 'code'>,
 ): string | null {
-  if (event.code === 'ShiftLeft') return 'shift-left';
-  if (event.code === 'ShiftRight') return 'shift-right';
-  if (event.code === 'ControlLeft' || event.code === 'ControlRight')
-    return 'ctrl-left';
-  if (event.code === 'AltLeft') return 'alt-left';
-  if (event.code === 'AltRight') return 'alt-right';
-  if (event.code === 'MetaLeft') return 'meta-left';
-  if (event.code === 'MetaRight') return 'meta-right';
-  if (event.code === 'Backquote') return 'backquote';
+  if (event.code) {
+    const byCode = CODE_EVENT_MAP[event.code];
+    if (byCode) return byCode;
+    if (/^Key[A-Z]$/.test(event.code)) return event.code.slice(3).toLowerCase();
+    if (/^Digit[0-9]$/.test(event.code)) return event.code.slice(5);
+  }
 
   const mapped = KEY_EVENT_MAP[event.key];
   if (mapped) return mapped;

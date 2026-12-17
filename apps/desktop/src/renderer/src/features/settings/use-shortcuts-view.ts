@@ -2,7 +2,9 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 
 import {useFeatureFlag} from '@/features/feature-flags';
 import {useLatest} from '@/lib/hooks';
+import {local} from '@/lib/host';
 import {useSendKey} from '@/lib/send-key';
+import {registerShortcutsCapture} from '@/lib/shortcuts-capture';
 
 import {
   SHORTCUT_CATEGORIES,
@@ -25,15 +27,47 @@ function detectMacPlatform(): boolean {
   );
 }
 
+const MODIFIER_KEY_IDS: ReadonlySet<string> = new Set([
+  'shift-left',
+  'shift-right',
+  'ctrl-left',
+  'alt-left',
+  'alt-right',
+  'meta-left',
+  'meta-right',
+]);
+
+const MODIFIER_MIRRORS: readonly (readonly [string, string])[] = [
+  ['shift-left', 'shift-right'],
+  ['meta-left', 'meta-right'],
+  ['alt-left', 'alt-right'],
+];
+
+const INTERACTIVE_SELECTOR =
+  'button, a, input, select, textarea, [role="button"], [role="tab"]';
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element && Boolean(target.closest(INTERACTIVE_SELECTOR))
+  );
+}
+
 function collectKeyIds(
   entries: readonly ShortcutEntry[],
   isMac: boolean,
+  includeModifierMirrors = false,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
 
   for (const entry of entries) {
     for (const keyId of activeKeyIdsForShortcut(entry, isMac)) {
       ids.add(keyId);
+    }
+  }
+
+  if (includeModifierMirrors) {
+    for (const [left, right] of MODIFIER_MIRRORS) {
+      if (ids.has(left)) ids.add(right);
     }
   }
 
@@ -56,8 +90,9 @@ export interface ShortcutGroup {
 export function useShortcutsView() {
   const sendKey = useSendKey();
   const voiceControl = useFeatureFlag('voiceControl');
+  const isLocal = Boolean(local());
 
-  const [isMac, setIsMac] = useState(detectMacPlatform);
+  const [isMac, setIsMacState] = useState(detectMacPlatform);
   const [filter, setFilter] = useState<ShortcutFilter>('all');
   const [selectedShortcutId, setSelectedShortcutId] = useState<string | null>(
     null,
@@ -74,8 +109,8 @@ export function useShortcutsView() {
   );
 
   const entries = useMemo(
-    () => buildShortcutEntries({sendKey, voiceControl}),
-    [sendKey, voiceControl],
+    () => buildShortcutEntries({sendKey, voiceControl, local: isLocal}),
+    [isLocal, sendKey, voiceControl],
   );
 
   const rows = useMemo(() => buildKeyboardRows(isMac), [isMac]);
@@ -114,7 +149,7 @@ export function useShortcutsView() {
   );
 
   const boundKeyIds = useMemo(
-    () => collectKeyIds(visibleShortcuts, isMac),
+    () => collectKeyIds(visibleShortcuts, isMac, true),
     [visibleShortcuts, isMac],
   );
 
@@ -166,9 +201,31 @@ export function useShortcutsView() {
   const boundKeyIdsRef = useLatest(boundKeyIds);
 
   useEffect(() => {
+    const unregisterCapture = registerShortcutsCapture(keyId => {
+      if (boundKeyIdsRef.current.has(keyId)) {
+        setSelectedShortcutId(null);
+        setSelectedKeyId(keyId);
+      }
+    });
+
     const onKeydown = (event: KeyboardEvent) => {
+      const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
+
+      if (
+        !hasModifier &&
+        isInteractiveTarget(event.target) &&
+        (event.key === 'Enter' || event.key === ' ' || event.key === 'Tab')
+      ) {
+        return;
+      }
+
+      if (!hasModifier && event.key === 'Tab') return;
+
       const id = eventToKeyId(event);
       if (!id) return;
+
+      const isBound = boundKeyIdsRef.current.has(id);
+
       setPressedKeys(prev => {
         if (prev.has(id)) return prev;
         const next = new Set(prev);
@@ -177,21 +234,34 @@ export function useShortcutsView() {
         return next;
       });
 
-      if (boundKeyIdsRef.current.has(id)) {
+      if (isBound) {
         setSelectedShortcutId(null);
         setSelectedKeyId(id);
+      }
+
+      if (hasModifier || isBound) {
+        event.preventDefault();
+        event.stopPropagation();
       }
     };
 
     const onKeyup = (event: KeyboardEvent) => {
       const id = eventToKeyId(event);
       if (!id) return;
+      const releasingMeta = id === 'meta-left' || id === 'meta-right';
+
       setPressedKeys(prev => {
-        if (!prev.has(id)) return prev;
+        if (!prev.has(id) && !releasingMeta) return prev;
         const next = new Set(prev);
         next.delete(id);
 
-        return next;
+        if (releasingMeta) {
+          for (const key of next) {
+            if (!MODIFIER_KEY_IDS.has(key)) next.delete(key);
+          }
+        }
+
+        return next.size === prev.size ? prev : next;
       });
     };
 
@@ -199,16 +269,25 @@ export function useShortcutsView() {
       setPressedKeys(prev => (prev.size > 0 ? new Set() : prev));
     };
 
-    window.addEventListener('keydown', onKeydown);
+    window.addEventListener('keydown', onKeydown, true);
     window.addEventListener('keyup', onKeyup);
     window.addEventListener('blur', clear);
 
     return () => {
-      window.removeEventListener('keydown', onKeydown);
+      unregisterCapture();
+      window.removeEventListener('keydown', onKeydown, true);
       window.removeEventListener('keyup', onKeyup);
       window.removeEventListener('blur', clear);
     };
   }, [boundKeyIdsRef]);
+
+  const setIsMac = useCallback((next: boolean) => {
+    setIsMacState(next);
+    setSelectedShortcutId(null);
+    setSelectedKeyId(null);
+    setHoveredShortcutId(null);
+    setHoveredKeyId(null);
+  }, []);
 
   const selectFilter = useCallback((next: ShortcutFilter) => {
     setFilter(next);

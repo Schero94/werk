@@ -18,6 +18,11 @@ import {
   formatShortcutKeys,
   shortcutsForKey,
 } from '../src/renderer/src/features/settings/shortcut-catalog.ts';
+import {
+  captureWindowShortcut,
+  isShortcutsCaptureActive,
+  registerShortcutsCapture,
+} from '../src/renderer/src/lib/shortcuts-capture.ts';
 
 function toKeyboardEvent(
   binding: ShortcutBinding,
@@ -302,9 +307,35 @@ test('looks up shortcuts bound to modifier keys, multi-key ranges, and filters b
   );
 });
 
-test('maps physical keyboard events to visual key ids', () => {
+test('adapts window and find shortcuts when running on the web (local: false)', () => {
+  const webEntries = buildShortcutEntries({local: false});
+  const byId = new Map(webEntries.map(e => [e.id, e]));
+
+  assert.deepEqual(formatShortcutKeys(byId.get('new-thread')!, true), [
+    '⌥',
+    'N',
+  ]);
+
+  assert.deepEqual(formatShortcutKeys(byId.get('new-tab')!, false), [
+    'Alt',
+    'T',
+  ]);
+
+  assert.deepEqual(formatShortcutKeys(byId.get('close-tab')!, true), [
+    '⌥',
+    'W',
+  ]);
+
+  assert.equal(byId.has('find'), false);
+  assert.equal(byId.has('find-next'), false);
+  assert.equal(byId.has('find-prev'), false);
+});
+
+test('maps physical keyboard events to visual key ids including shifted codes', () => {
   assert.equal(eventToKeyId({key: 'k', code: 'KeyK'}), 'k');
   assert.equal(eventToKeyId({key: 'K', code: 'KeyK'}), 'k');
+  assert.equal(eventToKeyId({key: '<', code: 'Comma'}), 'comma');
+  assert.equal(eventToKeyId({key: '!', code: 'Digit1'}), '1');
   assert.equal(eventToKeyId({key: '`', code: 'Backquote'}), 'backquote');
   assert.equal(eventToKeyId({key: 'Meta', code: 'MetaLeft'}), 'meta-left');
   assert.equal(
@@ -316,4 +347,21 @@ test('maps physical keyboard events to visual key ids', () => {
   assert.equal(eventToKeyId({key: 'Escape', code: 'Escape'}), 'esc');
   assert.equal(eventToKeyId({key: ' ', code: 'Space'}), 'space');
   assert.equal(eventToKeyId({key: 'F12', code: 'F12'}), null);
+});
+
+test('shortcuts-capture routes window shortcuts while registered and cleans up', () => {
+  assert.equal(isShortcutsCaptureActive(), false);
+  assert.equal(captureWindowShortcut('w'), false);
+
+  const received: string[] = [];
+  const unregister = registerShortcutsCapture(id => received.push(id));
+
+  assert.equal(isShortcutsCaptureActive(), true);
+  assert.equal(captureWindowShortcut('w'), true);
+  assert.equal(captureWindowShortcut('comma'), true);
+  assert.deepEqual(received, ['w', 'comma']);
+
+  unregister();
+  assert.equal(isShortcutsCaptureActive(), false);
+  assert.equal(captureWindowShortcut('n'), false);
 });
