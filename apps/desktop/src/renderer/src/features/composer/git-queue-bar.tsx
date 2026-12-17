@@ -145,12 +145,18 @@ export function GitQueueBar({
                 ? 'Stop this turn and run now'
                 : `Stop ${busy.length} threads and run now`
             }
-            className={cn('text-ink', TAB_ICON_ACTION_DANGER)}
+            className={cn(
+              'text-ink',
+              TAB_ICON_ACTION_DANGER,
+              busy.length > 1 && 'px-1.5',
+            )}
             onClick={() => onAction(first.id, 'run')}
           >
             <ArrowUpIcon size={13} />
             {busy.length > 1 && (
-              <span className="tabular-nums">{busy.length}</span>
+              <span className="font-mono text-[11px] tabular-nums">
+                {busy.length}
+              </span>
             )}
           </TabIconAction>
         )}
