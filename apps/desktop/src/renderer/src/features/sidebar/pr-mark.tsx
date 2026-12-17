@@ -9,9 +9,11 @@ import {
 } from 'lucide-react';
 import type {ReactNode} from 'react';
 
+import {Tooltip, TooltipTrigger} from '@/components/ui/tooltip';
+import {TooltipLines} from '@/features/issues/linear';
 import {cn} from '@/lib/utils';
 
-import {prSignals, prTitle} from './pr-signals';
+import {prSignals, prTooltipLines} from './pr-signals';
 
 const PR_ICON = {
   draft: {icon: GitPullRequestDraftIcon, tone: 'text-muted-soft'},
@@ -46,44 +48,50 @@ export function PrMark({
   className?: string;
 }): ReactNode {
   const {dot, approved, changes} = prSignals(pr);
-  const title = prTitle(pr);
+  const lines = prTooltipLines(pr);
 
   return (
-    <a
-      href={pr.url}
-      target="_blank"
-      rel="noreferrer"
-      // The row folds or starts a drag on its own clicks; this one only opens the PR.
-      onClick={e => e.stopPropagation()}
-      onPointerDown={e => e.stopPropagation()}
-      title={title}
-      aria-label={`Open pull request: ${title}`}
-      className={cn(
-        'flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 hover:bg-hairline-soft',
-        className,
-      )}
-    >
-      <span className="relative flex">
-        <PrStateIcon state={pr.state} />
-        {dot && (
-          <span
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <a
+            href={pr.url}
+            target="_blank"
+            rel="noreferrer"
+            // The row folds or starts a drag on its own clicks; this one only opens the PR.
+            onClick={e => e.stopPropagation()}
+            onPointerDown={e => e.stopPropagation()}
+            aria-label={`Open pull request: ${lines.slice(0, -1).join(', ')}`}
             className={cn(
-              'absolute -right-0.5 -bottom-0.5 size-[5px] rounded-full ring-[1.5px] ring-canvas',
-              dot === 'failure' ? 'bg-danger' : 'bg-amber-500',
+              'flex h-5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-0.5 hover:bg-hairline-soft',
+              className,
             )}
           />
+        }
+      >
+        <span className="relative flex">
+          <PrStateIcon state={pr.state} />
+          {dot && (
+            <span
+              className={cn(
+                'absolute -right-0.5 -bottom-0.5 size-[5px] rounded-full ring-[1.5px] ring-canvas',
+                dot === 'failure' ? 'bg-danger' : 'bg-amber-500',
+              )}
+            />
+          )}
+        </span>
+        {approved && (
+          <CheckIcon
+            size={11}
+            strokeWidth={2.5}
+            className="shrink-0 text-success-ink"
+          />
         )}
-      </span>
-      {approved && (
-        <CheckIcon
-          size={11}
-          strokeWidth={2.5}
-          className="shrink-0 text-success-ink"
-        />
-      )}
-      {changes && (
-        <MessageSquareIcon size={11} className="shrink-0 text-warning-ink" />
-      )}
-    </a>
+        {changes && (
+          <MessageSquareIcon size={11} className="shrink-0 text-warning-ink" />
+        )}
+      </TooltipTrigger>
+      <TooltipLines lines={lines} />
+    </Tooltip>
   );
 }

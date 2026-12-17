@@ -317,31 +317,61 @@ function latestChecks(checks: RollupEntry[]): RollupEntry[] {
   return [...unnamed, ...Array.from(byKey.values(), entry => entry.check)];
 }
 
-// gh pr view expands the rollup into individual CheckRuns and legacy StatusContexts.
-function checkState(checks: unknown): BranchPr['checks'] {
-  if (!Array.isArray(checks) || !checks.length) return undefined;
-  let pending = false;
+const FAILED = new Set([
+  'FAILURE',
+  'ERROR',
+  'TIMED_OUT',
+  'ACTION_REQUIRED',
+  'CANCELLED',
+  'STARTUP_FAILURE',
+]);
+
+const SKIPPED = new Set(['SKIPPED', 'NEUTRAL', 'STALE']);
+
+/** How many failed checks a PR names in its tooltip. */
+const FAILED_NAMES = 3;
+
+/** The overall CI state, how the latest run of each check ended, and the first failed checks' names. */
+function checkSummary(
+  checks: unknown,
+): Pick<BranchPr, 'checks' | 'checkCounts' | 'failedChecks'> {
+  if (!Array.isArray(checks) || !checks.length) return {};
+  const counts = {failed: 0, pending: 0, passed: 0, skipped: 0};
+  const failedChecks: string[] = [];
 
   for (const check of latestChecks(checks as RollupEntry[])) {
     const state = String(check.state || check.conclusion || check.status || '');
 
-    if (
-      [
-        'FAILURE',
-        'ERROR',
-        'TIMED_OUT',
-        'ACTION_REQUIRED',
-        'CANCELLED',
-        'STARTUP_FAILURE',
-      ].includes(state)
-    )
-      return 'failure';
-
-    if (!['SUCCESS', 'SKIPPED', 'NEUTRAL', 'STALE'].includes(state))
-      pending = true;
+    if (FAILED.has(state)) {
+      counts.failed++;
+      const name = checkName(check);
+      if (name && failedChecks.length < FAILED_NAMES) failedChecks.push(name);
+    } else if (state === 'SUCCESS') counts.passed++;
+    else if (SKIPPED.has(state)) counts.skipped++;
+    else counts.pending++;
   }
 
-  return pending ? 'pending' : 'success';
+  let state: BranchPr['checks'] = 'success';
+  if (counts.failed) state = 'failure';
+  else if (counts.pending) state = 'pending';
+
+  return {
+    checks: state,
+    checkCounts: counts,
+    ...(failedChecks.length && {failedChecks}),
+  };
+}
+
+function checkName(check: RollupEntry): string | null {
+  if (typeof check.name === 'string' && check.name) return check.name;
+  if (typeof check.context === 'string' && check.context) return check.context;
+
+  return null;
+}
+
+// gh pr view expands the rollup into individual CheckRuns and legacy StatusContexts.
+function checkState(checks: unknown): BranchPr['checks'] {
+  return checkSummary(checks).checks;
 }
 
 export function parsePr(json: string): BranchPr | null {
@@ -384,11 +414,11 @@ export function parsePr(json: string): BranchPr | null {
 
     const active = state === 'open' || state === 'draft';
     const review = active ? reviewState(raw.reviewDecision) : undefined;
-    const checks = active ? checkState(raw.statusCheckRollup) : undefined;
+    const checks = active ? checkSummary(raw.statusCheckRollup) : {};
 
     return {
       ...(review && {review}),
-      ...(checks && {checks}),
+      ...checks,
       number: raw.number,
       title: raw.title,
       url: raw.url,

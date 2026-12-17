@@ -5,7 +5,7 @@ import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
 
 import {
   prSignals,
-  prTitle,
+  prTooltipLines,
 } from '../src/renderer/src/features/sidebar/pr-signals.ts';
 
 const pr = (over: Partial<BranchPr> = {}): BranchPr => ({
@@ -55,36 +55,57 @@ test('a merged or closed PR shows only its state', () => {
     );
 });
 
-test('the title reads state, number, title, review, CI, then where a click goes', () => {
-  assert.equal(
-    prTitle(pr({review: 'approved', checks: 'failure'})),
-    'Open #42 · Add the PR mark · Approved · CI failed · Open on GitHub',
+test('the tooltip reads state and number, title, review, CI, then where a click goes, one per line', () => {
+  assert.deepEqual(
+    prTooltipLines(pr({review: 'approved', checks: 'success'})),
+    [
+      'Open #42',
+      'Add the PR mark',
+      'Approved',
+      'CI passed',
+      'Click to open on GitHub',
+    ],
   );
 
-  assert.equal(
-    prTitle(pr({review: 'changes', checks: 'pending'})),
-    'Open #42 · Add the PR mark · Changes requested · CI running · Open on GitHub',
-  );
-
-  assert.equal(
-    prTitle(pr({review: 'awaiting', checks: 'success'})),
-    'Open #42 · Add the PR mark · Awaiting review · CI passed · Open on GitHub',
+  assert.deepEqual(
+    prTooltipLines(
+      pr({
+        review: 'changes',
+        checks: 'failure',
+        checkCounts: {failed: 5, pending: 1, passed: 14, skipped: 0},
+        failedChecks: ['unit', 'lint', 'e2e'],
+      }),
+    ),
+    [
+      'Open #42',
+      'Add the PR mark',
+      'Changes requested',
+      'CI: 5 failed, 1 running, 14 passed',
+      '✕ unit',
+      '✕ lint',
+      '✕ e2e',
+      'and 2 more failed',
+      'Click to open on GitHub',
+    ],
   );
 });
 
 test('a draft skips Awaiting review, and a finished PR skips review and CI', () => {
-  assert.equal(
-    prTitle(pr({state: 'draft', review: 'awaiting'})),
-    'Draft #42 · Add the PR mark · Open on GitHub',
-  );
+  assert.deepEqual(prTooltipLines(pr({state: 'draft', review: 'awaiting'})), [
+    'Draft #42',
+    'Add the PR mark',
+    'Click to open on GitHub',
+  ]);
 
-  assert.equal(
-    prTitle(pr({state: 'merged', review: 'approved', checks: 'success'})),
-    'Merged #42 · Add the PR mark · Open on GitHub',
-  );
-
-  assert.equal(
-    prTitle(pr({state: 'closed'})),
-    'Closed #42 · Add the PR mark · Open on GitHub',
+  assert.deepEqual(
+    prTooltipLines(
+      pr({
+        state: 'merged',
+        review: 'approved',
+        checks: 'failure',
+        failedChecks: ['unit'],
+      }),
+    ),
+    ['Merged #42', 'Add the PR mark', 'Click to open on GitHub'],
   );
 });

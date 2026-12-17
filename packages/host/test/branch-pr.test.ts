@@ -277,3 +277,38 @@ test('prMatchesCheckout rejects stale merged/closed PRs on reused branches or af
     true,
   );
 });
+
+test('counts the latest run of each check by outcome and names the first failed ones', () => {
+  const read = parsePr(
+    pr({
+      statusCheckRollup: [
+        {name: 'unit', workflowName: 'ci', conclusion: 'FAILURE'},
+        {name: 'lint', workflowName: 'ci', conclusion: 'SUCCESS'},
+        {
+          name: 'e2e',
+          workflowName: 'ci',
+          status: 'IN_PROGRESS',
+          conclusion: '',
+        },
+        {name: 'docs', workflowName: 'ci', conclusion: 'SKIPPED'},
+        {context: 'license', state: 'ERROR'},
+        {context: 'a', state: 'FAILURE'},
+        {context: 'b', state: 'FAILURE'},
+      ],
+    }),
+  );
+
+  assert.equal(read?.checks, 'failure');
+  assert.deepEqual(read?.checkCounts, {
+    failed: 4,
+    pending: 1,
+    passed: 1,
+    skipped: 1,
+  });
+
+  assert.deepEqual(read?.failedChecks, ['unit', 'license', 'a']);
+  assert.equal(
+    parsePr(pr({statusCheckRollup: [{state: 'SUCCESS'}]}))?.failedChecks,
+    undefined,
+  );
+});

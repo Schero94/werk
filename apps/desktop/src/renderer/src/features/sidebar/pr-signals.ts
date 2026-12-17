@@ -42,8 +42,26 @@ export function prSignals(pr: BranchPr): PrSignals {
   };
 }
 
-/** The mark's tooltip: its state and number, title, review and CI while it's open, and where a click goes. */
-export function prTitle(pr: BranchPr): string {
+/** CI in words: how many checks failed, run, passed and were skipped, or just how it stands when they weren't counted. */
+function ciLine(pr: BranchPr): string | undefined {
+  const c = pr.checkCounts;
+  if (!c) return pr.checks && CHECKS_WORD[pr.checks];
+
+  const parts = [
+    c.failed && `${c.failed} failed`,
+    c.pending && `${c.pending} running`,
+    c.passed && `${c.passed} passed`,
+    c.skipped && `${c.skipped} skipped`,
+  ].filter(Boolean);
+
+  return parts.length ? `CI: ${parts.join(', ')}` : undefined;
+}
+
+/**
+ * The mark's tooltip, one fact per line: state and number, title, review and CI while it's open (with the first failed
+ * checks by name), and where a click goes.
+ */
+export function prTooltipLines(pr: BranchPr): string[] {
   const open = live(pr);
   // A draft isn't asking for review yet.
   const review =
@@ -52,13 +70,16 @@ export function prTitle(pr: BranchPr): string {
     !(pr.state === 'draft' && pr.review === 'awaiting') &&
     REVIEW_WORD[pr.review];
 
+  const failed = open ? (pr.failedChecks ?? []) : [];
+  const more = (pr.checkCounts?.failed ?? 0) - failed.length;
+
   return [
     `${STATE_WORD[pr.state]} #${pr.number}`,
     pr.title,
     review,
-    open && pr.checks && CHECKS_WORD[pr.checks],
-    'Open on GitHub',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+    open && ciLine(pr),
+    ...failed.map(name => `✕ ${name}`),
+    open && failed.length > 0 && more > 0 && `and ${more} more failed`,
+    'Click to open on GitHub',
+  ].filter((line): line is string => !!line);
 }

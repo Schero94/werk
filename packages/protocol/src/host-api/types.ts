@@ -715,6 +715,15 @@ export interface BranchPr {
   state: 'open' | 'draft' | 'merged' | 'closed';
   review?: 'approved' | 'changes' | 'awaiting';
   checks?: 'success' | 'failure' | 'pending';
+  /** How the latest run of each check on the head commit ended, when `gh` listed them (not for cloud lookups). */
+  checkCounts?: {
+    failed: number;
+    pending: number;
+    passed: number;
+    skipped: number;
+  };
+  /** The names of failed checks, at most a few, when `checkCounts` has failures. */
+  failedChecks?: string[];
   /** Head commit SHA the PR points at, when known. */
   headSha?: string;
   /** Unix ms when the PR was merged or closed, when in a terminal state. */
