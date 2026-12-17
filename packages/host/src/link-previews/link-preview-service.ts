@@ -40,7 +40,7 @@ const NO_CARD_STATES: ReadonlySet<string> = new Set([
  * Hover-card details for links to items in connected apps, read straight from their MCP servers. Answers are kept for
  * a few minutes, and hovering the same item twice while it loads asks once.
  */
-export class LinkPreviews {
+export class LinkPreviewService {
   private readonly cache = new Map<
     string,
     {at: number; result: LinkPreviewResult}

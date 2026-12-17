@@ -1,6 +1,6 @@
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
-import {LinkPreviews} from '../link-preview/link-previews';
+import {LinkPreviewService} from '../link-previews/link-preview-service';
 
 export function linkPreviewHandlers(
   ctx: AppContext,
@@ -9,7 +9,7 @@ export function linkPreviewHandlers(
   // Without the managed MCP service (MCP overridden or off) there are no connected apps to read from.
   if (!service) return {linkPreview: async () => ({state: 'unsupported'})};
 
-  const previews = new LinkPreviews(() => service);
+  const previews = new LinkPreviewService(() => service);
 
   return {
     linkPreview: url => previews.get(url),

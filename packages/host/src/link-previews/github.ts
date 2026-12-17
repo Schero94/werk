@@ -13,6 +13,9 @@ import {
   type PreviewTarget,
 } from './resolvers';
 
+/** GitHub's HTTP status for an item that doesn't exist or the user can't see: `…/pulls/1: 404 Not Found`. */
+const GITHUB_NOT_FOUND = /\b404 Not Found\b/i;
+
 /** GitHub's `owner/repo#123` key, split back into the tools' arguments. */
 function githubRef(
   key: string,
@@ -137,8 +140,11 @@ export const githubResolver: LinkPreviewResolver = {
           {method: 'get', owner, repo, pullNumber: number},
           signal,
         ),
-        raw => mapGitHubPull(raw, target),
-        'GitHub sent a pull request with no title.',
+        {
+          map: raw => mapGitHubPull(raw, target),
+          notFound: GITHUB_NOT_FOUND,
+          noTitle: 'GitHub sent a pull request with no title.',
+        },
       );
 
     if (target.kind === 'pull-request') {
@@ -165,10 +171,10 @@ export const githubResolver: LinkPreviewResolver = {
       if (pull.state === 'ok') return pull;
     }
 
-    return outcome(
-      res,
-      raw => mapGitHubIssue(raw, target),
-      'GitHub sent an issue with no title.',
-    );
+    return outcome(res, {
+      map: raw => mapGitHubIssue(raw, target),
+      notFound: GITHUB_NOT_FOUND,
+      noTitle: 'GitHub sent an issue with no title.',
+    });
   },
 };

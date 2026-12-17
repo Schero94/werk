@@ -17,6 +17,9 @@ const LINEAR_FIELDS = [
   'updatedAt',
 ];
 
+/** What Linear's `get_issue` says for an issue that doesn't exist or the user can't see. */
+const LINEAR_NOT_FOUND = /Could not find referenced Issue/i;
+
 const LINEAR_STATUS_TYPES: Record<string, WorkflowStatusType> = {
   triage: 'backlog',
   backlog: 'backlog',
@@ -86,10 +89,10 @@ export const linearResolver: LinkPreviewResolver = {
     )
       res = await call({});
 
-    return outcome(
-      res,
-      raw => mapLinearIssue(raw, target),
-      'Linear sent an issue with no title.',
-    );
+    return outcome(res, {
+      map: raw => mapLinearIssue(raw, target),
+      notFound: LINEAR_NOT_FOUND,
+      noTitle: 'Linear sent an issue with no title.',
+    });
   },
 };

@@ -7,10 +7,10 @@ import {
   matchLinkPreview,
 } from '@n8n-loop/protocol/host-api/link-preview';
 
-import {mapGitHubIssue, mapGitHubPull} from '../src/link-preview/github';
-import {mapLinearIssue} from '../src/link-preview/linear';
-import {LinkPreviews} from '../src/link-preview/link-previews';
-import type {LinkPreviewMcp} from '../src/link-preview/resolvers';
+import {mapGitHubIssue, mapGitHubPull} from '../src/link-previews/github';
+import {mapLinearIssue} from '../src/link-previews/linear';
+import {LinkPreviewService} from '../src/link-previews/link-preview-service';
+import type {LinkPreviewMcp} from '../src/link-previews/resolvers';
 
 /** The GitHub state of a result, when it's a GitHub item. */
 const githubState = (result: LinkPreviewResult) =>
@@ -339,10 +339,10 @@ function fakeMcp(
 const ok = (body: unknown): Promise<RawToolResult> =>
   Promise.resolve({ok: true, text: JSON.stringify(body)});
 
-describe('LinkPreviews', () => {
+describe('LinkPreviewService', () => {
   test('reads the issue from get_issue with just the fields the card shows', async () => {
     const {mcp, calls} = fakeMcp(() => ok(GOV_616));
-    const result = await new LinkPreviews(() => mcp).get(URL_GOV);
+    const result = await new LinkPreviewService(() => mcp).get(URL_GOV);
 
     assert.equal(result.state, 'ok');
     assert.equal(result.state === 'ok' && result.preview.title, GOV_616.title);
@@ -355,7 +355,7 @@ describe('LinkPreviews', () => {
   test('shows no card when Linear is not set up or is turned off', async () => {
     for (const state of [null, 'disabled']) {
       const {mcp, calls} = fakeMcp(() => ok(GOV_616), state);
-      assert.deepEqual(await new LinkPreviews(() => mcp).get(URL_GOV), {
+      assert.deepEqual(await new LinkPreviewService(() => mcp).get(URL_GOV), {
         state: 'unsupported',
       });
 
@@ -364,7 +364,7 @@ describe('LinkPreviews', () => {
 
     const {mcp} = fakeMcp(() => ok(GOV_616));
     assert.deepEqual(
-      await new LinkPreviews(() => mcp).get('https://example.com/x'),
+      await new LinkPreviewService(() => mcp).get('https://example.com/x'),
       {state: 'unsupported'},
     );
   });
@@ -372,7 +372,7 @@ describe('LinkPreviews', () => {
   test('shows no card for an app that needs sign-in, without calling it', async () => {
     for (const state of ['needs-auth', 'authorizing']) {
       const {mcp, calls} = fakeMcp(() => ok(GOV_616), state);
-      assert.deepEqual(await new LinkPreviews(() => mcp).get(URL_GOV), {
+      assert.deepEqual(await new LinkPreviewService(() => mcp).get(URL_GOV), {
         state: 'unsupported',
       });
 
@@ -382,7 +382,7 @@ describe('LinkPreviews', () => {
 
   test('shows no card for an app whose server failed, without restarting it', async () => {
     const {mcp, calls} = fakeMcp(() => ok(GOV_616), 'error');
-    assert.deepEqual(await new LinkPreviews(() => mcp).get(URL_GOV), {
+    assert.deepEqual(await new LinkPreviewService(() => mcp).get(URL_GOV), {
       state: 'unsupported',
     });
 
@@ -397,7 +397,7 @@ describe('LinkPreviews', () => {
         : Promise.resolve({ok: false, text: '', needsAuth: true}),
     );
 
-    const previews = new LinkPreviews(() => mcp);
+    const previews = new LinkPreviewService(() => mcp);
     assert.deepEqual(await previews.get(URL_GOV), {state: 'unsupported'});
     signedIn = true;
     assert.equal((await previews.get(URL_GOV)).state, 'ok');
@@ -414,7 +414,7 @@ describe('LinkPreviews', () => {
     );
 
     assert.equal(
-      (await new LinkPreviews(() => missing.mcp).get(URL_GOV)).state,
+      (await new LinkPreviewService(() => missing.mcp).get(URL_GOV)).state,
       'not-found',
     );
 
@@ -422,16 +422,19 @@ describe('LinkPreviews', () => {
       Promise.resolve({ok: false, text: '', error: 'socket hang up'}),
     );
 
-    assert.deepEqual(await new LinkPreviews(() => down.mcp).get(URL_GOV), {
-      state: 'error',
-      source: 'linear',
-      key: 'GOV-616',
-      kind: 'issue',
-      error: 'socket hang up',
-    });
+    assert.deepEqual(
+      await new LinkPreviewService(() => down.mcp).get(URL_GOV),
+      {
+        state: 'error',
+        source: 'linear',
+        key: 'GOV-616',
+        kind: 'issue',
+        error: 'socket hang up',
+      },
+    );
 
     const thrown = fakeMcp(() => Promise.reject(new Error('boom')));
-    const result = await new LinkPreviews(() => thrown.mcp).get(URL_GOV);
+    const result = await new LinkPreviewService(() => thrown.mcp).get(URL_GOV);
     assert.equal(result.state === 'error' && result.error, 'boom');
   });
 
@@ -454,7 +457,7 @@ describe('LinkPreviews', () => {
         Promise.resolve({ok: false, text: '', error}),
       );
 
-      const previews = new LinkPreviews(() => mcp);
+      const previews = new LinkPreviewService(() => mcp);
       assert.equal((await previews.get(url)).state, 'error', error);
       // A failure isn't kept, so the next hover asks again.
       const asked = calls.length;
@@ -463,9 +466,31 @@ describe('LinkPreviews', () => {
     }
   });
 
+  test("each app's not-found message only counts for that app", async () => {
+    const cases: Array<[string, string]> = [
+      [
+        URL_GOV,
+        'failed to get issue: GET https://x/issues/1: 404 Not Found []',
+      ],
+      [URL_PULL, 'Could not find referenced Issue.'],
+    ];
+
+    for (const [url, error] of cases) {
+      const {mcp} = fakeMcp(() =>
+        Promise.resolve({ok: false, text: '', error}),
+      );
+
+      assert.equal(
+        (await new LinkPreviewService(() => mcp).get(url)).state,
+        'error',
+        url,
+      );
+    }
+  });
+
   test('gives up on a fetch that takes too long, including the wait for the server', async () => {
     const {mcp} = fakeMcp(() => new Promise<RawToolResult>(() => {}));
-    const result = await new LinkPreviews(
+    const result = await new LinkPreviewService(
       () => mcp,
       undefined,
       undefined,
@@ -486,7 +511,11 @@ describe('LinkPreviews', () => {
         : ok(GOV_616),
     );
 
-    assert.equal((await new LinkPreviews(() => mcp).get(URL_GOV)).state, 'ok');
+    assert.equal(
+      (await new LinkPreviewService(() => mcp).get(URL_GOV)).state,
+      'ok',
+    );
+
     assert.equal(calls.length, 2);
     assert.ok(calls[1] && !('fields' in calls[1].args));
   });
@@ -500,7 +529,7 @@ describe('LinkPreviews', () => {
         : ok(GOV_616),
     );
 
-    const previews = new LinkPreviews(
+    const previews = new LinkPreviewService(
       () => mcp,
       undefined,
       () => now,
@@ -526,7 +555,7 @@ describe('LinkPreviews', () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => (release = resolve));
     const {mcp, calls} = fakeMcp(() => gate.then(() => ok(GOV_616)));
-    const previews = new LinkPreviews(() => mcp);
+    const previews = new LinkPreviewService(() => mcp);
 
     const both = Promise.all([previews.get(URL_GOV), previews.get(URL_GOV)]);
     release();
@@ -540,7 +569,7 @@ describe('LinkPreviews', () => {
     let release!: () => void;
     const gate = new Promise<void>(resolve => (release = resolve));
     const {mcp, calls} = fakeMcp(() => gate.then(() => ok(GOV_616)));
-    const previews = new LinkPreviews(() => mcp);
+    const previews = new LinkPreviewService(() => mcp);
     const controller = new AbortController();
 
     const gaveUp = previews.get(URL_GOV, controller.signal);
@@ -554,7 +583,7 @@ describe('LinkPreviews', () => {
   });
 });
 
-describe('LinkPreviews for GitHub', () => {
+describe('LinkPreviewService for GitHub', () => {
   const missing = (): Promise<RawToolResult> =>
     Promise.resolve({
       ok: false,
@@ -565,7 +594,7 @@ describe('LinkPreviews for GitHub', () => {
 
   test('reads a pull request link with pull_request_read', async () => {
     const {mcp, calls} = fakeMcp(() => ok(PULL_20001));
-    const result = await new LinkPreviews(() => mcp).get(URL_PULL);
+    const result = await new LinkPreviewService(() => mcp).get(URL_PULL);
 
     assert.equal(githubState(result), 'merged');
 
@@ -579,7 +608,7 @@ describe('LinkPreviews for GitHub', () => {
 
   test('reads an issue link with issue_read', async () => {
     const {mcp, calls} = fakeMcp(() => ok(ISSUE_20000));
-    const result = await new LinkPreviews(() => mcp).get(URL_ISSUE);
+    const result = await new LinkPreviewService(() => mcp).get(URL_ISSUE);
 
     assert.equal(result.state === 'ok' && result.preview.kind, 'issue');
     assert.deepEqual(calls, [
@@ -600,7 +629,7 @@ describe('LinkPreviews for GitHub', () => {
       ok(tool === 'issue_read' ? PULL_AS_ISSUE : PULL_20001),
     );
 
-    const result = await new LinkPreviews(() => mcp).get(
+    const result = await new LinkPreviewService(() => mcp).get(
       'https://github.com/n8n-io/n8n/issues/20001',
     );
 
@@ -624,7 +653,7 @@ describe('LinkPreviews for GitHub', () => {
           }),
     );
 
-    const result = await new LinkPreviews(() => mcp).get(
+    const result = await new LinkPreviewService(() => mcp).get(
       'https://github.com/n8n-io/n8n/issues/20001',
     );
 
@@ -645,7 +674,7 @@ describe('LinkPreviews for GitHub', () => {
       tool === 'pull_request_read' ? missing() : ok(ISSUE_20000),
     );
 
-    const result = await new LinkPreviews(() => mcp).get(
+    const result = await new LinkPreviewService(() => mcp).get(
       'https://github.com/n8n-io/n8n/pull/20000',
     );
 
@@ -658,18 +687,21 @@ describe('LinkPreviews for GitHub', () => {
 
   test("says when GitHub can't find it, or a link to it can't load", async () => {
     const gone = fakeMcp(() => missing());
-    assert.deepEqual(await new LinkPreviews(() => gone.mcp).get(URL_PULL), {
-      state: 'not-found',
-      source: 'github',
-      key: 'n8n-io/n8n#20001',
-      kind: 'pull-request',
-    });
+    assert.deepEqual(
+      await new LinkPreviewService(() => gone.mcp).get(URL_PULL),
+      {
+        state: 'not-found',
+        source: 'github',
+        key: 'n8n-io/n8n#20001',
+        kind: 'pull-request',
+      },
+    );
 
     const down = fakeMcp(() =>
       Promise.resolve({ok: false, text: '', error: 'API rate limit exceeded'}),
     );
 
-    const result = await new LinkPreviews(() => down.mcp).get(URL_PULL);
+    const result = await new LinkPreviewService(() => down.mcp).get(URL_PULL);
     assert.equal(result.state, 'error');
     // A failure stops there: the issue tool isn't asked as well.
     assert.equal(down.calls.length, 1);

@@ -35,20 +35,24 @@ export interface LinkPreviewResolver {
 export type PreviewTarget = LinkPreviewMatch & {url: string};
 
 /**
- * The servers' own words for a missing item: GitHub's HTTP status (`…/pulls/1: 404 Not Found`) and Linear's message.
- * Kept this narrow so a 404 in an item's number or key, or a missing tool, isn't kept as a missing item.
+ * How a connector reads a tool's answer. `notFound` is the server's own words for a missing item, kept narrow so a 404
+ * in an item's number or key, or a missing tool, isn't kept as a missing item. `noTitle` is the error when an answer
+ * can't be read.
  */
-const NOT_FOUND = /\b404 Not Found\b|Could not find referenced/i;
+export interface AnswerReading {
+  map: (raw: unknown) => LinkPreview | undefined;
+  notFound: RegExp;
+  noTitle: string;
+}
 
-/** A tool's answer as an outcome: `map` reads a successful one, and `missing` is said when it can't. */
+/** A tool's answer as an outcome, read the connector's way. */
 export function outcome(
   res: RawToolResult,
-  map: (raw: unknown) => LinkPreview | undefined,
-  missing: string,
+  {map, notFound, noTitle}: AnswerReading,
 ): ResolverOutcome {
   if (!res.ok) {
     if (res.needsAuth) return {state: 'needs-auth'};
-    if (NOT_FOUND.test(res.error ?? res.text)) return {state: 'not-found'};
+    if (notFound.test(res.error ?? res.text)) return {state: 'not-found'};
 
     return {state: 'error', error: res.error};
   }
@@ -56,7 +60,7 @@ export function outcome(
   const preview = map(parseJsonLoose(res.text, res.structuredContent));
   if (preview) return {state: 'ok', preview};
   // Some servers answer a missing item with an error in a successful result.
-  if (NOT_FOUND.test(res.text)) return {state: 'not-found'};
+  if (notFound.test(res.text)) return {state: 'not-found'};
 
-  return {state: 'error', error: missing};
+  return {state: 'error', error: noTitle};
 }
