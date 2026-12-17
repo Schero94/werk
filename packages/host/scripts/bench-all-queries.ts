@@ -24,7 +24,7 @@ import {PgOrgEventStore} from '../src/data/pg/pg-org-events';
 import {PgDocuments, PgEntryLog, PgRecords} from '../src/data/pg/pg-records';
 import {PgScratchpadStorage} from '../src/data/pg/pg-scratchpad-storage';
 import {PgThreadLog} from '../src/data/pg/pg-thread-log';
-import {ServerSql, SharedPgPool} from '../src/data/pg/server-sql';
+import {SharedPgPool} from '../src/data/pg/server-sql';
 import type {Sql} from '../src/data/pg/sql';
 import {runMemorySql} from '../src/memory/memory-sql-tool';
 
@@ -52,6 +52,12 @@ const CHECKPOINTS = values.checkpoints
       .filter(n => Number.isFinite(n) && n >= 10)
       .sort((a, b) => a - b)
   : [Math.max(10, Number(values.threads) || 1116)];
+
+if (CHECKPOINTS.length === 0) {
+  throw new Error(
+    `Invalid --checkpoints value "${values.checkpoints}": provide one or more thread counts >= 10`,
+  );
+}
 
 const SAMPLES = Math.max(3, Number(values.samples) || 5);
 const MODE = values.mode === 'local' ? 'local' : 'cloud';
@@ -363,6 +369,7 @@ async function seedUpTo(
             rng.int(120, 450),
             `User turn ${turnNum}:`,
           );
+
           searchText = text;
           bodyObj = {role: 'user', content: text};
         } else if (mod === 1) {
@@ -371,6 +378,7 @@ async function seedUpTo(
             rng.int(500, 2800),
             `Assistant step ${m}:`,
           );
+
           searchText = text;
           bodyObj = {role: 'assistant', content: [{type: 'text', text}]};
         } else {
@@ -625,6 +633,7 @@ async function seedUpTo(
     'repo:github.com/acme/cloud',
     'org',
   ];
+
   const memCount = targetMemories - state.totalMemories;
 
   if (memCount > 0) {
@@ -686,7 +695,7 @@ async function seedUpTo(
   }
 
   // Seed org_events (~0.36 per thread)
-  const targetOrgEvents = Math.max(50, Math.round(targetThreads * 0.36));
+  const targetOrgEvents = Math.max(1, Math.round(targetThreads * 0.36));
   const oeCount = targetOrgEvents - state.totalOrgEvents;
 
   if (oeCount > 0) {
@@ -695,7 +704,7 @@ async function seedUpTo(
 
       return {
         id: `oe_${String(i + 1).padStart(5, '0')}`,
-        extId: `t_${String((i % targetThreads) + 1).padStart(6, '0')}`,
+        extId: `t_${String(i + 1).padStart(6, '0')}`,
         title: `Session summary ${i + 1}: ${rng.pick(VOCAB)}`,
         body: makeText(rng, 450, `Summary ${i + 1}:`),
         ts: baseTime + i * 3600_000,
@@ -743,20 +752,34 @@ async function main() {
   const pgDir = join(OUT_DIR, 'pgdata');
   let localPg: Awaited<ReturnType<typeof openLocalPostgres>> | undefined;
   let sharedPool: SharedPgPool | undefined;
+  let benchSchema: string | undefined;
   let adminSql: Sql;
   let scopedSql: Sql;
 
   try {
     if (PG_URL) {
-      const schema = `bench_all_${Date.now()}`;
       sharedPool = new SharedPgPool(PG_URL, {
         max: 15,
         statementTimeoutMs: 60_000,
       });
-      adminSql = new ServerSql(PG_URL, schema, undefined, {createSchema: true});
+
+      const probeSql = sharedPool.forSchema('public');
+      const existingApi = await probeSql.query<{exists: boolean}>(
+        "select exists (select 1 from information_schema.schemata where schema_name = 'memory_api') as exists",
+      );
+
+      if (existingApi[0]?.exists) {
+        throw new Error(
+          'Refusing to run --pg-url against a database that already has a `memory_api` schema ' +
+            '(migrate() would repoint the shared memory_api views to benchmark tables). ' +
+            'Use a dedicated empty benchmark database instead.',
+        );
+      }
+
+      benchSchema = `bench_all_${Date.now()}`;
+      adminSql = sharedPool.forSchema(benchSchema, {createSchema: true});
       await migrate(adminSql);
-      scopedSql =
-        MODE === 'cloud' ? sharedPool.forAccount(ACCOUNT_ID, schema) : adminSql;
+      scopedSql = sharedPool.forAccount(ACCOUNT_ID, benchSchema);
     } else {
       delete process.env.N8N_LOOP_LOCAL_PG_URL;
       mkdirSync(pgDir, {recursive: true});
@@ -780,6 +803,7 @@ async function main() {
       ACCOUNT_ID,
       MODE === 'cloud',
     );
+
     const logs = new PgEntryLog(scopedSql, ACCOUNT_ID);
     const threadLog = new PgThreadLog(
       scopedSql,
@@ -787,12 +811,14 @@ async function main() {
       ACCOUNT_ID,
       MODE === 'cloud',
     );
+
     const memoryStore = new PgMemoryStore(
       scopedSql,
       documents,
       logs,
       ACCOUNT_ID,
     );
+
     const scratchpad = new PgScratchpadStorage(scopedSql, ACCOUNT_ID);
     const orgEvents = new PgOrgEventStore(scopedSql, ACCOUNT_ID);
 
@@ -810,11 +836,12 @@ async function main() {
 
       const tSeed = performance.now();
       const stats = await seedUpTo(
-        adminSql,
+        scopedSql,
         ACCOUNT_ID,
         seedState,
         targetThreads,
       );
+
       console.log(
         `[bench-all-queries] Seeded to ${targetThreads.toLocaleString()} in ${((performance.now() - tSeed) / 1000).toFixed(1)}s: ` +
           `db=${stats.dbSizeMB}MB msgs=${stats.messages} events=${stats.events} logs=${stats.logEntries}`,
@@ -833,6 +860,7 @@ async function main() {
 
       const medianTid =
         threadOrder[Math.floor(threadOrder.length * 0.5)]!.thread_id;
+
       const maxTid = threadOrder[threadOrder.length - 1]!.thread_id;
       const maxKb = Math.round(
         Number(threadOrder[threadOrder.length - 1]!.size_text) / 1024,
@@ -1003,6 +1031,7 @@ async function main() {
           'PgThreadLog',
           'read',
           async () => {
+            threadLog.forget();
             await threadLog.readEventsWithMeta(maxTid);
           },
           SAMPLES,
@@ -1016,6 +1045,7 @@ async function main() {
           'PgThreadLog',
           'read',
           async () => {
+            threadLog.forget();
             await threadLog.readHistory(maxTid);
           },
           SAMPLES,
@@ -1248,34 +1278,6 @@ async function main() {
 
       results.push(
         await bench(
-          'query_memory: search_events(common terms)',
-          'query_memory',
-          'read',
-          async () => {
-            await runMemorySql(
-              {sql: scopedSql, accountId: ACCOUNT_ID, visibilities: ['org']},
-              "select id, source_type, container_id, turn_num, left(body, 200) from search_events('postgres vacuum', null, null, null, 20)",
-            );
-          },
-        ),
-      );
-
-      results.push(
-        await bench(
-          'query_memory: search_events(rare needle)',
-          'query_memory',
-          'read',
-          async () => {
-            await runMemorySql(
-              {sql: scopedSql, accountId: ACCOUNT_ID, visibilities: ['org']},
-              "select id, source_type, container_id, turn_num, left(body, 200) from search_events('zephyr_quasar_needle_9941', null, null, null, 20)",
-            );
-          },
-        ),
-      );
-
-      results.push(
-        await bench(
           'query_memory: memories(FTS)',
           'query_memory',
           'read',
@@ -1346,10 +1348,20 @@ async function main() {
       join(OUT_DIR, 'results.json'),
       JSON.stringify({checkpoints: checkpointReports}, null, 2),
     );
+
     writeFileSync(join(OUT_DIR, 'report.md'), md);
     console.log('\n' + md);
     console.log(`[bench-all-queries] Saved to ${OUT_DIR}`);
   } finally {
+    if (PG_URL && !KEEP_DB && benchSchema && sharedPool) {
+      await sharedPool
+        .forSchema('public')
+        .exec(
+          `drop schema if exists "${benchSchema.replace(/"/g, '""')}" cascade`,
+        )
+        .catch(() => {});
+    }
+
     if (sharedPool) await sharedPool.close().catch(() => {});
     if (localPg) await localPg.close().catch(() => {});
 

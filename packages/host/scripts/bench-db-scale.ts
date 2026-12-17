@@ -75,7 +75,7 @@ const {values} = parseArgs({
     seed: {type: 'string', default: '42'},
     out: {type: 'string'},
     'keep-db': {type: 'boolean', default: false},
-    'stop-metric': {type: 'string', default: 'readFull.max.p95'},
+    'stop-metric': {type: 'string', default: 'readFull.max.p95Ms'},
   },
 });
 
@@ -302,7 +302,9 @@ interface LatencyStats {
 function summarizeLatencies(raw: readonly number[]): LatencyStats {
   const sorted = [...raw].sort((a, b) => a - b);
   const n = sorted.length;
-  const pct = (p: number) => sorted[Math.min(n - 1, Math.floor(p * (n - 1)))]!;
+  const pct = (p: number) =>
+    sorted[Math.max(0, Math.min(n - 1, Math.ceil(p * n) - 1))]!;
+
   const sum = sorted.reduce((a, b) => a + b, 0);
   const r2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -782,6 +784,7 @@ class IncrementalSeeder {
       'usage/2026-11.jsonl',
       'usage/2026-12.jsonl',
     ];
+
     let left = count;
 
     while (left > 0) {
@@ -831,6 +834,7 @@ class IncrementalSeeder {
       scopes.push(
         n % 3 === 0 ? 'user' : `project:${this.rng.pick(this.projectIds)}`,
       );
+
       topics.push(this.rng.pick(VOCAB));
       updated.push(this.baseTs + n * 10_000);
       data.push(JSON.stringify({id: `mem_${n}`, text}));
@@ -933,9 +937,11 @@ class IncrementalSeeder {
       titles.push(
         `Event ${n}: ${this.rng.pick(VOCAB)} ${this.rng.pick(VOCAB)}`,
       );
+
       bodies.push(
         synthText(this.rng, this.rng.int(250, 1_200), `OrgEvent ${n}:`),
       );
+
       ts.push(this.baseTs + n * 15_000);
     }
 
@@ -1193,11 +1199,19 @@ function getMetricByPath(record: CheckpointRecord, pathStr: string): number {
     if (cur && typeof cur === 'object' && p in cur) {
       cur = (cur as Record<string, unknown>)[p];
     } else {
-      return 0;
+      throw new Error(
+        `Invalid --stop-metric path "${pathStr}": missing segment "${p}"`,
+      );
     }
   }
 
-  return typeof cur === 'number' ? cur : 0;
+  if (typeof cur !== 'number' || !Number.isFinite(cur)) {
+    throw new Error(
+      `Invalid --stop-metric path "${pathStr}": resolved to non-numeric value`,
+    );
+  }
+
+  return cur;
 }
 
 async function runCheckpointBench(
@@ -1503,16 +1517,34 @@ const pool = new SharedPgPool(pgUrl, {
   statementTimeoutMs: 120_000,
 });
 
-const adminSql = pool.forSchema(schema, {createSchema: Boolean(schema)});
-const scopedSql =
-  mode === 'cloud'
-    ? pool.forAccount(accountId, schema, {createSchema: Boolean(schema)})
-    : adminSql;
-
 const records: CheckpointRecord[] = [];
 let stopReason = 'Completed configured checkpoints';
+let createdBenchSchema = false;
 
 try {
+  if (values['pg-url']) {
+    const existingApi = await pool
+      .forSchema('public')
+      .query<{exists: boolean}>(
+        "select exists (select 1 from information_schema.schemata where schema_name = 'memory_api') as exists",
+      );
+
+    if (existingApi[0]?.exists) {
+      throw new Error(
+        'Refusing to run --pg-url against a database that already has a `memory_api` schema ' +
+          '(migrate() would repoint the shared memory_api views to benchmark tables). ' +
+          'Use a dedicated empty benchmark database instead.',
+      );
+    }
+  }
+
+  const adminSql = pool.forSchema(schema, {createSchema: Boolean(schema)});
+  const scopedSql =
+    mode === 'cloud' || Boolean(values['pg-url'])
+      ? pool.forAccount(accountId, schema, {createSchema: Boolean(schema)})
+      : adminSql;
+
+  if (schema && values['pg-url']) createdBenchSchema = true;
   await migrate(adminSql);
 
   const storage = pgStorage(scopedSql, {
@@ -1538,10 +1570,12 @@ try {
       const prev = records.at(-1)!;
       const bytesPerThread =
         prev.dbSizeBytes / Math.max(1, prev.counters.threads);
+
       const maxStepByGb = Math.max(
         250,
         Math.floor((0.9 * GIB) / Math.max(1, bytesPerThread)),
       );
+
       const geomStep = Math.round(prev.counters.threads * 0.4);
       targetThreads = prev.counters.threads + Math.min(geomStep, maxStepByGb);
     }
@@ -1673,6 +1707,13 @@ try {
   console.log(report);
   console.error(`[bench-db-scale] Artifacts written to ${outDir}`);
 } finally {
+  if (createdBenchSchema && schema && !values['keep-db']) {
+    await pool
+      .forSchema('public')
+      .exec(`drop schema if exists "${schema.replace(/"/g, '""')}" cascade`)
+      .catch(() => {});
+  }
+
   await pool.close().catch(() => {});
   if (stopCluster) await stopCluster().catch(() => {});
 
