@@ -50,6 +50,7 @@ export interface ConnectOptions {
   local?: boolean;
   /** Private in-memory host with a temporary folder for blobs. */
   ephemeral?: boolean;
+  reviewProfile?: boolean;
   mcpConfig?: string;
   skills?: CliOptions['skills'];
   mcpWrites?: boolean;
@@ -94,6 +95,7 @@ export async function connectHost({
   dataDir: flag,
   local = false,
   ephemeral = false,
+  reviewProfile,
   mcpConfig,
   skills,
   mcpWrites = false,
@@ -136,6 +138,8 @@ export async function connectHost({
       const connection = await boot(scratch, undefined, {
         mcp: run ?? 'disabled',
         appTools: false,
+        ephemeral: true,
+        reviewProfile,
         ...(skills && {globalSkills: false}),
         extraSkills: runSkills,
         local: true,
@@ -256,9 +260,14 @@ async function boot(
     notify,
     mcp,
     appTools,
+    ephemeral,
+    reviewProfile,
     globalSkills,
     extraSkills,
-  }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
+  }: Pick<
+    ConnectOptions,
+    'loadCatalog' | 'notify' | 'ephemeral' | 'reviewProfile'
+  > & {
     mcp?: HostEdge['env']['mcp'];
     appTools?: HostEdge['env']['appTools'];
     globalSkills?: HostEdge['env']['globalSkills'];
@@ -298,6 +307,8 @@ async function boot(
       edge.storage = memoryStorage();
       edge.env.mcp = mcp;
       edge.env.appTools = appTools;
+      edge.env.ephemeral = ephemeral;
+      edge.env.reviewProfile = reviewProfile;
       edge.env.globalSkills = globalSkills;
       edge.env.extraSkills = extraSkills;
       edge.startMcpAfterMs = undefined;

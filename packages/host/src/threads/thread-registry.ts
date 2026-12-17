@@ -9,6 +9,7 @@ import {
   type Middleware,
   modelView,
   requestPreamble,
+  REVIEW_PROFILE,
   Session,
   type SessionOptions,
 } from '@n8n-loop/core';
@@ -79,6 +80,8 @@ interface LiveThread {
 
 export interface ThreadRegistryDeps {
   settings: SettingsStore;
+  ephemeral?: boolean;
+  reviewProfile?: boolean;
   store: WorkspaceStore;
   runtime(projectId: string, threadId: string | null): Runtime;
   /** Downscales images tools return before they're stored with the thread; none by default. */
@@ -418,8 +421,17 @@ export class ThreadRegistry {
       loadTools: () => this.deps.extraTools(meta.projectId, threadId, sandbox),
     });
 
+    const readOnlyEphemeral =
+      Boolean(this.deps.ephemeral) &&
+      (meta.policy ?? this.deps.settings.policy) === 'read-only';
+
     t.session = new Session({
       ...harness,
+      ...(this.deps.ephemeral && {ephemeral: true}),
+      ...((readOnlyEphemeral || this.deps.reviewProfile) && {
+        tools: reviewerSession.tools,
+      }),
+      ...(this.deps.reviewProfile && {reviewProfile: REVIEW_PROFILE}),
       id: threadId,
       sandbox,
       jobs: this.jobsOf(threadId),
