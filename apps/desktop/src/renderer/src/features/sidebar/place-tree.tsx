@@ -15,7 +15,7 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
 } from 'lucide-react';
-import type {ReactNode} from 'react';
+import {type ReactNode, useContext} from 'react';
 
 import {MoreIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
 import {
@@ -25,6 +25,8 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {useFeatureFlag} from '@/features/feature-flags';
+import {IssueChip} from '@/features/issues/linear';
+import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
@@ -159,6 +161,7 @@ export function PlaceTree({
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts} = shared;
   const boardOn = useFeatureFlag('board');
+  const issues = useContext(ProjectIssuesContext);
   const [folds, setFolded] = usePlaceFolds(project.id);
   // Closed starts folded to its one line, so finished work stays out of the way; opening it is remembered.
   const finishedKey = `${pl}:closed-open`;
@@ -464,6 +467,11 @@ export function PlaceTree({
     const isBoardWorktree =
       boardOn && Boolean(w.boardManaged || own.some(t => Boolean(t.board)));
 
+    // Linked to an issue, the worktree reads as it: its ID, then its title in place of the name (the branch stays in
+    // the tooltip). Until the issue is read, just the ID.
+    const issueId = issues?.worktrees[w.id] ?? null;
+    const issue = issueId ? issues?.[pl]?.issues[issueId] : undefined;
+
     return (
       <PlaceGroup
         key={w.id}
@@ -484,6 +492,8 @@ export function PlaceTree({
               placement={pl}
               board={isBoardWorktree}
               name={w.name}
+              beforeName={issueId && <IssueChip id={issueId} issue={issue} />}
+              shortName={issue?.title}
               tooltip={[
                 `${w.name} · ${isBoardWorktree ? 'board worktree' : 'worktree'}`,
                 finishedLine ??
@@ -502,7 +512,7 @@ export function PlaceTree({
               ].join('\n')}
               branchTooltip={
                 <BranchTooltip
-                  displayName={w.name}
+                  displayName={issue?.title ?? w.name}
                   branch={branch}
                   repos={
                     new Set(w.repos.map(r => r.branch)).size > 1

@@ -12,6 +12,12 @@ import {type ReactNode, useEffect, useMemo, useState} from 'react';
 import {shareStructure} from '@/app/share-structure';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
+import {worktreeIssueId} from '@/features/issues/issue-link';
+import {
+  ProjectIssuesContext,
+  type SidebarIssues,
+  useProjectIssues,
+} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
@@ -162,6 +168,35 @@ export function ProjectThreads({
       hasCloudWorktrees,
     signature,
     'cloud',
+  );
+
+  // The Linear issues the threads link to, read on the machines whose places show, like their pull requests.
+  const localIssues = useProjectIssues(
+    project.id,
+    'local',
+    threads,
+    open && !cloudHome,
+  );
+
+  const cloudIssues = useProjectIssues(
+    project.id,
+    'cloud',
+    threads,
+    open && viewingCloud && project.cloud?.state === 'ready',
+  );
+
+  const issues = useMemo<SidebarIssues>(
+    () => ({
+      local: localIssues,
+      cloud: cloudIssues,
+      worktrees: Object.fromEntries(
+        project.worktrees.map(w => [
+          w.id,
+          worktreeIssueId(threads.filter(t => t.worktreeId === w.id)),
+        ]),
+      ),
+    }),
+    [localIssues, cloudIssues, project.worktrees, threads],
   );
 
   // Every thread row reads its pull request from here: a new object on each render would re-render them all.
@@ -585,7 +620,9 @@ export function ProjectThreads({
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
       <ProjectPrs.Provider value={projectPrs}>
-        <div aria-busy={busy}>{nodes}</div>
+        <ProjectIssuesContext.Provider value={issues}>
+          <div aria-busy={busy}>{nodes}</div>
+        </ProjectIssuesContext.Provider>
       </ProjectPrs.Provider>
 
       {editingSecrets && (

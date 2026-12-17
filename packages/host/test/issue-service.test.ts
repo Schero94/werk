@@ -247,6 +247,14 @@ describe('issue service', () => {
     assert.equal(result.issues['ENG-40'], undefined);
   });
 
+  it("reads an included issue no live thread links to, like an archived thread's", async () => {
+    const {service} = setup();
+
+    const result = await service.getProjectIssues('p1', 'local', ['cet-1296']);
+
+    assert.equal(result.issues['CET-1296']?.title, 'Tool node step');
+  });
+
   it("doesn't call a Linear server that is in error", async () => {
     const {service, calls} = setup({state: 'error'});
 

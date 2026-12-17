@@ -54,6 +54,7 @@ export interface IssueService {
   getProjectIssues(
     projectId: string,
     placement?: Placement,
+    include?: readonly string[],
   ): Promise<ProjectIssues>;
   setThreadIssue(threadId: string, issue: string | null): void;
 }
@@ -241,6 +242,7 @@ export function issueService(
   const getProjectIssues: IssueService['getProjectIssues'] = async (
     projectId,
     placement = 'local',
+    include = [],
   ) => {
     const p = ctx.store.project(projectId);
     if (!p) throw new ProjectNotFoundError();
@@ -262,8 +264,12 @@ export function issueService(
     if (await reconcile(own(), p.worktrees ?? [], projectGitHubSlug(p), keys))
       ctx.broadcastWorkspace();
 
+    // Archived threads aren't read on every poll; the renderer names the one whose Issue tab is open.
     const ids = [
-      ...new Set(own().flatMap(t => (t.issue?.id ? [t.issue.id] : []))),
+      ...new Set([
+        ...own().flatMap(t => (t.issue?.id ? [t.issue.id] : [])),
+        ...include.flatMap(ref => parseIssueRef(ref) ?? []),
+      ]),
     ];
 
     // Keyed by the ID asked for: an issue moved to another team answers to its old ID with a new one.

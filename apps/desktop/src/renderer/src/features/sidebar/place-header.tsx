@@ -97,6 +97,8 @@ export function PlaceHeader({
   fold,
   onDragPointerDown,
   dragging = false,
+  beforeName,
+  shortName,
 }: {
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
   /** Where this place runs ('local' or 'cloud'). Defaults from `kind`. */
@@ -153,6 +155,10 @@ export function PlaceHeader({
   onDragPointerDown?: (e: ReactPointerEvent) => void;
   /** This row is currently lifted in a drag reorder. */
   dragging?: boolean;
+  /** Leads the name, outside its button: a worktree's Linear issue ID, a link of its own. */
+  beforeName?: ReactNode;
+  /** Read in place of the name, in the sidebar's normal font: a worktree's issue title. The branch stays in the tooltip. */
+  shortName?: string;
 }): ReactNode {
   const [draft, setDraft] = useState(name);
   const nameRef = useRef<HTMLButtonElement>(null);
@@ -176,10 +182,22 @@ export function PlaceHeader({
     ro.observe(el);
 
     return () => ro.disconnect();
-  }, [fold, branchTooltip, name, title, renaming]);
+  }, [fold, branchTooltip, name, title, shortName, renaming]);
 
+  // A shortened name keeps the full branch in its tooltip, truncated or not.
   const showBranchTooltip =
-    Boolean(branchTooltip) && (truncated || alwaysShowBranchTooltip);
+    Boolean(branchTooltip) &&
+    (truncated || alwaysShowBranchTooltip || Boolean(shortName));
+
+  const label =
+    title ??
+    (shortName ? (
+      <span className="font-sans text-[12px] font-normal tracking-normal">
+        {shortName}
+      </span>
+    ) : (
+      name
+    ));
 
   // Threads listed under the row show their own dots; the row's is for those out of sight.
   const unseen = fold ? fold.offscreen : threads;
@@ -383,6 +401,7 @@ export function PlaceHeader({
               )}
             >
               <span className="mr-auto flex min-w-0 items-center gap-1">
+                {!removing && beforeName}
                 {/* A button so the keyboard reaches the row's click too; the row does what the click does. */}
                 {showBranchTooltip ? (
                   <Tooltip>
@@ -393,13 +412,13 @@ export function PlaceHeader({
                           ref={nameRef}
                           type="button"
                           data-place-name
-                          aria-label={name}
+                          aria-label={shortName ?? name}
                           aria-expanded={fold ? !fold.folded : undefined}
                           className="min-w-0 shrink cursor-pointer truncate text-left"
                         />
                       }
                     >
-                      {title ?? name}
+                      {label}
                     </TooltipTrigger>
                     <TooltipContent
                       side="right"
@@ -417,7 +436,7 @@ export function PlaceHeader({
                     className="min-w-0 shrink cursor-pointer truncate text-left"
                     title={branchTooltip ? undefined : tooltip}
                   >
-                    {title ?? name}
+                    {label}
                   </button>
                 )}
                 {/* Heading a list, a chevron after the name says it folds: down while open, right once folded. The

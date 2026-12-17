@@ -4,7 +4,8 @@ export type VoicePanelTab =
   | 'agents'
   | 'ports'
   | 'scripts'
-  | 'schedules';
+  | 'schedules'
+  | 'issue';
 
 export type VoiceSettingsTab =
   | 'general'

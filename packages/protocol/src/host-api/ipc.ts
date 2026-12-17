@@ -642,10 +642,14 @@ export const invokes = {
   /**
    * The Linear issues a project's threads (on the placement, this computer by default) link to, and their teams'
    * statuses. Links found in branch names, pull requests and first messages are saved first; `connected` is false, and
-   * nothing changes, when Linear isn't connected.
+   * nothing changes, when Linear isn't connected. `include` names issues to read as well, like an archived thread's.
    */
   getProjectIssues: returns<ProjectIssues>()(
-    z.tuple([Id, Placement.optional()]),
+    z.tuple([
+      Id,
+      Placement.optional(),
+      z.array(z.string().max(100)).max(50).optional(),
+    ]),
   ),
   /**
    * Links a thread to a Linear issue by hand, by its ID (`CET-1296`) or URL; null unlinks it, so automatic sources
