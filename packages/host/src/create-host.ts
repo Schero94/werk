@@ -211,11 +211,6 @@ export async function createHost({
       .then(refreshGateways);
   else refreshGateways();
 
-  // Projects made before repo identity was recorded, or whose folders' remotes changed since.
-  void refreshRepoIdentities(store).catch(err =>
-    console.error('Repo identity refresh failed:', err),
-  );
-
   // Automatically remove archived threads past the configured archive window along with their blobs and orphaned worktrees.
   const archivePurger = new ArchivePurger(context, {
     removeWorktree: (projectId, worktreeId) =>
@@ -225,7 +220,14 @@ export async function createHost({
       }),
   });
 
-  archivePurger.start();
+  if (!env.ephemeral) {
+    // Projects made before repo identity was recorded, or whose folders' remotes changed since.
+    void refreshRepoIdentities(store).catch(err =>
+      console.error('Repo identity refresh failed:', err),
+    );
+
+    archivePurger.start();
+  }
 
   return {
     context,
@@ -292,7 +294,7 @@ export async function createHost({
         // MCP server or slow cloud stop can never starve storage close.
         await bounded(
           Promise.allSettled([
-            context.snapshots.flush(busy),
+            context.snapshots?.flush(busy),
             context.cloud.stopAll(),
             context.mcp.close(),
             context.memoryWatch.stop(),
