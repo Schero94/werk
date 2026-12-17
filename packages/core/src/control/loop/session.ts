@@ -26,12 +26,12 @@ import {
   announcedContext,
   buildContext,
   type ContextSection,
-  renderContext,
   renderWorkspace,
   renderNotes,
   renderReminder,
   stateOf,
   withContextState,
+  workspaceKeyOf,
 } from '../../intelligence/context/context-block.ts';
 import {
   type PromptSizes,
@@ -439,6 +439,7 @@ export class Session {
       }),
       role: opts.role,
       cacheKey: opts.cacheKey,
+      ...(this.opts.workspaceKey && {workspaceKey: this.opts.workspaceKey}),
       // Images its tools return are stored with this thread's; on another model, what it takes isn't known here.
       ...(!opts.model && {
         readAttachment: this.opts.readAttachment,
@@ -1278,12 +1279,17 @@ export class Session {
       ),
     ]);
 
-    // Subagents and ephemeral runs share the workspace prefix across independent runs.
     const ephemeral = Boolean(this.opts.ephemeral || this.opts.reviewProfile);
-    const workspace =
-      !before && (this.opts.parentPolicy || ephemeral)
-        ? renderWorkspace(sections, ephemeral)
-        : undefined;
+    // Siblings start with the same rules and different file lists, seconds apart, so theirs are cached too.
+    // Ephemeral runs share only rules and catalog across independent checkouts.
+    const workspace = before
+      ? undefined
+      : renderWorkspace(sections, {
+          cacheRules: Boolean(this.opts.parentPolicy),
+          ephemeral,
+        });
+
+    let ephemeralKey: string | undefined;
 
     if (ephemeral && workspace && workspace.prefixChars > 0) {
       // Route matching prefixes together without a thread id or absolute checkout path.
@@ -1291,15 +1297,15 @@ export class Session {
         .update(workspace.text.slice(0, workspace.prefixChars))
         .digest('hex');
 
-      this.opts.cacheKey = `ephemeral:${this.opts.parentPolicy ? 'child' : 'parent'}:${hash.slice(0, 24)}`;
+      ephemeralKey = `ephemeral:${this.opts.parentPolicy ? 'child' : 'parent'}:${hash.slice(0, 24)}`;
+      this.opts.cacheKey = ephemeralKey;
     }
 
     const block = before
       ? renderReminder(before, sections, notes)
-      : [
-          workspace?.text ?? renderContext(sections),
-          ...(notes.length ? [renderNotes(notes)] : []),
-        ].join('\n');
+      : [workspace?.text, ...(notes.length ? [renderNotes(notes)] : [])].join(
+          '\n',
+        );
 
     const message = this.messages[index];
     if (!block || message?.role !== ROLE.user) return sections;
@@ -1313,6 +1319,7 @@ export class Session {
       stateOf(sections),
       !before,
       workspace?.prefixChars,
+      ephemeral ? ephemeralKey : this.opts.workspaceKey,
     );
 
     this.messages[index] =
@@ -1433,9 +1440,11 @@ export class Session {
    */
   private async request(step: number, retryHint?: string) {
     const harness = this.harness;
+    const workspaceKey = workspaceKeyOf(this.messages);
     const call: CallInfo = {
       sessionId: this.id,
       cacheKey: this.opts.cacheKey ?? this.id,
+      ...(workspaceKey && {workspaceKey}),
       step,
       ...(this.opts.contextWindow
         ? {contextWindow: this.opts.contextWindow}

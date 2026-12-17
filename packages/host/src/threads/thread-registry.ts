@@ -433,6 +433,7 @@ export class ThreadRegistry {
       }),
       ...(this.deps.reviewProfile && {reviewProfile: REVIEW_PROFILE}),
       id: threadId,
+      ...(!this.deps.ephemeral && {workspaceKey: meta.projectId}),
       sandbox,
       jobs: this.jobsOf(threadId),
       readAttachment: attachmentReader(
