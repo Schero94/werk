@@ -108,17 +108,16 @@ pnpm loopctl eval 'document.querySelector("[data-slot=preview-card-content]")?.i
 pnpm loopctl hover button Overview --task t   # moves away; the card closes
 ```
 
-End state: the card shows key, status, title and assignee; with no `linear` server, no card and the link unchanged.
+End state: the card shows the key, status and title, then the item's details: for a Linear issue its assignee,
+priority and team; for a GitHub issue its assignees and who opened it; for a pull request who opened it and the
+lines it adds and removes. With no `linear` server, or one that's turned off, waiting for a sign-in or failed, there's
+no card and the link is unchanged; a hover never restarts the server.
 
 ## Gotchas
 
-- `hover` has no `--at`: it only takes a ref or role and name. To move the pointer away, hover another element
-  (`hover button Overview`).
-- The test window is often covered by other windows, and Chromium then runs its timers about once a second and
-  paints no frames, though `document.hidden` is false. Sub-second timing (delays, exit animations) stretches; wait
-  a few seconds before asserting, or make the step slow enough that throttling can't hide it.
 - The host keeps a link preview for 5 minutes by item, so a second link to the same item (`/issues/5` after
-  `/pull/5`) never reaches the stand-in server. Use a fresh item number for each path you want to see live.
+  `/pull/5`) never reaches the stand-in server. Use a fresh item number for each path you want to see live, or
+  relaunch the app, which clears it.
 - The app retries provider errors three times; `error-500.json` has four error turns so the card shows. With
   fewer, a retry eats a later turn.
 - `send` sends into whatever thread is open. Click "New thread" first for a clean transcript; `Meta+N` did not
