@@ -73,7 +73,9 @@ export class LinkPreviewService {
 
     if (!usable && !resolver.standalone) return {state: 'unsupported'};
 
-    const id = `${match.source}:${match.key}`;
+    // An answer read without the server is kept apart from one read with it, so signing in to the app asks again
+    // instead of showing what was found without it, such as "not found" for a repo only the app can see.
+    const id = `${match.source}:${match.key}${usable ? '' : ':without-server'}`;
     const hit = this.cache.get(id);
     if (hit && this.now() - hit.at < TTL_MS) return hit.result;
 

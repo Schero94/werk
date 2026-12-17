@@ -829,6 +829,34 @@ describe('LinkPreviewService for GitHub', () => {
     }
   });
 
+  test('signing in to the connection asks again after the token alone found nothing', async () => {
+    let state = 'needs-auth';
+    const calls: string[] = [];
+    const mcp = {
+      server: (name: string) => ({name, state}),
+      callToolRaw: (_server: string, tool: string) => {
+        calls.push(tool);
+
+        return ok(PULL_20001);
+      },
+    } as unknown as LinkPreviewMcp;
+
+    const github = fakeGitHubApi(() => [404, {message: 'Not Found'}]);
+    const previews = githubPreviews(mcp, github.api);
+
+    assert.equal((await previews.get(URL_PULL)).state, 'not-found');
+    assert.equal(calls.length, 0);
+
+    // Hovering again before signing in keeps the answer, without asking GitHub again.
+    const asked = github.asked.length;
+    assert.equal((await previews.get(URL_PULL)).state, 'not-found');
+    assert.equal(github.asked.length, asked);
+
+    state = 'connected';
+    assert.equal(githubState(await previews.get(URL_PULL)), 'merged');
+    assert.equal(calls[0], 'pull_request_read');
+  });
+
   test("says not found when neither finds it, and the token's answer when the connection can't help", async () => {
     const notFound = {
       state: 'not-found',
