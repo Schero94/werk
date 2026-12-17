@@ -1,4 +1,5 @@
 import type {
+  LinearIssue,
   LinearStatus,
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
@@ -47,4 +48,15 @@ export function statusKind({name, type}: LinearStatus): StatusKind {
   if (type === 'started') return /review/i.test(name) ? 'review' : 'progress';
 
   return 'backlog';
+}
+
+/** The chip's tooltip, one fact per line: ID, title, status, assignee, and where a click goes. */
+export function issueTooltipLines(issue: LinearIssue): string[] {
+  return [
+    issue.id,
+    issue.title,
+    issue.status.name,
+    issue.assignee ? `Assigned to ${issue.assignee}` : 'Unassigned',
+    'Click to open in Linear',
+  ];
 }

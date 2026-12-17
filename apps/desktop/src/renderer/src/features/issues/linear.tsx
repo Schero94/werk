@@ -4,9 +4,10 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 import type {ReactNode} from 'react';
 
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
-import {type StatusKind, statusKind} from './issue-link';
+import {issueTooltipLines, type StatusKind, statusKind} from './issue-link';
 
 /** Linear's own status colours. */
 const COLOR: Record<StatusKind, string> = {
@@ -96,8 +97,8 @@ export function StatusIcon({
 }
 
 /**
- * An issue's ID as a quiet mono link to Linear (opened in the default browser), its status icon first. Until the issue
- * is read (or while Linear isn't connected) it's the bare ID, without icon or link.
+ * An issue's ID as a quiet mono link to Linear (opened in the default browser), its status icon first, with the issue
+ * in its tooltip. Until the issue is read (or while Linear isn't connected) it's the bare ID, without icon or link.
  */
 export function IssueChip({
   id,
@@ -118,22 +119,55 @@ export function IssueChip({
       </span>
     );
 
+  const lines = issueTooltipLines(issue);
+
   return (
-    // Web links in the app window open in the system browser (see the main window's open handler).
-    <a
-      href={issue.url}
-      target="_blank"
-      rel="noreferrer"
-      onClick={e => e.stopPropagation()}
-      className={cn(
-        base,
-        'cursor-pointer hover:text-ink hover:underline',
-        className,
-      )}
-      title={`Open ${id} in Linear · ${issue.title} · ${issue.status.name}`}
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          // Web links in the app window open in the system browser (see the main window's open handler).
+          <a
+            href={issue.url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={e => e.stopPropagation()}
+            aria-label={`Open ${id} in Linear`}
+            className={cn(
+              base,
+              'cursor-pointer hover:text-ink hover:underline',
+              className,
+            )}
+          />
+        }
+      >
+        <StatusIcon status={issue.status} size={11} />
+        {id}
+      </TooltipTrigger>
+      <TooltipLines lines={lines} />
+    </Tooltip>
+  );
+}
+
+/** A sidebar mark's tooltip: the first line as its heading, one fact per line after it, the last (where a click goes) muted. */
+export function TooltipLines({lines}: {lines: string[]}): ReactNode {
+  const last = lines.length - 1;
+
+  return (
+    <TooltipContent
+      side="right"
+      className="max-w-72 flex-col items-start gap-0.5 py-2"
     >
-      <StatusIcon status={issue.status} size={11} />
-      {id}
-    </a>
+      {lines.map((line, i) => (
+        <span
+          key={i}
+          className={cn(
+            i === 0 ? 'font-medium' : 'font-normal',
+            i > 0 && i === last && 'opacity-70',
+          )}
+        >
+          {line}
+        </span>
+      ))}
+    </TooltipContent>
   );
 }
