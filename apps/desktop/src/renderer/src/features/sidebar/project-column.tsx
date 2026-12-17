@@ -5,6 +5,8 @@ import type {
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
 import {
+  CheckIcon,
+  ChevronDownIcon,
   ClockIcon,
   Columns3Icon,
   FolderGit2Icon,
@@ -145,33 +147,36 @@ function GroupByAction({
             type="button"
             aria-label="Group threads"
             title="Group threads"
-            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-control) border border-hairline-soft bg-surface-raised/60 px-1.5 text-[11px] font-medium text-muted-ink transition-colors hover:border-hairline hover:bg-hover hover:text-ink"
+            className="flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-muted-ink transition-colors duration-(--duration-fast) hover:bg-hairline-soft hover:text-ink"
           />
         }
       >
         <Rows3Icon size={11} className="text-muted-soft" />
         <span>{GROUP_LABEL[effective]}</span>
-        <span className="text-[9px] text-muted-soft">▾</span>
+        <ChevronDownIcon size={10} className="text-muted-soft" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={6} className="min-w-44">
+        <div className="px-2 py-1 type-caption font-medium tracking-wide text-muted-soft uppercase">
+          Group by
+        </div>
         <DropdownMenuItem onClick={() => setThreadGroupBy('place')}>
           <span className="flex-1">Worktree</span>
           {effective === 'place' && (
-            <span className="text-[11px] text-muted-soft">✓</span>
+            <CheckIcon size={12} className="text-muted-soft" />
           )}
         </DropdownMenuItem>
         {issuesConnected && (
           <DropdownMenuItem onClick={() => setThreadGroupBy('status')}>
             <span className="flex-1">Issue status</span>
             {effective === 'status' && (
-              <span className="text-[11px] text-muted-soft">✓</span>
+              <CheckIcon size={12} className="text-muted-soft" />
             )}
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onClick={() => setThreadGroupBy('pr')}>
           <span className="flex-1">PR status</span>
           {effective === 'pr' && (
-            <span className="text-[11px] text-muted-soft">✓</span>
+            <CheckIcon size={12} className="text-muted-soft" />
           )}
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -483,7 +488,7 @@ export const ProjectColumn = memo(function ProjectColumn({
                 Threads
               </span>
             )}
-            <span className="flex items-center gap-px">
+            <span className="flex items-center gap-0.5">
               {showGroupBy && (
                 <GroupByAction
                   value={groupBy}
