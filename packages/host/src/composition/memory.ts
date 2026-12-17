@@ -17,6 +17,7 @@ import {Dreamer} from '../memory/dreaming';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {importLegacyMemory} from '../memory/memory-import';
 import {goneFromCode, readMemorySource} from '../memory/memory-source';
+import {moveRepoMemoryToProjects} from '../memory/repo-memory-migration';
 import {SkillWatch} from '../memory/skill-watch';
 import {JsonMemoryStore} from '../stores/memory-store';
 import type {SettingsStore} from '../stores/settings-store';
@@ -183,7 +184,20 @@ export async function composeMemory(deps: MemoryDeps): Promise<MemoryParts> {
     },
   });
 
-  importLegacy(deps, memory, memoryWatch);
+  // Memory an older copy kept by repository moves to its project, after anything taken in from a legacy folder.
+  void importLegacy(deps, memory, memoryWatch)
+    .then(() =>
+      moveRepoMemoryToProjects({memory, store, skills: learnedSkills}),
+    )
+    .then(({moved, remotes}) => {
+      if (remotes)
+        console.info(
+          `[memory] moved ${moved} entries kept by ${remotes} repositories to their projects.`,
+        );
+    })
+    .catch(error =>
+      console.warn('[memory] could not move repository memory:', error),
+    );
 
   return {
     memory,
@@ -200,29 +214,32 @@ function importLegacy(
   {env, store, storage}: Pick<MemoryDeps, 'env' | 'store' | 'storage'>,
   memory: HostMemoryStore,
   watch: MemoryWatch,
-): void {
-  for (const legacyDir of env.legacyDataDirs ?? [])
-    void importLegacyMemory({
-      legacyDir,
-      dataDir: env.dataDir,
-      storage,
-      memory,
-      watch,
-      remotes: store.projects.flatMap(p =>
-        p.sources.flatMap(s =>
-          s.kind === 'folder' && s.repo?.remote
-            ? [{path: s.path, remote: s.repo.remote}]
-            : [],
+): Promise<unknown> {
+  return Promise.all(
+    (env.legacyDataDirs ?? []).map(legacyDir =>
+      importLegacyMemory({
+        legacyDir,
+        dataDir: env.dataDir,
+        storage,
+        memory,
+        watch,
+        remotes: store.projects.flatMap(p =>
+          p.sources.flatMap(s =>
+            s.kind === 'folder' && s.repo?.remote
+              ? [{path: s.path, remote: s.repo.remote}]
+              : [],
+          ),
         ),
-      ),
-    })
-      .then(done => {
-        if (done)
-          console.info(
-            `[memory] took in ${done.entries} entries from ${legacyDir} (${done.moved} moved to a renamed repository, ${done.rejections} rejections).`,
-          );
       })
-      .catch(error =>
-        console.warn(`[memory] could not take in ${legacyDir}:`, error),
-      );
+        .then(done => {
+          if (done)
+            console.info(
+              `[memory] took in ${done.entries} entries from ${legacyDir} (${done.moved} moved to a renamed repository, ${done.rejections} rejections).`,
+            );
+        })
+        .catch(error =>
+          console.warn(`[memory] could not take in ${legacyDir}:`, error),
+        ),
+    ),
+  );
 }

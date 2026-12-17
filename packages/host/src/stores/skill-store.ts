@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
 } from 'node:fs';
@@ -61,8 +62,8 @@ function metaKey(name: string): string {
 }
 
 /**
- * The learned skills of every project, one `SkillStore` per memory scope, so clones and worktrees of one repository
- * share them. Writes to one scope run one at a time.
+ * The learned skills of every project, one `SkillStore` per memory scope (a project's, by its id), shared by its
+ * worktrees. Writes to one scope run one at a time.
  */
 export class SkillStores {
   private readonly stores = new Map<string, SkillStore>();
@@ -87,6 +88,43 @@ export class SkillStores {
 
     return store;
   }
+
+  /**
+   * Hands one scope's learned skills to another; false when it has none. What the other already has of the same name
+   * stays as it is, and the copy it would have replaced is left behind in the old folder.
+   */
+  move(from: MemoryScope, to: MemoryScope): boolean {
+    const src = join(this.root, scopeFolder(from));
+    const dest = join(this.root, scopeFolder(to));
+    if (src === dest || !existsSync(src)) return false;
+
+    mergeInto(src, dest);
+    this.stores.delete(scopeFolder(from));
+    this.stores.delete(scopeFolder(to));
+
+    return true;
+  }
+}
+
+/** Moves what's in `src` into `dest`, folder by folder, never over what `dest` has; removes `src` once empty. */
+function mergeInto(src: string, dest: string): void {
+  if (!existsSync(dest)) {
+    renameSync(src, dest);
+
+    return;
+  }
+
+  for (const name of listDir(src)) {
+    const from = join(src, name);
+    const to = join(dest, name);
+    if (!existsSync(to)) renameSync(from, to);
+    else if (statSync(from).isDirectory() && statSync(to).isDirectory())
+      mergeInto(from, to);
+  }
+
+  if (listDir(src).length === 0) rmSync(src, {recursive: true});
+  else
+    console.warn(`[skills] learned skills left in ${src}: already in ${dest}.`);
 }
 
 /** One project's learned skills on disk; see `LearnedSkills` for the layout. */

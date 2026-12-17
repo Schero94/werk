@@ -10,14 +10,12 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
-/** A place memory is kept: yours, or one project's (its repository when it has a remote, so clones share it). */
+/** A place memory is kept: yours, one project's (by its id), or an outside system's. */
 export interface MemoryPlace {
   key: string;
   scope: MemoryScope;
   /** "You", or the project's name. */
   name: string;
-  /** The repository it's keyed on, when it is. */
-  remote?: string;
   /** The project it's named after; absent for yours. */
   project?: Project;
 }
@@ -41,27 +39,9 @@ export function placesOf(
 
   for (const p of projects) {
     if (p.memoryOff) continue;
-    const remotes = [
-      ...new Set(
-        p.sources.flatMap(s => (s.repo?.remote ? [s.repo.remote] : [])),
-      ),
-    ];
-
-    const scopes: MemoryScope[] = remotes.length
-      ? remotes.map(remote => ({kind: 'repo', remote}))
-      : [{kind: 'project', projectId: p.id}];
-
-    for (const scope of scopes) {
-      const key = memoryScopeKey(scope);
-      if (out.has(key)) continue;
-      out.set(key, {
-        key,
-        scope,
-        name: remotes.length > 1 ? `${p.name} · ${repoName(scope)}` : p.name,
-        ...(scope.kind === 'repo' && {remote: scope.remote}),
-        project: p,
-      });
-    }
+    const scope: MemoryScope = {kind: 'project', projectId: p.id};
+    const key = memoryScopeKey(scope);
+    out.set(key, {key, scope, name: p.name, project: p});
   }
 
   for (const name of [...systems].sort()) {
@@ -71,17 +51,6 @@ export function placesOf(
   }
 
   return [...out.values()];
-}
-
-/** "github.com/acme/web.git" → "acme/web". */
-function repoName(scope: MemoryScope): string {
-  if (scope.kind !== 'repo') return '';
-
-  return scope.remote
-    .replace(/\.git$/, '')
-    .split(/[/:]/)
-    .slice(-2)
-    .join('/');
 }
 
 /**

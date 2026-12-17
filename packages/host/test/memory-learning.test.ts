@@ -246,10 +246,13 @@ test('code an entry names is found by how it is written, and looked up in the pr
     {id: 'c', text: 'The old filter lived in `src/filters/durable.ts`'},
   ];
 
-  assert.deepEqual(await goneFromCode(store, repo, entries), {
-    a: ['pickLastingFacts'],
-    c: ['src/filters/durable.ts'],
-  });
+  assert.deepEqual(
+    await goneFromCode(store, {kind: 'project', projectId: 'p1'}, entries),
+    {
+      a: ['pickLastingFacts'],
+      c: ['src/filters/durable.ts'],
+    },
+  );
 
   // The user's own memory has no folders to look in, so nothing is concluded.
   assert.deepEqual(await goneFromCode(store, user, entries), {});
