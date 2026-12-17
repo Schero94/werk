@@ -136,7 +136,8 @@ export class PgRecords implements DataBackend {
 
           await tx.query(
             `update records set pos = o.ord from json_array_elements_text($3::json) with ordinality as o(id, ord)
-             where records.account_id = $1 and records.kind = $2 and records.id = o.id`,
+             where records.account_id = $1 and records.kind = $2 and records.id = o.id
+               and records.pos is distinct from o.ord`,
             [acct, kind, write.order],
           );
         }
