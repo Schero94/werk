@@ -46,11 +46,7 @@ import {
 } from './project-places';
 import {ProjectThreadRow} from './project-thread-row';
 import {useGitActions} from './use-git-actions';
-import {
-  ProjectPrs,
-  useWorktreePrs,
-  useWorktreeStatus,
-} from './use-worktree-status';
+import {useWorktreePrs, useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
 
 /** What a place's row says while a blocked change runs again with the go-ahead. */
@@ -611,11 +607,9 @@ export function ProjectThreads({
   return (
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
-      <ProjectPrs.Provider value={{...localPrs, ...cloudPrs}}>
-        <ProjectIssuesContext.Provider value={issues}>
-          <div aria-busy={busy}>{nodes}</div>
-        </ProjectIssuesContext.Provider>
-      </ProjectPrs.Provider>
+      <ProjectIssuesContext.Provider value={issues}>
+        <div aria-busy={busy}>{nodes}</div>
+      </ProjectIssuesContext.Provider>
 
       {editingSecrets && (
         <CloudSecretsDialog

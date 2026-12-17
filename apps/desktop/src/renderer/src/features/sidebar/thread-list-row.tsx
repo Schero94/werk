@@ -1,4 +1,4 @@
-import type {BranchPr, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
+import type {ThreadSummary} from '@n8n-loop/protocol/host-api/types';
 import {
   ArchiveIcon,
   CopyIcon,
@@ -24,7 +24,6 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {relativeTime} from '@/lib/relative-time';
-import {useThreadPrStatus} from '@/lib/thread-pr-status';
 import {cn} from '@/lib/utils';
 
 import {
@@ -36,12 +35,10 @@ import {
   SidebarRowMain,
 } from './sidebar-parts';
 import {hasMark, sideNeed} from './thread-needs';
-import {ThreadPr} from './thread-pr';
 import {cancelThreadPrefetch, scheduleThreadPrefetch} from './thread-prefetch';
 import {ThreadStatusMark} from './thread-row';
 import {ThreadTopicHoverCard} from './thread-topic-card';
 import {useThreadTopicHover} from './use-thread-topic-hover';
-import {ProjectPrs} from './use-worktree-status';
 
 /**
  * A thread in a list (the sidebar's Recent, the right panel's Threads): an optional `icon` before its title, then its
@@ -57,7 +54,6 @@ export function ThreadListRow({
   icon,
   title = thread.title,
   note,
-  pr,
   trailing,
   dimmed = false,
   onOpen,
@@ -69,7 +65,6 @@ export function ThreadListRow({
   icon?: ReactNode;
   title?: string;
   note?: string | null;
-  pr?: BranchPr | null;
   trailing?: ReactNode;
   /** Quiet down a finished (merged or deleted) thread until hovered or focused. */
   dimmed?: boolean;
@@ -81,11 +76,6 @@ export function ThreadListRow({
     onOpen?.();
     void host.openThread(thread.id);
   };
-
-  const expanded = useThreadPrStatus();
-  const projectPrs = useContext(ProjectPrs);
-  const linked =
-    pr ?? (thread.worktreeId ? projectPrs[thread.worktreeId] : null);
 
   const mark = hasMark(thread);
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
@@ -140,7 +130,7 @@ export function ThreadListRow({
     <SidebarRow
       active={active}
       className={cn(
-        expanded ? 'h-[46px]' : 'h-[28px]',
+        'h-[28px]',
         dimmed &&
           !active &&
           !needsYou &&
@@ -172,14 +162,7 @@ export function ThreadListRow({
           <SidebarLabel
             className={cn('text-[12.5px]', needsYou && 'font-medium text-ink')}
           >
-            {expanded ? (
-              <>
-                <span className="block truncate leading-4">{thread.title}</span>
-                {!dimmed && <ThreadPr pr={linked} />}
-              </>
-            ) : (
-              thread.title
-            )}
+            {thread.title}
           </SidebarLabel>
           {note && (
             <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[:focus-visible]/row:hidden">

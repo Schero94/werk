@@ -47,6 +47,7 @@ import {
 } from './place-format';
 import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
+import {PrMark} from './pr-mark';
 import {showMainPlaceHeader} from './project-places';
 import {SidebarAction, SidebarFold, SidebarFoldRow} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
@@ -494,6 +495,8 @@ export function PlaceTree({
               name={w.name}
               beforeName={issueId && <IssueChip id={issueId} issue={issue} />}
               shortName={issue?.title}
+              // The branch's own PR, whenever `gh` can read it; kept on a closed worktree, where it links the merged PR.
+              trailing={pr && <PrMark pr={pr} className="-mr-0.5" />}
               tooltip={[
                 `${w.name} · ${isBoardWorktree ? 'board worktree' : 'worktree'}`,
                 finishedLine ??

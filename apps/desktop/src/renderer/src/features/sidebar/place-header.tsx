@@ -99,6 +99,7 @@ export function PlaceHeader({
   dragging = false,
   beforeName,
   shortName,
+  trailing,
 }: {
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
   /** Where this place runs ('local' or 'cloud'). Defaults from `kind`. */
@@ -159,6 +160,8 @@ export function PlaceHeader({
   beforeName?: ReactNode;
   /** Read in place of the name, in the sidebar's normal font: a worktree's issue title. The branch stays in the tooltip. */
   shortName?: string;
+  /** At the row's right end, always in view (hover actions keep their own slot before it): a worktree's PR mark. */
+  trailing?: ReactNode;
 }): ReactNode {
   const [draft, setDraft] = useState(name);
   const nameRef = useRef<HTMLButtonElement>(null);
@@ -513,6 +516,7 @@ export function PlaceHeader({
                   </span>
                 </span>
               )}
+              {!removing && trailing}
               {/* On the right, like a project's: a click opens the thread that needs you. */}
               {!removing && need && needy && (
                 <Tooltip>
