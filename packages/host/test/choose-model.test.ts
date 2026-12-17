@@ -173,3 +173,107 @@ test('a context limit that is not a whole number is refused', async () => {
       /whole number of tokens/,
     );
 });
+
+/** A Bifrost gateway that offers one model under three routes, all with the same name, and Sonnet direct from Anthropic. */
+async function gatewayRoutes() {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {chooseModel} = await import('../src/threads/thread-defaults.ts');
+  const home = mkdtempSync(path.join(tmpdir(), 'rokura-choose-gateway-'));
+  const settings = await SettingsStore.open(testEnv(path.join(home, 'data')));
+  settings.setCatalog(catalog);
+  const providers = listProviders(catalog);
+  const gateway = settings.addCredential(
+    {
+      name: '',
+      providerId: 'bifrost',
+      baseURL: 'https://gateway.test',
+      apiKey: 'key',
+    },
+    providers,
+  );
+
+  const sample = catalog.anthropic!.models.find(
+    m => m.id === 'claude-opus-5-5',
+  )!;
+
+  const routes = ['anthropic', 'vertex', 'bedrock'].map(
+    r => `${r}/claude-opus-5-5`,
+  );
+
+  settings.setCredentialCheck(gateway, {
+    ok: true,
+    fingerprint: settings.credentialDiscoveryTarget(gateway)!.fingerprint,
+    models: routes.map(id => ({...sample, id})),
+  });
+
+  const [anthropic, vertex, bedrock] = routes.map(r =>
+    settings.model(`bifrost/${r}`)!,
+  );
+
+  // A parent on another model, so the one in use settles nothing.
+  const [sonnetId] = settings.addModels(
+    [
+      {
+        kind: 'catalog' as const,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet-5-5',
+        credentialId: settings.addCredential(
+          {
+            name: 'Anthropic',
+            providerId: 'anthropic',
+            adapter: 'anthropic',
+            apiKey: 'key',
+          },
+          providers,
+        ),
+      },
+    ],
+    catalog,
+  );
+
+  return {
+    settings,
+    sonnet: settings.model(sonnetId)!,
+    anthropic: anthropic!,
+    vertex: vertex!,
+    bedrock: bedrock!,
+    chooseModel,
+  };
+}
+
+test('a name several gateway routes share picks the one in use, else the pinned one, else asks by id', async () => {
+  const {settings, sonnet, anthropic, vertex, bedrock, chooseModel} =
+    await gatewayRoutes();
+
+  const parent = {modelId: sonnet.id};
+  const name = vertex.name;
+  assert.equal(anthropic.name, name);
+  assert.equal(bedrock.name, name);
+
+  // The parent already runs on one of them.
+  assert.equal(
+    chooseModel(settings, {modelId: vertex.id}, {model: name}).model.id,
+    vertex.id,
+  );
+
+  // Asked for by id, it's that route whatever the parent runs on.
+  assert.equal(
+    chooseModel(settings, {modelId: vertex.id}, {model: bedrock.id}).model.id,
+    bedrock.id,
+  );
+
+  // Nothing settles it: the answer names each route so the agent can ask again.
+  assert.throws(
+    () => chooseModel(settings, parent, {model: name}),
+    (e: Error) =>
+      /Say which/.test(e.message) &&
+      [anthropic, vertex, bedrock].every(m => e.message.includes(m.id)),
+  );
+
+  // The user pinned one.
+  settings.update({favoriteModels: [{modelId: bedrock.id}]});
+  assert.equal(
+    chooseModel(settings, parent, {model: name}).model.id,
+    bedrock.id,
+  );
+});
