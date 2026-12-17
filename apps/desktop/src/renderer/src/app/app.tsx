@@ -4048,6 +4048,7 @@ export function App() {
                       onCloseRail={closeRail}
                       projectTab={editingProject ? projectTab : null}
                       projectName={editingProject?.name ?? ''}
+                      projectIcon={editingProject?.icon}
                       onProjectTab={selectProjectTab}
                       onCloseProject={closeProject}
                       usage={
