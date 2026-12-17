@@ -7,10 +7,16 @@ import type {
   Workspace,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
-import {type ReactNode, useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {useFeatureFlag} from '@/features/feature-flags';
 import {CloudPreviewDialog, CloudSecretsDialog} from '@/features/home';
+import {worktreeIssueId} from '@/features/issues/issue-link';
+import {
+  ProjectIssuesContext,
+  type SidebarIssues,
+  useProjectIssues,
+} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
@@ -161,6 +167,35 @@ export function ProjectThreads({
       hasCloudWorktrees,
     signature,
     'cloud',
+  );
+
+  // The Linear issues the threads link to, read on the machines whose places show, like their pull requests.
+  const localIssues = useProjectIssues(
+    project.id,
+    'local',
+    threads,
+    open && !cloudHome,
+  );
+
+  const cloudIssues = useProjectIssues(
+    project.id,
+    'cloud',
+    threads,
+    open && viewingCloud && project.cloud?.state === 'ready',
+  );
+
+  const issues = useMemo<SidebarIssues>(
+    () => ({
+      local: localIssues,
+      cloud: cloudIssues,
+      worktrees: Object.fromEntries(
+        project.worktrees.map(w => [
+          w.id,
+          worktreeIssueId(threads.filter(t => t.worktreeId === w.id)),
+        ]),
+      ),
+    }),
+    [localIssues, cloudIssues, project.worktrees, threads],
   );
 
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
@@ -577,7 +612,9 @@ export function ProjectThreads({
     <div className="space-y-1">
       {/* Git work running in a place says so on that place's row. */}
       <ProjectPrs.Provider value={{...localPrs, ...cloudPrs}}>
-        <div aria-busy={busy}>{nodes}</div>
+        <ProjectIssuesContext.Provider value={issues}>
+          <div aria-busy={busy}>{nodes}</div>
+        </ProjectIssuesContext.Provider>
       </ProjectPrs.Provider>
 
       {editingSecrets && (

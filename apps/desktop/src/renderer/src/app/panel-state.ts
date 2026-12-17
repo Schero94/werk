@@ -2,6 +2,7 @@ import {useSidebarWidth} from '../features/sidebar/use-sidebar-width';
 
 export const PANEL_TABS = [
   'changes',
+  'issue',
   'files',
   'agents',
   'ports',
@@ -10,28 +11,36 @@ export const PANEL_TABS = [
 ] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 
-const GIT_PANEL_TABS: readonly PanelTab[] = PANEL_TABS.filter(
-  t => t !== 'schedules',
-);
+const GIT_ONLY: readonly PanelTab[] = ['changes', 'ports'];
 
-const NON_GIT_PANEL_TABS: readonly PanelTab[] = ['files', 'agents', 'scripts'];
-
-const NON_GIT_SCHEDULE_TABS: readonly PanelTab[] = [
-  ...NON_GIT_PANEL_TABS,
-  'schedules',
-];
+/** Each combination's list, made once, so the panel's memoized parts keep the same tabs between renders. */
+const shownTabs = new Map<string, readonly PanelTab[]>();
 
 /**
- * The right panel's tabs for a workspace: Source Control and Ports only appear when the workspace has git, and
- * Schedules only while a thread that can have schedules (not a bot's conversation) is open.
+ * The right panel's tabs for a workspace: Source Control and Ports only appear when the workspace has git, Schedules
+ * only while a thread that can have schedules (not a bot's conversation) is open, and Issue only while the open thread
+ * is linked to an issue.
  */
 export const visiblePanelTabs = (
   hasGit: boolean,
   schedules = false,
+  issue = false,
 ): readonly PanelTab[] => {
-  if (hasGit) return schedules ? PANEL_TABS : GIT_PANEL_TABS;
+  const key = `${hasGit}:${schedules}:${issue}`;
+  let tabs = shownTabs.get(key);
 
-  return schedules ? NON_GIT_SCHEDULE_TABS : NON_GIT_PANEL_TABS;
+  if (!tabs) {
+    tabs = PANEL_TABS.filter(
+      t =>
+        (hasGit || !GIT_ONLY.includes(t)) &&
+        (schedules || t !== 'schedules') &&
+        (issue || t !== 'issue'),
+    );
+
+    shownTabs.set(key, tabs);
+  }
+
+  return tabs;
 };
 
 /** The active tab to show, falling back to `files` when the stored tab isn't available in this workspace. */

@@ -1,5 +1,11 @@
 import type {BranchPr, ThreadSummary} from '@n8n-loop/protocol/host-api/types';
-import {ArchiveIcon, CopyIcon, PencilIcon} from 'lucide-react';
+import {
+  ArchiveIcon,
+  CopyIcon,
+  Link2OffIcon,
+  LinkIcon,
+  PencilIcon,
+} from 'lucide-react';
 import {type ReactNode, useContext, useState} from 'react';
 
 import {ComposeIcon} from '@/components/icons';
@@ -10,6 +16,9 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
+import {IssueChip} from '@/features/issues/linear';
+import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -83,6 +92,7 @@ export function ThreadListRow({
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
   const [renaming, setRenaming] = useState(false);
+  const [linking, setLinking] = useState(false);
   const topicHover = useThreadTopicHover(thread, renaming);
 
   // Sub-threads go one level deep, so a sub-thread can't take one of its own; nor can a bot's own threads or archived
@@ -101,6 +111,22 @@ export function ThreadListRow({
       )
       .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
   };
+
+  // Its own issue, when its worktree doesn't already show it: a thread in the main checkout, or one working on another
+  // issue than its worktree's. Only in a project's tree, which knows the issues.
+  const issues = useContext(ProjectIssuesContext);
+  const issueId = thread.issue?.id ?? null;
+  const ownIssue =
+    issues &&
+    issueId &&
+    (!thread.worktreeId || issues.worktrees[thread.worktreeId] !== issueId)
+      ? issueId
+      : null;
+
+  const unlinkIssue = () =>
+    void host
+      .setThreadIssue(thread.id, null)
+      .catch((err: unknown) => notify(ipcErrorMessage(err), 'error'));
 
   const rename = (next: string | null) => {
     setRenaming(false);
@@ -162,6 +188,13 @@ export function ThreadListRow({
           )}
         </SidebarRowMain>
       )}
+      {ownIssue && (
+        <IssueChip
+          id={ownIssue}
+          issue={issues?.[thread.placement]?.issues[ownIssue]}
+          className="h-5 px-0.5"
+        />
+      )}
       {trailing}
       <SidebarRowActions inline>
         <SidebarAction
@@ -216,6 +249,17 @@ export function ThreadListRow({
             <CopyIcon size={13} />
             Copy thread ID
           </ContextMenuItem>
+          {issueId ? (
+            <ContextMenuItem onClick={unlinkIssue}>
+              <Link2OffIcon size={13} />
+              Unlink issue
+            </ContextMenuItem>
+          ) : (
+            <ContextMenuItem onClick={() => setLinking(true)}>
+              <LinkIcon size={13} />
+              Link Linear issue…
+            </ContextMenuItem>
+          )}
           <ContextMenuSeparator />
           <ContextMenuItem onClick={() => void archiveThreads([thread.id])}>
             <ArchiveIcon size={13} />
@@ -232,6 +276,9 @@ export function ThreadListRow({
           onMouseLeave={topicHover.onMouseLeave}
           onClose={topicHover.closeNow}
         />
+      )}
+      {linking && (
+        <IssueLinkDialog threadId={thread.id} open onOpenChange={setLinking} />
       )}
       {children}
     </li>

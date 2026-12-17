@@ -7,6 +7,7 @@ import {ProjectTree} from '@/features/artifacts';
 import {SourceControl} from '@/features/changes';
 import type {useFileDiffs} from '@/features/changes/use-file-diffs';
 import type {useGitState} from '@/features/changes/use-git-state';
+import {IssuePanel} from '@/features/issues/issue-panel';
 import type {Edge} from '@/features/panes';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import {ScriptsPanel} from '@/features/scripts/scripts-panel';
@@ -63,6 +64,8 @@ export interface UseRightPanelOptions {
   scheduleThreadId: string | null;
   scheduleThreadStatus: ThreadSummary['status'] | undefined;
   scheduleThreadArchived: boolean;
+  /** The open thread when it's linked to a Linear issue, for its Issue tab. */
+  issueThread: ThreadSummary | null;
 }
 
 /** Builds the memoized right-panel tab contents, header, and side tab bar for both desktop and mobile sheets. */
@@ -112,6 +115,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     scheduleThreadId,
     scheduleThreadStatus,
     scheduleThreadArchived,
+    issueThread,
   } = opts;
 
   const panelContents = useMemo(
@@ -203,6 +207,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           archived={scheduleThreadArchived}
         />
       ) : null,
+      issue: issueThread ? <IssuePanel thread={issueThread} /> : null,
     }),
     [
       explorerKey,
@@ -242,6 +247,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       scheduleThreadId,
       scheduleThreadStatus,
       scheduleThreadArchived,
+      issueThread,
     ],
   );
 

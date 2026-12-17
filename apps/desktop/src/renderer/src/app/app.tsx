@@ -776,9 +776,13 @@ export function App() {
       ? workspace?.threads.find(t => t.id === threadId)
       : undefined;
 
+  // The open thread again, for the Issue tab, while it's linked to an issue.
+  const issueThread = scheduleThread?.issue?.id ? scheduleThread : null;
+
   const shownPanelTabs = visiblePanelTabs(
     workspaceHasGit,
     scheduleThread !== undefined,
+    issueThread !== null,
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -1625,6 +1629,7 @@ export function App() {
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
     scheduleThreadArchived: Boolean(scheduleThread?.archivedAt),
+    issueThread,
   });
 
   const voice = useVoiceControl(voiceControlOn);
