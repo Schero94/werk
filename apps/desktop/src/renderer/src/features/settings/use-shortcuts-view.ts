@@ -199,7 +199,13 @@ export function useShortcutsView() {
     [inspectedShortcuts],
   );
 
-  const viewStateRef = useLatest({boundKeyIds, visibleShortcuts, isMac});
+  const hostIsMac = detectMacPlatform();
+  const hostShortcuts = useMemo(
+    () => filterShortcuts(entries, 'all', hostIsMac),
+    [entries, hostIsMac],
+  );
+
+  const viewStateRef = useLatest({boundKeyIds, hostShortcuts, hostIsMac});
 
   useEffect(() => {
     const unregisterCapture = registerShortcutsCapture(keyId => {
@@ -227,8 +233,8 @@ export function useShortcutsView() {
 
       const {
         boundKeyIds: currentBoundKeyIds,
-        visibleShortcuts: currentVisibleShortcuts,
-        isMac: currentIsMac,
+        hostShortcuts: currentHostShortcuts,
+        hostIsMac: currentHostIsMac,
       } = viewStateRef.current;
 
       const isBound = currentBoundKeyIds.has(id);
@@ -248,10 +254,7 @@ export function useShortcutsView() {
 
       if (event.key === 'Escape') return;
 
-      if (
-        isBound &&
-        matchesAnyShortcut(event, currentVisibleShortcuts, currentIsMac)
-      ) {
+      if (matchesAnyShortcut(event, currentHostShortcuts, currentHostIsMac)) {
         event.preventDefault();
         event.stopPropagation();
       }
