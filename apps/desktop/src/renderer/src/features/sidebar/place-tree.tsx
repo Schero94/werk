@@ -146,6 +146,7 @@ export function PlaceTree({
   cloudItems,
   renaming,
   onRenaming,
+  group,
 }: {
   shared: PlaceShared;
   placement: Placement;
@@ -159,8 +160,16 @@ export function PlaceTree({
   /** The worktree whose name is being edited in place. */
   renaming: string | null;
   onRenaming: (worktreeId: string | null) => void;
+  /**
+   * Drawn as one group of the list grouped by issue status, for that group's worktrees and threads: 'no-issue' (the
+   * main checkout's own group) or 'status'. A status group shows the main checkout only for its linked threads, keeps
+   * finished worktrees in place rather than under Closed, and leaves new and outside worktrees to No issue. Neither
+   * reorders worktrees by dragging: each group holds only some of them.
+   */
+  group?: 'no-issue' | 'status';
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts} = shared;
+  const inStatus = group === 'status';
   const boardOn = useFeatureFlag('board');
   const issues = useContext(ProjectIssuesContext);
   const [folds, setFolded] = usePlaceFolds(project.id);
@@ -248,15 +257,15 @@ export function PlaceTree({
   // Worktrees being made stand where they will appear, last, until they're in the list.
   const pendingCreating = shared.creating.filter(
     c =>
+      !inStatus &&
       c.placement === pl &&
       !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
   );
 
-  const showMainHeader = showMainPlaceHeader(
-    status,
-    worktrees.length,
-    pendingCreating.length,
-  );
+  // Grouped, the project has worktrees somewhere, so main keeps its header like it does among them.
+  const showMainHeader =
+    group !== undefined ||
+    showMainPlaceHeader(status, worktrees.length, pendingCreating.length);
 
   const localGroup = (
     <PlaceGroup
@@ -618,7 +627,10 @@ export function PlaceTree({
   };
 
   const classified = worktrees.map(w => ({w, info: classify(w)}));
-  const activeEntries = classified.filter(({info}) => info.finished === null);
+  const activeEntries = classified.filter(
+    ({info}) => info.finished === null || inStatus,
+  );
+
   const activeById = new Map(activeEntries.map(entry => [entry.w.id, entry]));
   const activeIds = activeEntries.map(({w}) => w.id);
 
@@ -634,7 +646,7 @@ export function PlaceTree({
   };
 
   const sort = useProjectSort(activeIds, moveWorktree);
-  const canReorder = sort.order.length > 1;
+  const canReorder = sort.order.length > 1 && group === undefined;
   const activeWorktreeGroups =
     sort.order.length > 0 ? (
       <div
@@ -656,7 +668,13 @@ export function PlaceTree({
               role="presentation"
               className="relative"
               onKeyDown={e => {
-                if (renaming === w.id || !e.altKey || !e.shiftKey) return;
+                if (
+                  !canReorder ||
+                  renaming === w.id ||
+                  !e.altKey ||
+                  !e.shiftKey
+                )
+                  return;
 
                 if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -676,7 +694,10 @@ export function PlaceTree({
       </div>
     ) : null;
 
-  const finishedEntries = classified.filter(({info}) => info.finished !== null);
+  const finishedEntries = classified.filter(
+    ({info}) => info.finished !== null && !inStatus,
+  );
+
   const shownFinishedEntries = finishedOpen
     ? finishedEntries
     : finishedEntries.filter(
@@ -739,10 +760,13 @@ export function PlaceTree({
 
   return (
     <>
-      {localGroup}
+      {inStatus && mainThreads.length === 0 ? null : localGroup}
       {activeWorktreeGroups}
       {pending}
-      {pl === 'local' && shared.outsideCount && shared.onImportWorktrees ? (
+      {pl === 'local' &&
+      !inStatus &&
+      shared.outsideCount &&
+      shared.onImportWorktrees ? (
         <button
           type="button"
           onClick={shared.onImportWorktrees}

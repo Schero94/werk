@@ -1,0 +1,130 @@
+import {type ComponentProps, type ReactNode, useContext, useMemo} from 'react';
+
+import {groupByStatus} from '@/features/issues/group-by-status';
+import {StatusIcon} from '@/features/issues/linear';
+import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
+import {cn} from '@/lib/utils';
+
+import {usePlaceFolds} from './place-folds';
+import {PlaceTree} from './place-tree';
+import {SidebarFold, SidebarFoldRow} from './sidebar-parts';
+
+/**
+ * A machine's places grouped by the status of their Linear issue: a caption per status (its icon, name and how many
+ * places are in it) that folds it, and under it the usual place tree for just that status's worktrees and the main
+ * checkout's threads linked to it. No issue comes first and holds the main checkout. Done and Canceled start folded;
+ * folding is remembered like a place's.
+ */
+export function StatusGroupedTree(
+  props: Omit<ComponentProps<typeof PlaceTree>, 'group'>,
+): ReactNode {
+  const {shared, placement: pl} = props;
+  const {project, threads, activeThreadId, draftPlace} = shared;
+  const issues = useContext(ProjectIssuesContext);
+  const [folds, setFolded] = usePlaceFolds(project.id);
+
+  const groups = useMemo(() => {
+    const worktrees = project.worktrees.filter(
+      w => (w.placement ?? 'local') === pl,
+    );
+
+    return groupByStatus({
+      worktrees: worktrees.map(w => ({
+        id: w.id,
+        issueId: issues?.worktrees[w.id] ?? null,
+      })),
+      mainThreads: threads
+        .filter(t => t.worktreeId === null && t.placement === pl)
+        .map(t => ({id: t.id, issueId: t.issue?.id ?? null})),
+      issues: issues?.[pl] ?? null,
+    }).map(g => {
+      const ids = new Set(g.worktreeIds);
+      const main = new Set(g.mainThreadIds);
+
+      return {
+        ...g,
+        worktrees: worktrees.filter(w => ids.has(w.id)),
+        threads: threads.filter(t =>
+          t.worktreeId === null ? main.has(t.id) : ids.has(t.worktreeId),
+        ),
+      };
+    });
+  }, [project.worktrees, threads, issues, pl]);
+
+  return (
+    <>
+      {groups.map((g, i) => {
+        // Folds are kept by place; a group's key can't be taken for one. Done and Canceled remember being opened.
+        const foldKey = `${pl}:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
+        const open = g.defaultFolded ? folds.has(foldKey) : !folds.has(foldKey);
+        // Folded, it still shows the place being worked in, so the open thread or draft is never hidden.
+        const shown = open
+          ? g.worktrees
+          : g.worktrees.filter(
+              w =>
+                draftPlace === w.id ||
+                g.threads.some(
+                  t => t.worktreeId === w.id && t.id === activeThreadId,
+                ),
+            );
+
+        const shownThreads = open
+          ? g.threads
+          : g.threads.filter(t =>
+              t.worktreeId === null
+                ? t.id === activeThreadId
+                : shown.some(w => w.id === t.worktreeId),
+            );
+
+        const count =
+          g.worktrees.length + (g.status ? g.mainThreadIds.length : 0);
+
+        return (
+          // Each group starts like the sidebar's other sections: a full-strength hairline, 4px and a caption row.
+          <div
+            key={g.key}
+            className={cn(
+              i > 0 && 'mt-1 -ml-2 border-t border-hairline-soft pt-1 pl-2',
+            )}
+          >
+            <SidebarFoldRow
+              className={cn(
+                g.defaultFolded &&
+                  !open &&
+                  'opacity-[0.72] transition-opacity duration-(--duration-fast) hover:opacity-100 dark:opacity-[0.52] dark:hover:opacity-[0.92]',
+              )}
+            >
+              <SidebarFold
+                open={open}
+                count={count}
+                onClick={() =>
+                  setFolded(foldKey, g.defaultFolded ? !open : open)
+                }
+                className="min-w-0"
+              >
+                {g.status && (
+                  <StatusIcon status={g.status} size={12} className="mr-0.5" />
+                )}
+                <span className="min-w-0 truncate">
+                  {g.status?.name ?? 'No issue'}
+                </span>
+              </SidebarFold>
+            </SidebarFoldRow>
+            {(open || shownThreads.length > 0 || shown.length > 0) && (
+              <PlaceTree
+                {...props}
+                // A folded group shows only what's open, without the main checkout's own row or the Closed section.
+                group={!g.status && open ? 'no-issue' : 'status'}
+                shared={{
+                  ...shared,
+                  project: {...project, worktrees: shown},
+                  threads: shownThreads,
+                }}
+              />
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
