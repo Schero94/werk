@@ -81,7 +81,12 @@ describe('nextLink', () => {
 
     const branch = link('branch');
     assert.equal(nextLink(branch, {pr: 'CET-2', message: 'CET-3'}), branch);
-    assert.equal(nextLink(branch, {branch: 'CET-2'}), branch);
+    assert.deepEqual(nextLink(branch, {branch: 'CET-2'}), {
+      id: 'CET-2',
+      source: 'branch',
+    });
+
+    assert.equal(nextLink(branch, {branch: branch.id!}), branch);
 
     const start = link('start');
     assert.equal(nextLink(start, {branch: 'CET-2'}), start);
@@ -111,7 +116,11 @@ describe('couldReplace', () => {
   it('tells whether a source outranks the current link', () => {
     assert.equal(couldReplace(undefined, 'message'), true);
     assert.equal(couldReplace({id: 'CET-1', source: 'pr'}, 'branch'), true);
-    assert.equal(couldReplace({id: 'CET-1', source: 'pr'}, 'pr'), false);
+    assert.equal(couldReplace({id: 'CET-1', source: 'pr'}, 'pr'), true);
+    assert.equal(
+      couldReplace({id: 'CET-1', source: 'message'}, 'message'),
+      false,
+    );
     assert.equal(couldReplace({id: null, source: 'user'}, 'start'), false);
   });
 });

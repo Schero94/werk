@@ -14,6 +14,14 @@ const SOURCES: readonly IssueLinkSource[] = [
 
 const rank = (source: IssueLinkSource) => SOURCES.indexOf(source);
 
+/** Sources that can change under a link (a renamed branch, an edited PR), so they refresh a link they set. */
+const LIVE: ReadonlySet<IssueLinkSource> = new Set(['branch', 'pr']);
+
+/** Whether a link from `source` may replace `current`: a higher source, or a live source refreshing its own link. */
+const outranks = (source: IssueLinkSource, current: ThreadIssueLink) =>
+  rank(source) < rank(current.source) ||
+  (source === current.source && LIVE.has(source));
+
 /**
  * A team key, a dash and a number, not inside a longer word: `flo/cet-1296-foo` and `.../issue/CET-1296/...` hold
  * one, `abcet-12` doesn't hold `CET-12`. Team keys are letters and digits, starting with a letter.
@@ -56,8 +64,8 @@ export function parseIssueRef(input: string): string | null {
 
 /**
  * The link a thread should have, given the one it has and the first issue ID each automatic source found now. The
- * highest source with an ID wins, but only over a link from a lower source: a link stays while its own source or a
- * higher one set it, and one the user set (or unlinked) is never replaced. Returns `current` itself when nothing
+ * highest source with an ID wins, but only over a link from a lower source: a link stays while a higher source set
+ * it, a branch or PR link follows its branch or PR, and one the user set (or unlinked) is never replaced. Returns `current` itself when nothing
  * changes, so callers can tell by reference.
  */
 export function nextLink(
@@ -69,7 +77,8 @@ export function nextLink(
   for (const source of SOURCES) {
     const id = candidates[source];
     if (!id) continue;
-    if (current && rank(current.source) <= rank(source)) return current;
+    if (current && !outranks(source, current)) return current;
+    if (current?.source === source && current.id === id) return current;
 
     return {id, source};
   }
@@ -82,5 +91,5 @@ export function couldReplace(
   current: ThreadIssueLink | undefined,
   source: IssueLinkSource,
 ): boolean {
-  return !current || rank(source) < rank(current.source);
+  return !current || outranks(source, current);
 }

@@ -41,7 +41,8 @@ Loop only reads Linear; status changes stay in Linear and its GitHub integration
   4. `pr`: an issue ID in the branch PR's title or body (`Fixes CET-123`).
   5. `message`: an issue ID or Linear issue URL in the thread's first message.
 
-  A source only replaces a link from a lower source. Automatic links are set silently.
+  A source only replaces a link from a lower source, except that a branch or PR link follows its branch or PR when it
+  names another issue. Automatic links are set silently.
 
 - **Which IDs count.** Only IDs whose team key belongs to one of the user's teams (Linear `get_user` with `me`), so
   strings like `UTF-8` or `ISO-8601` never match.
