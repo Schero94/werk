@@ -57,7 +57,9 @@ export function StatusGroupedTree(
         // Folds are kept by place; a group's key can't be taken for one. Done and Canceled remember being opened.
         const foldKey = `${pl}:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
         const open = g.defaultFolded ? folds.has(foldKey) : !folds.has(foldKey);
-        // Folded, it still shows the place being worked in, so the open thread or draft is never hidden.
+        // Folded, it still shows the place being worked in, so the open thread or draft is never hidden: No issue's
+        // main checkout too, while a thread is drafted there.
+        const mainDraft = !g.status && draftPlace === pl;
         const shown = open
           ? g.worktrees
           : g.worktrees.filter(
@@ -110,16 +112,19 @@ export function StatusGroupedTree(
                 </span>
               </SidebarFold>
             </SidebarFoldRow>
-            {(open || shownThreads.length > 0 || shown.length > 0) && (
+            {(open ||
+              shownThreads.length > 0 ||
+              shown.length > 0 ||
+              mainDraft) && (
               <PlaceTree
                 {...props}
-                // A folded group shows only what's open, without the main checkout's own row or the Closed section.
-                group={!g.status && open ? 'no-issue' : 'status'}
-                shared={{
-                  ...shared,
-                  project: {...project, worktrees: shown},
-                  threads: shownThreads,
-                }}
+                // A folded group shows only what's open, without the Closed section.
+                group={
+                  g.status ? 'status' : open ? 'no-issue' : 'no-issue-folded'
+                }
+                // The whole project's worktrees stay in `shared`: the main checkout's merge and branch picker need them.
+                listed={new Set(shown.map(w => w.id))}
+                shared={{...shared, threads: shownThreads}}
               />
             )}
           </div>

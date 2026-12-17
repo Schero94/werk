@@ -152,6 +152,7 @@ export function PlaceTree({
   renaming,
   onRenaming,
   group,
+  listed,
 }: {
   shared: PlaceShared;
   placement: Placement;
@@ -167,14 +168,23 @@ export function PlaceTree({
   onRenaming: (worktreeId: string | null) => void;
   /**
    * Drawn as one group of the list grouped by issue status, for that group's worktrees and threads: 'no-issue' (the
-   * main checkout's own group) or 'status'. A status group shows the main checkout only for its linked threads, keeps
-   * finished worktrees in place rather than under Closed, and leaves new and outside worktrees to No issue. Neither
-   * reorders worktrees by dragging: each group holds only some of them.
+   * main checkout's own group), 'no-issue-folded' (folded, it keeps only what's open, like a status group) or
+   * 'status'. A status group shows the main checkout only for its linked threads, without its draft, highlight or git
+   * activity (No issue shows those, once), keeps finished worktrees in place rather than under Closed, and leaves new
+   * and outside worktrees to No issue. None reorders worktrees by dragging: each group holds only some of them.
    */
-  group?: 'no-issue' | 'status';
+  group?: 'no-issue' | 'no-issue-folded' | 'status';
+  /**
+   * The worktrees drawn, by id, when only some are (a group of the list grouped by status). The rest still count for
+   * the main checkout: what blocks a merge, and the worktrees its branch picker goes to.
+   */
+  listed?: ReadonlySet<string>;
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts} = shared;
-  const inStatus = group === 'status';
+  /** Drawn as part of a status group, or a folded No issue: only some places, no Closed, new or outside worktrees. */
+  const inStatus = group === 'status' || group === 'no-issue-folded';
+  /** The main checkout's own group, where its draft, highlight and git activity show. */
+  const ownsMain = group !== 'status';
   const boardOn = useFeatureFlag('board');
   const issues = useContext(ProjectIssuesContext);
   const [folds, setFolded] = usePlaceFolds(project.id);
@@ -272,6 +282,12 @@ export function PlaceTree({
     group !== undefined ||
     showMainPlaceHeader(status, worktrees.length, pendingCreating.length);
 
+  const mainDrafting = ownsMain && shared.draftPlace === pl;
+  // Elsewhere the main checkout's row only holds threads linked to the group's issue status; No issue shows the rest.
+  const mainPlace = ownsMain
+    ? placeOf(pl, mainThreads)
+    : {...placeOf(pl, mainThreads), active: false, activity: null, jobs: []};
+
   const localGroup = (
     <PlaceGroup
       key={pl}
@@ -279,7 +295,7 @@ export function PlaceTree({
       place={pl}
       threads={mainThreads}
       activeThreadId={shared.activeThreadId}
-      drafting={shared.draftPlace === pl}
+      drafting={mainDrafting}
       draftParentId={shared.draftParentId ?? null}
       onOpenThread={shared.onOpenThread}
       header={
@@ -362,7 +378,7 @@ export function PlaceTree({
                     </div>
                   )
                 }
-                {...placeOf(pl, mainThreads)}
+                {...mainPlace}
                 status={status?.current}
                 base={localBase}
                 merged={false}
@@ -636,7 +652,10 @@ export function PlaceTree({
     );
   };
 
-  const classified = worktrees.map(w => ({w, info: classify(w)}));
+  const classified = worktrees
+    .filter(w => !listed || listed.has(w.id))
+    .map(w => ({w, info: classify(w)}));
+
   const activeEntries = classified.filter(
     ({info}) => info.finished === null || inStatus,
   );
@@ -878,7 +897,9 @@ export function PlaceTree({
 
   return (
     <>
-      {inStatus && mainThreads.length === 0 ? null : localGroup}
+      {inStatus && mainThreads.length === 0 && !mainDrafting
+        ? null
+        : localGroup}
       {activeWorktreeGroups}
       {pending}
       {pl === 'local' &&
