@@ -59,6 +59,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {KEEP_AWAKE_MODES, setKeepAwake, useKeepAwake} from '@/lib/keep-awake';
 import {notify} from '@/lib/notify';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
+import {useRailScratchpad} from '@/lib/rail-scratchpad';
 import {cn} from '@/lib/utils';
 
 import {RailAccountButton} from './rail-account';
@@ -124,6 +125,7 @@ export function AppRail({
 }) {
   const share = useBranding() === 'share';
   const showNames = useRailNames();
+  const showScratchpad = useRailScratchpad();
   const toggleNamesLabel = showNames
     ? 'Hide workspace names'
     : 'Show workspace names';
@@ -403,16 +405,18 @@ export function AppRail({
           >
             <BrainIcon size={iconSize} />
           </RailButton>
-          <RailButton
-            label="Scratchpad"
-            showLabel={showNames}
-            active={view.kind === 'scratchpad'}
-            onPointerEnter={ScratchpadPage.preload}
-            onFocus={ScratchpadPage.preload}
-            onClick={onScratchpad}
-          >
-            <NotebookTextIcon size={iconSize} />
-          </RailButton>
+          {showScratchpad && (
+            <RailButton
+              label="Scratchpad"
+              showLabel={showNames}
+              active={view.kind === 'scratchpad'}
+              onPointerEnter={ScratchpadPage.preload}
+              onFocus={ScratchpadPage.preload}
+              onClick={onScratchpad}
+            >
+              <NotebookTextIcon size={iconSize} />
+            </RailButton>
+          )}
           <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
           <RailButton
             label="Settings"
