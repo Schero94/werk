@@ -25,6 +25,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {useFeatureFlag} from '@/features/feature-flags';
+import {
+  groupWorktreesByIssue,
+  stripCommonPrefix,
+} from '@/features/issues/group-by-issue';
 import {IssueChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {host} from '@/lib/host';
@@ -34,6 +38,7 @@ import {cn} from '@/lib/utils';
 
 import {type Activity, ActivityLine} from './activity-line';
 import {BranchPicker} from './branch-picker';
+import {IssueHeading} from './issue-heading';
 import {mainActions, worktreeActions} from './place-actions';
 import {PlaceActionsPicker} from './place-actions-picker';
 import {usePlaceFolds} from './place-folds';
@@ -146,6 +151,8 @@ export function PlaceTree({
   cloudItems,
   renaming,
   onRenaming,
+  group,
+  listed,
 }: {
   shared: PlaceShared;
   placement: Placement;
@@ -159,8 +166,25 @@ export function PlaceTree({
   /** The worktree whose name is being edited in place. */
   renaming: string | null;
   onRenaming: (worktreeId: string | null) => void;
+  /**
+   * Drawn as one group of the list grouped by issue status, for that group's worktrees and threads: 'no-issue' (the
+   * main checkout's own group), 'no-issue-folded' (folded, it keeps only what's open, like a status group) or
+   * 'status'. A status group shows the main checkout only for its linked threads, without its draft, highlight or git
+   * activity (No issue shows those, once), keeps finished worktrees in place rather than under Closed, and leaves new
+   * and outside worktrees to No issue. None reorders worktrees by dragging: each group holds only some of them.
+   */
+  group?: 'no-issue' | 'no-issue-folded' | 'status';
+  /**
+   * The worktrees drawn, by id, when only some are (a group of the list grouped by status). The rest still count for
+   * the main checkout: what blocks a merge, and the worktrees its branch picker goes to.
+   */
+  listed?: ReadonlySet<string>;
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts} = shared;
+  /** Drawn as part of a status group, or a folded No issue: only some places, no Closed, new or outside worktrees. */
+  const inStatus = group === 'status' || group === 'no-issue-folded';
+  /** The main checkout's own group, where its draft, highlight and git activity show. */
+  const ownsMain = group !== 'status';
   const boardOn = useFeatureFlag('board');
   const issues = useContext(ProjectIssuesContext);
   const [folds, setFolded] = usePlaceFolds(project.id);
@@ -248,15 +272,21 @@ export function PlaceTree({
   // Worktrees being made stand where they will appear, last, until they're in the list.
   const pendingCreating = shared.creating.filter(
     c =>
+      !inStatus &&
       c.placement === pl &&
       !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
   );
 
-  const showMainHeader = showMainPlaceHeader(
-    status,
-    worktrees.length,
-    pendingCreating.length,
-  );
+  // Grouped, the project has worktrees somewhere, so main keeps its header like it does among them.
+  const showMainHeader =
+    group !== undefined ||
+    showMainPlaceHeader(status, worktrees.length, pendingCreating.length);
+
+  const mainDrafting = ownsMain && shared.draftPlace === pl;
+  // Elsewhere the main checkout's row only holds threads linked to the group's issue status; No issue shows the rest.
+  const mainPlace = ownsMain
+    ? placeOf(pl, mainThreads)
+    : {...placeOf(pl, mainThreads), active: false, activity: null, jobs: []};
 
   const localGroup = (
     <PlaceGroup
@@ -265,7 +295,7 @@ export function PlaceTree({
       place={pl}
       threads={mainThreads}
       activeThreadId={shared.activeThreadId}
-      drafting={shared.draftPlace === pl}
+      drafting={mainDrafting}
       draftParentId={shared.draftParentId ?? null}
       onOpenThread={shared.onOpenThread}
       header={
@@ -348,7 +378,7 @@ export function PlaceTree({
                     </div>
                   )
                 }
-                {...placeOf(pl, mainThreads)}
+                {...mainPlace}
                 status={status?.current}
                 base={localBase}
                 merged={false}
@@ -431,6 +461,8 @@ export function PlaceTree({
       dragging: boolean;
       onPointerDown?: (e: React.PointerEvent) => void;
     },
+    /** Under the heading of an issue it shares with others: its branch, short, read in place of the issue. */
+    alias?: string,
   ): ReactNode => {
     const {ws, pr, own, merged, finished} = info;
     const branch = branchesOf(w);
@@ -469,8 +501,10 @@ export function PlaceTree({
       boardOn && Boolean(w.boardManaged || own.some(t => Boolean(t.board)));
 
     // Linked to an issue, the worktree reads as it: its ID, then its title in place of the name (the branch stays in
-    // the tooltip). Until the issue is read, just the ID.
-    const issueId = issues?.worktrees[w.id] ?? null;
+    // the tooltip). Until the issue is read, just the ID. Under its issue's heading, the heading says it already.
+    const issueId =
+      alias === undefined ? (issues?.worktrees[w.id] ?? null) : null;
+
     const issue = issueId ? issues?.[pl]?.issues[issueId] : undefined;
 
     return (
@@ -495,6 +529,7 @@ export function PlaceTree({
               name={w.name}
               beforeName={issueId && <IssueChip id={issueId} issue={issue} />}
               shortName={issue?.title}
+              alias={alias}
               // The branch's own PR, whenever `gh` can read it; kept on a closed worktree, where it links the merged PR.
               trailing={pr && <PrMark pr={pr} className="-mr-0.5" />}
               tooltip={[
@@ -617,24 +652,132 @@ export function PlaceTree({
     );
   };
 
-  const classified = worktrees.map(w => ({w, info: classify(w)}));
-  const activeEntries = classified.filter(({info}) => info.finished === null);
-  const activeById = new Map(activeEntries.map(entry => [entry.w.id, entry]));
-  const activeIds = activeEntries.map(({w}) => w.id);
+  const classified = worktrees
+    .filter(w => !listed || listed.has(w.id))
+    .map(w => ({w, info: classify(w)}));
 
-  const moveWorktree = (id: string, index: number) => {
-    const next = [...activeIds];
-    const from = next.indexOf(id);
+  const activeEntries = classified.filter(
+    ({info}) => info.finished === null || inStatus,
+  );
+
+  const activeById = new Map(activeEntries.map(entry => [entry.w.id, entry]));
+
+  // Worktrees showing the same issue are drawn under one heading for it, where the first of them stood. The list
+  // reorders by these items: a heading drags its worktrees along as one block, kept in their order, and the worktrees
+  // under it don't drag on their own, since they can't leave it. Closed worktrees stay apart, each on its own row.
+  const items = groupWorktreesByIssue(
+    activeEntries.map(({w}) => w),
+    w => issues?.worktrees[w.id] ?? null,
+  );
+
+  const itemByKey = new Map(items.map(item => [item.key, item]));
+  const itemKeys = items.map(item => item.key);
+
+  const moveItem = (key: string, index: number) => {
+    const next = [...itemKeys];
+    const from = next.indexOf(key);
     if (from === -1 || from === index) return;
     next.splice(from, 1);
-    next.splice(index, 0, id);
+    next.splice(index, 0, key);
+    const ids = next.flatMap(k => {
+      const item = itemByKey.get(k);
+      if (!item) return [];
+
+      return item.kind === 'worktree'
+        ? [item.worktree.id]
+        : item.worktrees.map(w => w.id);
+    });
+
     void host
-      .reorderWorktrees(project.id, next)
+      .reorderWorktrees(project.id, ids)
       .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
   };
 
-  const sort = useProjectSort(activeIds, moveWorktree);
-  const canReorder = sort.order.length > 1;
+  const sort = useProjectSort(itemKeys, moveItem);
+  const canReorder = sort.order.length > 1 && group === undefined;
+
+  /** Holds the open thread or the open draft, so no fold may hide it. */
+  const holdsActive = (w: Worktree) =>
+    shared.draftPlace === w.id ||
+    (shared.activeThreadId !== null &&
+      (activeById
+        .get(w.id)
+        ?.info.own.some(t => t.id === shared.activeThreadId) ??
+        false));
+
+  /**
+   * An issue's heading and its worktrees, each read by its branch without the start they all share. Folded, it keeps
+   * the worktree with the open thread or draft in view, like a folded status group does.
+   */
+  const renderIssueGroup = (
+    key: string,
+    issueId: string,
+    members: Worktree[],
+    sortable: {
+      dragging: boolean;
+      onPointerDown?: (e: React.PointerEvent) => void;
+    },
+  ): ReactNode => {
+    const foldKey = `${pl}:issue:${issueId}`;
+    const folded = folds.has(foldKey);
+    // Lifted in a drag, it folds to its heading, like a dragged worktree does.
+    const open = !folded && !sortable.dragging;
+    const shown = open
+      ? members
+      : members.filter(w => !sortable.dragging && holdsActive(w));
+
+    const offscreen = members
+      .filter(w => !shown.includes(w))
+      .flatMap(w => activeById.get(w.id)?.info.own ?? [])
+      .filter(t => t.id !== shared.activeThreadId);
+
+    // A worktree on one branch reads by it; one with repositories on different branches (or none) keeps its name.
+    const single = members.map(w =>
+      new Set(w.repos.map(r => r.branch)).size === 1
+        ? (w.repos[0]?.branch ?? null)
+        : null,
+    );
+
+    const branches = single.filter((b): b is string => b !== null);
+    const short = stripCommonPrefix(branches);
+    const alias = new Map<string, string>();
+    let next = 0;
+    members.forEach((w, i) =>
+      alias.set(w.id, single[i] !== null ? (short[next++] ?? w.name) : w.name),
+    );
+
+    return (
+      // Each worktree under it keeps its own space below; folded to its heading, the heading takes that space.
+      <div key={key} className={cn(shown.length === 0 && 'mb-1.5')}>
+        <IssueHeading
+          issueId={issueId}
+          issue={issues?.[pl]?.issues[issueId]}
+          count={members.length}
+          folded={folded || sortable.dragging}
+          onToggle={() => setFolded(foldKey, !folded)}
+          offscreen={offscreen}
+          active={members.some(holdsActive)}
+          onOpenThread={shared.onOpenThread}
+          onDragPointerDown={sortable.onPointerDown}
+          dragging={sortable.dragging}
+        />
+        {shown.length > 0 && (
+          // One level in, on the same guide line a place's threads hang on.
+          <div className="ml-[15px] border-l border-hairline-soft pl-1">
+            {shown.map(w => {
+              const entry = activeById.get(w.id);
+
+              return (
+                entry &&
+                renderWorktree(w, entry.info, undefined, alias.get(w.id))
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const activeWorktreeGroups =
     sort.order.length > 0 ? (
       <div
@@ -643,40 +786,55 @@ export function PlaceTree({
           sort.dragging && 'select-none [&_*]:pointer-events-none',
         )}
       >
-        {sort.order.map(id => {
-          const entry = activeById.get(id);
-          if (!entry) return null;
-          const {w, info} = entry;
+        {sort.order.map(key => {
+          const item = itemByKey.get(key);
+          if (!item) return null;
+          const entry =
+            item.kind === 'worktree' ? activeById.get(item.worktree.id) : null;
+
+          if (item.kind === 'worktree' && !entry) return null;
+          const sortable = {
+            dragging: sort.dragging === key,
+            onPointerDown: canReorder
+              ? (e: React.PointerEvent) => sort.onPointerDown(key, e)
+              : undefined,
+          };
+
+          const isRenaming =
+            item.kind === 'worktree'
+              ? renaming === item.worktree.id
+              : item.worktrees.some(w => w.id === renaming);
 
           return (
             <div
-              key={w.id}
-              ref={sort.ref(w.id)}
-              style={sort.styleFor(w.id)}
+              key={key}
+              ref={sort.ref(key)}
+              style={sort.styleFor(key)}
               role="presentation"
               className="relative"
               onKeyDown={e => {
-                if (renaming === w.id || !e.altKey || !e.shiftKey) return;
+                if (!canReorder || isRenaming || !e.altKey || !e.shiftKey)
+                  return;
 
                 if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                   e.preventDefault();
-                  sort.moveBy(w.id, e.key === 'ArrowUp' ? -1 : 1);
+                  sort.moveBy(key, e.key === 'ArrowUp' ? -1 : 1);
                 }
               }}
             >
-              {renderWorktree(w, info, {
-                dragging: sort.dragging === w.id,
-                onPointerDown: canReorder
-                  ? e => sort.onPointerDown(w.id, e)
-                  : undefined,
-              })}
+              {item.kind === 'worktree'
+                ? entry && renderWorktree(item.worktree, entry.info, sortable)
+                : renderIssueGroup(key, item.issueId, item.worktrees, sortable)}
             </div>
           );
         })}
       </div>
     ) : null;
 
-  const finishedEntries = classified.filter(({info}) => info.finished !== null);
+  const finishedEntries = classified.filter(
+    ({info}) => info.finished !== null && !inStatus,
+  );
+
   const shownFinishedEntries = finishedOpen
     ? finishedEntries
     : finishedEntries.filter(
@@ -739,10 +897,15 @@ export function PlaceTree({
 
   return (
     <>
-      {localGroup}
+      {inStatus && mainThreads.length === 0 && !mainDrafting
+        ? null
+        : localGroup}
       {activeWorktreeGroups}
       {pending}
-      {pl === 'local' && shared.outsideCount && shared.onImportWorktrees ? (
+      {pl === 'local' &&
+      !inStatus &&
+      shared.outsideCount &&
+      shared.onImportWorktrees ? (
         <button
           type="button"
           onClick={shared.onImportWorktrees}

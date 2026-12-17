@@ -103,10 +103,13 @@ export function StatusIcon({
 export function IssueChip({
   id,
   issue,
+  showStatus = true,
   className,
 }: {
   id: string;
   issue?: LinearIssue;
+  /** Leads with the status icon; off where the row's own icon already shows it, like an issue's heading. */
+  showStatus?: boolean;
   className?: string;
 }): ReactNode {
   const base =
@@ -140,7 +143,7 @@ export function IssueChip({
           />
         }
       >
-        <StatusIcon status={issue.status} size={11} />
+        {showStatus && <StatusIcon status={issue.status} size={11} />}
         {id}
       </TooltipTrigger>
       <TooltipLines lines={lines} />

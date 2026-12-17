@@ -10,6 +10,7 @@ import {
   FolderGit2Icon,
   GitBranchPlusIcon,
   LayoutGridIcon,
+  Rows3Icon,
   SearchIcon,
   XIcon,
 } from 'lucide-react';
@@ -35,11 +36,13 @@ import {
 } from '@/features/composer/kept-drafts';
 import {segmentsToText} from '@/features/composer/segments';
 import {useFeatureFlag} from '@/features/feature-flags';
+import {useProjectIssues} from '@/features/issues/use-project-issues';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useRelativeTimeTick} from '@/lib/relative-time';
+import {setThreadGroupBy, useThreadGroupBy} from '@/lib/thread-group-by';
 import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
@@ -110,6 +113,23 @@ function NewThreadAction({
         <TooltipShortcut>{NEW_THREAD_KEY}</TooltipShortcut>
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Groups the Threads list by issue status, or back by place; lit while it groups by status. */
+function GroupByAction({on}: {on: boolean}): ReactNode {
+  const label = on ? 'Group by place' : 'Group by issue status';
+
+  return (
+    <SidebarAction
+      aria-label={label}
+      title={label}
+      aria-pressed={on}
+      onClick={() => setThreadGroupBy(on ? 'place' : 'status')}
+      className={on ? 'bg-selected text-ink hover:bg-selected' : undefined}
+    >
+      <Rows3Icon size={13} />
+    </SidebarAction>
   );
 }
 
@@ -293,8 +313,22 @@ export const ProjectColumn = memo(function ProjectColumn({
     !plain && (canCreateWorktree || hasWorktreesOnSide);
 
   const showMachineSwitch = !plain && cloudOn && switchable;
+
+  // The same read as the places' issues (shared, so not asked for twice): whether Linear is connected on this machine.
+  const issues = useProjectIssues(
+    project.id,
+    activePlacement,
+    threads,
+    !plain && (activePlacement === 'local' || project.cloud?.state === 'ready'),
+  );
+
+  const groupBy = useThreadGroupBy();
+  // Offered once Linear is connected, and kept while grouping is on so it can always be turned off.
+  const showGroupBy =
+    !plain && (issues?.connected === true || groupBy === 'status');
+
   const showToolbar =
-    showMachineSwitch || canCreateWorktree || canManageWorktrees;
+    showMachineSwitch || canCreateWorktree || canManageWorktrees || showGroupBy;
 
   return (
     <>
@@ -402,46 +436,49 @@ export const ProjectColumn = memo(function ProjectColumn({
                 Threads
               </span>
             )}
-            {(canCreateWorktree || canManageWorktrees) && (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <SidebarAction
-                      aria-label="Thread and worktree actions"
-                      title="Thread and worktree actions"
-                    />
-                  }
-                >
-                  <MoreIcon size={14} />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={6}
-                  className="min-w-48"
-                >
-                  {canCreateWorktree && (
-                    <DropdownMenuItem
-                      onClick={() => requestNewWorktree(project.id)}
-                    >
-                      <GitBranchPlusIcon size={13} />
-                      New worktree…
+            <span className="flex items-center gap-px">
+              {showGroupBy && <GroupByAction on={groupBy === 'status'} />}
+              {(canCreateWorktree || canManageWorktrees) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <SidebarAction
+                        aria-label="Thread and worktree actions"
+                        title="Thread and worktree actions"
+                      />
+                    }
+                  >
+                    <MoreIcon size={14} />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    sideOffset={6}
+                    className="min-w-48"
+                  >
+                    {canCreateWorktree && (
+                      <DropdownMenuItem
+                        onClick={() => requestNewWorktree(project.id)}
+                      >
+                        <GitBranchPlusIcon size={13} />
+                        New worktree…
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onClick={newThread}>
+                      <ComposeIcon size={13} />
+                      New thread
                     </DropdownMenuItem>
-                  )}
-                  <DropdownMenuItem onClick={newThread}>
-                    <ComposeIcon size={13} />
-                    New thread
-                  </DropdownMenuItem>
-                  {canManageWorktrees && (
-                    <DropdownMenuItem
-                      onClick={() => requestManageWorktrees(project.id)}
-                    >
-                      <FolderGit2Icon size={13} />
-                      Manage worktrees…
-                    </DropdownMenuItem>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+                    {canManageWorktrees && (
+                      <DropdownMenuItem
+                        onClick={() => requestManageWorktrees(project.id)}
+                      >
+                        <FolderGit2Icon size={13} />
+                        Manage worktrees…
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </span>
           </div>
         )}
         {!plain ? (

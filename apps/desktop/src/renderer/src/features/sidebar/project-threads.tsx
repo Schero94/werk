@@ -22,6 +22,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import type {Place} from '@/lib/places';
+import {useThreadGroupBy} from '@/lib/thread-group-by';
 
 import {GitNotice} from './git-notice';
 import {setSwitchable, useMachineSide} from './machine-side';
@@ -46,6 +47,7 @@ import {
   homePlacement,
 } from './project-places';
 import {ProjectThreadRow} from './project-thread-row';
+import {StatusGroupedTree} from './status-grouped-tree';
 import {useGitActions} from './use-git-actions';
 import {useWorktreePrs, useWorktreeStatus} from './use-worktree-status';
 import {cloudMenuItems} from './worktree-menu';
@@ -197,6 +199,7 @@ export function ProjectThreads({
     [localIssues, cloudIssues, project.worktrees, threads],
   );
 
+  const groupBy = useThreadGroupBy();
   const git = useGitActions(project, threads, reloadLocal, reloadCloud);
   const {busy, notice, setNotice, run, reload} = git;
   /** The machine a new worktree is being named for, or null. */
@@ -520,8 +523,10 @@ export function ProjectThreads({
     onImportWorktrees: () => setManaging('outside'),
   };
 
+  // Grouped by issue status, each status gets the same tree for its own places.
+  const Tree = groupBy === 'status' ? StatusGroupedTree : PlaceTree;
   const tree = (pl: Placement) => (
-    <PlaceTree
+    <Tree
       key={pl}
       shared={shared}
       placement={pl}

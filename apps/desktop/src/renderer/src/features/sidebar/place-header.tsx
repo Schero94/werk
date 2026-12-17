@@ -99,6 +99,7 @@ export function PlaceHeader({
   dragging = false,
   beforeName,
   shortName,
+  alias,
   trailing,
 }: {
   kind: 'local' | 'worktree' | 'cloud' | 'folder';
@@ -160,6 +161,11 @@ export function PlaceHeader({
   beforeName?: ReactNode;
   /** Read in place of the name, in the sidebar's normal font: a worktree's issue title. The branch stays in the tooltip. */
   shortName?: string;
+  /**
+   * Read in place of the name, in the row's own font: a worktree's branch, shortened, under the heading of the issue it
+   * shares with others. The full branch stays in the tooltip.
+   */
+  alias?: string;
   /** At the row's right end, always in view (hover actions keep their own slot before it): a worktree's PR mark. */
   trailing?: ReactNode;
 }): ReactNode {
@@ -185,12 +191,15 @@ export function PlaceHeader({
     ro.observe(el);
 
     return () => ro.disconnect();
-  }, [fold, branchTooltip, name, title, shortName, renaming]);
+  }, [fold, branchTooltip, name, title, shortName, alias, renaming]);
 
   // A shortened name keeps the full branch in its tooltip, truncated or not.
   const showBranchTooltip =
     Boolean(branchTooltip) &&
-    (truncated || alwaysShowBranchTooltip || Boolean(shortName));
+    (truncated ||
+      alwaysShowBranchTooltip ||
+      Boolean(shortName) ||
+      Boolean(alias));
 
   const label =
     title ??
@@ -199,7 +208,7 @@ export function PlaceHeader({
         {shortName}
       </span>
     ) : (
-      name
+      (alias ?? name)
     ));
 
   // Threads listed under the row show their own dots; the row's is for those out of sight.
