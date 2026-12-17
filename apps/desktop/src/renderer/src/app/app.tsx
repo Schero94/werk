@@ -197,7 +197,7 @@ import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {focusComposerIn, paneContentOf} from '@/lib/focus';
-import {useLatest} from '@/lib/hooks';
+import {useLatest, useStableCallback} from '@/lib/hooks';
 import {
   host,
   local as localApi,
@@ -243,6 +243,7 @@ import {
 } from './panel-state';
 import {useRecentStops} from './recent-stops';
 import {BotPanelTabs, PanelAside, RightPanel} from './right-panel';
+import {shareStructure} from './share-structure';
 import {type TabSlot, ThreadTabDeck} from './thread-tab-deck';
 import {Titlebar} from './titlebar';
 import {useAppShortcuts} from './use-app-shortcuts';
@@ -423,12 +424,10 @@ export function App() {
   const [isSidebarOpen, toggleSidebarIn] = useSidebarOpen();
   const sidebarWidth = useSidebarWidth();
   const railNames = useRailNames();
-  const windowWidth = useWindowWidth();
   const railWidth = railNames ? 72 : 56;
-  const sidebarDrawnWidth = fitSidebarWidth(
-    sidebarWidth.width,
-    windowWidth,
-    railWidth,
+  // Read from the window as fitted, so a resize re-renders the app only while it narrows the sidebar.
+  const sidebarDrawnWidth = useWindowWidth(windowWidth =>
+    fitSidebarWidth(sidebarWidth.width, windowWidth, railWidth),
   );
 
   // The editor-style panel on the page's right: the project's files, agent sessions, source control, checks and ports.
@@ -460,9 +459,8 @@ export function App() {
 
   const panelHeight = usePanelHeight();
   // The page under the window bar (h-10) and above the card's bottom margin (mb-2).
-  const panelDrawnHeight = fitPanelHeight(
-    panelHeight.width,
-    useWindowHeight() - 48,
+  const panelDrawnHeight = useWindowHeight(windowHeight =>
+    fitPanelHeight(panelHeight.width, windowHeight - 48),
   );
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
@@ -588,6 +586,58 @@ export function App() {
 
   const allBotPeers = useMemo(() => botPeers(botsView), [botsView]);
   const botProjectIds = useBotProjectIds(botsView);
+  // Bots' places and conversations live under Bots, not in the project lists. Kept from one render to the next, so the
+  // sidebar's lists re-render when the workspace changes and not with every update of the transcript.
+  const listed = useMemo(
+    () =>
+      !workspace || botProjectIds.size === 0
+        ? workspace
+        : {
+            ...workspace,
+            projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
+            threads: workspace.threads.filter(
+              t => !botProjectIds.has(t.projectId),
+            ),
+          },
+    [workspace, botProjectIds],
+  );
+
+  // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or project as open.
+  const listedCovered = useMemo(
+    () =>
+      listed && {
+        ...listed,
+        activeProjectId: null,
+        activeThreadId: null,
+        overview: false,
+        board: false,
+      },
+    [listed],
+  );
+
+  // Each project's threads, for the dot on its rail icon, and the bots' own. Reviews live inside the thread they
+  // review, and a bot's own threads in its conversation. Made again only when the threads change, so the rail and the
+  // Bots section keep theirs from one render to the next.
+  const threadLists = useMemo(() => {
+    const byProject = new Map<string, ThreadSummary[]>();
+    const ofBots: ThreadSummary[] = [];
+
+    for (const t of workspace?.threads ?? []) {
+      if (t.archivedAt || t.reviewOf || t.privateTo) continue;
+
+      if (botProjectIds.has(t.projectId)) {
+        ofBots.push(t);
+        continue;
+      }
+
+      const list = byProject.get(t.projectId);
+      if (list) list.push(t);
+      else byProject.set(t.projectId, [t]);
+    }
+
+    return {threadsByProject: byProject, botThreads: ofBots};
+  }, [workspace?.threads, botProjectIds]);
+
   const draftPlace = useMemo(
     () =>
       session?.projectId && !session.threadId
@@ -625,7 +675,9 @@ export function App() {
 
       return sendMessage(...args);
     },
-    [session, blankKey, sendMessage],
+    // By the thread and not the whole session: that one is made again with each model call (its spend), and every
+    // tool row and file link of the transcript reads what this is part of.
+    [session?.threadId, blankKey, sendMessage],
   );
 
   /** Sends a prompt to the agent, or always queues it behind the running turn (never steering or interrupting). */
@@ -835,9 +887,10 @@ export function App() {
     [newArtifactSplit, pickingNew, tabs.order],
   );
 
+  const goneTab = tabs.gone;
   const tabGoneWithNew = useCallback(
-    (id: string) => id === NEW_ARTIFACT_TAB || tabs.gone(id),
-    [tabs],
+    (id: string) => id === NEW_ARTIFACT_TAB || goneTab(id),
+    [goneTab],
   );
 
   // The thread area's panes: the chat and the tabs can sit side by side or stacked, each pane with its own strip. The
@@ -1088,10 +1141,13 @@ export function App() {
     ],
   );
 
+  // A subagent that edited a file changes its item with each later tool call, to the same list of changes: that keeps
+  // the list the panel and the changes bar already drew from.
   const allChanges = useItemsDerived(
     transcript.items,
     touchesFiles,
     fileChanges,
+    shareStructure,
   );
 
   // Open files check whether they changed under them each time the agent edits a file, and when a turn ends (a
@@ -1579,6 +1635,11 @@ export function App() {
 
   const localPlace = cloudHere ? null : place;
   const projectWorktrees = currentProject?.worktrees ?? EMPTY_WORKTREES;
+  // With one identity, or the panel's memoized contents would be made again on every render; it calls the function
+  // this render defines further down.
+  const onOpenConflicts = useStableCallback((target: Place) =>
+    openConflicts(target),
+  );
 
   const {panelContents, rightPanelHeader, rightPanelTabs} = useRightPanel({
     explorerKey,
@@ -1620,7 +1681,7 @@ export function App() {
     onOpenDiffFile,
     onViewAllChanges,
     onAskAgentText,
-    onOpenConflicts: target => openConflicts(target),
+    onOpenConflicts,
     onOpenPortUrl,
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
@@ -1662,34 +1723,15 @@ export function App() {
   // The Bots pages cover the thread the same way.
   const hubPage = front?.kind === 'hub' ? front.hub : null;
 
-  // While a page covers the thread (Bots, Usage, the new project form), the sidebar shows no thread or
-  // project as open.
-  // Bots' places and conversations live under Bots, not in the project lists.
-  const listedWorkspace =
-    botProjectIds.size === 0
-      ? workspace
-      : {
-          ...workspace,
-          projects: workspace.projects.filter(p => !botProjectIds.has(p.id)),
-          threads: workspace.threads.filter(
-            t => !botProjectIds.has(t.projectId),
-          ),
-        };
-
+  const listedWorkspace = listed ?? workspace;
   const activeIsBot = Boolean(
     workspace.activeProjectId && botProjectIds.has(workspace.activeProjectId),
   );
 
   const sidebarWorkspace =
-    hubPage || showingUsage || editingProject === null || activeIsBot
-      ? {
-          ...listedWorkspace,
-          activeProjectId: null,
-          activeThreadId: null,
-          overview: false,
-          board: false,
-        }
-      : listedWorkspace;
+    (hubPage || showingUsage || editingProject === null || activeIsBot
+      ? listedCovered
+      : listed) ?? workspace;
 
   // The conflicts page belongs to one checkout, and shows while that checkout is in view.
   const conflictsOpen =
@@ -1784,24 +1826,7 @@ export function App() {
     return hasItems ? 'transcript' : 'new-thread';
   })();
 
-  // Each project's threads, for the dot on its rail icon. Reviews live inside the thread they review, and a bot's own
-  // threads in its conversation.
-  const threadsByProject = new Map<string, ThreadSummary[]>();
-
-  const botThreads: ThreadSummary[] = [];
-
-  for (const t of workspace.threads) {
-    if (t.archivedAt || t.reviewOf || t.privateTo) continue;
-
-    if (botProjectIds.has(t.projectId)) {
-      botThreads.push(t);
-      continue;
-    }
-
-    const list = threadsByProject.get(t.projectId);
-    if (list) list.push(t);
-    else threadsByProject.set(t.projectId, [t]);
-  }
+  const {threadsByProject, botThreads} = threadLists;
 
   // The bot whose conversation is open, if one is.
   const openBotOf =
