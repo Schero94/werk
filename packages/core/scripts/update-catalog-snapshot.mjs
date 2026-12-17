@@ -36,6 +36,9 @@ for (const id of PRESETS) {
           limit: {context: m.limit?.context, output: m.limit?.output},
           // Every price, so costs are right offline: cache, thinking and long-context rates included.
           cost: m.cost,
+          ...(m.experimental?.modes
+            ? {experimental: {modes: m.experimental.modes}}
+            : {}),
         },
       ]),
     ),

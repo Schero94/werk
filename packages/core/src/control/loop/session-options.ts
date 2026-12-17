@@ -29,6 +29,13 @@ import type {Middleware} from './middleware.ts';
 import type {ReadLoopOptions} from './read-loop-guard.ts';
 import type {Checkpoint} from './types.ts';
 
+/** Overrides for a single message, never inherited by later turns or subagents. */
+export interface TurnOptions {
+  maxSteps?: number;
+  /** Whether to run post-turn memory observation after this turn (mid-turn compaction still runs). */
+  observeOnFinish?: boolean;
+}
+
 export interface SessionOptions {
   model: LanguageModel;
   /**

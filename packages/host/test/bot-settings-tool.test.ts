@@ -153,6 +153,80 @@ test('a regular thread can inspect, create, and update bots on a card', async ()
   assert.equal(w.saved[1]?.input.job, 'Updated job.');
 });
 
+test('team changes use normal approvals and resolve manager names and ids', async () => {
+  const w = world(bot('a', 'Helper'));
+
+  for (const request of [
+    {...MAKE, parent: 'scout'},
+    {action: 'update', parent: 'b'},
+  ]) {
+    const card = await w.approval(request);
+    assert.ok(
+      card &&
+        card.action.kind === 'app' &&
+        card.action.proposal.domain === 'bot',
+    );
+
+    assert.equal(card.decision, 'ask');
+    const proposal = card.action.proposal;
+    assert.equal(proposal.input.parentId, 'b');
+    assert.ok(
+      proposal.changes.some(
+        c => c.label === 'Reports to' && c.after === 'Scout',
+      ),
+    );
+  }
+
+  await assert.rejects(
+    w.approval({...MAKE, parent: 'Missing'}),
+    /no bot called Missing/,
+  );
+
+  await assert.rejects(
+    w.approval({action: 'update', parent: 'Helper'}),
+    /itself/,
+  );
+
+  const nested = world(bot('a', 'Helper', {parentId: 'b'}));
+  const request = {action: 'update', parent: null};
+  const clear = await nested.approval(request);
+  assert.ok(
+    clear &&
+      clear.action.kind === 'app' &&
+      clear.action.proposal.domain === 'bot',
+  );
+
+  await nested.run(request, clear.action.proposal);
+  assert.equal(nested.saved[0]?.input.parentId, null);
+});
+
+test('approving a job change with an unchanged manager preserves a later sidebar move', async () => {
+  for (const parent of ['b', null]) {
+    const self = bot('a', 'Helper', parent ? {parentId: parent} : {});
+    const w = world(self);
+    const request = {action: 'update', job: 'New job.', parent};
+    const card = await w.approval(request);
+    assert.ok(
+      card &&
+        card.action.kind === 'app' &&
+        card.action.proposal.domain === 'bot',
+    );
+
+    const proposal = card.action.proposal;
+    assert.deepEqual(
+      proposal.changes.map(c => c.label),
+      ['Job'],
+    );
+
+    if (parent) delete self.parentId;
+    else self.parentId = 'b';
+    const result = await w.run(request, proposal);
+    assert.ok(result.ok, result.error);
+    assert.equal(w.saved[0]?.input.job, request.job);
+    assert.equal(w.saved[0]?.input.parentId, undefined);
+  }
+});
+
 test('a bot cannot update another bot even if it passes bot', async () => {
   const w = world(bot('a', 'Bro Bot', {policy: 'auto'}));
   await assert.rejects(

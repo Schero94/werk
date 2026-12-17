@@ -276,6 +276,7 @@ export async function discoverBifrostModels(
       maxOutput: match?.maxOutput ?? 0,
       reasoning: match?.reasoning ?? null,
       cost: match?.cost,
+      ...(match?.fastMode ? {fastMode: match.fastMode} : {}),
       releaseDate: match?.releaseDate ?? '',
       input: match?.input ?? ['image'],
       ...(lab ? {lab} : {}),
@@ -319,5 +320,6 @@ export function configFromBifrostModel(
     maxOutput: meta?.maxOutput ?? 0,
     reasoning,
     effort: defaultEffort(reasoning),
+    ...(meta?.fastMode ? {fastMode: meta.fastMode} : {}),
   };
 }

@@ -12,6 +12,7 @@ export {
   type HostEdge,
   hostTelemetry,
 } from './boot.ts';
+export {readRunSkills} from '@n8n-loop/core';
 export {AppContext, type LocalPlaces, type Place} from './app-context.ts';
 export {
   abortConflicts,
@@ -37,9 +38,22 @@ export {
 export {codeGuideTools, readCodeGuide} from './canvas/code-guide.ts';
 export {sandboxMounts} from './sources.ts';
 export {threadUsage} from './usage.ts';
-export {Dispatcher, type DispatchOptions, type Handlers} from './dispatcher.ts';
+export {
+  Dispatcher,
+  type DispatchOptions,
+  type Handlers,
+  ProjectNotFoundError,
+} from './dispatcher.ts';
 export {type TerminalHandlers} from './handlers/terminal-handlers.ts';
-export {ExternalOAuthCallback, type OAuthCallback} from '@n8n-loop/mcp';
+export {
+  connectRunMcp,
+  emptyMcpRuntime,
+  ExternalOAuthCallback,
+  type McpRuntime,
+  type OAuthCallback,
+  readRunConfig,
+  type RunMcp,
+} from '@n8n-loop/mcp';
 export {
   type BrowserControl,
   type BrowserPage,

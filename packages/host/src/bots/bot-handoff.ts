@@ -18,6 +18,7 @@ import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
 import {z} from 'zod';
 
 import type {OutgoingMessage} from '../threads/message-queue';
+import {teamReports} from './bot-team';
 import type {StoredBot} from './bots';
 
 /** How many bots one request may pass through, the first sender included. A→B→C→D→E→F is fine; a seventh is refused. */
@@ -140,16 +141,49 @@ function sameTurn(
   return false;
 }
 
-/** A bot as the others are told of it: its name and the first line of its job. */
-const describeBot = (b: StoredBot) =>
-  `${b.name} (${b.job.split('\n')[0]!.slice(0, 120)})`;
+/** How another bot relates to `me` in the team hierarchy, if at all. */
+function peerRole(
+  b: StoredBot,
+  me: StoredBot | undefined,
+  lead: StoredBot | undefined,
+): string | undefined {
+  if (!me) return undefined;
+  if (me.parentId && b.id === me.parentId) return 'your manager';
+  if (lead === me) return 'reports to you';
+  if (lead) return `reports to ${lead.name}`;
+
+  if (me.parentId && b.parentId === me.parentId) return 'teammate';
+
+  return undefined;
+}
+
+/** A bot as the others are told of it: its name, team relation if any, and the first line of its job. */
+function describeBot(b: StoredBot, me?: StoredBot, lead?: StoredBot): string {
+  const job = b.job.split('\n')[0]!.slice(0, 120);
+  const role = peerRole(b, me, lead);
+
+  return role ? `${b.name} [${role}] (${job})` : `${b.name} (${job})`;
+}
 
 /** The other bots, as the bots note lists them; undefined when nothing needs saying. */
-function botsNote(
+export function botsNote(
   others: readonly StoredBot[],
   last: string | undefined,
+  me?: StoredBot,
 ): {key: string; text: string} | undefined {
-  const key = JSON.stringify(others.map(b => [b.id, describeBot(b)]));
+  const leads = new Map<string, StoredBot>();
+
+  if (me) {
+    for (const {manager, reports} of teamReports(me, others)) {
+      for (const report of reports) leads.set(report.id, manager);
+    }
+  }
+
+  const described = others.map(b => describeBot(b, me, leads.get(b.id)));
+  const key = JSON.stringify(
+    others.map((b, i) => [b.id, b.parentId ?? null, described[i]]),
+  );
+
   // Nothing to say while there never were other bots; said again only when the bots change.
   if (key === last || (others.length === 0 && last === undefined))
     return undefined;
@@ -157,7 +191,7 @@ function botsNote(
   return {
     key,
     text: others.length
-      ? `The other bots you can hand work to with message_bot: ${others.map(describeBot).join('; ')}.`
+      ? `The other bots you can hand work to with message_bot: ${described.join('; ')}.`
       : 'There are no other bots now, so message_bot has no one to ask.',
   };
 }
@@ -223,6 +257,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
           return botsNote(
             deps.bots().filter(b => b.id !== me.id),
             last,
+            me,
           );
         },
       },

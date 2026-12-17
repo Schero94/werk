@@ -328,3 +328,58 @@ test('renderReminder emits per-item diffs for bullet lists (added, updated, remo
   assert.match(catalog, /tool_1, .*tool_25, … \+5 more; use find_tools/);
   assert.doesNotMatch(catalog, /tool_26/);
 });
+
+test('catalogContext expands small inline object shapes in compact signatures', () => {
+  const out = catalogContext(
+    [
+      {
+        name: 'display',
+        tools: {
+          show_page: {
+            spec: {
+              jsonSchema: {
+                type: 'object',
+                required: ['title'],
+                properties: {
+                  title: {type: 'string'},
+                  pages: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      required: ['file', 'label'],
+                      properties: {
+                        file: {type: 'string'},
+                        label: {type: 'string'},
+                        width: {type: 'integer'},
+                      },
+                    },
+                  },
+                  big: {
+                    type: 'object',
+                    properties: {
+                      a: {type: 'string'},
+                      b: {type: 'string'},
+                      c: {type: 'string'},
+                      d: {type: 'string'},
+                      e: {type: 'string'},
+                      f: {type: 'string'},
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
+    true,
+  );
+
+  assert.ok(
+    out.includes(
+      'show_page(title: string, pages?: {file: string, label: string, width?: integer}[], big?: object)',
+    ),
+  );
+
+  assert.match(out, /still call find_tools when parameters are truncated/);
+});

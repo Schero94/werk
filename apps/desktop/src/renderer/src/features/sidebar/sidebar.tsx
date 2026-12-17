@@ -3,7 +3,11 @@ import type {ReactNode} from 'react';
 import {useMemo} from 'react';
 
 import {ChevronLeftIcon} from '@/components/icons';
-import {type ProjectTabId, useProjectTabs} from '@/features/projects';
+import {
+  ProjectGlyph,
+  type ProjectTabId,
+  useProjectTabs,
+} from '@/features/projects';
 import {type SettingsTabId, useSettingsTabs} from '@/features/settings';
 import type {Place} from '@/lib/places';
 
@@ -36,9 +40,11 @@ export function Sidebar({
   onSettingsTab,
   todosNav,
   railNav,
+  onCloseRail,
   botsSection,
   projectTab,
   projectName,
+  projectIcon,
   onProjectTab,
   onCloseProject,
   contextView,
@@ -65,11 +71,15 @@ export function Sidebar({
   todosNav?: ReactNode;
   /** Navigation shared with the mobile sheet for Memory and Scratchpad. */
   railNav?: {title: string; content: ReactNode} | null;
+  /** Leaves the open rail page (Tasks, Memory, Scratchpad, Settings) back to what's under it. */
+  onCloseRail?: () => void;
   /** The collapsible, resizable Bots section rendered at the bottom of the sidebar. */
   botsSection?: ReactNode;
   /** Non-null while an existing project is being edited; the sidebar then shows its sections. */
   projectTab: ProjectTabId | null;
   projectName: string;
+  /** The edited project's icon, shown before its name as in the project column's header. */
+  projectIcon?: Project['icon'];
   onProjectTab: (tab: ProjectTabId) => void;
   onCloseProject: () => void;
   /** Non-null while the context details page is open; the sidebar then lists the thread's user messages. */
@@ -201,10 +211,20 @@ export function Sidebar({
     );
   }
 
+  const railBack = onCloseRail && (
+    <div className="shrink-0 px-2 pb-2">
+      <SidebarNav onClick={onCloseRail}>
+        <ChevronLeftIcon size={14} />
+        Back
+      </SidebarNav>
+    </div>
+  );
+
   if (todosNav) {
     return (
       <SidebarFrame>
         <SidebarTop title="Tasks" />
+        {railBack}
         <SidebarScroll>{todosNav}</SidebarScroll>
       </SidebarFrame>
     );
@@ -214,6 +234,7 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title={railNav.title} />
+        {railBack}
         <SidebarScroll>{railNav.content}</SidebarScroll>
       </SidebarFrame>
     );
@@ -223,6 +244,7 @@ export function Sidebar({
     return (
       <SidebarFrame>
         <SidebarTop title="Settings" />
+        {railBack}
         <SidebarScroll className="pt-0.5">
           <div className="flex flex-col gap-0.5">
             {settingsTabs.map(t => (
@@ -245,7 +267,16 @@ export function Sidebar({
   if (projectTab) {
     return (
       <SidebarFrame>
-        <SidebarTop title={projectName} />
+        {/* The project column's own header (h-10, its glyph), so opening settings doesn't shift the name. */}
+        <SidebarTop
+          className="h-10"
+          title={projectName}
+          icon={
+            <span className="-mx-1 flex size-6 shrink-0 items-center justify-center">
+              <ProjectGlyph icon={projectIcon} size={15} />
+            </span>
+          }
+        />
         <div className="shrink-0 px-2 pb-2">
           <SidebarNav onClick={onCloseProject}>
             <ChevronLeftIcon size={14} />

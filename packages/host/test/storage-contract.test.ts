@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {mkdtempSync, rmSync, utimesSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {afterEach, describe, test} from 'node:test';
@@ -12,6 +12,9 @@ import {migrate} from '../src/data/pg/migrations.ts';
 import {pgStorage} from '../src/data/pg/pg-storage.ts';
 import {ServerSql} from '../src/data/pg/server-sql.ts';
 import type {Storage} from '../src/data/storage.ts';
+import {sharePostgresForFile} from './shared-postgres.ts';
+
+sharePostgresForFile();
 
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -19,6 +22,22 @@ afterEach(async () => {
   while (cleanups.length > 0) {
     await cleanups.pop()!();
   }
+});
+
+test('file document replacements with the same size and mtime have distinct versions', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'loop-document-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const docs = fileStorage(dir).documents;
+  const path = join(dir, 'doc');
+  const time = new Date('2026-01-01T00:00:00Z');
+  await docs.write('doc', 'a');
+  utimesSync(path, time, time);
+  const first = await docs.version('doc');
+  await docs.write('doc', 'b');
+  utimesSync(path, time, time);
+  const second = await docs.version('doc');
+  assert.notEqual(second, first);
+  assert.equal(await fileStorage(dir).documents.version('doc'), second);
 });
 
 /**

@@ -26,6 +26,7 @@ import {Switch} from '@/components/ui/switch';
 import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
 import {setRailNames, useRailNames} from '@/lib/rail-names';
+import {setRailScratchpad, useRailScratchpad} from '@/lib/rail-scratchpad';
 import {isSendKey, modEnterLabel, setSendKey, useSendKey} from '@/lib/send-key';
 import {
   BUILT_IN_THEME,
@@ -497,6 +498,7 @@ export function EditorTab({
   const fixed = picked ? themeMode(picked.css) : null;
   const [links, setLinks] = useState(linkTarget);
   const showPrStatus = useThreadPrStatus();
+  const showScratchpad = useRailScratchpad();
   const words = useWorkingWords();
   const chosenWords = wordOptions.find(option => option.value === words);
   const sendKey = useSendKey();
@@ -545,6 +547,16 @@ export function EditorTab({
       >
         <SettingsCard>
           <RailPicker />
+          <SettingsRow
+            title="Show Scratchpad in rail"
+            description="Show the Scratchpad icon in the left rail for viewing and editing shared bot pads."
+          >
+            <Switch
+              aria-label="Show Scratchpad in rail"
+              checked={showScratchpad}
+              onCheckedChange={setRailScratchpad}
+            />
+          </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 

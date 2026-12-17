@@ -19,6 +19,7 @@ export type {
   CallCost,
   UsageFeature,
   CredentialSummary,
+  FavoriteModel,
   ModelReasoning,
   ModelSummary,
 } from '../index.ts';
@@ -794,11 +795,15 @@ export interface UsageEntry {
 /** What a thread's own model calls cost so far, from the usage ledger: a fork's copied turns aren't in it. */
 export interface ThreadSpend {
   threadId: string;
+  /** Token counts across the thread's recorded calls. */
+  usage: StepUsage;
   /** USD across the calls with prices. */
   cost: number;
   calls: number;
   /** Calls on models without listed prices, not in `cost`. */
   unpriced: number;
+  /** Calls stopped or failed before their provider reported usage. */
+  unreported: number;
   /** Some of `cost` is a lower bound (see `CallCost.estimated`). */
   estimated: boolean;
   /** Some of it was imported from before the ledger (see `UsageEntry.approximate`). */
@@ -882,6 +887,8 @@ export interface SessionInfo {
   threadNetwork: NetworkAccess | null;
   /** The reasoning effort this thread runs at when it has its own, or null when it follows its model's setting. */
   threadEffort: string | null;
+  /** Whether fast mode is enabled on this thread when it has its own setting, or null when it follows its model's. */
+  threadFast?: boolean | null;
   /** The model this thread's subagents run on, or null when it follows the app's subagent model. */
   threadSubagentModelId: string | null;
   /** The reasoning effort this thread's subagents run at, or null when they use their model's setting. */

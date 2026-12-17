@@ -4,8 +4,16 @@ import {useEffect, useState} from 'react';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
+const SKILLS_CHANGED_EVENT = 'n8n-loop:skills-changed';
+
+/** Notify mounted useSkills hooks (e.g. composer picker) that skill sources changed. */
+export function notifySkillsChanged(): void {
+  window.dispatchEvent(new Event(SKILLS_CHANGED_EVENT));
+}
+
 /**
- * The skills for a project (or the global settings when null), read again whenever the window regains focus. With a
+ * The skills for a project (or the global settings when null), read again whenever the window regains focus or
+ * skill sources change in Settings. With a
  * worktree, the project's own skills are that worktree's, as its threads see them.
  */
 export function useSkills(
@@ -34,10 +42,12 @@ export function useSkills(
 
     void refresh();
     window.addEventListener('focus', refresh);
+    window.addEventListener(SKILLS_CHANGED_EVENT, refresh);
 
     return () => {
       live = false;
       window.removeEventListener('focus', refresh);
+      window.removeEventListener(SKILLS_CHANGED_EVENT, refresh);
     };
   }, [projectId, worktreeId]);
 

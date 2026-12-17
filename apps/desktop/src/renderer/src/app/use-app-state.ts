@@ -330,6 +330,7 @@ export function useAppState(callbacks: Callbacks) {
             threadPolicy: null,
             threadNetwork: null,
             threadEffort: null,
+            threadFast: null,
             threadSubagentModelId: null,
             threadSubagentEffort: null,
             pricing: null,

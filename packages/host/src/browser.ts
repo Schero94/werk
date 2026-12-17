@@ -179,6 +179,7 @@ const BROWSER_INSTRUCTIONS = `Drive the built-in browser with these 4 tools:
 - \`browser_run\`: run an async JavaScript script on the host with a \`page\` helper to batch multi-step flows into as few calls as possible. Always pass a short \`title\`.
   - \`await page.open(url)\` -> \`{url, title}\`
   - \`await page.click(target)\` (ref number or CSS selector) -> \`{url, title}\`
+  - \`await page.clickText(text)\` (click visible button/link/element matching \`text\`) -> \`{url, title}\`
   - \`await page.type(target, text, {submit?: boolean})\` (inputs, textareas, and selects) -> \`{url, title}\`
   - \`await page.select(target, value)\` (select a \`<select>\` option) -> \`{url, title}\`
   - \`await page.go('back' | 'forward' | 'reload')\` -> \`{url, title}\`
@@ -186,6 +187,7 @@ const BROWSER_INSTRUCTIONS = `Drive the built-in browser with these 4 tools:
   - \`await page.waitForText(text, timeoutMs?)\` (wait until visible page text includes \`text\`) -> \`{url, title}\`
   - \`await page.waitForFunction(fnOrScript, timeoutMs?)\` (poll in-page predicate until truthy; returns its value)
   - \`await page.read({selector?})\` -> \`{url, title, text}\`
+  - \`await page.url()\` -> current URL string; \`await page.title()\` -> current page title string
   - \`await page.eval(fnOrScript, ...args)\` -> parsed JSON value from inside the page (pass a function like \`(n) => document.title + n\` with JSON args, an \`async () => { ... }\`, or a JS string)
   - \`await page.sleep(ms)\` (last resort only — prefer \`waitFor\`, \`waitForText\`, or \`waitForFunction\` instead of fixed sleeps)
   Return any value from the script to get it back directly; if you don't return a value, \`browser_run\` returns what changed on the page (or the full new page if it navigated).
@@ -321,10 +323,65 @@ async function runBrowserScript(
 
       return {url: page.url, title: page.title, text};
     },
+    url: async () => String((await evalInPage('location.href')) ?? ''),
+    title: async () => String((await evalInPage('document.title')) ?? ''),
     click: async (target: string | number) => {
       checkActive();
 
       return browser.click(asTarget(target));
+    },
+    clickText: async (text: string) => {
+      const needle = String(text ?? '').trim();
+      if (!needle)
+        throw new Error('clickText requires a non-empty text string.');
+
+      const hit = await evalInPage(
+        `(() => {
+          const needle = ${JSON.stringify(needle)};
+          const lower = needle.toLowerCase();
+          const isVisible = (el) => {
+            if (!el) return false;
+            const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+            if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) return false;
+            return Boolean(el.offsetParent !== null || (el.getClientRects && el.getClientRects().length > 0));
+          };
+          const labelOf = (el) => {
+            const raw = (el.innerText || el.textContent || el.value || (el.getAttribute && el.getAttribute('aria-label')) || '');
+            return String(raw).replace(/\\s+/g, ' ').trim();
+          };
+          const interactive = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"],[role="menuitem"],[role="tab"],[role="option"],input[type="submit"],input[type="button"],summary,label')).filter(isVisible);
+          const pick = (list) => {
+            const exact = list.filter(el => labelOf(el) === needle);
+            if (exact.length) return exact[exact.length - 1];
+            const ciExact = list.filter(el => labelOf(el).toLowerCase() === lower);
+            if (ciExact.length) return ciExact[ciExact.length - 1];
+            const sub = list.filter(el => labelOf(el).toLowerCase().includes(lower));
+            if (sub.length) {
+              sub.sort((a, b) => labelOf(a).length - labelOf(b).length);
+              return sub[0];
+            }
+            return null;
+          };
+          let target = pick(interactive);
+          if (!target) {
+            const all = Array.from(document.querySelectorAll('*')).filter(isVisible);
+            const exact = all.filter(el => labelOf(el) === needle);
+            target = exact.length ? exact[exact.length - 1] : null;
+          }
+          if (!target) return null;
+          if (target.scrollIntoView) target.scrollIntoView({block: 'center', inline: 'center'});
+          target.click();
+          return {url: location.href, title: document.title};
+        })()`,
+      );
+
+      if (!hit || typeof hit !== 'object') {
+        throw new Error(
+          `No clickable element found matching text ${JSON.stringify(needle)}.`,
+        );
+      }
+
+      return hit as BrowserPage;
     },
     type: async (
       target: string | number,
@@ -604,7 +661,7 @@ export function browserTools({
     }),
     browser_run: browserTool('browser_run', false, {
       description:
-        'Run an async JavaScript script on the host with a `page` helper to batch multi-step browser work into one call (open pages, fill forms, click, loop through pagination, confirm modals, wait for results, and extract data). Methods on `page`: open(url), click(target) (ref or CSS selector), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), eval(fnOrScript, ...args), and sleep(ms) (last resort only — prefer waitFor/waitForText/waitForFunction over fixed sleeps). Return any value to get it back directly, or return nothing to get what changed on the page.',
+        'Run an async JavaScript script on the host with a `page` helper to batch multi-step browser work into one call (open pages, fill forms, click, loop through pagination, confirm modals, wait for results, and extract data). Methods on `page`: open(url), click(target) (ref or CSS selector), clickText(text), type(target, text, {submit?}), select(target, value), go("back"|"forward"|"reload"), waitFor(selector, timeoutMs?), waitForText(text, timeoutMs?), waitForFunction(fnOrScript, timeoutMs?), read({selector?}), url(), title(), eval(fnOrScript, ...args), and sleep(ms) (last resort only — prefer waitFor/waitForText/waitForFunction over fixed sleeps). Return any value to get it back directly, or return nothing to get what changed on the page.',
       schema: z.object({
         title: z
           .string()

@@ -20,6 +20,11 @@ function findScrollContainer(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+/** The pane box the transcript is drawn in: hidden and inert while another tab is in front of it. */
+function findPaneHost(el: HTMLElement | null): HTMLElement | null {
+  return el?.closest<HTMLElement>('[data-pane-content]') ?? null;
+}
+
 function dayKey(ts: number): string {
   const d = new Date(ts);
 
@@ -50,9 +55,12 @@ export function TopicRail({
   const [railHovered, setRailHovered] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [anchor, setAnchor] = useState<{right: number; top: number} | null>(
-    null,
-  );
+  const [anchor, setAnchor] = useState<{
+    right: number;
+    top: number;
+    /** The tallest the rail and its search card can be, centred on `top`, without leaving the pane box. */
+    room: number;
+  } | null>(null);
 
   if (prevThreadId !== threadId) {
     setPrevThreadId(threadId);
@@ -70,12 +78,17 @@ export function TopicRail({
   const tickRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const leaveTimer = useRef<number | null>(null);
 
+  // Drawn inside the transcript's pane box rather than over the whole window, so it hides with the conversation when
+  // a diff or another tab is in front of it, instead of floating over that tab and pulling the user back to the chat.
+  const host = findPaneHost(endEl);
+
   // Track the transcript scroll container's bounds so the rail hugs the transcript pane even with split panels open.
   useEffect(() => {
     if (!threadId || list.length < 2) return;
 
     const scroller = findScrollContainer(endEl);
     if (!scroller) return;
+    const paneHost = findPaneHost(endEl);
 
     const update = () => {
       const r = scroller.getBoundingClientRect();
@@ -86,9 +99,19 @@ export function TopicRail({
         return;
       }
 
+      // Relative to the pane box when there is one, else to the window.
+      const box = paneHost?.getBoundingClientRect() ?? {
+        top: 0,
+        right: window.innerWidth,
+        height: window.innerHeight,
+      };
+
+      const top = r.top - box.top + r.height / 2;
+
       setAnchor({
-        right: Math.max(8, window.innerWidth - r.right + 10),
-        top: r.top + r.height / 2,
+        right: Math.max(8, box.right - r.right + 10),
+        top,
+        room: 2 * Math.min(top, box.height - top) - 16,
       });
     };
 
@@ -275,7 +298,10 @@ export function TopicRail({
       }}
       onPointerLeave={handleRailPointerLeave}
       style={{right: anchor.right, top: anchor.top}}
-      className="fixed z-30 flex -translate-y-1/2 items-center max-md:hidden"
+      className={cn(
+        'z-30 flex -translate-y-1/2 items-center max-md:hidden',
+        host ? 'absolute' : 'fixed',
+      )}
     >
       {searchOpen && (
         <div className="mr-3 w-[252px] rounded-[10px] border border-hairline/70 bg-surface/94 p-2 shadow-(--shadow-lg) backdrop-blur-md">
@@ -303,7 +329,14 @@ export function TopicRail({
               </button>
             )}
           </div>
-          <div className="max-h-[min(300px,48vh)] space-y-0.5 overflow-y-auto">
+          {/* Capped to the pane, not just the window: in a short split pane a taller card would run under the
+              pane strip and the pane above, out of reach. 52px is the search field and the card's padding. */}
+          <div
+            style={{
+              maxHeight: `min(300px, 48vh, ${Math.max(64, anchor.room - 52)}px)`,
+            }}
+            className="space-y-0.5 overflow-y-auto"
+          >
             {filtered.length === 0 ? (
               <div className="py-3 text-center text-[11px] text-faint-ink">
                 No matching topics
@@ -428,6 +461,6 @@ export function TopicRail({
         </button>
       </div>
     </div>,
-    document.body,
+    host ?? document.body,
   );
 }

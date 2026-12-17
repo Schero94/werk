@@ -6,9 +6,50 @@ import {
   botContext,
   botGuidance,
 } from '../src/bots/bot-guidance.ts';
+import {botsNote} from '../src/bots/bot-handoff.ts';
 import type {StoredBot} from '../src/bots/bots.ts';
 
 const bot = {name: 'Ledger', job: '', routines: []} as unknown as StoredBot;
+
+test('team context and handoff notes distinguish managers, teammates and reports', () => {
+  const manager = {...bot, id: 'a', name: 'Lead'};
+  const me = {...bot, id: 'b', parentId: 'a'};
+  const peer = {...me, id: 'c', name: 'Peer'};
+  const child = {...bot, id: 'd', parentId: 'b', name: 'Scout'};
+  const nested = {...bot, id: 'e', parentId: 'd', name: 'Helper'};
+  const others = [manager, peer, child, nested];
+  const text = botContext(me, undefined, undefined, false, [...others, me]);
+  assert.match(text, /You report to: Lead/);
+  assert.match(text, /Your teammates .*Peer/);
+  assert.match(text, /Scout — manages: Helper/);
+  const note = botsNote(others, undefined, me);
+  assert.ok(note);
+  assert.match(note.text, /Lead \[your manager\]/);
+  assert.match(note.text, /Peer \[teammate\]/);
+  assert.match(note.text, /Scout \[reports to you\]/);
+  assert.equal(botsNote(others, note.key, me), undefined);
+  assert.ok(botsNote(others, note.key, {...me, parentId: 'c'}));
+});
+
+test('team context and handoff roles follow deep reports and stop at cycles', () => {
+  const root = {...bot, id: 'a'};
+  const child = {...bot, id: 'b', name: 'Scout', parentId: 'a'};
+  const nested = {...bot, id: 'c', name: 'Helper', parentId: 'b'};
+  const deep = {...bot, id: 'd', name: 'Analyst', parentId: 'c'};
+  const others = [deep, nested, child];
+  const note = botsNote(others, undefined, root);
+  assert.match(note!.text, /Analyst \[reports to Helper\]/);
+
+  for (const me of [root, {...root, parentId: deep.id}]) {
+    const text = botContext(me, undefined, undefined, false, [...others, me]);
+    assert.match(text, /Helper — manages: Analyst/);
+    assert.doesNotMatch(text, /Analyst — manages: Ledger/);
+    assert.match(
+      botsNote(others, undefined, me)!.text,
+      /Helper \[reports to Scout\]/,
+    );
+  }
+});
 
 function timeNote(botOf: () => StoredBot | undefined) {
   let clock = 0;

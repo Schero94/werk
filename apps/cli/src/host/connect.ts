@@ -1,11 +1,14 @@
 import {existsSync} from 'node:fs';
-import {homedir} from 'node:os';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {homedir, tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {
   bootHost,
   connectHostSocket,
   connectInMemory,
+  connectRunMcp,
   databaseInUse,
   type DataLock,
   type DesktopShell,
@@ -13,12 +16,21 @@ import {
   type HostEdge,
   KeyCipher,
   plainCipher,
+  readRunConfig,
+  readRunSkills,
+  type RunMcp,
   type SecretCipher,
   serveHostSocket,
   tryLockDataDir,
 } from '@n8n-loop/host';
-import {localSandboxes, nodeShell, sharpImages} from '@n8n-loop/host/node';
+import {
+  localSandboxes,
+  memoryStorage,
+  nodeShell,
+  sharpImages,
+} from '@n8n-loop/host/node';
 
+import type {CliOptions} from '../args.ts';
 import {resolveDataDir, signedInAccount} from './data-dir.ts';
 import type {Note} from './notify.ts';
 
@@ -36,13 +48,19 @@ export interface ConnectOptions {
   dataDir?: string;
   /** `--local`: keeps data in the folder even when signed in. */
   local?: boolean;
+  /** Private in-memory host with a temporary folder for blobs. */
+  ephemeral?: boolean;
+  mcpConfig?: string;
+  skills?: CliOptions['skills'];
+  mcpWrites?: boolean;
+  signal?: AbortSignal;
+  warn?: (message: string) => void;
   /** What a relative `dataDir` is resolved against. */
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   /** How long to wait for the folder's holder to serve host.sock: the app takes the folder before its host is up. */
   waitMs?: number;
-  /** Load the models.dev catalog (default true; tests turn it off to stay offline). */
-  loadCatalog?: boolean;
+  loadCatalog?: HostEdge['loadCatalog'];
   /** Shows what a booted host notifies about (a bot needing the user, a routine finishing); absent for none. */
   notify?: (note: Note) => void;
 }
@@ -69,12 +87,71 @@ let toldNoIsolation = false;
 export async function connectHost({
   dataDir: flag,
   local = false,
+  ephemeral = false,
+  mcpConfig,
+  skills,
+  mcpWrites = false,
+  signal,
+  warn = console.warn,
   cwd,
   env = process.env,
   waitMs = 10_000,
   loadCatalog,
   notify,
 }: ConnectOptions = {}): Promise<HostConnection> {
+  if (ephemeral) {
+    const scratch = await mkdtemp(join(tmpdir(), 'loop-task-'));
+    let run: RunMcp | undefined;
+
+    const cleanup = async () => {
+      await run?.close();
+      await rm(scratch, {recursive: true, force: true});
+    };
+
+    // Consume the entire dedicated namespace before any host or child starts.
+    const secrets: NodeJS.ProcessEnv = {};
+
+    for (const key of Object.keys(env)) {
+      if (!key.startsWith('LOOP_MCP_')) continue;
+      secrets[key] = env[key];
+      delete env[key];
+    }
+
+    try {
+      const runSkills = skills
+        ? await readRunSkills(skills.dir, skills.selection)
+        : undefined;
+
+      if (mcpConfig) {
+        const servers = await readRunConfig(mcpConfig, secrets, mcpWrites);
+        run = await connectRunMcp(servers, signal, warn);
+      }
+
+      const connection = await boot(scratch, undefined, {
+        mcp: run ?? 'disabled',
+        appTools: false,
+        ...(skills && {globalSkills: false}),
+        extraSkills: runSkills,
+        local: true,
+        env,
+        loadCatalog,
+      });
+
+      try {
+        signal?.throwIfAborted();
+        run?.assertReady();
+      } catch (error) {
+        await connection.close();
+        throw error;
+      }
+
+      return {...connection, close: () => connection.close().finally(cleanup)};
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
+  }
+
   const dataDir = resolveDataDir({flag, env, cwd});
   const until = Date.now() + waitMs;
 
@@ -164,22 +241,30 @@ export function cliEdge(
 /** Boots the host as the desktop app does, holding `lock` until closed, and serves host.sock for other `loop`s. */
 async function boot(
   dataDir: string,
-  lock: DataLock,
+  lock: DataLock | undefined,
   {
     local,
     env,
     loadCatalog,
     notify,
+    mcp,
+    appTools,
+    globalSkills,
+    extraSkills,
   }: Pick<ConnectOptions, 'loadCatalog' | 'notify'> & {
+    mcp?: HostEdge['env']['mcp'];
+    appTools?: HostEdge['env']['appTools'];
+    globalSkills?: HostEdge['env']['globalSkills'];
+    extraSkills?: HostEdge['env']['extraSkills'];
     local: boolean;
     env: NodeJS.ProcessEnv;
   },
 ): Promise<HostConnection> {
-  booted.add(dataDir);
+  if (lock) booted.add(dataDir);
 
   const free = () => {
     booted.delete(dataDir);
-    lock.release();
+    lock?.release();
   };
 
   if (process.platform === 'linux' && !toldNoIsolation) {
@@ -199,10 +284,22 @@ async function boot(
   });
 
   try {
-    host = await bootHost(cliEdge(dataDir, desktop, {local, env, loadCatalog}));
+    const edge = cliEdge(dataDir, desktop, {local, env, loadCatalog});
+
+    // A private scratch folder has no other clients, lock or listening socket.
+    if (!lock) {
+      edge.storage = memoryStorage();
+      edge.env.mcp = mcp;
+      edge.env.appTools = appTools;
+      edge.env.globalSkills = globalSkills;
+      edge.env.extraSkills = extraSkills;
+      edge.startMcpAfterMs = undefined;
+    }
+
+    host = await bootHost(edge);
 
     const built = host;
-    const socket = await serveHostSocket(dataDir, built);
+    const socket = lock && (await serveHostSocket(dataDir, built));
     const client = connectInMemory(
       built.dispatcher(() => ({}) as never),
       built.events,
@@ -213,7 +310,7 @@ async function boot(
       mode: 'booted',
       async close() {
         client.close();
-        await socket.close();
+        await socket?.close();
         await built.dispose(5_000);
         await desktop.dispose();
         free();

@@ -153,9 +153,13 @@ export function usePlace(
     [projectId, worktreeId, placement],
   );
 
+  const validProjectId = project?.id ?? null;
   const conflictPlace = useMemo(
-    () => (projectId && !localOnCloud ? {projectId, worktreeId} : null),
-    [projectId, worktreeId, localOnCloud],
+    () =>
+      validProjectId && !localOnCloud
+        ? {projectId: validProjectId, worktreeId}
+        : null,
+    [validProjectId, worktreeId, localOnCloud],
   );
 
   // Read again when a turn ends and when the workspace changes, as it does after the sidebar's branch actions.

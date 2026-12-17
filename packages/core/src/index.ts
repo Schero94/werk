@@ -44,6 +44,7 @@ export {
   type CatalogModel,
   listProviders,
   loadCatalog,
+  type ModelMode,
   parsePrice,
   snapshotCatalog,
   validEffort,
@@ -69,6 +70,7 @@ export {
   findApiKey,
   type ModelConfig,
   type ModelKeys,
+  modelFastMode,
   modelFromSpec,
   modelInputs,
 } from './intelligence/models/model-config.ts';
@@ -209,6 +211,7 @@ export {
   type ToolProvider,
 } from './control/capabilities/providers.ts';
 export {
+  type ExtraSkill,
   type LoadedRemoteSkill,
   type RemoteSkillContext,
   type RemoteSkillSource,
@@ -216,10 +219,12 @@ export {
   scanSkills,
   skillsForSession,
 } from './control/capabilities/skills/skill-tools.ts';
+export {readRunSkills, type RunSkill} from './skills/run-skills.ts';
 export {
   frontmatter,
   listSkills,
   parseSkill,
+  type SkillRoot,
   skillRoots,
 } from './skills/skills.ts';
 export {

@@ -16,6 +16,13 @@ export {
 } from './oauth.ts';
 export type {RawToolResult} from './manager.ts';
 export {
+  connectRunMcp,
+  emptyMcpRuntime,
+  type McpRuntime,
+  type RunMcp,
+} from './run.ts';
+export {readRunConfig} from './run-config.ts';
+export {
   type McpProject,
   McpService,
   type McpServiceOptions,

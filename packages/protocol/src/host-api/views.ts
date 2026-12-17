@@ -54,6 +54,8 @@ export const VIEW_ICONS = [
 ] as const;
 
 const icon = z.enum(VIEW_ICONS);
+const optionalIcon = icon.optional().catch(undefined);
+const markIcon = icon.catch('grid');
 const tone = z.enum(['good', 'warn', 'bad']);
 const color = z.enum([
   'red',
@@ -135,7 +137,7 @@ export const viewCatalog = defineCatalog(schema, {
             `The grey second line, e.g. "★ 4.6 · €€ · Gipsstraße". Keep it short; put multi-sentence notes in children. ${INLINE}`,
           ),
         mark: z
-          .object({icon, tone: tone.optional()})
+          .object({icon: markIcon, tone: tone.optional()})
           .optional()
           .describe(
             "A small round icon on the left, for status: an issue's state, a task done or waiting.",
@@ -147,7 +149,7 @@ export const viewCatalog = defineCatalog(schema, {
               .max(3)
               .optional()
               .describe('1-3 letters, e.g. an airline code "TK".'),
-            icon: icon.optional(),
+            icon: optionalIcon,
             color: color.optional(),
           })
           .optional()
@@ -284,7 +286,7 @@ export const viewCatalog = defineCatalog(schema, {
           .array(
             z.object({
               label: z.string().describe('e.g. "Today", "Mon"'),
-              icon: icon.optional(),
+              icon: optionalIcon,
               note: z.string().optional().describe('e.g. "Rain, 80%"'),
               low: z.number(),
               high: z.number(),
@@ -593,7 +595,7 @@ export const ShowViewInput = z.object({
   title: displayText(100, {min: 1}).describe(
     'What the card shows, in a few words, e.g. "Berlin → Chennai". Drawn as the header, so don\'t repeat it inside.',
   ),
-  icon: icon.optional().describe('The header\'s icon, e.g. "plane".'),
+  icon: optionalIcon.describe('The header\'s icon, e.g. "plane".'),
   meta: displayText(80)
     .optional()
     .describe('Grey words after the title, e.g. "1 adult, economy".'),

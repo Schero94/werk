@@ -16,6 +16,7 @@ import {
   memoryScopeKey,
   MemorySecretError,
   type MemoryStore,
+  memoryWriter,
   PROPOSAL_TTL_MS,
 } from '@n8n-loop/protocol';
 
@@ -560,16 +561,11 @@ export class PgMemoryStore implements MemoryStore {
       [this.accountId, fromKey],
     );
 
-    const now = Date.now();
     let moved = 0;
 
     for (const {data: e} of rows) {
-      const after: MemoryEntry = {
-        ...e,
-        scope: to,
-        updatedAt: now,
-        version: e.version + 1,
-      };
+      // A move isn't an edit: the entry keeps its date, so it stays where it was in what's shown first.
+      const after: MemoryEntry = {...e, scope: to, version: e.version + 1};
 
       await this.record(e, after, 'user', reason);
       await this.upsertEntry(after);
@@ -695,6 +691,7 @@ export class PgMemoryStore implements MemoryStore {
         scope,
         source,
         origin,
+        writer: memoryWriter(change.fields, actor, now),
         status: 'active',
         createdAt: now,
         updatedAt: now,
@@ -722,6 +719,7 @@ export class PgMemoryStore implements MemoryStore {
     const after: MemoryEntry = {
       ...before,
       ...change.fields,
+      writer: memoryWriter(change.fields, actor, now, before),
       topic: change.fields.topic ?? before.topic,
       status: change.status ?? before.status,
       updatedAt: now,

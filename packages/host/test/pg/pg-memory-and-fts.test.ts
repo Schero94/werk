@@ -40,6 +40,14 @@ test('PgMemoryStore migrates existing memory.json idempotently, supports FTS + C
     );
 
     assert.ok(created);
+    assert.equal(created.writer?.actor, 'user');
+    const filed = await legacy.apply(
+      repoScope,
+      {kind: 'update', entryId: created.id, fields: {core: true}},
+      'dream:tidy',
+    );
+
+    assert.deepEqual(filed?.writer, created.writer);
     const pending = await legacy.propose({
       scope: userScope,
       change: {
@@ -68,6 +76,7 @@ test('PgMemoryStore migrates existing memory.json idempotently, supports FTS + C
     assert.equal(all.length, 1);
     assert.equal(all[0]!.id, created.id);
     assert.equal(all[0]!.text, created.text);
+    assert.deepEqual(all[0]?.writer, created.writer);
 
     const proposals = await pgMem.proposals();
     assert.equal(proposals.length, 1);
@@ -98,26 +107,33 @@ test('PgMemoryStore migrates existing memory.json idempotently, supports FTS + C
     const approved = await pgMem.approve(pending.id, 'user');
     assert.ok(approved);
     assert.equal(approved.text, 'Never commit unstaged files');
+    assert.equal(approved.writer?.actor, 'user');
 
     const updated = await pgMem.apply(
       userScope,
       {
         kind: 'update',
         entryId: approved.id,
-        fields: {text: 'Only commit staged files'},
+        fields: {
+          text: 'Only commit staged files',
+          evidence: {kind: 'other', from: 'web:example.org'},
+        },
       },
-      'user',
+      'thread:t-now',
       'Clarify wording',
       'thread:t-now',
     );
 
     assert.ok(updated);
+    assert.equal(updated.writer?.actor, 'thread:t-now');
+    assert.equal(updated.writer?.cited, 'web');
     assert.equal(updated.text, 'Only commit staged files');
 
     const changes = await pgMem.changes({limit: 5});
     assert.ok(changes.length >= 1);
     const undone = await pgMem.undo(updated.id, updated.version, 'user');
     assert.ok(undone);
+    assert.deepEqual(undone.writer, approved.writer);
     assert.equal(undone.text, 'Never commit unstaged files');
 
     await storage.close();

@@ -145,7 +145,9 @@ export function composeUsage(
 
   setUsageMeter(ledger.meter(livePrice(() => ctx.catalog, ctx.settings)));
   setAiObserver(createTelemetryAiObserver(ctx.telemetry));
-  ledger.onSpend(spend => ctx.events.push('threadSpendChanged', spend));
+  ledger.onSpend((spend, call) => {
+    ctx.events.push('threadSpendChanged', {...spend, call});
+  });
 
   return ledger;
 }
@@ -159,7 +161,11 @@ export function livePrice(
   catalog: () => Catalog,
   settings: Pick<SettingsStore, 'model'>,
 ): UsageMeter['priceOf'] {
-  return config => modelPrice(catalog(), settings.model(config.id) ?? config);
+  return config => {
+    const live = settings.model(config.id) ?? config;
+
+    return modelPrice(catalog(), {...live, fast: config.fast});
+  };
 }
 
 /**

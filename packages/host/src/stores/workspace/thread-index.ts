@@ -26,6 +26,7 @@ export type ThreadPatch = Partial<
     | 'network'
     | 'mcpServers'
     | 'effort'
+    | 'fast'
     | 'privateTo'
     | 'owner'
     | 'placement'
@@ -97,6 +98,7 @@ export class ThreadIndex {
       ...(run?.policy && {policy: run.policy}),
       ...(run?.mcpServers && {mcpServers: run.mcpServers}),
       ...(run?.effort && {effort: run.effort}),
+      ...(run?.fast !== undefined && {fast: run.fast}),
       ...(run?.network && {network: run.network}),
       ...(run?.contextLimit && {contextLimit: run.contextLimit}),
       ...(run?.board && {board: run.board}),
@@ -131,6 +133,7 @@ export class ThreadIndex {
       ...(source.policy && {policy: source.policy}),
       ...(source.network && {network: source.network}),
       ...(source.effort && {effort: source.effort}),
+      ...(source.fast !== undefined && {fast: source.fast}),
       ...(source.contextLimit && {contextLimit: source.contextLimit}),
       forkedFrom: source.id,
       inheritedTurns: turns,

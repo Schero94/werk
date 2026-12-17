@@ -19,6 +19,7 @@ import {
   listProviders,
   type ModelConfig,
   type ModelKeys,
+  modelFastMode,
   modelFromSpec,
   normalizeBifrostGatewayURL,
   snapshotCatalog,
@@ -29,6 +30,7 @@ import {
   type AdapterId,
   type ApprovalPolicy,
   DEFAULT_ARCHIVE_RETENTION_DAYS,
+  DEFAULT_BOT_TEAM_MAX_DEPTH,
   FeatureFlagId,
   type FeatureFlags,
   type MessageWhileRunning,
@@ -48,6 +50,7 @@ import {
   type AppSettings,
   type CredentialSummary,
   DEFAULT_WORKTREE_COPY,
+  type FavoriteModel,
   type ModelSummary,
   type ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
@@ -97,6 +100,8 @@ interface StoredSettings {
   credentials: StoredCredential[];
   models: ModelConfig[];
   defaultModelId: string | null;
+  /** Models pinned at the top of the composer picker, with their saved effort and context window defaults. */
+  favoriteModels?: FavoriteModel[];
   /** Absent or null: chosen automatically. */
   smallModelId?: string | null;
   subagentModelId?: string | null;
@@ -138,6 +143,7 @@ interface StoredSettings {
   maxSteps?: number;
   /** Images and PDFs one request to the model may carry; `HARNESS_DEFAULTS.maxImages` when absent. */
   maxImages?: number;
+  botTeamMaxDepth?: number;
   /** The feature flags the user turned on or off; a flag absent here takes the environment's default. */
   featureFlags?: Partial<Record<string, boolean>>;
   /** The picked theme: a user theme's folder name; n8n's own when absent. */
@@ -405,6 +411,20 @@ export class SettingsStore {
     return this.data.defaultModelId;
   }
 
+  /** Models pinned at the top of the composer picker, filtered to models that still exist. */
+  get favoriteModels(): FavoriteModel[] {
+    return (this.data.favoriteModels ?? []).filter(f =>
+      Boolean(this.model(f.modelId)),
+    );
+  }
+
+  /** Saved favorite defaults for a model, when that model is pinned. */
+  favoriteModel(modelId: string | null | undefined): FavoriteModel | undefined {
+    if (!modelId) return undefined;
+
+    return this.favoriteModels.find(f => f.modelId === modelId);
+  }
+
   /** The model the user picked for quick background jobs, if it's still enabled. */
   get smallModel(): ModelConfig | undefined {
     return this.model(this.data.smallModelId);
@@ -499,6 +519,10 @@ export class SettingsStore {
 
   get maxImages(): number {
     return this.data.maxImages ?? HARNESS_DEFAULTS.maxImages;
+  }
+
+  get botTeamMaxDepth(): number {
+    return this.data.botTeamMaxDepth ?? DEFAULT_BOT_TEAM_MAX_DEPTH;
   }
 
   /** Whether a feature still being built is on: the user's choice, else the environment's default, else off. */
@@ -619,7 +643,8 @@ export class SettingsStore {
         !c.gatewayModelIds.includes(m.modelId)
       )
         continue;
-      models.set(m.id, m);
+      const fastMode = modelFastMode(this.catalog, m);
+      models.set(m.id, fastMode ? {...m, fastMode} : m);
     }
 
     for (const c of this.data.credentials) {
@@ -748,6 +773,8 @@ export class SettingsStore {
       this.data.turnHistoryMB = u.turnHistoryMB;
     if (u.maxSteps !== undefined) this.data.maxSteps = u.maxSteps;
     if (u.maxImages !== undefined) this.data.maxImages = u.maxImages;
+    if (u.botTeamMaxDepth !== undefined)
+      this.data.botTeamMaxDepth = u.botTeamMaxDepth;
     if (u.featureFlags)
       this.data.featureFlags = {...this.data.featureFlags, ...u.featureFlags};
 
@@ -789,6 +816,36 @@ export class SettingsStore {
 
     if (u.defaultModelId !== undefined && this.model(u.defaultModelId))
       this.data.defaultModelId = u.defaultModelId;
+
+    if (u.favoriteModels !== undefined) {
+      const seen = new Set<string>();
+      const next: FavoriteModel[] = [];
+
+      for (const fav of u.favoriteModels) {
+        if (seen.has(fav.modelId)) continue;
+        const model = this.model(fav.modelId);
+        if (!model) continue;
+        seen.add(fav.modelId);
+        const effort =
+          fav.effort != null ? validEffort(model.reasoning, fav.effort) : null;
+
+        const contextLimit =
+          fav.contextLimit != null && fav.contextLimit < model.contextWindow
+            ? Math.max(1000, Math.min(fav.contextLimit, model.contextWindow))
+            : null;
+
+        const fast = model.fastMode && fav.fast != null ? fav.fast : null;
+
+        next.push({
+          modelId: fav.modelId,
+          ...(effort !== null ? {effort} : {}),
+          ...(contextLimit !== null ? {contextLimit} : {}),
+          ...(fast !== null ? {fast} : {}),
+        });
+      }
+
+      this.data.favoriteModels = next;
+    }
 
     for (const key of [
       'smallModelId',
@@ -1006,6 +1063,12 @@ export class SettingsStore {
         this.data[field] =
           field === 'defaultModelId' ? (this.models[0]?.id ?? null) : null;
     }
+
+    if (this.data.favoriteModels?.length) {
+      this.data.favoriteModels = this.data.favoriteModels.filter(
+        f => !removed.has(f.modelId) || Boolean(this.model(f.modelId)),
+      );
+    }
   }
 
   private setCredentialKey(id: string, key: string | undefined): void {
@@ -1174,6 +1237,13 @@ export class SettingsStore {
       model.effort = u.effort;
     }
 
+    if (u.fast !== undefined) {
+      if (u.fast && !model.fastMode)
+        throw new Error(`${model.name} doesn't support fast mode.`);
+      if (u.fast) model.fast = true;
+      else delete model.fast;
+    }
+
     if (u.contextLimit !== undefined) {
       if (u.contextLimit === null || u.contextLimit >= model.contextWindow)
         delete model.contextLimit;
@@ -1335,6 +1405,9 @@ export class SettingsStore {
         contextLimit: config.contextLimit ?? null,
         reasoning: config.reasoning,
         effort: validEffort(config.reasoning, config.effort),
+        ...(config.fastMode
+          ? {supportsFast: true, fast: Boolean(config.fast)}
+          : {}),
         credentialId: config.credentialId ?? null,
         price: config.source === 'custom' ? (config.price ?? null) : null,
         keySource: !found ? 'missing' : credential ? 'credential' : 'env',
@@ -1349,6 +1422,7 @@ export class SettingsStore {
       credentials,
       models,
       defaultModelId: this.data.defaultModelId,
+      favoriteModels: this.favoriteModels,
       smallModelId: this.smallModel?.id ?? null,
       subagentModelId: this.subagentModel?.id ?? null,
       subagentAccess: this.subagentAccess,
@@ -1370,6 +1444,7 @@ export class SettingsStore {
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
       maxSteps: this.maxSteps,
       maxImages: this.maxImages,
+      botTeamMaxDepth: this.botTeamMaxDepth,
       featureFlags: this.featureFlags,
       theme: this.theme,
       telemetryEnabled: this.telemetryEnabled,

@@ -9,6 +9,8 @@ interface AdapterOptions {
   baseURL?: string;
   /** Extra HTTP headers sent on every request (e.g. gateway virtual key headers). */
   headers?: Record<string, string>;
+  /** Extra top-level JSON body fields to ensure on every request (e.g. service_tier for gateway-prefixed OpenAI IDs). */
+  extraBody?: Record<string, unknown>;
   /** Google Cloud project and region for Vertex AI Application Default Credentials. */
   project?: string;
   location?: string;

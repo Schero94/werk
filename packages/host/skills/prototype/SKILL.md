@@ -21,7 +21,7 @@ Build each prototype into its own folder in this thread's pages folder, which th
 
 - Render the project's real components with fake data rather than redrawing them, whatever the stack. Work out how this project renders first: read its build config and its entry point.
 - Never redraw existing neighbouring app chrome (fake sidebars, navbars, composers, headers, or phone frames). If a component sits next to another part of the app, import that real part or boot the app shell around it.
-- Keep the frame free of demo scaffolding: no in-page scenario headers, variant tab bars, theme toggles, or raw hex colour tables. Use `pages` on `show_page` for variants, use the project's own theme tokens, and pass `width` when previewing a narrow surface (a sidebar, sheet or card) so it doesn't float in an oversized empty window.
+- Keep the frame free of demo scaffolding: no in-page scenario headers, variant tab bars, theme toggles, or raw hex colour tables. Use `pages: [{file, label, width?}]` on `show_page` for variants, use the project's own theme tokens, and set `width` on each page entry when previewing a narrow surface (a sidebar, sheet or card) so it doesn't float in an oversized empty window.
 - Build with the project's own tools through run_command: its bundler and config, its CSS pipeline (Tailwind, Sass…), Storybook, or plain HTML for a quick mockup. Reuse the config (load it and change only the entry and output) so its aliases, styles and plugins apply. Don't start the app or its dev server; build static files.
 - Wrap components in the same providers the entry sets up (router, store, translations, theme, data client), or boot the whole app. When it has stories (Storybook, Ladle, Histoire), start from those.
 - Fake only what's outside the UI, where the app reaches it: its network calls (answer fetch, XHR and sockets from fixtures in the page), IPC or app globals, env vars, auth. Shape the data like the real thing: from the API's types or spec, the project's test fixtures, or responses read from a running instance.
@@ -34,6 +34,6 @@ Build each prototype into its own folder in this thread's pages folder, which th
 
 ## Showing it
 
-- To compare options, build one page per version, the current one first, and pass them as `pages`, each with a label (and a `width` for something narrower than a window, like a sidebar). The user can choose one, and their pick comes as a message.
+- To compare options, build one page per version, the current one first, and pass them as `pages: [{file, label, width?}]` (e.g. `[{file: "index.html", label: "Current"}, {file: "option-b.html", label: "B: labels", width: 280}]`). The user can choose one, and their pick comes as a message.
 - When you revise a prototype after feedback, show it again with the same group (it defaults to the title). It becomes the next iteration: the chat shows the newest, and the user can flip back to earlier ones.
 - A shown page is a snapshot: rebuilding the folder doesn't change it; show it again.

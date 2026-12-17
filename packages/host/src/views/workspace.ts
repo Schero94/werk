@@ -171,6 +171,7 @@ export async function sessionView(
     threadPolicy: own?.policy ?? null,
     threadNetwork: own?.network ?? null,
     threadEffort: null,
+    threadFast: null,
     threadSubagentModelId: settings.model(own?.subagentModelId)?.id ?? null,
     threadSubagentEffort: own?.subagentEffort ?? null,
     pricing: threadPricing(ctx, threadId),
@@ -196,7 +197,7 @@ export async function sessionView(
   if (!projectId || loadError) return info;
 
   try {
-    const {label, contextWindow, threadContextLimit, effort, sandbox} =
+    const {label, contextWindow, threadContextLimit, effort, fast, sandbox} =
       ctx.runtime(projectId, threadId);
 
     return {
@@ -206,6 +207,7 @@ export async function sessionView(
       threadContextLimit,
       // What it runs at: its own effort, unless its model doesn't offer that level.
       threadEffort: own?.effort ? effort : null,
+      threadFast: own?.fast !== undefined ? fast : null,
       sandbox: sandbox.description,
     };
   } catch (err) {
@@ -227,11 +229,15 @@ export function threadPricing(
   ctx: Pick<AppContext, 'settings' | 'store' | 'catalog'>,
   threadId: string | null,
 ): ModelPricing | null {
-  const model = ctx.settings.modelFor(
-    threadId ? ctx.store.thread(threadId)?.modelId : null,
-  );
+  const thread = threadId ? ctx.store.thread(threadId) : undefined;
+  const model = ctx.settings.modelFor(thread?.modelId ?? null);
+  const fast = model?.fastMode
+    ? thread?.fast !== undefined
+      ? thread.fast
+      : Boolean(model.fast)
+    : false;
 
-  const cost = model && modelPrice(ctx.catalog, model);
+  const cost = model && modelPrice(ctx.catalog, {...model, fast});
 
   return model && cost ? {modelName: model.name, ...cost} : null;
 }

@@ -4,6 +4,7 @@ import {
   FlaskConicalIcon,
   MonitorIcon,
   PlugIcon,
+  SparklesIcon,
   TerminalIcon,
 } from 'lucide-react';
 
@@ -49,7 +50,7 @@ export const SETTINGS_TABS = [
     icon: ShieldIcon,
     blurb: 'Control how n8n Loop works on your behalf.',
     keywords:
-      'approval approve ask first auto permissions sandbox seatbelt network access worktrees subagents steps time limit archive retention',
+      'approval approve ask first auto permissions sandbox seatbelt network access worktrees subagents bots teams hierarchy depth steps time limit archive retention',
   },
   {
     id: 'mcp',
@@ -59,6 +60,15 @@ export const SETTINGS_TABS = [
       'Add connections to give the agent more tools. Workspaces can add their own or turn these off.',
     keywords:
       'connect connections integrations tools servers slack notion linear github sentry jira google drive',
+  },
+  {
+    id: 'skills',
+    label: 'Skills',
+    icon: SparklesIcon,
+    blurb:
+      'Connect Git repositories or local folders to give n8n Loop reusable instructions and workflows.',
+    keywords:
+      'skills plugins marketplace git repo repository folder claude codex cursor instructions workflows',
   },
   {
     id: 'cloud',

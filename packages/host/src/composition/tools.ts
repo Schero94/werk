@@ -78,7 +78,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
     const skillOptions = {
       projectDirs: project.dirs,
+      home: env.globalSkills === false ? null : undefined,
       appDir: env.appSkillsDir,
+      extraSkills: env.extraSkills,
       // A reviewer may read skills but not write learned ones.
       learned: ((learned = reviewer ? undefined : ctx.learnedFor(projectId)) =>
         learned && {store: learned, threadId})(),
@@ -89,11 +91,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             kind:
               scope === 'app'
                 ? 'built-in'
-                : scope === 'learned'
-                  ? 'learned'
-                  : scope === 'mcp'
-                    ? 'mcp'
-                    : 'project',
+                : scope === 'learned' || scope === 'mcp' || scope === 'runner'
+                  ? scope
+                  : 'project',
           }),
         onChanged: (action: 'create' | 'update') =>
           ctx.telemetry.track(
@@ -104,6 +104,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       remote: reviewer
         ? undefined
         : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
+      extraGlobalRoots: () => ctx.skillSources.extraRoots(),
     };
 
     const [mcp, memory] = await Promise.all([
@@ -173,11 +174,14 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       const s = skillOptions;
       const skills = await skillsForSession(
         s.projectDirs,
-        undefined,
+        s.home,
         s.appDir,
         s.learned,
         s.sandbox,
         s.callbacks,
+        undefined,
+        s.extraSkills,
+        s.extraGlobalRoots,
       );
 
       return mergeProviders(subagents, skills, review);
@@ -187,6 +191,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const boardOn = settings.featureFlag('board');
     const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
     const botSettings = botSettingsTools({
+      maxDepth: () => settings.botTeamMaxDepth,
       self: () => ctx.bots.ofThread(threadId),
       bots: () => ctx.bots.all(),
       events: id => ctx.threads.cachedEvents(id),
@@ -257,6 +262,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             }));
         },
         boardOn,
+        () => ctx.bots.all(),
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
@@ -335,31 +341,33 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               }),
             ]
           : []),
-      appTools({
-        mcp: mcpAppTool({service: ctx.mcp, onChanged}),
-        settings: {host: ctx.settingsHost, threadId},
-        worktree: threadWorktreeHost(ctx, threadId),
-        // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
-        // bot's conversation stays in its own place.
-        ...(!ctx.bots.ofThread(threadId) && {
-          project: threadProjectHost(ctx, threadId),
-        }),
-        threads: threadStarterHost(ctx, threadId),
-        ...(!isBot && {
-          bots: botSettings.tools.loop_bots,
-          ...(boardTool && {board: boardTool.tools.loop_board}),
-        }),
-        // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
-        // run while nobody watches, and the thread asks the user itself before anything risky.
-        ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),
-        // Read on each call, so a change applies at once.
-        autoApprove: {
-          worktree: () =>
-            settings.autoWorktrees || Boolean(ctx.bots.ofThread(threadId)),
-          threads: () =>
-            settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
-        },
-      }),
+      env.appTools === false || !ctx.mcpService
+        ? {tools: {}}
+        : appTools({
+            mcp: mcpAppTool({service: ctx.mcpService, onChanged}),
+            settings: {host: ctx.settingsHost, threadId},
+            worktree: threadWorktreeHost(ctx, threadId),
+            // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
+            // bot's conversation stays in its own place.
+            ...(!ctx.bots.ofThread(threadId) && {
+              project: threadProjectHost(ctx, threadId),
+            }),
+            threads: threadStarterHost(ctx, threadId),
+            ...(!isBot && {
+              bots: botSettings.tools.loop_bots,
+              ...(boardTool && {board: boardTool.tools.loop_board}),
+            }),
+            // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
+            // run while nobody watches, and the thread asks the user itself before anything risky.
+            ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),
+            // Read on each call, so a change applies at once.
+            autoApprove: {
+              worktree: () =>
+                settings.autoWorktrees || Boolean(ctx.bots.ofThread(threadId)),
+              threads: () =>
+                settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
+            },
+          }),
       ...(memory ? [memory] : []),
       ...(memory && isPgStorage(ctx.storage)
         ? [

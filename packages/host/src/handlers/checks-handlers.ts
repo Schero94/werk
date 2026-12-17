@@ -11,7 +11,7 @@ import type {Place} from '@n8n-loop/protocol/host-api/inputs';
 import type {Placement} from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import type {Handlers} from '../dispatcher';
+import {type Handlers, ProjectNotFoundError} from '../dispatcher';
 import {currentBranch, defaultBranch, git, isRepo} from '../git/git';
 import {sandboxMounts} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
@@ -97,7 +97,7 @@ export function checksHandlers(ctx: AppContext): ChecksHandlers {
 
   function project(id: string): StoredProject {
     const p = store.project(id);
-    if (!p) throw new Error('Project not found.');
+    if (!p) throw new ProjectNotFoundError();
 
     return p;
   }

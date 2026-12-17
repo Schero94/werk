@@ -1,1 +1,1 @@
-export {useSkills} from './use-skills';
+export {notifySkillsChanged, useSkills} from './use-skills';

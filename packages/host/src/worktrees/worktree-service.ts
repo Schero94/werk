@@ -13,7 +13,7 @@ import type {
 } from '@n8n-loop/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
-import type {Handlers} from '../dispatcher';
+import {type Handlers, ProjectNotFoundError} from '../dispatcher';
 import {requireDesktop} from '../env';
 import {
   branchPr,
@@ -122,7 +122,7 @@ export function worktreePlaces(ctx: AppContext) {
 
   function project(id: string): StoredProject {
     const p = store.project(id);
-    if (!p) throw new Error('Project not found.');
+    if (!p) throw new ProjectNotFoundError();
 
     return p;
   }

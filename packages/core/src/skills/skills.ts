@@ -32,22 +32,28 @@ const LEARNED_SKILLS_LABEL = 'Learned by n8n Loop';
  */
 export function skillRoots(
   projectDirs: readonly string[],
-  home = os.homedir(),
+  home: string | null = os.homedir(),
   appDir?: string,
   learnedDir?: string,
   sandbox?: Pick<Sandbox, 'mounts' | 'readDir' | 'readFile'>,
+  extraGlobalRoots?: readonly SkillRoot[],
 ): SkillRoot[] {
   const tilde = (p: string) =>
-    p === home || p.startsWith(home + path.sep)
+    home !== null && (p === home || p.startsWith(home + path.sep))
       ? `~${p.slice(home.length)}`
       : p;
 
-  const global = path.join(home, SKILL_FOLDER);
+  const globalDir = path.join(home ?? os.homedir(), SKILL_FOLDER);
   const roots: SkillRoot[] = [
     ...(appDir
       ? [{dir: appDir, scope: 'app' as const, label: APP_SKILLS_LABEL}]
       : []),
-    {dir: global, scope: 'global', label: tilde(global)},
+    ...(home !== null
+      ? [
+          {dir: globalDir, scope: 'global' as const, label: tilde(globalDir)},
+          ...(extraGlobalRoots ?? []),
+        ]
+      : []),
     ...(learnedDir
       ? [
           {
@@ -76,8 +82,9 @@ export function skillRoots(
 
   for (const project of projectDirs) {
     const dir = path.join(project, SKILL_FOLDER);
-    // A project folder that is the home folder would list the global skills again.
-    if (dir === global) continue;
+    // A project folder that is the home folder would list the global skills again,
+    // or load them as project skills when home skills are disabled.
+    if (dir === globalDir) continue;
     const label =
       projectDirs.length > 1
         ? path.join(path.basename(project), SKILL_FOLDER)

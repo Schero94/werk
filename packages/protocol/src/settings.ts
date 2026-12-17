@@ -102,6 +102,10 @@ export const ModelSummary = z.object({
   reasoning: ModelReasoning.nullable(),
   /** The chosen level, or null when the model has no reasoning control. */
   effort: z.string().nullable(),
+  /** True when models.dev lists a fast / priority mode for this model. */
+  supportsFast: z.boolean().optional(),
+  /** Whether fast mode is enabled for this model by default. */
+  fast: z.boolean().optional(),
   /** The credential this model connects with, or null when none is chosen. */
   credentialId: z.string().nullable(),
   /** Custom models: the price the user entered, or null when none was. Catalog models are priced from models.dev. */
@@ -213,6 +217,20 @@ export type StartThreadsIn = z.infer<typeof StartThreadsIn>;
 export const FeatureFlags = z.record(FeatureFlagId, z.boolean());
 export type FeatureFlags = z.infer<typeof FeatureFlags>;
 
+/** A model pinned at the top of the composer's model picker, with its own default effort and context window. */
+export const FavoriteModel = z.strictObject({
+  modelId: z.string().min(1).max(200),
+  effort: z.string().min(1).max(64).nullable().optional(),
+  contextLimit: z.number().int().min(1000).nullable().optional(),
+  fast: z.boolean().nullable().optional(),
+});
+export type FavoriteModel = z.infer<typeof FavoriteModel>;
+
+/** Default maximum number of levels in a bot team hierarchy (4 levels: depth 0 to 3). */
+export const DEFAULT_BOT_TEAM_MAX_DEPTH = 4;
+export const MIN_BOT_TEAM_MAX_DEPTH = 1;
+export const MAX_BOT_TEAM_MAX_DEPTH = 10;
+
 /** Rokura's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
@@ -225,6 +243,8 @@ export const SettingsView = z.object({
   models: z.array(ModelSummary),
   /** The model new threads start with: whichever was picked last. */
   defaultModelId: z.string().nullable(),
+  /** Models pinned at the top of the composer picker, with their saved effort and context window defaults. */
+  favoriteModels: z.array(FavoriteModel),
   /** The model for quick background jobs such as titling threads; null picks the thread provider's small model. */
   smallModelId: z.string().nullable(),
   /** The model subagents run on; null runs them on the thread's own model. */
@@ -276,6 +296,8 @@ export const SettingsView = z.object({
   maxSteps: z.number(),
   /** The most images and PDFs one request to the model carries; older ones are swapped for a note. */
   maxImages: z.number(),
+  /** The most levels deep a bot team hierarchy can nest (e.g. 4 = top-level + 3 nested levels). */
+  botTeamMaxDepth: z.number(),
   /** Which features still being built are on. */
   featureFlags: FeatureFlags,
   /** The app's theme: `n8n`, or the folder name of one of the user's themes in `~/.n8n-loop/themes`. */
@@ -357,6 +379,8 @@ export const ContextLimit = z.number().int().min(1000).max(100_000_000);
 
 export const ModelUpdate = z.strictObject({
   effort: text(40).optional(),
+  /** Enables or disables fast mode for this model (when supported by models.dev). */
+  fast: z.boolean().optional(),
   /** Caps the context window threads on this model use; null lifts the cap. Can't exceed the model's window. */
   contextLimit: ContextLimit.nullable().optional(),
   /** The credential to connect with; null disconnects it. */
@@ -387,6 +411,7 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     modelId: Id,
     threadId: Id.optional(),
     effort: text(40).optional(),
+    fast: z.boolean().optional(),
   }),
   /** Caps the thread's context window below its model's setting; null goes back to the model's. */
   z.object({
@@ -419,6 +444,7 @@ export const SettingsRequest = z.discriminatedUnion('type', [
     policy: ApprovalPolicy.optional(),
     network: NetworkAccess.optional(),
     effort: text(40).optional(),
+    fast: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('settings.addModels'),

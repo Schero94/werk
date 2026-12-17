@@ -52,6 +52,7 @@ import {
   useBotProjectIds,
   useBots,
 } from '@/features/bots';
+import {computeBotWaitingMap} from '@/features/bots/bot-tree';
 import {BrowserPeek} from '@/features/browser/browser-peek';
 import {isBrowserTabId} from '@/features/browser/browser-tabs';
 import {
@@ -173,7 +174,12 @@ import {
   openExport,
   openImport,
 } from '@/features/thread-bundle';
-import {TodosNav, type TodosView, useTodos} from '@/features/todos';
+import {
+  TodoRightSidebar,
+  TodosNav,
+  type TodosView,
+  useTodos,
+} from '@/features/todos';
 import {awaitingUser, BotPeersContext, JobBar} from '@/features/transcript';
 import {KeyErrorCard} from '@/features/transcript/key-error-card';
 import {KeyFixContext} from '@/features/transcript/key-fix';
@@ -373,9 +379,7 @@ export function App() {
     'rokura.memoryView',
     'scope:user',
     (v): v is MemoryView =>
-      v === 'pending' ||
-      v === 'thread' ||
-      (typeof v === 'string' && v.startsWith('scope:')),
+      v === 'pending' || (typeof v === 'string' && v.startsWith('scope:')),
   );
 
   const [contextOpen, setContextOpen] = useState(false);
@@ -577,6 +581,11 @@ export function App() {
   const {worktreeId: placeWorktreeId, placement, cloudThread} = where;
   // What the rail picked for the project column: Home, or a project.
   const botsView = useBots();
+  const botWaitingMap = useMemo(
+    () => computeBotWaitingMap(botsView?.bots ?? [], workspace?.threads ?? []),
+    [botsView?.bots, workspace?.threads],
+  );
+
   const allBotPeers = useMemo(() => botPeers(botsView), [botsView]);
   const botProjectIds = useBotProjectIds(botsView);
   const draftPlace = useMemo(
@@ -651,10 +660,13 @@ export function App() {
     [workspace, botsView?.bots, mentionApps],
   );
 
+  const projectId = session?.projectId ?? null;
+  const currentProject = workspace?.projects.find(p => p.id === projectId);
+
   // The skills the open thread's agent sees: in a worktree, the project's skills folders are the worktree's copies.
   const {view: skillsView} = useSkills(
-    session?.projectId ?? null,
-    placeWorktreeId,
+    currentProject?.id ?? null,
+    currentProject ? placeWorktreeId : null,
   );
 
   const usage = useUsage(workspace, showUsage);
@@ -666,7 +678,6 @@ export function App() {
   const memory = useMemory({
     projects: memoryProjects,
     projectId: session?.projectId ?? null,
-    threadId: session?.threadId ?? null,
     active: showingMemory,
   });
 
@@ -715,8 +726,6 @@ export function App() {
   // so files can be browsed before the first message.
   const explorerKey = threadId ?? blankKey;
   const conflicts = where.conflicts;
-  const projectId = session?.projectId ?? null;
-  const currentProject = workspace?.projects.find(p => p.id === projectId);
   const place: Place | null = currentProject ? where.place : null;
 
   // Nothing on this computer (files, terminals, ports) belongs to a thread or checkout in the cloud.
@@ -1839,8 +1848,17 @@ export function App() {
     ? botsView?.requests?.[openBotOf.id]
     : undefined;
 
+  const selectedTodo =
+    showingTodos && todos.selectedId
+      ? (todos.snapshot?.tasks.find(t => t.id === todos.selectedId) ?? null)
+      : null;
+
+  const todoPanelAllowed = showingTodos && Boolean(selectedTodo);
+
   const rightOpen =
-    (panelOpen && panelAllowed) || (requestsOpen && requestsAllowed);
+    (panelOpen && panelAllowed) ||
+    (requestsOpen && requestsAllowed) ||
+    (todos.inspectorOpen && todoPanelAllowed);
 
   // A thread a bot started works in the bot's place, whose own folder is named by the bot's id on disk: it reads as the
   // bot's name instead. Folders the bot was given to work in keep theirs.
@@ -1934,10 +1952,19 @@ export function App() {
   const todosLabel =
     todos.view === 'today'
       ? 'Today'
-      : todos.view === 'all'
-        ? 'All tasks'
-        : (todos.snapshot?.sources.find(s => `source:${s.id}` === todos.view)
-            ?.label ?? 'Tasks');
+      : todos.view === 'tomorrow'
+        ? 'Tomorrow'
+        : todos.view === 'week'
+          ? 'This week'
+          : todos.view === 'last-week'
+            ? 'Last week'
+            : todos.view === 'nodate'
+              ? 'No date'
+              : todos.view === 'all'
+                ? 'All tasks'
+                : (todos.snapshot?.sources.find(
+                    s => `source:${s.id}` === todos.view,
+                  )?.label ?? 'Tasks');
 
   const openMemory = () => {
     if (!showingMemory)
@@ -1952,10 +1979,8 @@ export function App() {
   const memoryLabel =
     memoryView === 'pending'
       ? 'Overview'
-      : memoryView === 'thread'
-        ? 'This thread'
-        : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
-          'You');
+      : (memory.places.find(p => `scope:${p.key}` === memoryView)?.name ??
+        'You');
 
   const railNav = showingScratchpad
     ? {
@@ -2060,6 +2085,7 @@ export function App() {
     });
 
   const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
+  const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
 
   /** Opens the conflicts page for a checkout, going to it first (as it was left) if it isn't in view. */
   const openConflicts = (target: Place) => {
@@ -3504,6 +3530,7 @@ export function App() {
                   onMemoryView={setMemoryView}
                   usage={usage}
                   bots={botsView}
+                  botWaitingMap={botWaitingMap}
                   queued={queued}
                   hub={hubPage}
                   mcpIcons={mcpIcons}
@@ -3812,7 +3839,9 @@ export function App() {
                       ? () => setPanelOpen(open => !open)
                       : requestsAllowed
                         ? () => setRequestsOpen(open => !open)
-                        : undefined
+                        : todoPanelAllowed
+                          ? () => todos.setInspectorOpen(open => !open)
+                          : undefined
                   }
                 >
                   <Titlebar
@@ -3988,6 +4017,8 @@ export function App() {
                         <BotsSection
                           bots={botsView?.bots ?? []}
                           threads={botThreads}
+                          maxDepth={settings.botTeamMaxDepth}
+                          waitingMap={botWaitingMap}
                           activeBotId={pickedBot?.id ?? null}
                           onSelectBot={openBot}
                           onNewBot={draft =>
@@ -4014,8 +4045,10 @@ export function App() {
                         showingTodos ? <TodosNav todos={todos} /> : null
                       }
                       railNav={railNav}
+                      onCloseRail={closeRail}
                       projectTab={editingProject ? projectTab : null}
                       projectName={editingProject?.name ?? ''}
+                      projectIcon={editingProject?.icon}
                       onProjectTab={selectProjectTab}
                       onCloseProject={closeProject}
                       usage={
@@ -4144,6 +4177,55 @@ export function App() {
                         </div>
                       </PanelAside>
                     )}
+                    {todos.inspectorOpen &&
+                      todoPanelAllowed &&
+                      selectedTodo && (
+                        <PanelAside
+                          dock={panelDock}
+                          size={{
+                            ...panelSize,
+                            width: Math.max(panelSize.width, 320),
+                          }}
+                        >
+                          <TodoRightSidebar
+                            task={selectedTodo}
+                            capabilities={
+                              todos.snapshot?.sources.find(
+                                s => s.id === selectedTodo.source,
+                              )?.capabilities
+                            }
+                            projects={listedWorkspace.projects}
+                            onUpdate={async patch => {
+                              await todos.update({
+                                id: selectedTodo.id,
+                                ...patch,
+                              });
+                            }}
+                            onDelete={async () => {
+                              await todos.remove(selectedTodo.id);
+                              todos.selectTask(null, false);
+                            }}
+                            onRunInLoop={async projectId => {
+                              await todos.runInLoop(
+                                selectedTodo.id,
+                                projectId ??
+                                  project?.id ??
+                                  listedWorkspace.projects[0]?.id,
+                              );
+                            }}
+                            onMoveThread={async projectId => {
+                              await todos.moveThread(
+                                selectedTodo.id,
+                                projectId,
+                              );
+                            }}
+                            onOpenThread={id => {
+                              dispatch({type: 'uncover', kind: 'rail'});
+                              void host.openThread(id);
+                            }}
+                          />
+                        </PanelAside>
+                      )}
                     {panelOpen && panelAllowed && (
                       <RightPanel
                         tab={activePanelTab}

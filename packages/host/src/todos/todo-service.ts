@@ -297,6 +297,10 @@ export class TodoService {
       dismissed: Boolean(overlay.dismissed),
       plannedFor,
       remoteDue: rec.remoteDue ?? null,
+      assignee: rec.assignee ?? null,
+      priority: rec.priority ?? null,
+      team: rec.team ?? null,
+      ...(rec.labels?.length ? {labels: rec.labels} : {}),
       projectId: thread ? thread.projectId : (overlay.projectId ?? null),
       checklist: overlay.checklist ?? [],
       linkedThreadId: thread ? thread.id : null,
@@ -307,13 +311,23 @@ export class TodoService {
     };
   }
 
+  private requireMcp() {
+    if (!this.ctx.mcpService)
+      throw new Error('MCP management is disabled for this host.');
+
+    return this.ctx.mcpService;
+  }
+
   private buildSourceStatuses(): TodoSourceStatus[] {
     return ALL_SOURCE_IDS.map(id => {
       const meta = SOURCE_META[id];
       const config = this.sourceConfig(id);
       const adapter = TODO_ADAPTERS[id];
       const rt = this.runtime.get(id);
-      const liveState = adapter.connectionState(this.ctx.mcp, config);
+      const liveState = this.ctx.mcpService
+        ? adapter.connectionState(this.ctx.mcpService, config)
+        : 'disconnected';
+
       const connectionState =
         rt?.connectionState === 'error' && liveState === 'connected'
           ? 'error'
@@ -424,7 +438,9 @@ export class TodoService {
       if (id === 'local') return false;
       const cfg = this.sourceConfig(id);
       if (!cfg.enabled) return false;
-      const state = TODO_ADAPTERS[id].connectionState(this.ctx.mcp, cfg);
+      const state = this.ctx.mcpService
+        ? TODO_ADAPTERS[id].connectionState(this.ctx.mcpService, cfg)
+        : 'disconnected';
 
       return state === 'connected';
     });
@@ -451,7 +467,9 @@ export class TodoService {
           if (id === 'local') return;
           const config = this.sourceConfig(id);
           const adapter = TODO_ADAPTERS[id];
-          const liveState = adapter.connectionState(this.ctx.mcp, config);
+          const liveState = this.ctx.mcpService
+            ? adapter.connectionState(this.ctx.mcpService, config)
+            : 'disconnected';
 
           if (liveState !== 'connected') {
             this.runtime.set(id, {
@@ -462,7 +480,7 @@ export class TodoService {
             return;
           }
 
-          const res = await adapter.sync(this.ctx.mcp, config);
+          const res = await adapter.sync(this.requireMcp(), config);
           const now = Date.now();
           this.runtime.set(id, {
             connectionState: res.connectionState,
@@ -533,7 +551,7 @@ export class TodoService {
         throw new Error(`${meta.label} does not support creating tasks.`);
       }
 
-      const remoteRec = await adapter.create(this.ctx.mcp, config, {
+      const remoteRec = await adapter.create(this.requireMcp(), config, {
         title: input.title,
         notes: input.notes,
         plannedFor: input.plannedFor ?? null,
@@ -635,13 +653,18 @@ export class TodoService {
       const config = this.sourceConfig(parsed.source);
 
       if (adapter.update) {
-        const remotePatch = await adapter.update(this.ctx.mcp, config, rec, {
-          title: input.title,
-          notes: input.notes,
-          completed: input.completed,
-          statusId: input.statusId,
-          plannedFor: caps.syncsWhen ? input.plannedFor : undefined,
-        });
+        const remotePatch = await adapter.update(
+          this.requireMcp(),
+          config,
+          rec,
+          {
+            title: input.title,
+            notes: input.notes,
+            completed: input.completed,
+            statusId: input.statusId,
+            plannedFor: caps.syncsWhen ? input.plannedFor : undefined,
+          },
+        );
 
         if (remotePatch) {
           Object.assign(rec, remotePatch);
@@ -697,7 +720,11 @@ export class TodoService {
     const adapter = TODO_ADAPTERS[parsed.source];
 
     if (adapter.remove) {
-      await adapter.remove(this.ctx.mcp, this.sourceConfig(parsed.source), rec);
+      await adapter.remove(
+        this.requireMcp(),
+        this.sourceConfig(parsed.source),
+        rec,
+      );
     }
 
     cache.splice(idx, 1);
@@ -925,7 +952,7 @@ export class TodoService {
     }
 
     return adapter.postComment(
-      this.ctx.mcp,
+      this.requireMcp(),
       this.sourceConfig(parsed.source),
       rec,
       body,

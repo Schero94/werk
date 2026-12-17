@@ -25,9 +25,15 @@ import {
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
   SettingsRequest,
+  AddSkillSourceInput,
+  InspectSkillRepoInput,
+  type InspectSkillRepoResult,
   SkillOpen,
+  type SkillSourcesView,
   SkillsQuery,
   type SkillsView,
+  UpdateSkillSourceInput,
+  type UsageRecord,
 } from '../index.ts';
 import {
   type AgentSession,
@@ -339,6 +345,8 @@ export const invokes = {
   saveThreadExport: returns<string | null>()(
     z.tuple([Id, z.string().max(10_000)]),
   ),
+  /** Returns the redacted `.loopthread` zip bytes for a prepared export token. */
+  readThreadExport: returns<Uint8Array>()(z.tuple([Id])),
   discardThreadExport: returns()(z.tuple([Id])),
   /** Asks for a `.loopthread` file and reads it, holding it to import by the preview's token; null when they cancel. */
   openThreadImport: returns<ThreadImportPreview | null>()(none),
@@ -403,6 +411,10 @@ export const invokes = {
   saveBot: returns<Bot>()(z.tuple([Id.nullable(), BotInput])),
   /** Deletes a bot, its folder and its conversation. */
   deleteBot: returns()(z.tuple([Id])),
+  /** Move to a flat index, or a sibling index under parentId (null for top-level). */
+  moveBot: returns()(
+    z.tuple([Id, z.number().int().min(0), Id.nullable().optional()]),
+  ),
   /** Mutes or unmutes a bot's notifications (banners and finish chimes). */
   muteBot: returns()(z.tuple([Id, z.boolean()])),
   /** Sends a bot's routine now, whatever its schedule. Throws while the bot is busy. */
@@ -725,6 +737,21 @@ export const invokes = {
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
+  skillSources: returns<SkillSourcesView>()(none),
+  inspectSkillRepo: returns<InspectSkillRepoResult>()(
+    z.tuple([InspectSkillRepoInput]),
+  ),
+  addSkillSource: returns<SkillSourcesView>()(z.tuple([AddSkillSourceInput])),
+  updateSkillSource: returns<SkillSourcesView>()(
+    z.tuple([UpdateSkillSourceInput]),
+  ),
+  removeSkillSource: returns<SkillSourcesView>()(z.tuple([z.string().min(1)])),
+  syncSkillSource: returns<SkillSourcesView>()(
+    z.tuple([z.string().min(1).optional()]),
+  ),
+  dismissDetectedSkillSource: returns<SkillSourcesView>()(
+    z.tuple([z.string().min(1)]),
+  ),
   /** Themes the user added: each folder in `~/.n8n-loop/themes` with a `theme.css`, by name. Read-only. */
   themes: returns<UserTheme[]>()(none),
   /** Shows the themes folder in Finder, making it with an example theme the first time. */
@@ -1275,7 +1302,7 @@ export interface Pushes {
   /** Streamed output or completion of an ephemeral `/btw` side question on a thread. */
   btwEvent: BtwEvent;
   /** A model call for a thread was recorded in the usage ledger: what the thread has cost so far. */
-  threadSpendChanged: ThreadSpend;
+  threadSpendChanged: ThreadSpend & {call?: UsageRecord};
   /** The host changed a thread's review: an agent review started, found something, or ended. */
   reviewChanged: {threadId: string; review: ReviewState};
   /** A queued git job ran (or failed): its result, to show like any git action's. */

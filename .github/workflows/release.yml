@@ -1,68 +1,185 @@
 name: Release
 
-# Push a tag like v0.1.0 (or run manually) to build installers for macOS, Windows and Linux
-# and attach them to a draft GitHub release.
+# Manually trigger a patch release of the cloud server (GCP Cloud Run) and signed/notarized
+# macOS desktop app + CLI tarball (published to riqwan/loop-releases), then commit the
+# version bump back to main.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      target:
+        description: What to release (always bumps patch version)
+        type: choice
+        default: all
+        options:
+          - all
+          - cloud
+          - mac
 
 permissions:
-  contents: write
+  contents: read
+
+# Serialize releases so concurrent triggers never race on the same patch version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            builder_flag: --mac
-          - os: windows-latest
-            builder_flag: --win
-          - os: ubuntu-latest
-            builder_flag: --linux
-    runs-on: ${{ matrix.os }}
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      previous_version: ${{ steps.version.outputs.previous_version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @n8n-loop/desktop run build
-        env:
-          N8N_LOOP_RELEASE_BUILD: '1'
-      - name: Upload PostHog source maps
+          persist-credentials: false
+      - name: Resolve next patch version
+        id: version
         shell: bash
         env:
-          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
-          POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_CLI_PROJECT_ID || '393382' }}
-          POSTHOG_CLI_HOST: ${{ vars.POSTHOG_CLI_HOST || 'https://eu.posthog.com' }}
+          TARGET: ${{ inputs.target || 'all' }}
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
-          if [ -z "$POSTHOG_CLI_API_KEY" ]; then
-            echo "POSTHOG_CLI_API_KEY not set; skipping source map upload."
-            exit 0
+          set -euo pipefail
+          PREV=$(node -p "require('./apps/desktop/package.json').version")
+          NEXT=$(node -e "const [a,b,c] = process.argv[1].split('.').map(Number); console.log(`${a}.${b}.${c + 1}`);" "$PREV")
+          echo "previous_version=$PREV" >> "$GITHUB_OUTPUT"
+          echo "version=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "Releasing $PREV -> $NEXT (target: $TARGET)"
+
+          if [[ "$TARGET" != "cloud" ]]; then
+            if [[ -z "${GH_TOKEN:-}" ]]; then
+              echo "::error::Missing required secret RELEASES_REPO_TOKEN (GitHub PAT with Contents: Read and write on riqwan/loop-releases)."
+              exit 1
+            fi
+            if gh release view "v$NEXT" --repo riqwan/loop-releases >/dev/null 2>&1; then
+              echo "::error::v$NEXT is already released on riqwan/loop-releases."
+              exit 1
+            fi
           fi
-          VERSION=$(node -p "require('./apps/desktop/package.json').version")
-          for dir in apps/desktop/out/main apps/desktop/out/renderer; do
-            pnpm --filter @n8n-loop/desktop exec posthog-cli --host "$POSTHOG_CLI_HOST" sourcemap inject -d "$dir" --release-name n8n-loop --release-version "$VERSION"
-            pnpm --filter @n8n-loop/desktop exec posthog-cli --host "$POSTHOG_CLI_HOST" sourcemap upload -d "$dir" --release-name n8n-loop --release-version "$VERSION" --delete-after
-          done
-      - run: pnpm --filter @n8n-loop/desktop exec electron-builder ${{ matrix.builder_flag }}
+
+  cloud:
+    needs: prepare
+    if: ${{ (inputs.target || 'all') != 'mac' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set release version in apps/desktop/package.json
         env:
-          # macOS signing + notarization. Without these secrets the mac build is unsigned.
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const p = 'apps/desktop/package.json';
+            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            pkg.version = process.env.VERSION;
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+          "
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT }}
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build and deploy cloud server
+        run: node apps/server/scripts/release-cloud.mjs "${{ needs.prepare.outputs.version }}"
+
+  mac:
+    needs: prepare
+    if: ${{ (inputs.target || 'all') != 'cloud' }}
+    runs-on: blacksmith-6vcpu-macos-26
+    steps:
+      - name: Verify signing and release secrets
+        shell: bash
+        env:
+          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in MAC_CERTIFICATE_P12_BASE64 MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID RELEASES_REPO_TOKEN; do
+            if [[ -z "${!name:-}" ]]; then
+              missing+=("$name")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing required GitHub Actions secrets: ${missing[*]}"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Build, sign, notarize, and publish macOS release
+        env:
+          LOOP_PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 != '' }}
-      - uses: softprops/action-gh-release@v2
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
+          POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_CLI_PROJECT_ID || '393382' }}
+          POSTHOG_CLI_HOST: ${{ vars.POSTHOG_CLI_HOST || 'https://eu.posthog.com' }}
+        run: node apps/desktop/scripts/release-mac.mjs "${{ needs.prepare.outputs.version }}"
+
+  commit-version:
+    needs: [prepare, cloud, mac]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      needs.prepare.result == 'success' &&
+      !contains(fromJSON('["failure","cancelled"]'), needs.cloud.result) &&
+      !contains(fromJSON('["failure","cancelled"]'), needs.mac.result)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          draft: true
-          files: |
-            apps/desktop/dist/*.dmg
-            apps/desktop/dist/*.exe
-            apps/desktop/dist/*.AppImage
+          ref: main
+      - name: Commit and push version bump
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          node -e "
+            const fs = require('node:fs');
+            const p = 'apps/desktop/package.json';
+            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            pkg.version = process.env.VERSION;
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+          "
+
+          git add apps/desktop/package.json
+          if git diff --cached --quiet; then
+            echo "apps/desktop/package.json already at $VERSION."
+            exit 0
+          fi
+
+          git commit -m "chore: release v$VERSION [skip ci]"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push failed (attempt $attempt); rebasing on origin/main..."
+            git pull --rebase origin main
+          done
+          exit 1

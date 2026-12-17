@@ -47,6 +47,16 @@ export interface ReasoningControl {
   budgets?: number[];
 }
 
+/** An alternate execution mode from models.dev (e.g. `fast` or `priority`), with its own pricing and wire payload. */
+export interface ModelMode {
+  /** USD per million tokens when this mode is active. */
+  cost?: ModelPrice;
+  /** Extra top-level request body fields (e.g. `{service_tier: 'priority'}` or `{speed: 'fast'}`). */
+  body?: Record<string, unknown>;
+  /** Extra HTTP headers (e.g. `{'anthropic-beta': 'fast-mode-2026-02-01'}`). */
+  headers?: Record<string, string>;
+}
+
 export interface CatalogModel {
   id: string;
   name: string;
@@ -58,6 +68,8 @@ export interface CatalogModel {
   reasoning: ReasoningControl | null;
   /** USD per million tokens. Cache prices are absent when the catalog doesn't list them. */
   cost?: ModelPrice;
+  /** Fast / priority mode from models.dev `experimental.modes`, when the model advertises one. */
+  fastMode?: ModelMode;
   releaseDate: string;
   /** What the model reads besides text, e.g. "image" or "pdf". Empty when unknown. */
   input: string[];
@@ -155,6 +167,14 @@ export function validEffort(
     : defaultEffort(reasoning);
 }
 
+interface RawMode {
+  cost?: RawModel['cost'];
+  provider?: {
+    body?: Record<string, unknown>;
+    headers?: Record<string, unknown>;
+  };
+}
+
 interface RawModel {
   id?: string;
   name?: string;
@@ -169,6 +189,9 @@ interface RawModel {
   cost?: RawRates & {
     context_over_200k?: RawRates;
     tiers?: (RawRates & {tier?: {type?: string; size?: number}})[];
+  };
+  experimental?: {
+    modes?: Record<string, RawMode>;
   };
 }
 
@@ -237,6 +260,39 @@ export function parsePrice(raw: RawModel['cost']): ModelPrice | undefined {
     input: base.input,
     output: base.output,
     ...(tiers.length > 0 ? {tiers} : {}),
+  };
+}
+
+function parseMode(raw: RawMode | undefined): ModelMode | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const cost = parsePrice(raw.cost);
+  const rawBody = raw.provider?.body;
+  const body =
+    rawBody && typeof rawBody === 'object' && !Array.isArray(rawBody)
+      ? {...rawBody}
+      : undefined;
+
+  const rawHeaders = raw.provider?.headers;
+  let headers: Record<string, string> | undefined;
+
+  if (
+    rawHeaders &&
+    typeof rawHeaders === 'object' &&
+    !Array.isArray(rawHeaders)
+  ) {
+    const entries = Object.entries(rawHeaders).filter(
+      (e): e is [string, string] => typeof e[1] === 'string',
+    );
+
+    if (entries.length > 0) headers = Object.fromEntries(entries);
+  }
+
+  if (!body && !headers) return undefined;
+
+  return {
+    ...(cost ? {cost} : {}),
+    ...(body ? {body} : {}),
+    ...(headers ? {headers} : {}),
   };
 }
 
@@ -373,6 +429,9 @@ export function parseCatalog(raw: unknown): Catalog {
         (family && labs.get(family)) || (isLab(key) ? key : undefined);
 
       const cost = parsePrice(m.cost);
+      const fastMode = parseMode(
+        m.experimental?.modes?.fast ?? m.experimental?.modes?.priority,
+      );
 
       models.push({
         id,
@@ -386,6 +445,7 @@ export function parseCatalog(raw: unknown): Catalog {
           maxOutput,
         ),
         cost,
+        ...(fastMode ? {fastMode} : {}),
         releaseDate: str(m.release_date) ?? '',
         input: strings(m.modalities?.input).filter(i => i !== 'text'),
         ...(lab ? {lab} : {}),
@@ -439,7 +499,7 @@ export interface LoadCatalogOptions {
 const TRIMMED = 'rokura:parsed';
 
 /** Bump when parseCatalog changes what it keeps, so caches parsed the old way are refreshed. */
-const PARSE_VERSION = 4;
+const PARSE_VERSION = 5;
 
 export async function loadCatalog(
   opts: LoadCatalogOptions = {},

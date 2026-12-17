@@ -18,6 +18,7 @@ import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
+import {ProjectNotFoundError} from '../dispatcher';
 import {dropSnapshot} from '../git/snapshot';
 import {type StoredWorktree, sandboxMounts} from '../sources';
 import type {JournalEntry} from '../threads/thread-recovery';
@@ -241,7 +242,7 @@ export class WorkspaceStore {
     worktreeId: string | null;
   }): {name: string; path: string}[] {
     const project = this.project(place.projectId);
-    if (!project) throw new Error('Project not found.');
+    if (!project) throw new ProjectNotFoundError();
     const worktree = place.worktreeId
       ? project.worktrees?.find(w => w.id === place.worktreeId)
       : undefined;

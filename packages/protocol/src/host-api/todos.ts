@@ -84,6 +84,10 @@ export interface TodoItem {
   /** 'today' | 'tomorrow' | YYYY-MM-DD | null */
   plannedFor: string | null;
   remoteDue?: string | null;
+  assignee?: string | null;
+  priority?: string | null;
+  team?: string | null;
+  labels?: string[];
   projectId?: string | null;
   checklist: TodoChecklistItem[];
   linkedThreadId?: string | null;

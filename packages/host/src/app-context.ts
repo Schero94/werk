@@ -12,11 +12,13 @@ import {
 } from '@n8n-loop/core';
 import {
   DocumentMcpConfig,
+  emptyMcpRuntime,
   globalMcpFile,
   type McpConfigStore,
   type McpDocument,
   type McpProject,
   McpRegistry,
+  type McpRuntime,
   McpService,
   parseMcpFile,
 } from '@n8n-loop/mcp';
@@ -75,9 +77,11 @@ import {
   projectMemoryScopes,
 } from './memory/long-term-memory';
 import type {SkillWatch} from './memory/skill-watch';
+import {modelPrice} from './model-price';
 import {resolveRuntime} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
+import {SkillSourcesService} from './skills/skill-sources';
 import {sandboxMounts, type StoredWorktree} from './sources';
 import {ScratchpadStore} from './stores/scratchpad-store';
 import type {SettingsStore} from './stores/settings-store';
@@ -136,8 +140,10 @@ export class AppContext {
   catalog: Catalog = snapshotCatalog();
   /** In-flight catalog refresh, shared by concurrent callers. */
   private catalogRefresh: Promise<Catalog> | null = null;
-  /** Whether this host is allowed to fetch models.dev (tests disable it to stay offline). */
-  catalogFetchEnabled = true;
+  /** Whether this host refreshes models.dev in the background, on-demand for unpriced models, or never. */
+  catalogPolicy: 'background' | 'on-demand' | 'offline' = 'background';
+  /** Tracks whether an on-demand catalog lookup has already run in this host. */
+  private catalogOnDemandDone = false;
   readonly threads: ThreadRegistry;
   /** A workspace push for a status change is already on its way. */
   private statusPushPending = false;
@@ -149,8 +155,10 @@ export class AppContext {
   readonly gitQueue: GitQueue;
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
   readonly gitLocks = new GitLocks();
-  /** One for the app, so a global server runs once for every project. */
-  readonly mcp: McpService;
+  /** Session and lifecycle MCP runtime: either the managed `McpService`, an injected runtime, or an empty runtime. */
+  readonly mcp: McpRuntime;
+  /** Managed MCP service for desktop/host config mutations; absent when `env.mcp` overrides MCP. */
+  readonly mcpService?: McpService;
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
   /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
@@ -165,6 +173,8 @@ export class AppContext {
   readonly dreamer!: Dreamer;
   /** Skills the agent learned for each project, kept in the data folder rather than the repository. */
   readonly learnedSkills!: SkillStores;
+  /** External skill sources (git repositories and local folders) configured by the user. */
+  readonly skillSources: SkillSourcesService;
   /** Records how each use of a skill went, for the daily pass. */
   readonly skillWatch!: SkillWatch;
   /** The single gate for background memory writes, and the triggers that feed it. */
@@ -295,7 +305,7 @@ export class AppContext {
     readonly events: HostEvents,
     /** Where everything the host saves is kept, apart from blobs. */
     readonly storage: Storage,
-    mcpStore: McpConfigStore,
+    mcpStore: McpConfigStore | undefined,
   ) {
     settings.setCatalog(this.catalog);
     const push = events.push.bind(events);
@@ -312,6 +322,8 @@ export class AppContext {
     this.themeChoices = new ThemeChoices(
       join(env.dataDir, 'canvas-themes.json'),
     );
+
+    this.skillSources = new SkillSourcesService(env.dataDir, env.homeDir);
 
     this.attention = new ThreadAttention(
       store,
@@ -501,20 +513,27 @@ export class AppContext {
       push('scriptsChanged', {projectId}),
     );
 
-    this.mcp = new McpService({
-      config: mcpStore,
-      secrets: settings.mcpSecrets,
-      auth: settings.mcpAuth,
-      oauthCallback: env.mcpOAuthCallback,
-      allowLocal: !env.cloudOnly,
-      openUrl: env.desktop
-        ? url => void env.desktop?.openExternal(url)
-        : undefined,
-      autoStart: true,
-      findIcons: true,
-      registry: new McpRegistry(),
-      onChange: () => push('mcpChanged', null),
-    });
+    if (mcpStore) {
+      this.mcpService = new McpService({
+        config: mcpStore,
+        secrets: settings.mcpSecrets,
+        auth: settings.mcpAuth,
+        oauthCallback: env.mcpOAuthCallback,
+        allowLocal: !env.cloudOnly,
+        openUrl: env.desktop
+          ? url => void env.desktop?.openExternal(url)
+          : undefined,
+        autoStart: true,
+        findIcons: true,
+        registry: new McpRegistry(),
+        onChange: () => push('mcpChanged', null),
+      });
+
+      this.mcp = this.mcpService;
+    } else {
+      this.mcp =
+        env.mcp && env.mcp !== 'disabled' ? env.mcp : emptyMcpRuntime();
+    }
 
     this.fileWatch = new FileWatch(
       dirs => push('filesChanged', {dirs}),
@@ -1029,7 +1048,11 @@ export class AppContext {
     events: HostEvents,
     storage: Storage = fileStorage(env.dataDir),
   ): Promise<AppContext> {
-    const mcpStore = await openMcpConfig(storage, Boolean(env.cloudOnly));
+    // Empty storage normally triggers legacy file migration. Hosts that override MCP never open or migrate it.
+    const mcpStore = env.mcp
+      ? undefined
+      : await openMcpConfig(storage, Boolean(env.cloudOnly));
+
     const ctx = new AppContext(settings, store, env, events, storage, mcpStore);
 
     const mem = await composeMemory({
@@ -1041,6 +1064,7 @@ export class AppContext {
       memoryModel: (projectId, threadId) =>
         ctx.runtime(projectId, threadId).memoryModel,
       skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
+      extraSkillRoots: () => ctx.skillSources.extraRoots(),
       learnedFor: projectId => ctx.learnedFor(projectId),
     });
 
@@ -1106,7 +1130,7 @@ export class AppContext {
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
   async startTurn(
     threadId: string,
-    {text, attachments, intent, edited}: OutgoingMessage,
+    {text, attachments, intent, edited, firstTurn}: OutgoingMessage,
   ): Promise<void> {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
@@ -1126,6 +1150,7 @@ export class AppContext {
     let session;
 
     try {
+      await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
       session = await this.threads.session(threadId);
       if (session.running) throw new Error('The agent is still working.');
 
@@ -1173,13 +1198,16 @@ export class AppContext {
         observer: createTelemetryAiObserver(this.telemetry),
       },
       () =>
-        session.handle({
-          type: 'session.message',
-          text,
-          attachments,
-          ...(intent ? {intent} : {}),
-          ...(edited ? {edited: true} : {}),
-        }),
+        session.handle(
+          {
+            type: 'session.message',
+            text,
+            attachments,
+            ...(intent ? {intent} : {}),
+            ...(edited ? {edited: true} : {}),
+          },
+          firstTurn,
+        ),
     )
       // Turns can run for minutes, so callers don't wait for them; progress arrives as events.
       .catch((err: Error) => {
@@ -1329,16 +1357,54 @@ export class AppContext {
     if (await this.settings.refresh()) this.threads.invalidateAll();
   }
 
+  private get catalogFile(): string {
+    return join(this.env.dataDir, 'models-catalog.json');
+  }
+
+  /** Loads an existing on-disk catalog cache (with its usual expiry) without fetching when absent. */
+  async loadCachedCatalog(): Promise<void> {
+    if (!existsSync(this.catalogFile)) return;
+    await this.refreshCatalog({onDemand: true});
+  }
+
+  /** In `on-demand` mode, fetches the catalog once if the model has no price in the snapshot or loaded cache. */
+  async ensureCatalogForModel(modelId?: string): Promise<void> {
+    if (
+      this.catalogPolicy !== 'on-demand' ||
+      this.catalogOnDemandDone ||
+      !modelId
+    )
+      return;
+
+    const configured = this.settings.model(modelId);
+    const [providerId = '', ...parts] = modelId.split('/');
+    const target = configured ?? {
+      source: 'catalog' as const,
+      providerId,
+      modelId: parts.join('/'),
+    };
+
+    if (modelPrice(this.catalog, target)) return;
+    this.catalogOnDemandDone = true;
+    await this.refreshCatalog({onDemand: true});
+  }
+
   /**
    * Loads the models.dev catalog from cache or network and updates `this.catalog`.
    * With `force: true`, bypasses a fresh on-disk cache. Concurrent calls share one request.
    */
-  refreshCatalog(opts: {force?: boolean} = {}): Promise<Catalog> {
-    if (!this.catalogFetchEnabled) return Promise.resolve(this.catalog);
+  refreshCatalog(
+    opts: {force?: boolean; onDemand?: boolean} = {},
+  ): Promise<Catalog> {
+    if (
+      this.catalogPolicy === 'offline' ||
+      (this.catalogPolicy === 'on-demand' && !opts.force && !opts.onDemand)
+    )
+      return Promise.resolve(this.catalog);
     if (this.catalogRefresh && !opts.force) return this.catalogRefresh;
 
     const run = loadCatalog({
-      cacheFile: join(this.env.dataDir, 'models-catalog.json'),
+      cacheFile: this.catalogFile,
       force: opts.force,
     }).then(c => {
       this.catalog = c;

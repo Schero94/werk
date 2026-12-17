@@ -205,7 +205,7 @@ export function SettingsSelect({
 }
 
 /** A small tile holding an option's icon, like a swatch. */
-function OptionIcon({children}: {children: ReactNode}) {
+export function OptionIcon({children}: {children: ReactNode}) {
   return (
     <span className="flex size-5 shrink-0 items-center justify-center rounded-(--radius-xs) border border-hairline bg-surface text-muted-ink">
       {children}

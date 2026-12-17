@@ -6,7 +6,7 @@ import type {ThreadMeta} from '../stores/workspace/types';
 /** What a thread keeps of its own, so a later change in Settings only reaches threads started after it. */
 export type ThreadOwnSettings = Pick<
   ThreadMeta,
-  'policy' | 'network' | 'effort' | 'contextLimit'
+  'policy' | 'network' | 'effort' | 'fast' | 'contextLimit'
 >;
 
 /**
@@ -15,12 +15,13 @@ export type ThreadOwnSettings = Pick<
  */
 export function modelOwnSettings(
   model: ModelConfig | undefined,
-): Pick<ThreadOwnSettings, 'effort' | 'contextLimit'> {
+): Pick<ThreadOwnSettings, 'effort' | 'fast' | 'contextLimit'> {
   if (!model) return {};
 
   return {
     // Set even when absent, so a thread switching to a model without levels drops the old model's.
     effort: model.effort ?? undefined,
+    fast: model.fastMode ? Boolean(model.fast) : undefined,
     contextLimit: Math.min(
       model.contextLimit ?? model.contextWindow,
       model.contextWindow,
@@ -40,12 +41,22 @@ export function threadOwnSettings(
   const model = settings.modelFor(modelId);
   // Effort and context window belong to a model: only carried over when the new thread runs on the same one.
   const sameModel = from && model && settings.modelFor(from.modelId) === model;
+  const fav = !sameModel ? settings.favoriteModel?.(model?.id) : undefined;
 
   return {
     policy: from?.policy ?? settings.policy,
     network: from?.network ?? settings.network,
     ...modelOwnSettings(model),
+    ...(fav?.effort && {effort: fav.effort}),
+    ...(fav?.fast != null && model?.fastMode && {fast: fav.fast}),
+    ...(fav?.contextLimit &&
+      model && {
+        contextLimit: Math.min(fav.contextLimit, model.contextWindow),
+      }),
     ...(sameModel && from.effort && {effort: from.effort}),
+    ...(sameModel &&
+      from.fast !== undefined &&
+      model?.fastMode && {fast: from.fast}),
     ...(sameModel && from.contextLimit && {contextLimit: from.contextLimit}),
   };
 }

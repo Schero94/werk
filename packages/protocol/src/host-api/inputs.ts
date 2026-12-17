@@ -3,10 +3,13 @@ import {z} from 'zod';
 import {
   ApprovalPolicy,
   CloudMachineSize,
+  FavoriteModel,
   FeatureFlagId,
   MAX_ATTACHMENTS,
+  MAX_BOT_TEAM_MAX_DEPTH,
   MessageIntent,
   MessageWhileRunning,
+  MIN_BOT_TEAM_MAX_DEPTH,
   NetworkAccess,
   StartThreadsIn,
   SubagentAccess,
@@ -60,6 +63,8 @@ export const SettingsUpdate = z.strictObject({
   sandbox: z.boolean().optional(),
   network: NetworkAccess.optional(),
   defaultModelId: Id.optional(),
+  /** Models pinned at the top of the composer picker, with their saved effort and context window defaults. */
+  favoriteModels: z.array(FavoriteModel).max(50).optional(),
   /** null goes back to choosing automatically. */
   smallModelId: Id.nullable().optional(),
   subagentModelId: Id.nullable().optional(),
@@ -85,6 +90,12 @@ export const SettingsUpdate = z.strictObject({
   turnHistoryMB: z.number().int().min(0).max(1000).optional(),
   maxSteps: z.number().int().min(10).max(10_000).optional(),
   maxImages: z.number().int().min(1).max(500).optional(),
+  botTeamMaxDepth: z
+    .number()
+    .int()
+    .min(MIN_BOT_TEAM_MAX_DEPTH)
+    .max(MAX_BOT_TEAM_MAX_DEPTH)
+    .optional(),
   /** Turns the named feature flags on or off; flags left out keep their state. */
   featureFlags: z.partialRecord(FeatureFlagId, z.boolean()).optional(),
   /** Empty or null clears the saved value. */
@@ -176,6 +187,12 @@ export const StartThreadInput = z
     contextLimit: z.number().int().min(1000).max(100_000_000).optional(),
     /** Nobody is there to answer questions: the agent isn't offered `ask_user`, and decides for itself. */
     unattended: z.boolean().optional(),
+    /** Model call limit for the first turn only. */
+    maxSteps: z.number().int().min(1).max(10_000).optional(),
+    /** Whether to auto-generate a title in the background (default true). */
+    autoTitle: z.boolean().optional(),
+    /** Whether to run post-turn memory observation after the first turn (default true). */
+    observeOnFinish: z.boolean().optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,

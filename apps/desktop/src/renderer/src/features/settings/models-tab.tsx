@@ -7,19 +7,25 @@ import type {
 import type {
   AppSettings,
   CredentialSummary,
+  FavoriteModel,
+  ModelSummary,
   ProviderSummary,
 } from '@n8n-loop/protocol/host-api/types';
 import {
+  CheckIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   RefreshCwIcon,
   SearchIcon,
+  XIcon,
 } from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
+import {PickerOption, PickerSection} from '@/components/model-effort-picker';
 import {
   SettingsCard,
+  SettingsCount,
   SettingsHeader,
   SettingsRow,
   SettingsSection,
@@ -27,10 +33,25 @@ import {
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
+import {
+  CommandFooter,
+  CommandItem,
+  CommandLabel,
+  CommandMeta,
+  CommandNote,
+  CommandSearch,
+  commandPanelClass,
+} from '@/components/ui/command';
 import {Input} from '@/components/ui/input';
+import {Popover, PopoverContent, PopoverTrigger} from '@/components/ui/popover';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {
+  capitalize,
+  contextLimitOptions,
+  formatTokens,
+} from '@/lib/model-format';
 import {cn} from '@/lib/utils';
 
 import {AddCredentialDialog} from './add-credential-dialog';
@@ -62,6 +83,433 @@ const CUSTOM = 'custom';
 
 /** How many providers to connect are listed before "Show all"; models.dev has a couple of hundred. */
 const PREVIEW_COUNT = 6;
+
+const effortLabel = (model: ModelSummary, level: string) =>
+  model.reasoning?.via === 'toggle' ? `Reasoning ${level}` : capitalize(level);
+
+function FavoriteModelsSection({
+  models,
+  favoriteModels,
+  onSave,
+}: {
+  models: readonly ModelSummary[];
+  favoriteModels: readonly FavoriteModel[];
+  onSave: Save;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const available = models.filter(m => m.keySource !== 'missing');
+  const favMap = new Map(favoriteModels.map(f => [f.modelId, f]));
+  const favorites = favoriteModels
+    .map(fav => {
+      const m = available.find(x => x.id === fav.modelId);
+
+      return m ? {fav, model: m} : null;
+    })
+    .filter((x): x is {fav: FavoriteModel; model: ModelSummary} => Boolean(x));
+
+  const q = query.trim().toLowerCase();
+  const filtered = available.filter(
+    m =>
+      !q ||
+      m.name.toLowerCase().includes(q) ||
+      m.providerName.toLowerCase().includes(q) ||
+      m.modelId.toLowerCase().includes(q),
+  );
+
+  const providers = [...new Set(filtered.map(m => m.providerName))];
+  const rows = providers.flatMap(provider =>
+    filtered.filter(m => m.providerName === provider),
+  );
+
+  const focusedModel =
+    available.find(m => m.id === focusedId) ??
+    favorites[0]?.model ??
+    available[0];
+
+  const focusedFav = focusedModel ? favMap.get(focusedModel.id) : undefined;
+  const focusedIsFav = Boolean(focusedFav);
+  const levels = focusedModel?.reasoning?.levels ?? [];
+  const currentEffort = focusedModel
+    ? (focusedFav?.effort ?? focusedModel.effort)
+    : null;
+
+  const currentContext = focusedModel
+    ? (focusedFav?.contextLimit ??
+      focusedModel.contextLimit ??
+      focusedModel.contextWindow)
+    : 0;
+
+  const contextSizes = focusedModel
+    ? contextLimitOptions(focusedModel.contextWindow, currentContext)
+    : [];
+
+  useEffect(() => {
+    listRef.current
+      ?.querySelector(`[data-item="${active}"]`)
+      ?.scrollIntoView({block: 'nearest'});
+  }, [active]);
+
+  if (available.length === 0) return null;
+
+  const saveFavorites = (next: FavoriteModel[]) => {
+    void onSave({favoriteModels: next});
+  };
+
+  const addOrUpdate = (
+    m: ModelSummary,
+    patch?: {
+      effort?: string | null;
+      contextLimit?: number | null;
+      fast?: boolean | null;
+    },
+  ) => {
+    const exists = favMap.has(m.id);
+
+    if (!exists) {
+      saveFavorites([
+        ...favoriteModels,
+        {
+          modelId: m.id,
+          effort:
+            patch?.effort !== undefined ? patch.effort : (m.effort ?? null),
+          contextLimit:
+            patch?.contextLimit !== undefined
+              ? patch.contextLimit
+              : (m.contextLimit ?? null),
+          ...(m.supportsFast
+            ? {fast: patch?.fast !== undefined ? patch.fast : Boolean(m.fast)}
+            : {}),
+        },
+      ]);
+
+      return;
+    }
+
+    if (!patch) return;
+    saveFavorites(
+      favoriteModels.map(f => (f.modelId === m.id ? {...f, ...patch} : f)),
+    );
+  };
+
+  const removeFavorite = (id: string) => {
+    saveFavorites(favoriteModels.filter(f => f.modelId !== id));
+  };
+
+  const choose = (m: ModelSummary) => {
+    if (favMap.has(m.id) && focusedModel?.id === m.id) {
+      removeFavorite(m.id);
+
+      return;
+    }
+
+    setFocusedId(m.id);
+    addOrUpdate(m);
+  };
+
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    const move = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+
+    if (move && rows.length) {
+      e.preventDefault();
+      const from = active < 0 ? (move > 0 ? -1 : 0) : active;
+      setActive((from + move + rows.length) % rows.length);
+    } else if (e.key === 'Enter' && rows[active]) {
+      e.preventDefault();
+      choose(rows[active]);
+    }
+  };
+
+  return (
+    <SettingsSection
+      title={
+        <span className="flex items-center gap-2">
+          <span>Favorite models</span>
+          {favorites.length > 0 && (
+            <SettingsCount>{favorites.length}</SettingsCount>
+          )}
+        </span>
+      }
+      hint="Pinned at the top of the composer’s model picker."
+      actions={
+        <div className="flex flex-1 items-center justify-end">
+          <Popover
+            open={open}
+            onOpenChange={next => {
+              setOpen(next);
+
+              if (next) {
+                setQuery('');
+                const initial =
+                  available.find(m => m.id === focusedId) ??
+                  favorites[0]?.model ??
+                  available[0];
+
+                setFocusedId(initial?.id ?? null);
+                setActive(
+                  Math.max(
+                    0,
+                    initial ? available.findIndex(m => m.id === initial.id) : 0,
+                  ),
+                );
+              }
+            }}
+          >
+            <PopoverTrigger
+              render={
+                <Button size="sm" variant="outline">
+                  <PlusIcon size={13} />
+                  Add model
+                </Button>
+              }
+            />
+            <PopoverContent
+              align="end"
+              sideOffset={6}
+              className={cn(commandPanelClass, 'w-[34rem]')}
+            >
+              <div className="flex h-96 min-h-0">
+                <div className="flex min-w-0 flex-1 flex-col border-r border-hairline-soft">
+                  <CommandSearch
+                    autoFocus
+                    placeholder="Search models…"
+                    value={query}
+                    onChange={e => {
+                      setQuery(e.target.value);
+                      setActive(0);
+                    }}
+                    onKeyDown={onSearchKey}
+                  />
+                  <div
+                    ref={listRef}
+                    onMouseLeave={() => setActive(-1)}
+                    className="min-h-0 flex-1 overflow-y-auto p-1"
+                  >
+                    {rows.length === 0 ? (
+                      <CommandNote>No model by that name</CommandNote>
+                    ) : (
+                      providers.map(provider => (
+                        <div key={provider}>
+                          <CommandLabel>{provider}</CommandLabel>
+                          {filtered
+                            .filter(m => m.providerName === provider)
+                            .map(m => {
+                              const at = rows.indexOf(m);
+                              const isFav = favMap.has(m.id);
+                              const isFocused = focusedModel?.id === m.id;
+
+                              return (
+                                <CommandItem
+                                  key={m.id}
+                                  data-item={at}
+                                  active={
+                                    at === active || (active < 0 && isFocused)
+                                  }
+                                  onMouseMove={() => {
+                                    if (at !== active) setActive(at);
+                                  }}
+                                  onClick={() => choose(m)}
+                                >
+                                  <span className="min-w-0 truncate">
+                                    {m.name}
+                                  </span>
+                                  {isFav && (
+                                    <CheckIcon className="text-primary!" />
+                                  )}
+                                  <CommandMeta className="pl-2">
+                                    {formatTokens(
+                                      m.contextLimit ?? m.contextWindow,
+                                    )}
+                                  </CommandMeta>
+                                </CommandItem>
+                              );
+                            })}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+                <div className="flex w-48 shrink-0 flex-col overflow-y-auto p-1">
+                  {focusedModel ? (
+                    <>
+                      <CommandLabel>Reasoning</CommandLabel>
+                      {levels.length === 0 ? (
+                        <CommandNote>No reasoning setting</CommandNote>
+                      ) : (
+                        levels.map(l => (
+                          <PickerOption
+                            key={l}
+                            label={effortLabel(focusedModel, l)}
+                            meta={
+                              l === focusedModel.effort ? 'Default' : undefined
+                            }
+                            checked={currentEffort === l}
+                            onClick={() =>
+                              addOrUpdate(focusedModel, {effort: l})
+                            }
+                          />
+                        ))
+                      )}
+                      {focusedModel.supportsFast && (
+                        <>
+                          <PickerSection>Speed</PickerSection>
+                          <PickerOption
+                            label="Standard"
+                            meta={!focusedModel.fast ? 'Default' : undefined}
+                            checked={!(focusedFav?.fast ?? focusedModel.fast)}
+                            onClick={() =>
+                              addOrUpdate(focusedModel, {fast: false})
+                            }
+                          />
+                          <PickerOption
+                            label="Fast"
+                            meta={focusedModel.fast ? 'Default' : undefined}
+                            checked={Boolean(
+                              focusedFav?.fast ?? focusedModel.fast,
+                            )}
+                            onClick={() =>
+                              addOrUpdate(focusedModel, {fast: true})
+                            }
+                          />
+                        </>
+                      )}
+                      {contextSizes.length >= 2 && (
+                        <>
+                          <PickerSection>Context window</PickerSection>
+                          {contextSizes.map(n => (
+                            <PickerOption
+                              key={n}
+                              label={formatTokens(n)}
+                              checked={n === currentContext}
+                              onClick={() =>
+                                addOrUpdate(focusedModel, {
+                                  contextLimit:
+                                    n >= focusedModel.contextWindow ? null : n,
+                                })
+                              }
+                            />
+                          ))}
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <CommandNote>Pick a model to see its settings</CommandNote>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center justify-between border-t border-hairline-soft">
+                <CommandFooter
+                  className="border-t-0 bg-transparent"
+                  keys={[
+                    ['↑↓', 'Move'],
+                    ['↵', 'Toggle'],
+                    ['esc', 'Close'],
+                  ]}
+                />
+                {focusedModel && focusedIsFav && (
+                  <div className="px-1 py-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 type-caption font-normal text-muted-ink hover:text-ink"
+                      onClick={() => removeFavorite(focusedModel.id)}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+      }
+    >
+      <SettingsCard className="overflow-hidden px-0">
+        {favorites.length === 0 ? (
+          <SettingsRow
+            className="px-5 max-md:px-3.5"
+            title="No favorite models yet"
+            description="Pin models you reach for often so they stay at the top of the composer picker."
+          />
+        ) : (
+          favorites.map(({fav, model: m}) => {
+            const eff = fav.effort ?? m.effort;
+            const ctx = fav.contextLimit ?? m.contextLimit ?? m.contextWindow;
+            const detail = [
+              m.providerName,
+              m.reasoning && eff ? effortLabel(m, eff) : null,
+              m.supportsFast && (fav.fast ?? m.fast) ? 'Fast' : null,
+              `${formatTokens(ctx)} context`,
+            ]
+              .filter(Boolean)
+              .join(' · ');
+
+            return (
+              <SettingsRow
+                key={m.id}
+                role="button"
+                tabIndex={0}
+                className="min-h-13 cursor-pointer px-5 py-2.5 transition-colors hover:bg-floor-hover/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:px-3.5"
+                onClick={() => {
+                  setFocusedId(m.id);
+                  setQuery('');
+                  setActive(
+                    Math.max(
+                      0,
+                      available.findIndex(x => x.id === m.id),
+                    ),
+                  );
+
+                  setOpen(true);
+                }}
+                onKeyDown={e => {
+                  if (e.key !== 'Enter' && e.key !== ' ') return;
+                  e.preventDefault();
+                  setFocusedId(m.id);
+                  setQuery('');
+                  setActive(
+                    Math.max(
+                      0,
+                      available.findIndex(x => x.id === m.id),
+                    ),
+                  );
+
+                  setOpen(true);
+                }}
+                icon={
+                  <ProviderAvatar
+                    providerId={m.providerId}
+                    name={m.providerName}
+                  />
+                }
+                title={m.name}
+                description={detail}
+              >
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="Remove from favorites"
+                  aria-label={`Remove ${m.name} from favorites`}
+                  className="text-muted-ink hover:text-ink"
+                  onClick={e => {
+                    e.stopPropagation();
+                    removeFavorite(m.id);
+                  }}
+                >
+                  <XIcon size={13} />
+                </Button>
+              </SettingsRow>
+            );
+          })
+        )}
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
 
 /** Models settings: connected providers, the providers you can connect, and the models background jobs use. */
 export function ModelsTab({
@@ -209,6 +657,12 @@ export function ModelsTab({
           <TooltipContent>Refresh model catalog</TooltipContent>
         </Tooltip>
       </SettingsHeader>
+
+      <FavoriteModelsSection
+        models={settings.models}
+        favoriteModels={settings.favoriteModels}
+        onSave={onSave}
+      />
 
       <SettingsSection
         title="Connected"

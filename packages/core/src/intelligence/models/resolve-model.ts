@@ -59,7 +59,29 @@ export function resolveModel(
       ? bifrostEndpointForAdapter(rawBaseURL, effectiveAdapter)
       : rawBaseURL;
 
-  const headers = isBifrost && found.key ? {'x-bf-vk': found.key} : undefined;
+  const modeHeaders =
+    effectiveConfig.fast && effectiveConfig.fastMode?.headers
+      ? Object.fromEntries(
+          Object.entries(effectiveConfig.fastMode.headers).filter(
+            // @ai-sdk/anthropic adds the fast-mode beta header itself when `speed: 'fast'` is set.
+            ([k, v]) =>
+              !(
+                effectiveAdapter === 'anthropic' &&
+                k.toLowerCase() === 'anthropic-beta' &&
+                v === 'fast-mode-2026-02-01'
+              ),
+          ),
+        )
+      : undefined;
+
+  const combinedHeaders: Record<string, string> = {
+    ...modeHeaders,
+    ...(isBifrost && found.key ? {'x-bf-vk': found.key} : {}),
+  };
+
+  const headers =
+    Object.keys(combinedHeaders).length > 0 ? combinedHeaders : undefined;
+
   // @ai-sdk/google only prepends `models/` when the modelId has no slash, so provider-prefixed Bifrost IDs
   // like `vertex/gemini-4-neon` need `models/` explicit to hit `/genai/v1beta/models/{model}:streamGenerateContent`.
   const adapterModelId =
@@ -69,6 +91,15 @@ export function resolveModel(
       ? `models/${effectiveConfig.modelId}`
       : effectiveConfig.modelId;
 
+  // @ai-sdk/openai drops service_tier for gateway-prefixed IDs (e.g. `openai/gpt-5.4`) not in its static table.
+  const extraBody =
+    isBifrost &&
+    effectiveAdapter === 'openai' &&
+    effectiveConfig.fast &&
+    effectiveConfig.fastMode?.body
+      ? effectiveConfig.fastMode.body
+      : undefined;
+
   const model = wrapLanguageModel({
     model: adapter.create(adapterModelId, {
       apiKey: found.key,
@@ -76,6 +107,7 @@ export function resolveModel(
       location: 'location' in found ? found.location : undefined,
       baseURL,
       headers,
+      extraBody,
       providerName: effectiveConfig.providerName,
     }),
     middleware: meteringMiddleware(effectiveConfig, tags),

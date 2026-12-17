@@ -8,6 +8,7 @@ import {
   type AdapterId,
   type Catalog,
   defaultEffort,
+  type ModelMode,
   type ReasoningControl,
 } from './catalog.ts';
 import type {ModelHarness} from './harness/harness.ts';
@@ -41,6 +42,10 @@ export interface ModelConfig {
   reasoning: ReasoningControl | null;
   /** The chosen reasoning level; always one of `reasoning.levels`, or null without reasoning. */
   effort: string | null;
+  /** Whether fast mode is enabled for this model. Only takes effect when `fastMode` is present. */
+  fast?: boolean;
+  /** Fast mode spec from models.dev, when the model supports one. */
+  fastMode?: ModelMode;
   /** The stored credential this model connects with. Managed by the app; the core only needs what it resolves to. */
   credentialId?: string;
   /** Custom models: the price the user entered. Catalog models are priced from the catalog instead. */
@@ -168,6 +173,7 @@ export function configFromCatalog(
     maxOutput: model.maxOutput,
     reasoning: model.reasoning,
     effort: defaultEffort(model.reasoning),
+    ...(model.fastMode ? {fastMode: model.fastMode} : {}),
   };
 }
 
@@ -216,6 +222,22 @@ export function configFromCustom(
  * What a model reads besides text, from the catalog. Models it doesn't list, such as custom ones, are assumed
  * to read images, as nearly all tool-calling models do, but not PDFs.
  */
+/** Fast mode spec for a model from the catalog, when models.dev advertises one. */
+export function modelFastMode(
+  catalog: Catalog,
+  config: Pick<ModelConfig, 'source' | 'providerId' | 'modelId'>,
+): ModelMode | undefined {
+  if (config.source === 'custom') return undefined;
+
+  return (
+    catalog[config.providerId]?.models.find(m => m.id === config.modelId)
+      ?.fastMode ??
+    (config.providerId === BIFROST_PROVIDER_ID
+      ? bifrostModelLookup(catalog, config.modelId).model?.fastMode
+      : undefined)
+  );
+}
+
 export function modelInputs(
   catalog: Catalog,
   config: Pick<ModelConfig, 'providerId' | 'modelId'>,

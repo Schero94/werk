@@ -187,6 +187,10 @@ export interface HostEnv {
   accountId?: string;
   /** Where OAuth callbacks for remote MCP servers return; defaults to a local 127.0.0.1 callback server. */
   mcpOAuthCallback?: import('@n8n-loop/mcp').OAuthCallback;
+  /** Override the host's MCP runtime: `'disabled'` for none, or a prebuilt runtime; absent opens the managed McpService. */
+  mcp?: import('@n8n-loop/mcp').McpRuntime | 'disabled';
+  /** Whether sessions receive Loop's own app-management tools (`loop_*`); defaults to true. */
+  appTools?: boolean;
   /**
    * Feature flags this environment starts on (or off) until the user picks: the dev build turns them all on. The user's
    * choice in Settings → Feature flags wins. Absent flags start off.
@@ -199,6 +203,10 @@ export interface HostEnv {
    * `skills` folder, copied into the installed app. Absent for none.
    */
   appSkillsDir?: string;
+  /** Whether sessions load skills from the user's home folder (`~/.agents/skills`); defaults to true. */
+  globalSkills?: boolean;
+  /** Additional pre-resolved skills injected into every session (e.g. staged runner skills). */
+  extraSkills?: readonly import('@n8n-loop/core').ExtraSkill[];
   /** The app running the host, named in thread exports; absent where there's no versioned app (tests). */
   app?: {version: string; electron?: string};
   /** Provider-agnostic telemetry client; defaults to a no-op client when absent (tests). */

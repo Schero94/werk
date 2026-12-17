@@ -53,6 +53,9 @@ export const anthropic: ModelHarnessLayer = {
       ...prev.anthropic,
       ...(oneShot ? {} : {cacheControl: {type: 'ephemeral'}}),
       ...thinking(config),
+      ...(config.fast && config.fastMode?.body?.speed === 'fast'
+        ? {speed: 'fast'}
+        : {}),
     },
   }),
   imageLimits: ({images, bytes}) => ({
@@ -89,13 +92,16 @@ export const openai: ModelHarnessLayer = {
   // When `store: false` is set, @ai-sdk/openai sends items inline and asks OpenAI for `reasoning.encrypted_content`
   // on reasoning models; passing `forceReasoning: true` when the catalog says the model reasons ensures prefixed
   // gateway IDs like `openai/gpt-5.5` get the same treatment.
-  providerOptions: ({reasoning, effort}, prev) => ({
+  providerOptions: ({reasoning, effort, fast, fastMode}, prev) => ({
     ...prev,
     openai: {
       ...prev.openai,
       store: false,
       ...(reasoning?.via === 'effort' && effort
         ? {reasoningEffort: effort, forceReasoning: true}
+        : {}),
+      ...(fast && typeof fastMode?.body?.service_tier === 'string'
+        ? {serviceTier: fastMode.body.service_tier}
         : {}),
     },
   }),
@@ -127,8 +133,21 @@ export const google: ModelHarnessLayer = {
   match: {adapter: 'google'},
   providerOptions: (config, prev) => {
     const tc = googleThinking(config);
+    const serviceTier =
+      config.fast && typeof config.fastMode?.body?.serviceTier === 'string'
+        ? config.fastMode.body.serviceTier
+        : undefined;
 
-    return tc ? {...prev, google: {...prev.google, thinkingConfig: tc}} : prev;
+    if (!tc && !serviceTier) return prev;
+
+    return {
+      ...prev,
+      google: {
+        ...prev.google,
+        ...(tc ? {thinkingConfig: tc} : {}),
+        ...(serviceTier ? {serviceTier} : {}),
+      },
+    };
   },
 };
 
@@ -149,13 +168,21 @@ export const openaiCompatible: ModelHarnessLayer = {
   // few bytes. Images in a user message are standard, so they go in one right after the results.
   messages: messages => moveToolMedia(messages),
   // Most compatible servers ignore unknown options, and those that support effort use this field.
-  providerOptions: ({reasoning, effort}, prev) =>
-    reasoning?.via === 'effort' && effort
+  providerOptions: ({reasoning, effort, fast, fastMode}, prev) => {
+    const extra: JSONObject = {
+      ...(reasoning?.via === 'effort' && effort
+        ? {reasoningEffort: effort}
+        : {}),
+      ...(fast && fastMode?.body ? (fastMode.body as JSONObject) : {}),
+    };
+
+    return Object.keys(extra).length > 0
       ? {
           ...prev,
-          openaiCompatible: {...prev.openaiCompatible, reasoningEffort: effort},
+          openaiCompatible: {...prev.openaiCompatible, ...extra},
         }
-      : prev,
+      : prev;
+  },
 };
 
 export const openrouter: ModelHarnessLayer = {

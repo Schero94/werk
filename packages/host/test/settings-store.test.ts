@@ -1317,3 +1317,79 @@ test('version 5 migration leaves env-var-authenticated catalog models alone', as
     else process.env.ANTHROPIC_API_KEY = prevAnthropic;
   }
 });
+
+test('favoriteModels persist with per-favorite effort and context defaults', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const {threadOwnSettings} = await import('../src/threads/thread-defaults.ts');
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-favs-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    const credId = store.addCredential(
+      {providerId: 'anthropic', name: 'Anthropic', apiKey: 'sk-ant-test'},
+      providers,
+    );
+
+    const [modelId] = store.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Favorite Test Model',
+          modelId: 'fav-test-1',
+          credentialId: credId,
+          contextWindow: 400_000,
+          reasoning: ['low', 'medium', 'high'],
+        },
+      ],
+      catalog,
+    );
+
+    const reasoningModel = store.model(modelId);
+    assert.ok(reasoningModel, 'expected added model to exist');
+    const chosenEffort = 'high';
+    const chosenContext = 200_000;
+
+    store.update({
+      favoriteModels: [
+        {
+          modelId: reasoningModel.id,
+          effort: chosenEffort,
+          contextLimit: chosenContext,
+        },
+        // Duplicate should be ignored.
+        {modelId: reasoningModel.id, effort: 'low'},
+        // Unknown model should be ignored.
+        {modelId: 'openai/non-existent', effort: 'high'},
+      ],
+    });
+
+    assert.deepEqual(store.favoriteModels, [
+      {
+        modelId: reasoningModel.id,
+        effort: chosenEffort,
+        contextLimit: chosenContext,
+      },
+    ]);
+
+    const pub = store.toPublic(catalog);
+    assert.deepEqual(pub.favoriteModels, store.favoriteModels);
+
+    // New threads started on a favorited model inherit its saved defaults.
+    const own = threadOwnSettings(store, reasoningModel.id);
+    assert.equal(own.effort, chosenEffort);
+    assert.equal(own.contextLimit, chosenContext);
+
+    // Reloading from disk preserves favorites and their defaults.
+    await store.flush();
+    const reopened = await SettingsStore.open(testEnv(tmp));
+    assert.deepEqual(reopened.favoriteModels, [
+      {
+        modelId: reasoningModel.id,
+        effort: chosenEffort,
+        contextLimit: chosenContext,
+      },
+    ]);
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});

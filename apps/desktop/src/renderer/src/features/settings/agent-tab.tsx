@@ -1,6 +1,9 @@
 import {
   type ApprovalPolicy,
   DEFAULT_ARCHIVE_RETENTION_DAYS,
+  DEFAULT_BOT_TEAM_MAX_DEPTH,
+  MAX_BOT_TEAM_MAX_DEPTH,
+  MIN_BOT_TEAM_MAX_DEPTH,
   describeRule,
   type MessageWhileRunning,
   NETWORK_ACCESS,
@@ -173,6 +176,21 @@ const concurrentOptions = (current: number) =>
       value: String(n),
       label: n === 4 ? `${n} (default)` : String(n),
     }));
+
+const botTeamDepthOptions = Array.from(
+  {length: MAX_BOT_TEAM_MAX_DEPTH - MIN_BOT_TEAM_MAX_DEPTH + 1},
+  (_, i) => {
+    const depth = MIN_BOT_TEAM_MAX_DEPTH + i;
+
+    return {
+      value: String(depth),
+      label:
+        depth === DEFAULT_BOT_TEAM_MAX_DEPTH
+          ? `${depth} (default)`
+          : String(depth),
+    };
+  },
+);
 
 const removeRule = (rule: PermissionRule) =>
   host.settings({type: 'settings.removeRule', rule});
@@ -501,7 +519,12 @@ export function AgentTab({
                 value={keepAwake.mode}
                 aria-label="Keep this computer awake"
                 onValueChange={value => setKeepAwake(value as KeepAwakeMode)}
-                options={KEEP_AWAKE_MODES}
+                options={KEEP_AWAKE_MODES.map(m => ({
+                  value: m.value,
+                  label: m.label,
+                  description: m.description,
+                  icon: <m.icon size={12} />,
+                }))}
               />
             </SettingsRow>
           )}
@@ -578,6 +601,26 @@ export function AgentTab({
                 void onSave({subagentMaxConcurrent: Number(value)})
               }
               options={concurrentOptions(settings.subagentMaxConcurrent)}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="Bot teams">
+        <SettingsCard>
+          <SettingsRow
+            title="Maximum team depth"
+            description="Count top-level bots as level 1. Lowering the limit won’t change existing teams."
+          >
+            <SettingsSelect
+              title="Maximum team depth"
+              label={String(settings.botTeamMaxDepth)}
+              value={String(settings.botTeamMaxDepth)}
+              aria-label="Maximum team depth"
+              onValueChange={value =>
+                void onSave({botTeamMaxDepth: Number(value)})
+              }
+              options={botTeamDepthOptions}
             />
           </SettingsRow>
         </SettingsCard>

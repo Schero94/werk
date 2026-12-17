@@ -241,11 +241,35 @@ export interface MemoryEntry extends MemoryFields {
   /** Where it came from: `thread:<id>`, `dream:<id>` or `user`. */
   source: string;
   origin: MemoryOrigin;
+  /** Who saved the current content or citation and when. The source is what the writer cited. */
+  writer?: {actor: MemoryActor; at: number; cited: MemorySourceKind};
   status: MemoryStatus;
   createdAt: number;
   updatedAt: number;
   /** Starts at 1 and goes up with every change; history keeps each one. */
   version: number;
+}
+
+/** Keep the writer and citation when only the pin, topic or source check changes. */
+export function memoryWriter(
+  fields: Partial<MemoryFields>,
+  actor: MemoryActor,
+  at: number,
+  before?: MemoryEntry,
+): MemoryEntry['writer'] {
+  const content = ['text', 'details', 'artifact'] as const;
+  if (
+    before &&
+    (!fields.evidence || fields.evidence.from === before.evidence?.from) &&
+    content.every(
+      key =>
+        fields[key] === undefined ||
+        JSON.stringify(fields[key]) === JSON.stringify(before[key]),
+    )
+  )
+    return before.writer;
+
+  return {actor, at, cited: memorySourceKind(fields.evidence?.from)};
 }
 
 /** Who made a change: the user, or what acted for them. */
