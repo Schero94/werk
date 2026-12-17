@@ -60,6 +60,8 @@ export interface Launch {
 
 export interface Connection {
   readonly server: string;
+  /** The remote endpoint, when this is a URL server; used to refresh shared OAuth sign-ins. */
+  readonly url?: string;
   /** Identifies the launch, so a changed config gets a new connection. */
   readonly hash: string;
   state: Extract<
@@ -139,7 +141,10 @@ export class McpManager {
     let resolveReady!: () => void;
     const conn: Connection = {
       server,
-      ...(this.eventsEnabled && launch.config.url && {active: new Set()}),
+      ...(launch.config.url && {
+        url: launch.config.url,
+        ...(this.eventsEnabled && {active: new Set()}),
+      }),
       hash: launchHash,
       state: 'starting',
       tools: [],

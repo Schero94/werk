@@ -1404,7 +1404,7 @@ export class AppContext {
     );
   }
 
-  /** The project's folders, where its skills folders live; in a thread's worktree when given one. */
+  /** The project's folders, where skills and `.mcp.json` live; in a thread's worktree when given one. */
   mcpProject(projectId: string, threadId?: string): McpProject | undefined {
     const worktree = threadId
       ? this.store.worktreeOf(projectId, threadId)
@@ -1415,10 +1415,15 @@ export class AppContext {
 
   /** The project's folders as seen from one of its worktrees, by id; its main checkout without one. */
   projectAt(projectId: string, worktreeId?: string): McpProject | undefined {
-    return this.projectIn(
+    const worktree = this.store.projectRepo.worktree(
       projectId,
-      this.store.projectRepo.worktree(projectId, worktreeId ?? null),
+      worktreeId ?? null,
     );
+
+    // Never turn a stale worktree request into an operation on the main checkout.
+    if (worktreeId && !worktree) return undefined;
+
+    return this.projectIn(projectId, worktree);
   }
 
   private projectIn(
@@ -1430,6 +1435,7 @@ export class AppContext {
     return (
       project && {
         id: project.id,
+        ...(worktree && {worktreeId: worktree.id}),
         dirs: sandboxMounts(project.sources, worktree)
           .map(m => m.path)
           .filter(Boolean),
