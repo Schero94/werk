@@ -131,6 +131,7 @@ export function ProjectThreads({
     open && !cloudHome && localStatus?.git === true && hasLocalWorktrees,
     signature,
     'local',
+    project.worktrees.map(w => w.id),
   );
 
   const hasCloudWorktrees = project.worktrees.some(
@@ -163,6 +164,7 @@ export function ProjectThreads({
       hasCloudWorktrees,
     signature,
     'cloud',
+    project.worktrees.map(w => w.id),
   );
 
   // The Linear issues the threads link to, read on the machines whose places show, like their pull requests.

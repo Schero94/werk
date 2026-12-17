@@ -8,7 +8,13 @@ const GH_TIMEOUT_MS = 10_000;
 /** The panel asks again after every commit and push; GitHub is asked at most this often per branch. */
 const CACHE_MS = 60_000;
 
-const cache = new Map<string, {at: number; pr: Promise<BranchPr | null>}>();
+/** A lookup's answer: the pull request, null when there is none, undefined when it couldn't be told. */
+type Lookup = Promise<BranchPr | null | undefined>;
+
+const cache = new Map<string, {at: number; pr: Lookup}>();
+
+const orNull = (lookup: Lookup): Promise<BranchPr | null> =>
+  lookup.then(pr => pr ?? null);
 
 /**
  * The pull request opened from `branch` in the repository at `root`, the newest when there were several, as the GitHub
@@ -18,6 +24,14 @@ export function branchPr(
   root: string,
   branch: string,
 ): Promise<BranchPr | null> {
+  return orNull(lookUpBranchPr(root, branch));
+}
+
+/**
+ * Like `branchPr`, but undefined when `gh` couldn't tell (offline, timed out, rate limited, not set up), so a reader
+ * that showed a PR before can keep it rather than take the failure for "no PR".
+ */
+export function lookUpBranchPr(root: string, branch: string): Lookup {
   const key = localKey(root, branch);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.pr;
@@ -40,7 +54,9 @@ export function cachedBranchPr(
   root: string,
   branch: string,
 ): Promise<BranchPr | null> | undefined {
-  return cache.get(localKey(root, branch))?.pr;
+  const hit = cache.get(localKey(root, branch));
+
+  return hit && orNull(hit.pr);
 }
 
 /** Like `cachedBranchPr`, for lookups made with `branchPrFromGitHub`. */
@@ -48,7 +64,9 @@ export function cachedBranchPrFromGitHub(
   slug: string,
   branch: string,
 ): Promise<BranchPr | null> | undefined {
-  return cache.get(gitHubKey(slug, branch))?.pr;
+  const hit = cache.get(gitHubKey(slug, branch));
+
+  return hit && orNull(hit.pr);
 }
 
 const BASE_GH_FIELDS =
@@ -76,15 +94,25 @@ function runGhPr(
   );
 }
 
-async function ghPr(root: string, branch: string): Promise<BranchPr | null> {
+/** What `gh pr view` says, and exits with an error, when the branch has no pull request. */
+const NO_PR = /no (open )?pull requests? found/i;
+
+/** A failed `gh` run's answer: none when it said there's no PR, otherwise it couldn't tell. */
+export const failedAnswer = (stderr: string) =>
+  NO_PR.test(stderr) ? null : undefined;
+
+async function ghPr(root: string, branch: string): Lookup {
   const full = await runGhPr(root, branch, FULL_GH_FIELDS);
   if (!full.failed) return full.pr;
 
   // Restricted tokens or older GitHub servers can reject optional review/check fields; keep the PR itself.
-  if (/statusCheckRollup|reviewDecision|not accessible/i.test(full.stderr))
-    return (await runGhPr(root, branch, BASE_GH_FIELDS)).pr;
+  if (/statusCheckRollup|reviewDecision|not accessible/i.test(full.stderr)) {
+    const base = await runGhPr(root, branch, BASE_GH_FIELDS);
 
-  return null;
+    return base.failed ? failedAnswer(base.stderr) : base.pr;
+  }
+
+  return failedAnswer(full.stderr);
 }
 
 /**
@@ -96,6 +124,15 @@ export function branchPrFromGitHub(
   branch: string,
   token: string,
 ): Promise<BranchPr | null> {
+  return orNull(lookUpBranchPrFromGitHub(slug, branch, token));
+}
+
+/** Like `branchPrFromGitHub`, but undefined when GitHub couldn't be asked, as `lookUpBranchPr` is. */
+export function lookUpBranchPrFromGitHub(
+  slug: string,
+  branch: string,
+  token: string,
+): Lookup {
   const key = gitHubKey(slug, branch);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.pr;
@@ -103,7 +140,7 @@ export function branchPrFromGitHub(
   const pr = fetchGitHubPr(slug, branch, token).then(result => {
     if (result.failed) cache.delete(key);
 
-    return result.pr;
+    return result.failed ? undefined : result.pr;
   });
 
   cache.set(key, {at: Date.now(), pr});

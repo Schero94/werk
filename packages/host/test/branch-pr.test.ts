@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {parsePr, prMatchesCheckout} from '../src/git/branch-pr';
+import {failedAnswer, parsePr, prMatchesCheckout} from '../src/git/branch-pr';
 
 const pr = (fields: Record<string, unknown>): string =>
   JSON.stringify({
@@ -309,6 +309,19 @@ test('counts the latest run of each check by outcome and names the first failed 
   assert.deepEqual(read?.failedChecks, ['unit', 'license', 'a']);
   assert.equal(
     parsePr(pr({statusCheckRollup: [{state: 'SUCCESS'}]}))?.failedChecks,
+    undefined,
+  );
+});
+
+test('a failed gh pr view means no PR only when gh says so; anything else could not be told', () => {
+  assert.equal(
+    failedAnswer('no pull requests found for branch "flo/x"\n'),
+    null,
+  );
+
+  assert.equal(failedAnswer('error connecting to api.github.com\n'), undefined);
+  assert.equal(
+    failedAnswer('API rate limit exceeded for user ID 1.\n'),
     undefined,
   );
 });
