@@ -200,6 +200,10 @@ export const UsageRecord = z.object({
   v: z.literal(1),
   /** When the call ended (ms since epoch). */
   at: z.number(),
+  /** Measured call times in epoch ms. Only streaming calls can report a first token. */
+  startedAt: z.number().int().nonnegative().optional(),
+  firstTokenAt: z.number().int().nonnegative().optional(),
+  finishedAt: z.number().int().nonnegative().optional(),
   feature: UsageFeature,
   threadId: z.string().optional(),
   projectId: z.string().optional(),
@@ -609,6 +613,9 @@ export const CoreEvent = z.discriminatedUnion('type', [
     ...base,
     type: z.literal('tool.finished'),
     callId: z.string(),
+    /** Actual execution in epoch ms, excluding streamed input and approval. Absent if the tool never ran. */
+    startedAt: z.number().int().nonnegative().optional(),
+    finishedAt: z.number().int().nonnegative().optional(),
     ok: z.boolean(),
     summary: z.string(),
     /** The result the model saw, possibly truncated. Absent when the tool never ran. */
