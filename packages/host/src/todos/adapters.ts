@@ -74,7 +74,7 @@ export interface TodoAdapter {
   ): Promise<{ok: boolean; error?: string}>;
 }
 
-function mcpConnectionState(
+export function mcpConnectionState(
   mcp: McpService,
   serverName: string,
 ): TodoConnectionState {

@@ -41,7 +41,13 @@ const STATUSES = [
   {id: 's4', type: 'unstarted', name: 'Todo'},
 ];
 
-function setup(opts: {connected?: boolean} = {}) {
+function setup(
+  opts: {
+    connected?: boolean;
+    state?: string;
+    onPeek?: (id: string) => void;
+  } = {},
+) {
   const connected = opts.connected ?? true;
   const calls: {tool: string; args: Record<string, unknown>}[] = [];
   let broadcasts = 0;
@@ -83,6 +89,7 @@ function setup(opts: {connected?: boolean} = {}) {
     threads: {
       async peekEvents(id: string) {
         reads++;
+        opts.onPeek?.(id);
         const text = firstMessages.get(id);
 
         return text === undefined ? [] : [{type: 'turn.started', text}];
@@ -91,7 +98,12 @@ function setup(opts: {connected?: boolean} = {}) {
     mcpService: {
       server: (name: string) =>
         connected && name === 'linear'
-          ? {name, state: 'connected', signedIn: true, tools: []}
+          ? {
+              name,
+              state: opts.state ?? 'connected',
+              signedIn: true,
+              tools: [],
+            }
           : undefined,
       async callToolRaw(
         _server: string,
@@ -108,6 +120,12 @@ function setup(opts: {connected?: boolean} = {}) {
           };
         if (tool === 'get_issue' && args.id === 'CET-1296')
           return {ok: true, text: JSON.stringify(ISSUE)};
+        // An issue moved to another team: its old ID still finds it.
+        if (tool === 'get_issue' && args.id === 'CET-12')
+          return {
+            ok: true,
+            text: JSON.stringify({...ISSUE, id: 'ENG-40', team: 'Engine'}),
+          };
         if (tool === 'list_issue_statuses')
           return {ok: true, text: JSON.stringify(STATUSES)};
 
@@ -135,6 +153,7 @@ function setup(opts: {connected?: boolean} = {}) {
 
   return {
     service: issueService(ctx),
+    ctx,
     calls,
     thread,
     firstMessages,
@@ -204,6 +223,35 @@ describe('issue service', () => {
     assert.equal(broadcasts(), 0);
     // CET-7 isn't found, so it's left out rather than failing the call.
     assert.deepEqual(result.issues, {});
+  });
+
+  it('keeps an unlink the user makes while the sources are being read', async () => {
+    const late: {unlink?: () => void} = {};
+    const s = setup({onPeek: () => late.unlink?.()});
+    late.unlink = () => s.service.setThreadIssue('t1', null);
+    const t = s.thread({id: 't1'});
+    s.firstMessages.set('t1', 'see CET-1296');
+
+    await s.service.getProjectIssues('p1');
+
+    assert.deepEqual(t.issue, {id: null, source: 'user'});
+  });
+
+  it('keys an issue moved to another team by the ID it was linked as', async () => {
+    const {service, thread} = setup();
+    thread({id: 't1', issue: {id: 'CET-12', source: 'user'}});
+
+    const result = await service.getProjectIssues('p1');
+
+    assert.equal(result.issues['CET-12']?.id, 'ENG-40');
+    assert.equal(result.issues['ENG-40'], undefined);
+  });
+
+  it("doesn't call a Linear server that is in error", async () => {
+    const {service, calls} = setup({state: 'error'});
+
+    assert.equal((await service.getProjectIssues('p1')).connected, false);
+    assert.equal(calls.length, 0);
   });
 
   it('gives connected: false and changes nothing when Linear is not connected', async () => {

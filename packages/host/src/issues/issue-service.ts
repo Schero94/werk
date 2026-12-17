@@ -23,6 +23,7 @@ import {
   asString,
   extractArray,
   extractLabels,
+  mcpConnectionState,
   parseJsonLoose,
 } from '../todos/adapters';
 import {placementOf, projectGitHubSlug} from '../worktrees/worktree-service';
@@ -101,15 +102,13 @@ export function issueService(
 
   const server = () => ctx.todos?.linearServer() ?? 'linear';
 
-  /** The MCP service when the Linear server is set up and signed in; asking an absent one would start nothing useful. */
+  /**
+   * The MCP service when the Linear server is connected, by the rule Todos uses. Asking one that's absent, signed out
+   * or failing would restart it on every poll and still get nothing.
+   */
   function linear(): McpService | undefined {
     const mcp = ctx.mcpService;
-    const status = mcp?.server(server());
-    if (
-      !status ||
-      status.state === 'needs-auth' ||
-      status.state === 'authorizing'
-    )
+    if (!mcp || mcpConnectionState(mcp, server()) !== 'connected')
       return undefined;
 
     return mcp;
@@ -226,8 +225,11 @@ export function issueService(
         ? worktrees.find(x => x.id === t.worktreeId)
         : undefined;
 
-      const next = nextLink(t.issue, await candidates(t, w, slug, keys));
-      if (next === t.issue || !next) return false;
+      const found = await candidates(t, w, slug, keys);
+      // The user may have set or removed the link while the sources were read; decide from the link as it is now.
+      const current = ctx.store.thread(t.id)?.issue;
+      const next = nextLink(current, found);
+      if (next === current || !next) return false;
       ctx.store.updateThread(t.id, {issue: next});
 
       return true;
@@ -264,17 +266,22 @@ export function issueService(
       ...new Set(own().flatMap(t => (t.issue?.id ? [t.issue.id] : []))),
     ];
 
+    // Keyed by the ID asked for: an issue moved to another team answers to its old ID with a new one.
     const fetched = (
-      await mapLimit(ids, CONCURRENCY, id => issue(mcp, id))
-    ).filter((i): i is LinearIssue => Boolean(i));
+      await mapLimit(
+        ids,
+        CONCURRENCY,
+        async id => [id, await issue(mcp, id)] as const,
+      )
+    ).filter((e): e is readonly [string, LinearIssue] => Boolean(e[1]));
 
-    const teamList = [...new Set(fetched.map(i => i.team.key))];
+    const teamList = [...new Set(fetched.map(([, i]) => i.team.key))];
     const lists = await mapLimit(teamList, CONCURRENCY, team =>
       teamStatuses(mcp, team),
     );
 
     return {
-      issues: Object.fromEntries(fetched.map(i => [i.id, i])),
+      issues: Object.fromEntries(fetched),
       statuses: Object.fromEntries(
         teamList.flatMap((team, i) => (lists[i] ? [[team, lists[i]]] : [])),
       ),
