@@ -876,3 +876,47 @@ export function eventToKeyId(
 
   return null;
 }
+
+/** Returns true when a DOM KeyboardEvent matches a shortcut binding's key and exact modifier set. */
+function matchesShortcutBinding(
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'
+  >,
+  binding: ShortcutBinding,
+  isMac: boolean,
+): boolean {
+  const keyId = eventToKeyId(event);
+  if (!keyId || !binding.keyIds.includes(keyId)) return false;
+
+  const mods = binding.modifiers;
+  const needMeta = isMac && mods.includes('primary');
+  const needCtrl =
+    mods.includes('ctrl') || (!isMac && mods.includes('primary'));
+
+  const needAlt = mods.includes('alt');
+  const needShift = mods.includes('shift');
+
+  return (
+    event.metaKey === needMeta &&
+    event.ctrlKey === needCtrl &&
+    event.altKey === needAlt &&
+    event.shiftKey === needShift
+  );
+}
+
+/** Returns true when a DOM KeyboardEvent matches any entry's full binding on the given platform. */
+export function matchesAnyShortcut(
+  event: Pick<
+    KeyboardEvent,
+    'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'
+  >,
+  entries: readonly ShortcutEntry[],
+  isMac: boolean,
+): boolean {
+  return entries.some(entry => {
+    const binding = bindingForPlatform(entry, isMac);
+
+    return binding ? matchesShortcutBinding(event, binding, isMac) : false;
+  });
+}

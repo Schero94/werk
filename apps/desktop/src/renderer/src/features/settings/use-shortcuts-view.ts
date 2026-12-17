@@ -18,6 +18,7 @@ import {
   buildShortcutEntries,
   eventToKeyId,
   filterShortcuts,
+  matchesAnyShortcut,
   shortcutsForKey,
 } from './shortcut-catalog';
 
@@ -198,11 +199,11 @@ export function useShortcutsView() {
     [inspectedShortcuts],
   );
 
-  const boundKeyIdsRef = useLatest(boundKeyIds);
+  const viewStateRef = useLatest({boundKeyIds, visibleShortcuts, isMac});
 
   useEffect(() => {
     const unregisterCapture = registerShortcutsCapture(keyId => {
-      if (boundKeyIdsRef.current.has(keyId)) {
+      if (viewStateRef.current.boundKeyIds.has(keyId)) {
         setSelectedShortcutId(null);
         setSelectedKeyId(keyId);
       }
@@ -224,7 +225,13 @@ export function useShortcutsView() {
       const id = eventToKeyId(event);
       if (!id) return;
 
-      const isBound = boundKeyIdsRef.current.has(id);
+      const {
+        boundKeyIds: currentBoundKeyIds,
+        visibleShortcuts: currentVisibleShortcuts,
+        isMac: currentIsMac,
+      } = viewStateRef.current;
+
+      const isBound = currentBoundKeyIds.has(id);
 
       setPressedKeys(prev => {
         if (prev.has(id)) return prev;
@@ -239,7 +246,12 @@ export function useShortcutsView() {
         setSelectedKeyId(id);
       }
 
-      if (hasModifier || isBound) {
+      if (event.key === 'Escape') return;
+
+      if (
+        isBound &&
+        matchesAnyShortcut(event, currentVisibleShortcuts, currentIsMac)
+      ) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -279,7 +291,7 @@ export function useShortcutsView() {
       window.removeEventListener('keyup', onKeyup);
       window.removeEventListener('blur', clear);
     };
-  }, [boundKeyIdsRef]);
+  }, [viewStateRef]);
 
   const setIsMac = useCallback((next: boolean) => {
     setIsMacState(next);

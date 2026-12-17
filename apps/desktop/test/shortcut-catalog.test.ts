@@ -16,6 +16,7 @@ import {
   eventToKeyId,
   filterShortcuts,
   formatShortcutKeys,
+  matchesAnyShortcut,
   shortcutsForKey,
 } from '../src/renderer/src/features/settings/shortcut-catalog.ts';
 import {
@@ -364,4 +365,94 @@ test('shortcuts-capture routes window shortcuts while registered and cleans up',
   unregister();
   assert.equal(isShortcutsCaptureActive(), false);
   assert.equal(captureWindowShortcut('n'), false);
+});
+
+test('matchesAnyShortcut matches exact modifier bindings and ignores unbound modified combos', () => {
+  const entries = buildShortcutEntries();
+
+  // Cmd+K on macOS matches palette
+  assert.equal(
+    matchesAnyShortcut(
+      {
+        key: 'k',
+        code: 'KeyK',
+        metaKey: true,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+      },
+      entries,
+      true,
+    ),
+    true,
+  );
+
+  // Ctrl+C / Cmd+C and Ctrl+A / Cmd+A are not Loop shortcuts even though bare C is bound
+  for (const isMac of [true, false]) {
+    assert.equal(
+      matchesAnyShortcut(
+        {
+          key: 'c',
+          code: 'KeyC',
+          metaKey: isMac,
+          ctrlKey: !isMac,
+          altKey: false,
+          shiftKey: false,
+        },
+        entries,
+        isMac,
+      ),
+      false,
+    );
+
+    assert.equal(
+      matchesAnyShortcut(
+        {
+          key: 'a',
+          code: 'KeyA',
+          metaKey: isMac,
+          ctrlKey: !isMac,
+          altKey: false,
+          shiftKey: false,
+        },
+        entries,
+        isMac,
+      ),
+      false,
+    );
+  }
+
+  // Bare C matches comment-selection
+  assert.equal(
+    matchesAnyShortcut(
+      {
+        key: 'c',
+        code: 'KeyC',
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+      },
+      entries,
+      false,
+    ),
+    true,
+  );
+
+  // Ctrl+Shift+E on Windows matches panel-files
+  assert.equal(
+    matchesAnyShortcut(
+      {
+        key: 'E',
+        code: 'KeyE',
+        metaKey: false,
+        ctrlKey: true,
+        altKey: false,
+        shiftKey: true,
+      },
+      entries,
+      false,
+    ),
+    true,
+  );
 });
