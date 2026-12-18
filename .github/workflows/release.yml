@@ -30,15 +30,33 @@ jobs:
       previous_version: ${{ steps.version.outputs.previous_version }}
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Require a release from main
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Dispatch Release from the main branch."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check configuration for all selected targets
+        env:
+          TARGET: ${{ inputs.target || 'all' }}
+          HAS_MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 != '' }}
+          HAS_MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
+          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN != '' }}
+          HAS_GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
+          HAS_GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT != '' }}
+        run: node scripts/release-preflight.mjs
       - name: Resolve next patch version
         id: version
         shell: bash
         env:
           TARGET: ${{ inputs.target || 'all' }}
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          GH_TOKEN: ${{ inputs.target != 'cloud' && secrets.RELEASES_REPO_TOKEN || '' }}
         run: |
           set -euo pipefail
           PREV=$(node -p "require('./apps/desktop/package.json').version")
@@ -48,10 +66,6 @@ jobs:
           echo "Releasing $PREV -> $NEXT (target: $TARGET)"
 
           if [[ "$TARGET" != "cloud" ]]; then
-            if [[ -z "${GH_TOKEN:-}" ]]; then
-              echo "::error::Missing required secret RELEASES_REPO_TOKEN (GitHub PAT with Contents: Read and write on n8n-io/loop-releases)."
-              exit 1
-            fi
             if gh release view "v$NEXT" --repo n8n-io/loop-releases >/dev/null 2>&1; then
               echo "::error::v$NEXT is already released on n8n-io/loop-releases."
               exit 1
@@ -97,27 +111,6 @@ jobs:
     if: ${{ (inputs.target || 'all') != 'cloud' }}
     runs-on: blacksmith-6vcpu-macos-26
     steps:
-      - name: Verify signing and release secrets
-        shell: bash
-        env:
-          MAC_CERTIFICATE_P12_BASE64: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
-          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
-        run: |
-          set -euo pipefail
-          missing=()
-          for name in MAC_CERTIFICATE_P12_BASE64 MAC_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID RELEASES_REPO_TOKEN; do
-            if [[ -z "${!name:-}" ]]; then
-              missing+=("$name")
-            fi
-          done
-          if (( ${#missing[@]} > 0 )); then
-            echo "::error::Missing required GitHub Actions secrets: ${missing[*]}"
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

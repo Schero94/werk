@@ -25,6 +25,7 @@ jobs:
       - name: Use the host's bundled ripgrep for search tests
         working-directory: packages/host
         run: node -p "require('node:path').dirname(require('@vscode/ripgrep').rgPath)" >> "$GITHUB_PATH"
+      - run: node --test scripts/release*.test.mjs
       - run: pnpm lint
       - run: pnpm boundaries
       - run: pnpm turbo run typecheck test build
