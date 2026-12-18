@@ -211,8 +211,23 @@ export function settingsAppTool(opts: SettingsAppToolOptions) {
   const findProvider = (query: string): ProviderInfo =>
     pick(providers(), query, p => [p.name, p.id], 'provider');
 
-  const findModel = (view: SettingsView, query: string): ModelSummary =>
-    pick(view.models, query, m => [m.name, m.id, m.modelId], 'enabled model');
+  const findModel = (view: SettingsView, query: string): ModelSummary => {
+    const activeId = host.modelFor(threadId);
+
+    return pick(
+      view.models,
+      query,
+      m => [m.name, m.id, m.modelId, `${m.providerId}/${m.modelId}`],
+      'enabled model',
+      [
+        m => norm(m.id) === norm(query),
+        m => m.id === activeId,
+        m =>
+          !m.id.startsWith('claude-subscription/') &&
+          !m.id.startsWith('chatgpt-subscription/'),
+      ],
+    );
+  };
 
   const currentModel = (view: SettingsView) =>
     view.models.find(m => m.id === host.modelFor(threadId));

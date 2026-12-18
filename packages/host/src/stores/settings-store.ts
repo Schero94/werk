@@ -543,21 +543,21 @@ export class SettingsStore {
     return this.favoriteModels.find(f => f.modelId === modelId);
   }
 
-  /** The model the user picked for quick background jobs, if it's still enabled. */
+  /** The model the user picked for quick background jobs, if it's still enabled and usable on this host. */
   get smallModel(): ModelConfig | undefined {
-    return this.model(this.data.smallModelId);
+    return this.usableModel(this.data.smallModelId);
   }
 
-  /** The model the user picked for subagents, if it's still enabled. */
+  /** The model the user picked for subagents, if it's still enabled and usable on this host. */
   get subagentModel(): ModelConfig | undefined {
-    return this.model(this.data.subagentModelId);
+    return this.usableModel(this.data.subagentModelId);
   }
 
-  /** The model a thread's subagents run on: its own pick if still enabled, else the app's; undefined for the thread's. */
+  /** The model a thread's subagents run on: its own pick if still enabled and usable, else the app's; undefined for the thread's. */
   subagentModelFor(
     threadPick: string | null | undefined,
   ): ModelConfig | undefined {
-    return this.model(threadPick) ?? this.subagentModel;
+    return this.usableModel(threadPick) ?? this.subagentModel;
   }
 
   get messageWhileRunning(): MessageWhileRunning {
@@ -730,14 +730,14 @@ export class SettingsStore {
     return this.data.daytona?.machineSize ?? 'medium';
   }
 
-  /** The model the user picked for observational memory, if it's still enabled. */
+  /** The model the user picked for observational memory, if it's still enabled and usable on this host. */
   get observerModel(): ModelConfig | undefined {
-    return this.model(this.data.observerModelId);
+    return this.usableModel(this.data.observerModelId);
   }
 
-  /** The model the user picked for Auto approval decisions, if it's still enabled. */
+  /** The model the user picked for Auto approval decisions, if it's still enabled and usable on this host. */
   get decisionModel(): ModelConfig | undefined {
-    return this.model(this.data.decisionModelId);
+    return this.usableModel(this.data.decisionModelId);
   }
 
   private catalog: Catalog = {};
@@ -875,10 +875,40 @@ export class SettingsStore {
     return id ? this.modelIndex().get(id) : undefined;
   }
 
-  /** The model for a thread: its own if it still exists, else the default, else the first enabled. */
+  /** True when `model` can actually be called from this host (filters out other-host / cloudOnly local subscriptions). */
+  isModelUsable(model: ModelConfig | undefined): boolean {
+    if (!model) return false;
+    const credential = this.data.credentials.find(
+      c => c.id === model.credentialId,
+    );
+
+    if (credential && this.isSubscriptionCredential(credential)) {
+      return Boolean(this.subscriptionFor(credential));
+    }
+
+    return true;
+  }
+
+  private usableModel(id: string | null | undefined): ModelConfig | undefined {
+    const model = this.model(id);
+
+    return this.isModelUsable(model) ? model : undefined;
+  }
+
+  /** Enabled models callable on this host. Keeps `models` intact for Settings UI while letting runtime pickers skip unusable subscriptions. */
+  get usableModels(): readonly ModelConfig[] {
+    return this.models.filter(m => this.isModelUsable(m));
+  }
+
+  /** The model for a thread: its own if usable, else the default if usable, else the first usable, falling back to any enabled model. */
   modelFor(id: string | null | undefined): ModelConfig | undefined {
     return (
-      this.model(id) ?? this.model(this.data.defaultModelId) ?? this.models[0]
+      this.usableModel(id) ??
+      this.usableModel(this.data.defaultModelId) ??
+      this.usableModels[0] ??
+      this.model(id) ??
+      this.model(this.data.defaultModelId) ??
+      this.models[0]
     );
   }
 

@@ -1027,6 +1027,23 @@ async function collectResponsesSseToJson(
   if (pending) processLine(pending);
   flushEvent();
 
+  const jsonHeaders: Record<string, string> = {
+    'content-type': 'application/json',
+  };
+
+  response.headers.forEach((value, name) => {
+    const lower = name.toLowerCase();
+
+    if (
+      lower === 'retry-after' ||
+      lower === 'retry-after-ms' ||
+      lower === 'x-request-id' ||
+      lower.startsWith('x-ratelimit-')
+    ) {
+      jsonHeaders[lower] = value;
+    }
+  });
+
   if (!completed) {
     if (streamError) {
       const status = statusForStreamError(streamError);
@@ -1039,7 +1056,7 @@ async function collectResponsesSseToJson(
             ...(streamError.type ? {type: streamError.type} : {}),
           },
         }),
-        {status, headers: {'content-type': 'application/json'}},
+        {status, headers: jsonHeaders},
       );
     }
 
@@ -1047,13 +1064,13 @@ async function collectResponsesSseToJson(
       JSON.stringify({
         error: {message: 'ChatGPT stream ended without a completed response.'},
       }),
-      {status: 502, headers: {'content-type': 'application/json'}},
+      {status: 502, headers: jsonHeaders},
     );
   }
 
   return new Response(JSON.stringify(normalizeResponsesObject(completed)), {
     status: 200,
-    headers: {'content-type': 'application/json'},
+    headers: jsonHeaders,
   });
 }
 

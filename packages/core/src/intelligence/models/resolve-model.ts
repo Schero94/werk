@@ -13,9 +13,11 @@ import {modelHarnessFor} from './harness/registry.ts';
 import {
   effectiveContextWindow,
   findApiKey,
+  markSubscriptionModel,
   type ModelConfig,
   type ModelKeys,
   type ResolvedModel,
+  SUBSCRIPTION_CAPABILITIES,
 } from './model-config.ts';
 import {meteringMiddleware, type UsageTags} from './usage/meter.ts';
 
@@ -120,9 +122,21 @@ export function resolveModel(
     }),
   });
 
+  if (subscription) {
+    markSubscriptionModel(model, subscription.kind);
+  }
+
+  const fastAllowed =
+    !subscription ||
+    SUBSCRIPTION_CAPABILITIES[subscription.kind].supportsFastMode;
+
   const modelHarness = modelHarnessFor(effectiveConfig);
   const options = modelHarness.providerOptions(
-    {...effectiveConfig, effort},
+    {
+      ...effectiveConfig,
+      effort,
+      ...(!fastAllowed && effectiveConfig.fast ? {fast: false} : {}),
+    },
     use,
   );
 

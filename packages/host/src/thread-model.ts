@@ -17,7 +17,10 @@ type ResolvedModel = ReturnType<typeof resolveModel>;
  * model on the same subscription or the connection's own model at minimal reasoning.
  */
 export function autoSmallModelConfig(
-  ctx: Pick<AppContext, 'settings' | 'catalog'>,
+  ctx: {
+    settings: Pick<AppContext['settings'], 'models' | 'subscriptionModelIds'>;
+    catalog: AppContext['catalog'];
+  },
   connection: {config: ModelConfig; keys: ModelKeys},
 ): ModelConfig {
   const {config, keys} = connection;

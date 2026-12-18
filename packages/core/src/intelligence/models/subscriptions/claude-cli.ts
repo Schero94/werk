@@ -1562,10 +1562,26 @@ interface Relay {
   close(): void;
 }
 
+const ALLOWED_ANTHROPIC_BETA = /^fast-mode-/i;
+
+function extractAllowedAnthropicBetas(
+  headersInit: NonNullable<Parameters<typeof fetch>[1]>['headers'],
+): string[] {
+  if (!headersInit) return [];
+  const raw = new Headers(headersInit).get('anthropic-beta');
+  if (!raw) return [];
+
+  return raw
+    .split(',')
+    .map(token => token.trim())
+    .filter(token => ALLOWED_ANTHROPIC_BETA.test(token));
+}
+
 function startRelay(input: {
   upstream: string;
   host: Block[][];
   names: Map<string, string>;
+  extraBetas?: readonly string[];
   signal: AbortSignal;
   onNativeRequest(): void;
   onAuthRetry?(): void;
@@ -1667,14 +1683,22 @@ function startRelay(input: {
         totalBytes += buf.length;
 
         if (totalBytes > MAX_RELAY_BODY_BYTES) {
+          const tooLargeBody =
+            '{"type":"error","error":{"type":"invalid_request_error","message":"Request body too large"}}';
+
           respondNative(
             res,
             413,
             {'content-type': 'application/json'},
-            '{"type":"error","error":{"type":"invalid_request_error","message":"Request body too large"}}',
+            tooLargeBody,
           );
 
-          fail(new Error('Claude relay request body exceeded 64 MB limit.'));
+          settle(
+            new Response(tooLargeBody, {
+              status: 413,
+              headers: {'content-type': 'application/json'},
+            }),
+          );
 
           return;
         }
@@ -1709,6 +1733,17 @@ function startRelay(input: {
       }
 
       headers['accept-encoding'] = 'identity';
+
+      if (input.extraBetas?.length) {
+        const existing = (headers['anthropic-beta'] ?? '')
+          .split(',')
+          .map(token => token.trim())
+          .filter(Boolean);
+
+        const merged = [...new Set([...existing, ...input.extraBetas])];
+        headers['anthropic-beta'] = merged.join(',');
+      }
+
       const query = (req.url ?? '').includes('?')
         ? `?${(req.url ?? '').split('?')[1]}`
         : '';
@@ -1810,7 +1845,7 @@ function startRelay(input: {
           Readable.toWeb(toCaller) as unknown as ReadableStream<Uint8Array>,
           {
             status: 200,
-            headers: {'content-type': 'text/event-stream'},
+            headers: {...replyHeaders, 'content-type': 'text/event-stream'},
           },
         ),
       );
@@ -2192,12 +2227,15 @@ export function createClaudeCodeFetch(
       const startTimeout = options.startTimeoutMs ?? 90_000;
       let headerDeadline = Date.now() + startTimeout;
 
+      const extraBetas = extractAllowedAnthropicBetas(init?.headers);
+
       relay = await startRelay({
         upstream,
         host: frames
           .filter(frame => frame.type === 'user')
           .map(frame => frame.message.content),
         names,
+        extraBetas,
         signal,
         onNativeRequest: () => {
           nativeRequest = true;

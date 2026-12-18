@@ -21,6 +21,7 @@ import {sourceProblem, worktreeProblem} from './sources';
 import type {SettingsStore} from './stores/settings-store';
 import type {StoredProject, WorkspaceStore} from './stores/workspace-store';
 import type {ThreadMeta} from './stores/workspace/types';
+import {autoSmallModelConfig} from './thread-model';
 import {chooseModel, type ModelRequest} from './threads/thread-defaults';
 
 /** The agent can't run because of the project, so the fix lives on the project page rather than in settings. */
@@ -240,12 +241,34 @@ export function resolveMemoryModel(
   settings: Pick<
     SettingsStore,
     'observerModel' | 'smallModel' | 'models' | 'connection'
-  >,
+  > & {
+    subscriptionModelIds?: SettingsStore['subscriptionModelIds'];
+  },
   catalog: Catalog,
   thread: {config: ModelConfig; keys?: ModelKeys; env?: NodeJS.ProcessEnv},
   tags: UsageTags,
 ): MemoryModel | undefined {
-  return resolveHarnessMemoryModel(settings, catalog, thread, tags);
+  const choices = settings.subscriptionModelIds
+    ? {
+        observerModel: settings.observerModel,
+        smallModel: settings.smallModel,
+        models: settings.models,
+        connection: (id: string) => settings.connection(id),
+        smallModelFor: (conn: {config: ModelConfig; keys?: ModelKeys}) =>
+          autoSmallModelConfig(
+            {
+              settings: settings as Pick<
+                SettingsStore,
+                'models' | 'subscriptionModelIds'
+              >,
+              catalog,
+            },
+            {config: conn.config, keys: conn.keys ?? {}},
+          ),
+      }
+    : settings;
+
+  return resolveHarnessMemoryModel(choices, catalog, thread, tags);
 }
 
 /** Inherit the thread's actual window. A different subagent model can have a smaller limit of its own. */

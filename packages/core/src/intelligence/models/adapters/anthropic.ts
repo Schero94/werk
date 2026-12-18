@@ -9,6 +9,7 @@ export const anthropic: Adapter = {
     subscription?.kind === 'claude-cli'
       ? createAnthropic({
           apiKey: 'claude-subscription',
+          headers,
           fetch: withRequestGuard(
             createClaudeCodeFetch({
               configDir: subscription.configDir,

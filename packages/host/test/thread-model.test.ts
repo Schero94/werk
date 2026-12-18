@@ -88,7 +88,10 @@ test('autoSmallModelConfig falls back when DEFAULT_SMALL_MODELS is unavailable o
       fingerprint,
     );
 
-    const opusConn = settings.connection('anthropic/claude-opus-test')!;
+    const opusConn = settings.connection(
+      'claude-subscription/claude-opus-test',
+    )!;
+
     assert.equal(autoSmallModelConfig(ctx, opusConn).modelId, haikuId);
 
     // 2) When discovered models exclude haiku but include a cheaper model (sonnet), fall back to sonnet.
@@ -98,7 +101,10 @@ test('autoSmallModelConfig falls back when DEFAULT_SMALL_MODELS is unavailable o
       fingerprint,
     );
 
-    const opusConnNoHaiku = settings.connection('anthropic/claude-opus-test')!;
+    const opusConnNoHaiku = settings.connection(
+      'claude-subscription/claude-opus-test',
+    )!;
+
     const fallbackSonnet = autoSmallModelConfig(ctx, opusConnNoHaiku);
     assert.equal(fallbackSonnet.modelId, 'claude-sonnet-test');
     assert.equal(fallbackSonnet.effort, 'low');
@@ -110,7 +116,10 @@ test('autoSmallModelConfig falls back when DEFAULT_SMALL_MODELS is unavailable o
       fingerprint,
     );
 
-    const opusConnOnly = settings.connection('anthropic/claude-opus-test')!;
+    const opusConnOnly = settings.connection(
+      'claude-subscription/claude-opus-test',
+    )!;
+
     const fallbackSelf = autoSmallModelConfig(ctx, opusConnOnly);
     assert.equal(fallbackSelf.modelId, 'claude-opus-test');
     assert.equal(fallbackSelf.effort, 'low');
@@ -183,14 +192,21 @@ test('autoSmallModelConfig falls back when DEFAULT_SMALL_MODELS is not on a Chat
       }),
     });
 
-    // Switch gpt-5-large to the ChatGPT subscription while the default small model stays on the API key.
-    settings.updateModel('openai/gpt-5-large', {credentialId: subId});
+    const fingerprint = settings.credentialDiscoveryTarget(subId)?.fingerprint;
+    assert.ok(fingerprint);
+    settings.setSubscriptionModels(
+      subId,
+      [catalog.openai!.models.find(m => m.id === 'gpt-5-large')!],
+      fingerprint,
+    );
+
+    // The default small model stays on the API key while the ChatGPT subscription has its own gpt-5-large model.
     assert.equal(
       settings.model(`openai/${openaiSmallId}`)?.credentialId,
       apiKeyId,
     );
 
-    const conn = settings.connection('openai/gpt-5-large')!;
+    const conn = settings.connection('chatgpt-subscription/gpt-5-large')!;
     assert.equal(conn.config.credentialId, subId);
 
     const chosen = autoSmallModelConfig({settings, catalog}, conn);
