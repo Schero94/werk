@@ -30,20 +30,27 @@ function fake(
     blocker?: unknown;
     failSave?: boolean;
     offline?: boolean;
+    server?: string;
   } = {},
 ) {
   const writes: unknown[] = [];
   const teams: unknown[] = [];
   let reads = 0;
+  const expected = options.server ?? 'linear';
   const ctx = {
+    ...(options.server && {todos: {linearServer: () => options.server}}),
     mcpService: {
-      server: () => ({state: options.offline ? 'needs-auth' : 'connected'}),
+      // Any other server name is not configured at all.
+      server: (name: string) =>
+        name === expected
+          ? {state: options.offline ? 'needs-auth' : 'connected'}
+          : undefined,
       async callToolRaw(
         server: string,
         tool: string,
         args: Record<string, unknown>,
       ) {
-        assert.equal(server, 'linear');
+        assert.equal(server, expected);
 
         if (tool === 'list_issue_statuses') {
           teams.push(args.team);
@@ -67,7 +74,7 @@ function fake(
         return {ok: !options.failSave};
       },
     },
-  } as unknown as Pick<AppContext, 'mcpService'>;
+  } as unknown as Pick<AppContext, 'mcpService' | 'todos'>;
 
   return {
     writes,
@@ -156,6 +163,12 @@ describe('advanceLinearIssue', () => {
       assert.equal(await mcp.run('review'), false);
       assert.deepEqual(mcp.writes, []);
     }
+  });
+
+  it('checks and writes through the configured Linear server', async () => {
+    const mcp = fake(todo, {server: 'linear-work'});
+    assert.equal(await mcp.run('started'), true);
+    assert.equal(mcp.writes.length, 1);
   });
 
   it('reports false when disconnected or the save fails', async () => {

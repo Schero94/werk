@@ -7,20 +7,22 @@ import {ticketDetail} from './ticket-plan';
 
 /** Best-effort: only advance an unchanged issue through its team's explicit workflow. */
 export async function advanceLinearIssue(
-  ctx: Pick<AppContext, 'mcpService'>,
+  ctx: Pick<AppContext, 'mcpService' | 'todos'>,
   id: string,
   target: 'started' | 'review',
 ): Promise<boolean> {
   const mcp = ctx.mcpService;
+  // Same server the cache and issue service read through, so the write reaches the account that was read.
+  const server = ctx.todos?.linearServer() ?? 'linear';
   if (
     !mcp ||
     parseIssueRef(id) !== id ||
-    mcpConnectionState(mcp, 'linear') !== 'connected'
+    mcpConnectionState(mcp, server) !== 'connected'
   )
     return false;
 
   const read = async (tool: string, args: Record<string, unknown>) => {
-    const result = await mcp.callToolRaw('linear', tool, args);
+    const result = await mcp.callToolRaw(server, tool, args);
 
     return result.ok && !result.needsAuth
       ? parseJsonLoose(result.text, result.structuredContent)
@@ -104,7 +106,7 @@ export async function advanceLinearIssue(
       latest.fingerprint !== before.fingerprint
     )
       return false;
-    const saved = await mcp.callToolRaw('linear', 'save_issue', {
+    const saved = await mcp.callToolRaw(server, 'save_issue', {
       id,
       state: destination[0].name,
     });
