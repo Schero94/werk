@@ -173,8 +173,10 @@ test('letters are text while typing; only pane keys and Escape are commands', ()
     assert.equal(type(letter, inComposer), 'none');
 
   // Every letter is typed, `j` too, though it may start `j k`.
-  for (const letter of ['j', 'k', 'H', 'L', 'i', 'n', 'y', ':', 'G', 'Space'])
-    assert.equal(press(letter, inComposer, {typing: true})[0]?.take, false);
+  for (const letter of ['j', 'k', 'H', 'L', 'i', 'n', 'y', ':', 'G', 'Space']) {
+    const step = press(letter, inComposer, {typing: true})[0];
+    assert.ok(step && step.kind !== 'run' && !step.take, letter);
+  }
 
   assert.equal(type('Esc', inComposer), 'mode.normal');
   assert.equal(type('C-k', inComposer), 'pane.up');
