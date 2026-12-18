@@ -241,9 +241,84 @@ h3 {
   background-color: var(--color-hairline-strong);
 }
 
+/* xterm 6 draws its own DOM scrollbar instead of a native one; match the 10px lane, 4px pill thumb, and palette above. */
+.xterm .xterm-scrollable-element > .scrollbar.vertical {
+  width: 10px !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  left: 0 !important;
+  width: 10px !important;
+  box-sizing: border-box;
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-strong) !important;
+  background-clip: padding-box !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover,
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  background: var(--color-hairline-strong) !important;
+  background-clip: padding-box !important;
+}
+
+/* When a synced or preset terminal theme contrasts with the app's light/dark mode, match the thumb to the terminal surface. */
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider {
+  background: rgb(0 0 0 / 12%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:hover,
+:root[data-color-mode='dark']
+  [data-terminal-tone='light']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider.active {
+  background: rgb(0 0 0 / 22%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider {
+  background: rgb(255 255 255 / 14%) !important;
+  background-clip: padding-box !important;
+}
+
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:hover,
+:root[data-color-mode='light']
+  [data-terminal-tone='dark']
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider.active {
+  background: rgb(255 255 255 / 22%) !important;
+  background-clip: padding-box !important;
+}
+
 @media (pointer: coarse) {
-  ::-webkit-scrollbar {
-    display: none;
+  ::-webkit-scrollbar,
+  .xterm .xterm-scrollable-element > .scrollbar {
+    display: none !important;
   }
 }
 
@@ -294,4 +369,13 @@ h3 {
 
 :root[data-increased-contrast] ::-webkit-scrollbar-thumb {
   background-color: var(--color-hairline);
+}
+
+:root[data-increased-contrast]
+  .xterm
+  .xterm-scrollable-element
+  > .scrollbar.vertical
+  > .slider:not(:hover):not(.active) {
+  background: var(--color-hairline) !important;
+  background-clip: padding-box !important;
 }
