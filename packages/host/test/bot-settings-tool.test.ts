@@ -377,6 +377,15 @@ test("a new bot's card shows its look and only what it doesn't start with; a cha
     widened?.action.kind === 'app' && widened.action.proposal.domain === 'bot',
   );
 
+  assert.ok(
+    (
+      await w.run(
+        {action: 'update', access: {linear: 'auto'}},
+        widened.action.proposal,
+      )
+    ).ok,
+  );
+
   assert.deepEqual(widened.action.proposal.changes, [
     {
       label: 'Apps',
@@ -626,6 +635,12 @@ test('an unrelated stale approval cannot restore app subscriptions; Loop-only ed
   );
 
   assert.equal(gate.decision, 'allow');
+  me.mcpServers = [];
+  assert.equal((await w.run(request, gate.action.proposal)).ok, false);
+  me.mcpServers = ['linear'];
+  me.access = {linear: 'read'};
+  assert.equal((await w.run(request, gate.action.proposal)).ok, false);
+  me.access = {};
   me.triggers = [];
   assert.equal((await w.run(request, gate.action.proposal)).ok, false);
   assert.equal(w.saved.length, 0);

@@ -348,6 +348,18 @@ function appsChanged(a: BotInput, b: BotInput): Set<string> {
   );
 }
 
+function appsRow(
+  before: BotInput,
+  after: BotInput,
+  only = appsChanged(before, after),
+): Change {
+  return {
+    label: 'Apps',
+    before: accessText(before, only),
+    after: accessText(after, only),
+  };
+}
+
 /** Its access to the browser, kept apart from its apps since every bot has the browser; nothing when it's the usual `auto`. */
 const browserAccess = (
   ...choices: (BotInput['access'] | undefined)[]
@@ -840,15 +852,7 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
       changes: cardRows(
         changed.flatMap((d): Change | Change[] => {
           // Only the apps that change, rather than every app before and after.
-          if (d.key === 'apps') {
-            const only = appsChanged(before, after);
-
-            return {
-              label: d.label,
-              before: accessText(before, only),
-              after: accessText(after, only),
-            };
-          }
+          if (d.key === 'apps') return appsRow(before, after);
 
           const old = was.get(d.key)!;
           if (d.key === 'triggers' && appChanged)
@@ -1016,6 +1020,18 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             if ('error' in resolved) return fail(resolved.error);
             // Don't restore a removed or changed subscription from a stale, unrelated card.
             const current = inputOf(target);
+            const apps = appsChanged(current, resolved.data);
+
+            if (apps.size) {
+              const row = appsRow(current, resolved.data, apps);
+              if (
+                !proposal.sensitive ||
+                !proposal.changes.some(c => isDeepStrictEqual(c, row))
+              )
+                return fail(
+                  'App access changed. Call show and propose the change again.',
+                );
+            }
 
             if (
               !isDeepStrictEqual(

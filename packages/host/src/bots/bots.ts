@@ -673,7 +673,8 @@ export class Bots {
       // A new binding must never inherit another subscription's cursor, gathered work or receipts.
       const had =
         (previous?.when.source === 'mcp' || t.when.source === 'mcp') &&
-        (!isDeepStrictEqual(previous?.when, t.when) || !previous?.enabled)
+        (!isDeepStrictEqual(previous?.when, t.when) ||
+          (t.enabled && !previous?.enabled))
           ? undefined
           : previous;
 

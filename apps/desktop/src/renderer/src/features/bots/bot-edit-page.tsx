@@ -1,5 +1,6 @@
 import {
   type ApprovalPolicy,
+  type McpServerStatus,
   describeRule,
   type PermissionRule,
 } from '@n8n-loop/protocol';
@@ -468,45 +469,59 @@ function firedText(fired?: {count: number; lastAt: number | null}) {
 }
 
 /** Share one discovery request across all trigger rows. A refresh never rebinds a saved account. */
-function useAppEvents(granted: string[]) {
+function useAppEvents(names: string[], servers: McpServerStatus[]) {
   const [version, setVersion] = useState(0);
   const [result, setResult] = useState<{
     key: string;
     events: BotAppEvent[];
+    failed?: string[];
     error?: string;
   }>();
 
-  const key = granted.length ? JSON.stringify([granted, version]) : '';
+  const granted = servers.filter(s => names.includes(s.name));
+  const key = granted.length
+    ? JSON.stringify([
+        granted.map(s => [s.name, s.state, s.signedIn, s.eventAccount]),
+        version,
+      ])
+    : '';
 
   useEffect(() => {
     if (!key) return;
     let live = true;
 
-    void host.listBotEvents().then(
-      events => live && setResult({key, events}),
+    void host.listBotEvents(names).then(
+      page => live && setResult({key, ...page}),
       err => live && setResult({key, events: [], error: ipcErrorMessage(err)}),
     );
 
     return () => {
       live = false;
     };
-  }, [key]);
+  }, [key, names]);
 
   const current = result?.key === key ? result : undefined;
-  const available = (current?.events ?? []).filter(e =>
-    granted.includes(e.name),
-  );
+  const available = current?.events ?? [];
 
   let message = current?.error;
 
   if (!key)
     message = 'For app events, give the bot access under “Apps it can use”.';
   else if (!current) message = 'Looking for app events…';
+  else if (current.failed?.length)
+    message = 'Could not load events for ' + current.failed.join(', ') + '.';
   else if (!available.length && !message)
     message = 'No events found in the apps this bot can use.';
 
   return {
     available,
+    discovered: (app: string) =>
+      !!current &&
+      !current.error &&
+      !current.failed?.includes(app) &&
+      granted.some(
+        s => s.name === app && s.state === 'connected' && s.eventAccount,
+      ),
     message,
     refresh: current && (() => setVersion(n => n + 1)),
   };
@@ -634,6 +649,7 @@ function TriggerRow({
   projects,
   fired,
   events,
+  discovered,
   error,
   health,
   onChange,
@@ -641,6 +657,7 @@ function TriggerRow({
 }: {
   trigger: TriggerDraft;
   events: BotAppEvent[];
+  discovered: boolean;
   error?: string;
   health?: string;
   projects: readonly TriggerProject[];
@@ -680,6 +697,7 @@ function TriggerRow({
       {trigger.when.source === 'mcp' && (
         <AppEventFields
           events={events}
+          discovered={discovered}
           when={trigger.when}
           onChange={changeWhen}
         />
@@ -864,7 +882,7 @@ export function BotEditPage({
 
   const model = missingModel ? null : d.model;
   const keptServers = d.mcpServers.filter(n => servers.some(s => s.name === n));
-  const appEvents = useAppEvents(keptServers);
+  const appEvents = useAppEvents(d.mcpServers, servers);
   const triggers = d.triggers.map(readTrigger);
   const missingApps =
     importWarnings && mcp
@@ -1182,6 +1200,9 @@ export function BotEditPage({
                   key={t.id ?? `new-${i}`}
                   trigger={t}
                   events={appEvents.available}
+                  discovered={
+                    t.when.source === 'mcp' && appEvents.discovered(t.when.name)
+                  }
                   health={saved?.health}
                   error={result && 'error' in result ? result.error : undefined}
                   projects={projects}

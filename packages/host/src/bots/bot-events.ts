@@ -47,6 +47,8 @@ interface Live {
   id: string;
   threadId: string;
   when: McpTriggerWhen;
+  gather?: number;
+  connection?: Connection;
   abort: AbortController;
   queue: Promise<void>;
   client?: Connection['client'];
@@ -58,6 +60,7 @@ interface Live {
   since: number;
 }
 
+const MAX_SEEN = 500;
 const ORIGIN = 'n8n.io/loop-origin';
 const origin = (threadId: string, account: string) =>
   digest(threadId + ':' + account);
@@ -125,16 +128,23 @@ export class BotEvents {
       .view()
       .servers.filter(
         s =>
-          (!only || only.includes(s.name)) && this.service.eventAccount(s.name),
+          (!only || only.includes(s.name)) &&
+          s.eventAccount &&
+          s.state !== 'error',
       )
       .map(s => s.name);
 
     await this.service.connections(names);
-    const pages = await Promise.all(
-      names.map(name => this.service.pushEvents(name).catch(() => [])),
+    const pages = await Promise.allSettled(
+      names.map(name => this.service.pushEvents(name)),
     );
 
-    return pages.flat();
+    return {
+      events: pages.flatMap(page =>
+        page.status === 'fulfilled' ? page.value : [],
+      ),
+      failed: names.filter((_, i) => pages[i]?.status === 'rejected'),
+    };
   }
 
   async validate(when: McpTriggerWhen) {
@@ -188,6 +198,8 @@ export class BotEvents {
     return this.write(rows => {
       if (!this.current(l)) throw new Error('Subscription stopped.');
 
+      if (next.seen.length > MAX_SEEN) next.seen = next.seen.slice(-MAX_SEEN);
+
       return {...rows, [l.id]: next};
     });
   }
@@ -240,16 +252,28 @@ export class BotEvents {
           continue;
         }
 
-        if (
-          live &&
-          (live.abort.signal.aborted || !live.client || this.current(live))
-        )
+        if (live?.abort.signal.aborted) {
+          // Keep transient backoff, but a refusal only applies to the client that received it.
+          if (
+            live.timer ||
+            (live.connection === conn && live.client === conn?.client)
+          )
+            continue;
+        } else if (live && (!live.client || this.current(live))) {
+          if (live.gather !== t.gather) {
+            live.gather = t.gather;
+            if (live.stream) void this.queue(live, () => this.drain(live));
+          }
+
           continue;
+        }
+
         if (live) this.stop(live);
         const l: Live = {
           id: t.id,
           threadId: b.threadId,
           when: t.when,
+          gather: t.gather,
           abort: new AbortController(),
           queue: Promise.resolve(),
           status: 'Connecting',
@@ -274,6 +298,7 @@ export class BotEvents {
   private stop(l: Live) {
     this.live.delete(l.id);
     clearTimeout(l.timer);
+    l.timer = undefined;
     l.abort.abort();
     void l.stream?.cancel().catch(() => {});
     this.changed();
@@ -324,6 +349,7 @@ export class BotEvents {
     if (l.abort.signal.aborted) return;
     const [conn] = await this.service.connections([name]);
     if (!conn?.events || !conn.client) throw new Error('No event connection.');
+    l.connection = conn;
     l.client = conn.client;
     if (!this.current(l)) throw new Error('App changed.');
     await this.validate(l.when);
@@ -331,9 +357,12 @@ export class BotEvents {
     const saved = this.saved[l.id];
     // onGap can run before subscribe resolves, including on the very first active frame.
     let gap = !!saved && saved.cursor === null;
+    // SDK 2.6 forwards the same arguments object on each reopen. Give this stream
+    // its own reference even when two bots subscribe with identical filters.
+    const streamArgs = {...l.when.arguments};
     const stream = await conn.events.subscribe({
       name: event,
-      arguments: l.when.arguments,
+      arguments: streamArgs,
       delivery: 'push',
       cursor: saved?.cursor ?? null,
       onGap: () => {
@@ -354,8 +383,7 @@ export class BotEvents {
     l.status = 'Listening';
 
     const active = (type: string, args: unknown) => {
-      if (type === event && isDeepStrictEqual(args, l.when.arguments))
-        l.since = Date.now();
+      if (type === event && args === streamArgs) l.since = Date.now();
     };
 
     conn.active?.add(active);
@@ -392,13 +420,12 @@ export class BotEvents {
         if (e.name === event && e.eventId && !seen.includes(eventKey)) {
           seen.push(eventKey);
           const key = l.when.recovery && itemKey(e.data[l.when.recovery.key]);
-          // A truncated stream can replay the very row just recovered by a snapshot.
+          // A push buffered during the snapshot can be newer than the active frame.
           const replay = !(Date.parse(e.timestamp) >= l.since);
           const marker = key ? seen.indexOf('snapshot:' + key) : -1;
-          const recovered = replay && marker >= 0;
           if (marker >= 0) seen.splice(marker, 1);
           if (key && !seen.includes(key)) seen.push(key);
-          if (!own && !recovered)
+          if (!own && marker < 0)
             pending.push({
               id: randomUUID(),
               at: Date.now(),

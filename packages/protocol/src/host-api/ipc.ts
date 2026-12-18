@@ -432,7 +432,9 @@ export const invokes = {
   markThreadsRead: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
   /** Every bot. */
   listBots: returns<BotsView>()(none),
-  listBotEvents: returns<BotAppEvent[]>()(none),
+  listBotEvents: returns<{events: BotAppEvent[]; failed: string[]}>()(
+    z.tuple([BotInput.shape.mcpServers]),
+  ),
   /** Makes a bot (null id), with a folder and a conversation of its own, or changes one. */
   saveBot: returns<Bot>()(z.tuple([Id.nullable(), BotInput])),
   /** Deletes a bot, its folder and its conversation. */

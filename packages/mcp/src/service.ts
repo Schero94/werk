@@ -398,7 +398,12 @@ export class McpService {
 
   /** Pin a follow to this endpoint, expanded headers and OAuth grant, never to a server alias alone. */
   eventAccount(name: string): string | undefined {
-    const plan = this.plan(this.file()).find(p => p.server.name === name);
+    return this.accountFor(
+      this.plan(this.file()).find(p => p.server.name === name),
+    );
+  }
+
+  private accountFor(plan?: Plan): string | undefined {
     const url = plan?.launch?.config.url;
     if (!plan?.launch || !url) return;
     const grant = hasAuthHeader(plan.launch.config)
@@ -972,6 +977,7 @@ export class McpService {
         curatedIcon(server.config) ??
         (server.config.url ? this.icons?.get(server.config.url) : undefined),
       signedIn: false,
+      eventAccount: this.accountFor(p),
       tools: [] as McpServerStatus['tools'],
     };
 

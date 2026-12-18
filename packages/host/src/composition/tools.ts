@@ -221,7 +221,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       save: (id, input) => saveBot(ctx, id, input),
       apps: () => usableApps(ctx),
       appEvents: async () =>
-        ctx.botEvents?.list(store.thread(threadId)?.mcpServers) ?? [],
+        (await ctx.botEvents?.list(store.thread(threadId)?.mcpServers))
+          ?.events ?? [],
       knownModel: id => !!settings.model(id),
       rebuild: id => ctx.threads.invalidate(id),
       boardEnabled: boardOn,

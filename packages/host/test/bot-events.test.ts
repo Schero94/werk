@@ -118,7 +118,7 @@ async function setup(t: TestContext) {
 
   const ctx = await boot();
   await ctx.mcpService!.connections(['example']);
-  const event = (await host!.handlers.listBotEvents()).find(
+  const event = (await host!.handlers.listBotEvents(['example'])).events.find(
     e => e.event === 'library.returns',
   );
 
@@ -163,6 +163,7 @@ async function setup(t: TestContext) {
             string,
             {
               cursor: string;
+              seen: string[];
               pending: unknown[];
               fired: number;
               coverage?: string;
@@ -366,6 +367,134 @@ test('gather survives restart and a denied snapshot never runs, even on a gap', 
   assert.equal(inbox()?.pending.length, 0);
 });
 
+test('discovery skips ungranted apps and distinguishes a failed read from an empty list', async t => {
+  const s = await setup(t);
+  const list = t.mock.method(s.ctx.mcpService!, 'pushEvents', async () => {
+    throw new Error('Unavailable');
+  });
+
+  assert.deepEqual(await s.host.handlers.listBotEvents([]), {
+    events: [],
+    failed: [],
+  });
+
+  assert.equal(list.mock.callCount(), 0);
+  assert.deepEqual(await s.host.handlers.listBotEvents(['example']), {
+    events: [],
+    failed: ['example'],
+  });
+
+  assert.equal(list.mock.callCount(), 1);
+});
+
+test('another identical stream does not age a gathered event; turning gathering off drains it', async t => {
+  const s = await setup(t);
+  const input = s.input();
+  input.triggers![0]!.gather = 1440;
+  const bot = await s.host.handlers.saveBot(null, input);
+  await until(() => !!s.inbox()?.cursor);
+  s.fx.emit(book, 'first');
+  await until(() => s.inbox()?.pending.length === 1);
+  await s.host.handlers.saveBot(null, {...input, name: 'Second'});
+  await until(
+    () => Object.keys(JSON.parse(readFileSync(s.file, 'utf8'))).length === 2,
+  );
+
+  await s.host.handlers.saveBot(bot.id, {
+    ...input,
+    triggers: [{...bot.triggers![0]!, gather: undefined}],
+  });
+
+  await until(() => s.inbox()?.fired === 1);
+  assert.doesNotMatch(
+    JSON.stringify(s.model.doStreamCalls[0]?.prompt),
+    /Unverified catch-up/,
+  );
+
+  assert.equal(s.fx.cursors.length, 2);
+});
+
+test('a transparent reconnect ages work gathered on that stream', async t => {
+  const s = await setup(t);
+  const input = s.input();
+  input.triggers![0]!.gather = 1440;
+  const bot = await s.host.handlers.saveBot(null, input);
+  await until(() => !!s.inbox()?.cursor);
+  s.fx.emit(book, 'first');
+  await until(() => s.inbox()?.pending.length === 1);
+  s.fx.disconnect();
+  s.fx.emit({...book, title: 'Hamlet'}, 'next');
+  await until(() => s.inbox()?.pending.length === 2);
+  await s.host.handlers.saveBot(bot.id, {
+    ...input,
+    triggers: [{...bot.triggers![0]!, gather: undefined}],
+  });
+
+  await until(() => s.inbox()?.fired === 2);
+  assert.match(
+    JSON.stringify(s.model.doStreamCalls[0]?.prompt),
+    /Unverified catch-up/,
+  );
+});
+
+test('a refusal stays paused until the same account reconnects', async t => {
+  const s = await setup(t);
+  s.fx.forbidden = true;
+  await s.host.handlers.saveBot(
+    null,
+    s.input({...s.when, event: 'conveyor.run', arguments: {runId: 1}}),
+  );
+
+  await until(() => {
+    const bots = s.ctx.bots.all();
+    s.ctx.botEvents!.describe(bots);
+
+    return !!bots[0]?.triggers?.[0]?.health?.includes('permissions');
+  });
+
+  s.fx.forbidden = false;
+  s.ctx.botEvents!.sync();
+  assert.equal(s.fx.cursors.length, 1);
+  await s.ctx.mcpService!.handle({type: 'mcp.restart', name: 'example'});
+  await until(() => !!s.inbox()?.cursor);
+  s.fx.emit({...question, kind: 'question'}, 'after-reconnect');
+  await until(() => s.inbox()?.fired === 1);
+});
+
+test('snapshot consumes one matching live push and history stays bounded across recovery', async t => {
+  const s = await setup(t);
+  const input = s.input({
+    ...s.when,
+    event: 'conveyor.run',
+    arguments: {runId: 1},
+    recovery: {key: 'askId', snapshot: {rows: 'items', tool: read}},
+  });
+
+  const bot = await s.host.handlers.saveBot(null, input);
+  await until(() => !!s.inbox()?.cursor);
+  await s.host.dispose();
+  const rows = JSON.parse(readFileSync(s.file, 'utf8'));
+  rows[bot.triggers![0]!.id].seen = Array.from({length: 500}, (_, i) =>
+    String(i),
+  );
+
+  writeFileSync(s.file, JSON.stringify(rows));
+  s.fx.gap();
+  s.fx.questions.push(question);
+  await s.boot();
+  await until(() => s.inbox()?.fired === 1);
+  assert.equal(s.inbox()?.seen.length, 500);
+  const cursor = s.inbox()?.cursor;
+  s.fx.emit({...question, kind: 'question'}, 'buffered');
+  await until(() => s.inbox()?.cursor !== cursor);
+  assert.equal(s.inbox()?.pending.length, 0);
+  assert.equal(s.inbox()?.fired, 1);
+  assert.equal(s.inbox()?.seen.length, 500);
+  s.fx.emit({...question, kind: 'question'}, 'distinct');
+  await until(() => s.inbox()?.fired === 2);
+  assert.equal(s.inbox()?.seen.length, 500);
+});
+
 test('expired cursor without a read reports missed coverage, resumes live and stops on disable', async t => {
   const s = await setup(t);
   const {fx, inbox} = s;
@@ -383,15 +512,29 @@ test('expired cursor without a read reports missed coverage, resumes live and st
 
   fx.emit(book, 'live');
   await until(() => inbox()?.fired === 1);
-  await s.host.handlers.saveBot(bot.id, {
+  const disabled = {
     ...input,
     triggers: [{...bot.triggers![0]!, enabled: false}],
+  };
+
+  await s.host.handlers.saveBot(bot.id, disabled);
+  const edited = await s.host.handlers.saveBot(bot.id, {
+    ...disabled,
+    job: 'Updated',
   });
+
+  assert.equal(edited.triggers![0]!.id, bot.triggers![0]!.id);
 
   await until(() => !inbox());
   fx.emit(book, 'disabled');
   await wait(100);
   assert.equal(s.model.doStreamCalls.length, 1);
+  const enabled = await s.host.handlers.saveBot(bot.id, {
+    ...input,
+    triggers: bot.triggers,
+  });
+
+  assert.notEqual(enabled.triggers![0]!.id, bot.triggers![0]!.id);
 });
 
 test('permitted gap recovery checks relevance again after write approval; account change stops delivery', async t => {

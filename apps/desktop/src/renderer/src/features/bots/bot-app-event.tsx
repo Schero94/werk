@@ -51,10 +51,12 @@ export function AppEventPicker({
 export function AppEventFields({
   when,
   events,
+  discovered,
   onChange,
 }: {
   when: AppEventDraft;
   events: BotAppEvent[];
+  discovered: boolean;
   onChange: (next: AppEventDraft) => void;
 }): React.JSX.Element {
   const argsId = useId();
@@ -67,7 +69,7 @@ export function AppEventFields({
         <AppEventPicker events={events} when={when} onChange={onChange} />
         <span title={when.account}>Account {when.account.slice(0, 12)}</span>
       </div>
-      {event ? (
+      {event && (
         <>
           {event.description && (
             <p className="wrap-anywhere">{event.description}</p>
@@ -79,7 +81,8 @@ export function AppEventFields({
             </pre>
           </details>
         </>
-      ) : (
+      )}
+      {!event && discovered && (
         <p className="wrap-anywhere">
           {eventLabel(when)} isn't listed for this account. Check app access or
           choose a different event.

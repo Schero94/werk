@@ -197,6 +197,8 @@ export const McpServerStatus = z.object({
   icon: z.string().optional(),
   /** Signed in to the server with OAuth; the tokens stay on the host. */
   signedIn: z.boolean(),
+  /** Opaque event binding; changes on a new grant, not on a token refresh. */
+  eventAccount: z.string().optional(),
   /** While `authorizing`: the page to finish signing in, for clients that open it themselves. */
   authorizationUrl: z.string().optional(),
   error: z.string().optional(),

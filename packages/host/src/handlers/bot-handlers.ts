@@ -40,7 +40,8 @@ export function botHandlers(
 
       return view;
     },
-    listBotEvents: () => ctx.botEvents?.list() ?? [],
+    listBotEvents: names =>
+      ctx.botEvents?.list(names) ?? {events: [], failed: names},
     saveBot: async (id, input) => {
       const bot = await saveBot(ctx, id, input);
 
