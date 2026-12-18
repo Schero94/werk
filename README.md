@@ -1,150 +1,63 @@
-<p align="center">
-  <img src="apps/desktop/resources/icon.svg" alt="n8n Loop" width="72" height="72" />
-</p>
+# n8n Loop
 
-<h1 align="center">n8n Loop</h1>
+An open-source agent workspace for engineering work.
 
-<p align="center">
-  <strong>An open-source desktop and CLI agent workspace for code, connected tools, and autonomous bots.</strong>
-</p>
+Download for Mac · Research preview from n8n Labs
 
-<p align="center">
-  <a href="https://github.com/n8n-io/loop/releases"><img src="https://img.shields.io/github/v/release/n8n-io/loop?label=download&color=EA4B71" alt="Latest release" /></a>
-  <img src="https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon)-black" alt="macOS Apple Silicon" />
-  <a href="#license"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache 2.0 License" /></a>
-</p>
+<!-- placeholder: GIF or screenshot -->
 
----
+> **Research preview.** Loop is an early release from n8n Labs. Expect rough edges, and tell us what breaks.
 
-> **Soft launch preview:** n8n Loop is an open-source project from **n8n Labs** that we're sharing early to gather real-world feedback. Expect rough edges, fast iteration, and breaking changes—[issues](https://github.com/n8n-io/loop/issues) and pull requests are very welcome.
+## What it is
 
-## Why n8n Loop
+n8n Loop is a Mac app where you run coding agents side by side, review every change they make, and hand recurring work to bots. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
 
-Most coding agents lock you into one provider, hide what they send to the model, and stop at editing files in a terminal.
+## Why n8n Loop?
 
-**n8n Loop** is an agent workspace you own end to end. The harness runs locally on your machine with whichever model you choose, connects to the tools your team already uses, and shows every tool call, token, cache hit, and dollar it spends.
+Honest answer is, we don't know yet. We are still experimenting with it and finding our way along the way. One thing we know is that this Loop is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load when we're working, package our work better and have more visual ways of building products.
+
+As we collaboratively built Loop in n8n, it is clear that we want to build an enjoyable ADE experience that encapsulates where we think product development is going - a collaborative surface where you and your team mates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, trusted by us and based on our workflows. Step one of that journey is building n8n Loop and thats where we are.
+
+Building a product is easy today with AI, building a good one is still hard.
 
 ## Features
 
-- **Your harness, your machine** — Runs locally inside a macOS seatbelt sandbox with four approval policies (`read-only`, `ask`, `auto`, `yolo`). Supports subagents, skills (`AGENTS.md`, learned skills, and Git skill sources), and long-term memory.
-- **Bring any model** — Works with Anthropic, OpenAI, Google (Gemini and Vertex AI), OpenRouter, Ollama, and any OpenAI-compatible endpoint. Pick different models per thread, subagent, or background task, with per-model reasoning effort and keychain-encrypted API keys.
-- **Built for real engineering workflows** — Isolated Git worktrees per thread, integrated terminals (with theme import from Ghostty, iTerm2, kitty, WezTerm, VS Code, Cursor, Zed, and more), guided code reviews with inline comments, a merge conflict editor, GitHub PR integration, Linear issue linking, and live interactive previews with pinned comments.
-- **Connected tools & browser** — Built-in MCP server catalog with OAuth sign-in, plus an embedded browser with persistent sessions.
-- **Autonomous bots** — Always-on assistants with their own jobs, scheduled routines, event triggers, and cross-bot handoffs.
-- **Full observability** — Live cost and token tracking per message, thread, and day, plus a context inspector showing the exact system prompt, tools, and messages sent to the model.
-- **Desktop + CLI** — Use the desktop app or run the same host, threads, settings, and MCP connections from your terminal with the `loop` CLI (including headless/CI one-shot runs).
-
-## What people at n8n are saying
-
-We've been using Loop internally across engineering, product, and leadership before opening it up:
-
-> "I used n8n Loop to finally move all my meeting notes into a database and change the structure. It really did an amazing job. Something I wanted to do for a long time."
-> — **Jan Oberhauser**, CEO & Founder
-
-> "I run a guided code review in place with the agent that built it and leave comments directly for it to address. It's very nice!"
-> — **Michael Drury**, Senior AI Software Engineer
-
-> "Loop is awesome. It's succinct and makes you feel very efficient. I like that it suggests at most one or two next things, and is right."
-> — **Sindhuja Jeyabal**, Senior Product Manager
-
-> "I love it and use it all the time! It's what's shipping the AI gym's new services."
-> — **Craig Swift**, Staff Engineer
-
-> "Nice work on Loop, it's awesome! I'll switch to it being my main driver now."
-> — **Luka Živković**, AI Software Engineer
-
-> "First of all: sick app."
-> — **Mike Repeć**, Senior Core Platform Engineer
-
-> "I like it."
-> — **Jaakko Husso**, Senior Software Engineer
+- **The agent is yours.** Loop runs its own agent loop, built on the Vercel AI SDK and tuned per model family, from prompt caching to how each model reads your files. It's open source, so you can read and change it.
+- **Agents side by side.** Each task runs in its own git worktree, so agents don't step on each other.
+- **Review every change.** Read the diff as a guide, or ask an agent to check it before you commit.
+- **Bots that keep working.** Give a bot a job and a trigger. It picks up issues and opens the PR.
+- **Script mode and subagents.** The agent can batch work into one small script instead of dozens of tool calls, and hand parts of a task to subagents.
+- **Memory for long tasks.** Long conversations are observed and compressed so work keeps going, and each project keeps its own long-term memory.
+- **You decide what runs.** Approval policies from read-only to fully automatic. Commands run in a macOS sandbox that limits writes to your workspace.
+- **Any model, your keys.** Anthropic, OpenAI, Google (including Vertex) or any OpenAI-compatible endpoint, such as a model running on your Mac.
+- **Know what it costs.** See the cost of every message.
+- **Brings in your setup.** Your projects, skills and MCP servers work out of the box.
 
 ## Install
 
-### Desktop App (macOS — Apple Silicon only)
+Lorem ipsum dolor sit amet, consectetur adipiscing elit.
 
-> **Platform support:** n8n Loop currently only supports **macOS on Apple Silicon (M1 or later, macOS 12+)**. Intel Macs, Windows, and Linux are not supported yet.
+    # Lorem ipsum: install command
 
-Download the latest signed and notarized DMG from [GitHub Releases](https://github.com/n8n-io/loop/releases).
+## Getting started
 
-### CLI (`loop`)
+1. Lorem ipsum: open Loop and add your model keys.
+2. Lorem ipsum: open a project.
+3. Lorem ipsum: describe your first task.
 
-You can run the `loop` CLI directly against the same local host, threads, and settings as the desktop app:
+## Good to know
 
-```sh
-# Start an interactive session in the current directory
-loop
+- **macOS only** for now.
+- **Bring your own model keys.** Loop doesn't include model access.
+- **No hosted or team version** yet.
+- **Usage data.** Loop collects usage data to help us improve it. Lorem ipsum (how to turn it off). <!-- wording to be cleared by Legal -->
 
-# Run a single prompt and exit
-loop -p "Summarize the recent changes in this repo"
+## Feedback and contributing
 
-# List or resume threads
-loop threads
-loop resume <thread-id>
+Try it over the holidays and tell us what you think. Open an issue for bugs, ideas and anything that gets in your way.
 
-# Manage MCP servers and settings
-loop mcp
-loop settings
-```
-
-## Running from Source
-
-### Prerequisites
-
-- **macOS 12+** on **Apple Silicon** (M1 or later)
-- **Node.js** >= 20
-- **pnpm** 12 (`corepack enable` will pick up the pinned `pnpm@12.4.2`)
-
-### Setup & Development
-
-```sh
-git clone https://github.com/n8n-io/loop.git
-cd loop
-pnpm install
-pnpm desktop
-```
-
-### Useful Commands
-
-| Command              | Description                                                       |
-| -------------------- | ----------------------------------------------------------------- |
-| `pnpm desktop`       | Start the Electron desktop app in development mode                |
-| `pnpm desktop:build` | Build the desktop app and its workspace dependencies              |
-| `pnpm cli:package`   | Build and package the `loop` CLI                                  |
-| `pnpm check`         | Run lint, formatting, knip, boundary checks, typecheck, and tests |
-| `pnpm format`        | Auto-format and auto-fix lint issues                              |
-
-## Repository Structure
-
-```text
-apps/
-  desktop/      Electron desktop application (React, Vite, Tailwind, Monaco, xterm)
-  cli/          `loop` command-line interface (interactive, one-shot, and CI modes)
-  server/       Self-hostable / cloud host server
-  web/          Web client / landing assets
-packages/
-  core/         Agent harness, model adapters, tool execution, skills, and memory
-  host/         Local/remote host runtime, threads, worktrees, bots, triggers, and stores
-  mcp/          MCP server catalog, OAuth, and client lifecycle management
-  protocol/     Shared IPC and API schemas
-  sandbox/      OS-level sandboxing (macOS Seatbelt) and command execution
-  config/       Shared TypeScript and build configuration
-  telemetry/    Optional, opt-out product analytics and error reporting
-```
-
-## Privacy & Telemetry
-
-- Your code, prompts, thread transcripts, and API keys stay on your machine (keys are encrypted using your OS keychain or read from environment variables).
-- Anonymous usage and error telemetry is enabled by default in production builds to help us improve Loop during the soft launch. You can opt out at any time in **Settings** or by setting `TELEMETRY_DISABLED=1`.
-
-## Feedback & Contributing
-
-We're launching Loop early specifically to learn from how you use it.
-
-- **Found a bug or rough edge?** [Open an issue](https://github.com/n8n-io/loop/issues/new).
-- **Have an idea or workflow you want Loop to support?** Start a discussion or open a feature request.
-- **Want to contribute code?** Fork the repo, make your changes, run `pnpm check`, and open a pull request.
+Lorem ipsum (contributing guide, CONTRIBUTING.md to come).
 
 ## License
 
-n8n Loop is licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+Apache 2.0. Built by n8n Labs.
