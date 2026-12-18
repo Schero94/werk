@@ -24,6 +24,29 @@ import {
   toolCallSubject,
 } from '../src/index.ts';
 
+test('workspace group IPC trims names and rejects malformed groups', () => {
+  const schema = invokes.saveWorkspaceGroup.args;
+  const group = {
+    id: 'default',
+    name: ' Home ',
+    description: '',
+    notes: '',
+    worktreeIds: [],
+  };
+
+  assert.deepEqual(schema.parse(['project', group])[1], {
+    ...group,
+    name: 'Home',
+  });
+
+  for (const patch of [{name: ' '}, {id: ''}, {worktreeIds: ['']}]) {
+    assert.equal(
+      schema.safeParse(['project', {...group, ...patch}]).success,
+      false,
+    );
+  }
+});
+
 test('client messages round-trip and reject empty text', () => {
   const message = ClientMsg.parse({type: 'session.message', text: 'hello'});
   assert.deepEqual(

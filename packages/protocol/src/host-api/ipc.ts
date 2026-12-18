@@ -4,6 +4,7 @@ import {
   Attachment,
   ClientMsg,
   type CoreEvent,
+  MAX_ANSWER_CHARS,
   type McpCatalog,
   McpCatalogQuery,
   McpRequest,
@@ -180,6 +181,7 @@ import type {
   PullRequestChoice,
   PlaceTabs,
   LinearIssue,
+  ProjectActivity,
   ProjectIssues,
   ProviderSummary,
   QueuedMessage,
@@ -269,6 +271,13 @@ export interface VoiceRealtimeConnectResult {
   model: string;
 }
 
+const GroupId = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[\w.-]+$/);
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -310,6 +319,33 @@ export const invokes = {
   /** Opens the Personal project on ~/n8n Loop/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
+  moveWorktreesToGroup: returns()(
+    z.tuple([Id, GroupId, z.array(Id).min(1).max(1000)]),
+  ),
+  workspaceGroupImpact: returns<{
+    name: string;
+    worktrees: number;
+    threads: number;
+    memories: number;
+    proposals: number;
+    revision: string;
+  }>()(z.tuple([Id, GroupId])),
+  deleteWorkspaceGroup: returns()(
+    z.tuple([Id, GroupId, z.string().length(64)]),
+  ),
+  saveWorkspaceGroup: returns()(
+    z.tuple([
+      Id,
+      z.object({
+        id: GroupId,
+        name: z.string().trim().min(1).max(200),
+        description: z.string().max(10_000),
+        worktreeIds: z.array(Id).max(1000),
+        notes: z.string().max(100_000),
+      }),
+      z.enum(['create', 'edit']).optional(),
+    ]),
+  ),
   deleteProject: returns()(z.tuple([Id])),
   /** Moves a project to this position in the sidebar's list. */
   moveProject: returns()(z.tuple([Id, z.number().int().min(0)])),
@@ -660,6 +696,21 @@ export const invokes = {
    */
   setThreadIssue: returns()(
     z.tuple([Id, z.string().trim().min(1).max(2000).nullable()]),
+  ),
+  /** Return cached results and waiting cards. Backfill recent unread turns and the optional resume thread. */
+  projectCatchUp: returns<ProjectActivity[]>()(
+    z.tuple([Id, GroupId, Id.optional()]),
+  ),
+  replyProjectQuestions: returns<{threadId: string; error?: string}[]>()(
+    z.tuple([
+      Id,
+      GroupId,
+      z
+        .array(z.strictObject({threadId: Id, requestId: Id}))
+        .min(1)
+        .max(1000),
+      z.string().trim().min(1).max(MAX_ANSWER_CHARS),
+    ]),
   ),
   /** Assigned and recent Linear issues for the link picker, optionally filtered by a search query. */
   listRecentIssues: returns<LinearIssue[]>()(
@@ -1365,6 +1416,8 @@ export interface Pushes {
   sessionChanged: SessionInfo;
   /** A change since the last push, or the whole workspace (see workspace-delta.ts); transports apply it. */
   workspaceChanged: WorkspaceUpdate;
+  /** The latest turn has a cached outcome. Refresh an open project drawer. */
+  projectCatchUpChanged: {threadId: string};
   /** A thread's queued messages changed. */
   queueChanged: {
     threadId: string;

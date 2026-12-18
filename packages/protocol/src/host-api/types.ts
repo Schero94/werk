@@ -262,7 +262,30 @@ export interface SecretFileChoice {
   ignored: boolean;
 }
 
+export interface ProjectActivity {
+  threadId: string;
+  outcome?: {
+    title: string;
+    detail: string;
+    next?: string;
+    kind: 'test' | 'change' | 'decision' | 'other';
+  };
+  question?: {requestId: string; prompt: string; details?: string};
+  /** Needs the full thread, including confirmations and multi-question cards. */
+  approval?: boolean;
+}
+
+export interface WorkspaceGroup {
+  id: string;
+  name: string;
+  description: string;
+  worktreeIds: string[];
+  notes: string;
+}
+
 export interface Project {
+  /** The implicit 'default' group also contains every worktree not assigned to another group. */
+  groups?: WorkspaceGroup[];
   id: string;
   name: string;
   /** In order; the first folder is where shell commands run by default. */

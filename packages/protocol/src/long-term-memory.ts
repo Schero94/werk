@@ -54,7 +54,7 @@ export const SYSTEM_NAME = /^[a-z0-9][a-z0-9-]*$/;
 export const MemoryScope = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('user')}),
   z.object({kind: z.literal('repo'), remote: z.string().min(1).max(500)}),
-  z.object({kind: z.literal('project'), projectId: z.string().min(1).max(100)}),
+  z.object({kind: z.literal('project'), projectId: z.string().min(1).max(500)}),
   z.object({
     kind: z.literal('system'),
     name: z.string().min(1).max(60).regex(SYSTEM_NAME),
@@ -69,6 +69,18 @@ export const MemoryScope = z.discriminatedUnion('kind', [
   }),
 ]);
 export type MemoryScope = z.infer<typeof MemoryScope>;
+
+/** Workspace and group IDs are each up to 200 characters. Group IDs never contain ':'. */
+export function workspaceGroupMemoryScope(
+  projectId: string,
+  groupId: string,
+): MemoryScope {
+  return {kind: 'project', projectId: `group:${projectId}:${groupId}`};
+}
+
+export function isWorkspaceGroupMemoryScope(scope: MemoryScope): boolean {
+  return scope.kind === 'project' && scope.projectId.startsWith('group:');
+}
 
 /** One string per scope, for indexing and comparing. */
 export function memoryScopeKey(scope: MemoryScope): string {
@@ -401,6 +413,8 @@ export interface MemoryStore {
     reason?: string,
     source?: string,
   ): Promise<MemoryEntry | null>;
+  /** Permanently removes one workspace group's entries and proposals. Rejects shared scopes. */
+  deleteGroupMemory(scope: MemoryScope): Promise<void>;
   /** Every scope that has active entries, with how many. */
   scopes(): Promise<{scope: MemoryScope; count: number}[]>;
   /** Notes that entries were read (searched or shown in full), so what gets used is checked and kept up front. */
