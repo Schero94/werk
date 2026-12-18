@@ -53,24 +53,10 @@ jobs:
         run: node scripts/release-preflight.mjs
       - name: Resolve next patch version
         id: version
-        shell: bash
         env:
           TARGET: ${{ inputs.target || 'all' }}
           GH_TOKEN: ${{ inputs.target != 'cloud' && secrets.RELEASES_REPO_TOKEN || '' }}
-        run: |
-          set -euo pipefail
-          PREV=$(node -p "require('./apps/desktop/package.json').version")
-          NEXT=$(node -e "const [a,b,c] = process.argv[1].split('.').map(Number); console.log(`${a}.${b}.${c + 1}`);" "$PREV")
-          echo "previous_version=$PREV" >> "$GITHUB_OUTPUT"
-          echo "version=$NEXT" >> "$GITHUB_OUTPUT"
-          echo "Releasing $PREV -> $NEXT (target: $TARGET)"
-
-          if [[ "$TARGET" != "cloud" ]]; then
-            if gh release view "v$NEXT" --repo n8n-io/loop-releases >/dev/null 2>&1; then
-              echo "::error::v$NEXT is already released on n8n-io/loop-releases."
-              exit 1
-            fi
-          fi
+        run: node scripts/prepare-release.mjs
 
   cloud:
     needs: prepare
@@ -104,7 +90,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build and deploy cloud server
-        run: node apps/server/scripts/release-cloud.mjs "${{ needs.prepare.outputs.version }}"
+        run: node scripts/release-cloud.mjs "${{ needs.prepare.outputs.version }}"
 
   mac:
     needs: prepare
@@ -128,7 +114,7 @@ jobs:
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
           POSTHOG_CLI_PROJECT_ID: ${{ vars.POSTHOG_CLI_PROJECT_ID || '393382' }}
           POSTHOG_CLI_HOST: ${{ vars.POSTHOG_CLI_HOST || 'https://eu.posthog.com' }}
-        run: node apps/desktop/scripts/release-mac.mjs "${{ needs.prepare.outputs.version }}"
+        run: node scripts/release-mac.mjs "${{ needs.prepare.outputs.version }}"
 
   commit-version:
     needs: [prepare, cloud, mac]
