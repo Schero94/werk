@@ -50,6 +50,38 @@ export function parseInlineMarkdown(input: string): JSONContent[] {
       continue;
     }
 
+    // Inline HTML marks (<sub>, <sup>, <kbd>)
+    if (input[i] === '<') {
+      const inlineTag = /^<(sub|sup|kbd)>([\s\S]*?)<\/\1>/i.exec(
+        input.slice(i),
+      );
+
+      if (inlineTag) {
+        const tagMap: Record<string, string> = {
+          sub: 'subscript',
+          sup: 'superscript',
+          kbd: 'kbd',
+        };
+
+        const markType = tagMap[(inlineTag[1] ?? '').toLowerCase()] ?? 'kbd';
+        const inner = parseInlineMarkdown(inlineTag[2] ?? '');
+
+        for (const child of inner) {
+          if (child.type === 'text') {
+            pushText(child.text ?? '', [
+              ...(child.marks ?? []),
+              {type: markType},
+            ]);
+          } else {
+            nodes.push(child);
+          }
+        }
+
+        i += inlineTag[0].length;
+        continue;
+      }
+    }
+
     // Hard break via two trailing spaces + newline, or plain newline inside paragraph
     if (input[i] === '\n') {
       nodes.push({type: 'hardBreak'});
@@ -690,6 +722,9 @@ function serializeInline(nodes?: JSONContent[]): string {
         if (m.type === 'bold') out = `**${out}**`;
         else if (m.type === 'italic') out = `*${out}*`;
         else if (m.type === 'strike') out = `~~${out}~~`;
+        else if (m.type === 'subscript') out = `<sub>${out}</sub>`;
+        else if (m.type === 'superscript') out = `<sup>${out}</sup>`;
+        else if (m.type === 'kbd') out = `<kbd>${out}</kbd>`;
         else if (m.type === 'link') {
           const href = String(m.attrs?.href ?? '');
           out = `[${out}](${href})`;

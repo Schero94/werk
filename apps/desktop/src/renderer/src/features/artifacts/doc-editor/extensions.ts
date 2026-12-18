@@ -2,6 +2,7 @@ import Image from '@tiptap/extension-image';
 import {NodeSelection, TextSelection} from '@tiptap/pm/state';
 import {
   Extension,
+  Mark,
   mergeAttributes,
   Node,
   ReactNodeViewRenderer,
@@ -15,6 +16,42 @@ import {
 } from './node-views';
 
 export {DocEditorContext} from './doc-context';
+
+export const SubscriptMark = Mark.create({
+  name: 'subscript',
+
+  parseHTML() {
+    return [{tag: 'sub'}];
+  },
+
+  renderHTML({HTMLAttributes}) {
+    return ['sub', HTMLAttributes, 0];
+  },
+});
+
+export const SuperscriptMark = Mark.create({
+  name: 'superscript',
+
+  parseHTML() {
+    return [{tag: 'sup'}];
+  },
+
+  renderHTML({HTMLAttributes}) {
+    return ['sup', HTMLAttributes, 0];
+  },
+});
+
+export const KbdMark = Mark.create({
+  name: 'kbd',
+
+  parseHTML() {
+    return [{tag: 'kbd'}];
+  },
+
+  renderHTML({HTMLAttributes}) {
+    return ['kbd', HTMLAttributes, 0];
+  },
+});
 
 export const FrontmatterNode = Node.create({
   name: 'frontmatter',
@@ -135,6 +172,7 @@ export const MarkdownKeymap = Extension.create({
             after,
             state.schema.nodes.paragraph!.create(),
           );
+
           tr.setSelection(TextSelection.create(tr.doc, after + 1));
           editor.view.dispatch(tr.scrollIntoView());
 
@@ -160,6 +198,7 @@ export const MarkdownKeymap = Extension.create({
               before,
               state.schema.nodes.paragraph!.create(),
             );
+
             // Keep cursor at the start of the heading (shifted forward by the new 2-unit empty paragraph)
             tr.setSelection(TextSelection.create(tr.doc, $from.pos + 2));
             editor.view.dispatch(tr.scrollIntoView());
@@ -173,6 +212,7 @@ export const MarkdownKeymap = Extension.create({
               after,
               state.schema.nodes.paragraph!.create(),
             );
+
             tr.setSelection(TextSelection.create(tr.doc, after + 1));
             editor.view.dispatch(tr.scrollIntoView());
 
@@ -199,6 +239,7 @@ export const MarkdownKeymap = Extension.create({
             '\n',
             '\0',
           );
+
           const atEnd = $from.parentOffset === parent.content.size;
 
           if (atEnd && textBefore.endsWith('\n') && textBefore.length > 0) {
@@ -214,6 +255,7 @@ export const MarkdownKeymap = Extension.create({
           const lastNl = textBefore.lastIndexOf('\n');
           const currentLine =
             lastNl === -1 ? textBefore : textBefore.slice(lastNl + 1);
+
           const indent = /^[ \t]*/.exec(currentLine)?.[0] ?? '';
           editor.view.dispatch(
             state.tr.insertText(`\n${indent}`).scrollIntoView(),
@@ -337,6 +379,7 @@ export const MarkdownKeymap = Extension.create({
             const tr = state.tr.setSelection(
               NodeSelection.create(state.doc, prevPos),
             );
+
             editor.view.dispatch(tr.scrollIntoView());
 
             return true;

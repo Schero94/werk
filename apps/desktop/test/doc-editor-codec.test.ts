@@ -107,6 +107,21 @@ test('parses inline code containing markdown characters without mis-parsing them
   });
 });
 
+test('round-trips inline <sub>, <sup>, and <kbd> marks and ignores them inside code', () => {
+  const md = [
+    '<sub>Apple Silicon · macOS 12 or later</sub>',
+    '',
+    'H<sub>2</sub>O, 2<sup>10</sup>, and press <kbd>⌘K</kbd>.',
+    '',
+    'Literal `<sub>not a tag</sub>` stays code.',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.[0]?.content?.[0]?.marks?.[0]?.type, 'subscript');
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
 test('parses the repository README.md cleanly and round-trips all major sections', () => {
   const readme = readFileSync(
     resolve(import.meta.dirname, '../../../README.md'),

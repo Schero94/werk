@@ -9,12 +9,13 @@ import {
   PencilIcon,
   Trash2Icon,
 } from 'lucide-react';
-import {useContext, useState} from 'react';
+import {useContext, useMemo, useState} from 'react';
 
 import {MarkdownImage} from '@/components/markdown-image';
 import {cn} from '@/lib/utils';
 
 import {DocEditorContext} from './doc-context';
+import {renderSafeHtml} from './safe-html';
 
 function insertParagraphAfterNode(
   editor: ReactNodeViewProps['editor'],
@@ -148,44 +149,129 @@ export function RawHtmlView({
   getPos,
   selected,
 }: ReactNodeViewProps) {
+  const {markdownBase} = useContext(DocEditorContext);
   const [editing, setEditing] = useState(false);
   const content = String(node.attrs.content ?? '');
   const summary = content.replace(/\s+/g, ' ').slice(0, 72);
+  const isSelected = selected && editor.isFocused;
+
+  const rendered = useMemo(
+    () => renderSafeHtml(content, markdownBase),
+    [content, markdownBase],
+  );
+
+  // Fallback to compact pill when the HTML has no visible renderable content
+  if (!rendered) {
+    return (
+      <NodeViewWrapper
+        className={cn(
+          'my-2 rounded-[8px] border border-hairline-soft bg-surface-card/35 transition-colors',
+          isSelected && 'ring-1 ring-accent',
+        )}
+        contentEditable={false}
+      >
+        <div className="flex items-center gap-2 px-3 py-1.5 type-caption text-muted-ink">
+          <Code2Icon size={12} className="shrink-0 text-muted-soft" />
+          <span className="shrink-0 font-medium text-muted-soft">HTML</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-ink">
+            {summary}
+          </span>
+          <button
+            type="button"
+            onClick={() => setEditing(e => !e)}
+            className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-ink hover:bg-floor-hover hover:text-ink"
+          >
+            {editing ? 'Done' : 'Edit'}
+          </button>
+          <button
+            type="button"
+            title="Delete HTML block"
+            onClick={() => deleteNode()}
+            className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-soft hover:bg-floor-hover hover:text-ink"
+          >
+            <Trash2Icon size={12} />
+          </button>
+        </div>
+        {editing && (
+          <div className="border-t border-hairline-soft px-3 py-2">
+            <textarea
+              value={content}
+              rows={Math.max(2, Math.min(10, content.split('\n').length + 1))}
+              spellCheck={false}
+              onChange={e => updateAttributes({content: e.target.value})}
+              onKeyDown={e => {
+                if (
+                  e.key === 'Escape' ||
+                  ((e.metaKey || e.ctrlKey) && e.key === 'Enter')
+                ) {
+                  e.preventDefault();
+                  setEditing(false);
+                  insertParagraphAfterNode(editor, getPos);
+                }
+              }}
+              className="block w-full resize-none bg-transparent font-mono text-[12px] leading-[1.6] text-ink outline-none"
+            />
+          </div>
+        )}
+      </NodeViewWrapper>
+    );
+  }
 
   return (
     <NodeViewWrapper
       className={cn(
-        'my-2 rounded-[8px] border border-hairline-soft bg-surface-card/35 transition-colors',
-        selected && 'ring-1 ring-accent',
+        'group/html relative my-2 rounded-[8px] transition-shadow',
+        isSelected && 'ring-1 ring-accent/70 ring-offset-4 ring-offset-surface',
       )}
       contentEditable={false}
     >
-      <div className="flex items-center gap-2 px-3 py-1.5 type-caption text-muted-ink">
-        <Code2Icon size={12} className="shrink-0 text-muted-soft" />
-        <span className="shrink-0 font-medium text-muted-soft">HTML</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-ink">
-          {summary}
-        </span>
+      <div
+        className="loop-raw-html-body"
+        onDoubleClick={() => setEditing(true)}
+      >
+        {rendered}
+      </div>
+
+      <div
+        className={cn(
+          'absolute top-1 right-1 flex items-center gap-0.5 rounded-[6px] border border-hairline bg-surface-card/90 p-0.5 opacity-0 shadow-(--shadow-sm) backdrop-blur-sm transition-opacity group-hover/html:opacity-100',
+          (isSelected || editing) && 'opacity-100',
+        )}
+      >
         <button
           type="button"
+          title={editing ? 'Done editing HTML' : 'Edit HTML'}
           onClick={() => setEditing(e => !e)}
-          className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-ink hover:bg-floor-hover hover:text-ink"
+          className="flex h-6 cursor-pointer items-center gap-1 rounded-[4px] px-1.5 text-[11px] text-muted-ink hover:bg-floor-hover hover:text-ink"
         >
-          {editing ? 'Done' : 'Edit'}
+          {editing ? (
+            'Done'
+          ) : (
+            <>
+              <PencilIcon size={11} />
+              <span>HTML</span>
+            </>
+          )}
         </button>
         <button
           type="button"
           title="Delete HTML block"
           onClick={() => deleteNode()}
-          className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-soft hover:bg-floor-hover hover:text-ink"
+          className="flex size-6 cursor-pointer items-center justify-center rounded-[4px] text-muted-ink hover:bg-floor-hover hover:text-danger-ink"
         >
           <Trash2Icon size={12} />
         </button>
       </div>
+
       {editing && (
-        <div className="border-t border-hairline-soft px-3 py-2">
+        <div className="mt-2 rounded-[8px] border border-hairline bg-surface-card/50 px-3 py-2">
+          <div className="mb-1 flex items-center gap-1.5 text-[11px] text-muted-soft">
+            <Code2Icon size={11} />
+            <span className="font-medium">HTML source</span>
+          </div>
           <textarea
             value={content}
+            autoFocus
             rows={Math.max(2, Math.min(10, content.split('\n').length + 1))}
             spellCheck={false}
             onChange={e => updateAttributes({content: e.target.value})}
