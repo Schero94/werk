@@ -18,6 +18,10 @@ import {local} from '@/lib/host';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
+import {chatGptSignInProblem} from './chatgpt-sign-in-problem';
+import {ClaudeCliHelp} from './claude-cli-help';
+import {claudeCliProblem} from './claude-cli-problem';
+
 export type ProviderId = string;
 export const LOCAL: ProviderId = 'local';
 export const BIFROST: ProviderId = 'bifrost';
@@ -151,6 +155,24 @@ export function ConnectStep({
     Boolean(local()) && (provider === 'anthropic' || provider === 'openai');
 
   const useSubscription = isSubscriptionProvider && authMode === 'subscription';
+
+  const cliProblem =
+    useSubscription && provider === 'anthropic' && !busy
+      ? claudeCliProblem(error)
+      : null;
+
+  const chatGptProblem =
+    useSubscription && provider === 'openai' && !busy
+      ? chatGptSignInProblem(error)
+      : null;
+
+  let subscriptionAction =
+    provider === 'anthropic' ? 'Sign in with Claude' : 'Sign in with ChatGPT';
+
+  if (busy) subscriptionAction = 'Waiting for sign-in…';
+  else if (chatGptProblem) subscriptionAction = 'Sign in with ChatGPT again';
+  else if (error) subscriptionAction = 'Try again';
+
   const needsBaseURL = !useSubscription && (provider === LOCAL || isBifrost);
   const effectiveKeyUrl = isBifrost ? bifrostVirtualKeysURL(baseURL) : keyUrl;
 
@@ -365,16 +387,23 @@ export function ConnectStep({
                   name={providerName}
                   size={36}
                 />
-                <div className="mt-3 text-[15px] font-medium text-ink">
-                  {provider === 'anthropic'
-                    ? 'Sign in with your Claude plan'
-                    : 'Sign in with your ChatGPT plan'}
+                <div
+                  aria-live="polite"
+                  className="mt-3 text-[15px] font-medium text-ink"
+                >
+                  {chatGptProblem?.title ??
+                    (provider === 'anthropic'
+                      ? 'Sign in with your Claude plan'
+                      : 'Sign in with your ChatGPT plan')}
                 </div>
                 <p className="mt-1 max-w-[330px] text-[13px] leading-relaxed text-muted-soft">
-                  {provider === 'anthropic'
-                    ? 'Uses your Claude Pro or Max subscription via your local Claude Code CLI.'
-                    : 'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.'}
+                  {chatGptProblem?.description ??
+                    (provider === 'anthropic'
+                      ? 'Uses your Claude Pro or Max subscription via your local Claude Code CLI.'
+                      : 'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.')}
                 </p>
+
+                {cliProblem && <ClaudeCliHelp problem={cliProblem} />}
 
                 {connected ? (
                   <button
@@ -393,13 +422,7 @@ export function ConnectStep({
                     className="mt-5 inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-ink text-[14px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
                     {busy && <Loader2Icon className="size-4 animate-spin" />}
-                    {busy
-                      ? 'Waiting for sign-in…'
-                      : error
-                        ? 'Try again'
-                        : provider === 'anthropic'
-                          ? 'Sign in with Claude'
-                          : 'Sign in with ChatGPT'}
+                    {subscriptionAction}
                   </button>
                 )}
 
@@ -410,7 +433,7 @@ export function ConnectStep({
                   </span>
                 )}
 
-                {error && (
+                {!cliProblem && !chatGptProblem && error && (
                   <Alert variant="destructive" className="mt-4 text-left">
                     <CircleAlertIcon />
                     <AlertDescription>{error}</AlertDescription>
