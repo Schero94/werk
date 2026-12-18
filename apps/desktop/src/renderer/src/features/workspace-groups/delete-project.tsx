@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {viewState} from '@/lib/view-state';
 
 import {forgetGroup} from './state';
 
@@ -55,6 +56,7 @@ export function DeleteProject({
     try {
       await host.deleteWorkspaceGroup(projectId, groupId, impact.revision);
       forgetGroup(projectId, groupId);
+      viewState.set('linear.' + projectId + '.' + groupId, undefined);
       onClose();
     } catch (err) {
       setError(ipcErrorMessage(err));
@@ -86,14 +88,15 @@ export function DeleteProject({
               will move to the Default project.
             </p>
             <p>
-              Loop will remove{' '}
+              Loop will remove {count(impact.links, 'Linear link')},{' '}
               {count(impact.memories, 'project memory', 'project memories')}
               {impact.proposals > 0 &&
                 ', ' + count(impact.proposals, 'pending memory suggestion')}
               , and all project notes.
             </p>
             <p className="text-muted-ink">
-              Git branches, files, and conversation history will not change.
+              Git branches, files, conversation history, and data in Linear will
+              not change.
             </p>
           </div>
         )}

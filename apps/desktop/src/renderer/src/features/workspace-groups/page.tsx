@@ -2,6 +2,7 @@ import type {
   Project,
   Workspace,
   WorkspaceGroup,
+  LinearIssue,
   Worktree,
   ThreadSummary,
 } from '@n8n-loop/protocol/host-api/types';
@@ -46,6 +47,7 @@ import {showNotice} from '@/lib/notify';
 
 import {CatchUp} from './catch-up';
 import {DeleteProject} from './delete-project';
+import {GroupLinear} from './linear';
 import {
   assignWorktree,
   defaultGroup,
@@ -53,6 +55,8 @@ import {
   selectGroup,
   useWorkspaceGroup,
 } from './state';
+import {ProjectTickets} from './tickets';
+import {useProjectLinear} from './use-project-linear';
 
 interface Props {
   project: Project;
@@ -87,6 +91,7 @@ function Details({
   const [action, setAction] = useState<'edit' | 'delete'>();
   const [moving, setMoving] = useState(false);
   const [active, setActive] = useState<Worktree>();
+  const [issue, setIssue] = useState<LinearIssue>();
   const [notes, setNotes] = useState(group.notes);
   const [all, setAll] = useState(false);
   const {visibleWorktrees: trees, visibleThreads: threads} = groupPlaces(
@@ -157,6 +162,24 @@ function Details({
         })}
       </div>
     </section>
+  );
+
+  const linearView = useProjectLinear(project, group, workspace.threads);
+  const linear = (compact: boolean) => (
+    <GroupLinear
+      view={linearView}
+      project={project}
+      group={group}
+      compact={compact}
+      linkedThreads={
+        new Map(
+          threads.flatMap(t =>
+            t.issue?.id ? [[t.issue.id, t.id] as const] : [],
+          ),
+        )
+      }
+      onStart={setIssue}
+    />
   );
 
   return (
@@ -230,13 +253,18 @@ function Details({
               className="max-w-full overflow-x-auto"
               aria-label="Project sections"
             >
-              {['Overview', 'Worktrees', 'Threads', 'Memory', 'Resources'].map(
-                tab => (
-                  <TabsTrigger value={tab} key={tab}>
-                    {tab}
-                  </TabsTrigger>
-                ),
-              )}
+              {[
+                'Overview',
+                'Linear',
+                'Worktrees',
+                'Threads',
+                'Memory',
+                'Resources',
+              ].map(tab => (
+                <TabsTrigger value={tab} key={tab}>
+                  {tab}
+                </TabsTrigger>
+              ))}
             </TabsList>
             <TabsContent value="Overview" keepMounted className="space-y-5">
               <CatchUp
@@ -245,7 +273,24 @@ function Details({
                 threads={threads}
                 trees={trees}
               />
+              <ProjectTickets
+                onStart={setIssue}
+                view={linearView}
+                key={JSON.stringify([
+                  group.issueIds,
+                  group.linearProjectIds,
+                  group.notes,
+                  group.description,
+                ])}
+                projectId={project.id}
+                group={group}
+                threads={threads}
+              />
+              {!group.issueIds.length &&
+                !group.linearProjectIds.length &&
+                linear(true)}
             </TabsContent>
+            <TabsContent value="Linear">{linear(false)}</TabsContent>
             <TabsContent value="Worktrees">{worktrees}</TabsContent>
             <TabsContent value="Threads">
               <ThreadRows threads={threads} />
@@ -349,6 +394,14 @@ function Details({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      )}
+      {issue && (
+        <StartWork
+          project={project}
+          group={group}
+          issue={issue}
+          onClose={() => setIssue(undefined)}
+        />
       )}
     </Page>
   );
@@ -550,6 +603,97 @@ function MoveWorktrees({
             }}
           >
             Move to project
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function StartWork({
+  project,
+  group,
+  issue,
+  onClose,
+}: {
+  project: Project;
+  group: WorkspaceGroup;
+  issue: LinearIssue;
+  onClose: () => void;
+}) {
+  const [branch, setBranch] = useState(issue.id.toLowerCase());
+  const [busy, setBusy] = useState(false);
+
+  async function start() {
+    setBusy(true);
+    let created = false;
+
+    try {
+      const fresh = await host.validateProjectTicket(
+        project.id,
+        group.id,
+        issue.id,
+      );
+
+      if (fresh.title !== issue.title)
+        throw new Error('Ticket changed. Refresh and review again.');
+      const result = await host.createWorktree(project.id, {
+        branch: branch.trim(),
+      });
+
+      if (!result.worktreeId) throw new Error(result.message);
+      created = true;
+      if (group.id !== 'default')
+        await assignWorktree(project.id, group.id, result.worktreeId);
+      const id = await host.createReviewThread(
+        project.id,
+        result.worktreeId,
+        (issue.id + ' ' + issue.title).slice(0, 200),
+      );
+
+      await host.setThreadIssue(id, issue.id);
+    } catch (err) {
+      if (created)
+        showNotice({
+          tone: 'error',
+          title: 'Worktree created, but setup was incomplete',
+          lines: [ipcErrorMessage(err)],
+        });
+      else failed(err);
+    } finally {
+      setBusy(false);
+      if (created) onClose();
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={next => {
+        if (!next && !busy) onClose();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Start work</DialogTitle>
+          <DialogDescription>
+            {issue.id} · {issue.title}
+          </DialogDescription>
+        </DialogHeader>
+        <label htmlFor="group-branch">
+          New branch from the current checkout
+          <Input
+            id="group-branch"
+            value={branch}
+            onChange={e => setBranch(e.target.value)}
+          />
+        </label>
+        <DialogFooter>
+          <Button
+            disabled={!branch.trim() || busy}
+            onClick={() => void start()}
+          >
+            Create worktree and thread
           </Button>
         </DialogFooter>
       </DialogContent>

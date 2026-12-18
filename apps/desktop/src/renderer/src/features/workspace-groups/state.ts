@@ -13,6 +13,8 @@ export const defaultGroup: WorkspaceGroup = {
   name: 'Default project',
   description: '',
   notes: '',
+  issueIds: [],
+  linearProjectIds: [],
   worktreeIds: [],
 };
 const listeners = new Set<() => void>();
