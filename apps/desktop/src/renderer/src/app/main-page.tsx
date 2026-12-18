@@ -8,7 +8,12 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  useLayoutEffect,
+  useState,
+} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
@@ -214,6 +219,22 @@ export function MainPage(props: Props): ReactNode {
   const save = async (update: Parameters<typeof host.updateSettings>[0]) => {
     setSettings(await host.updateSettings(update));
   };
+
+  // Saving a key adds models before it's checked, which would swap the connect screen for the composer mid-check;
+  // once a connection starts, the screen stays until one works.
+  const [holdConnect, setHoldConnect] = useState(false);
+  const modelConnect = (
+    <InlineModelConnect
+      settings={settings}
+      onSettings={setSettings}
+      onOpenSettings={() => nav.openSettings('models')}
+      onStart={() => setHoldConnect(true)}
+      onConnected={() => setHoldConnect(false)}
+    />
+  );
+
+  if (holdConnect && (kind === 'new-thread' || kind === 'start-error'))
+    return modelConnect;
 
   switch (kind) {
     case 'todos':
@@ -475,13 +496,7 @@ export function MainPage(props: Props): ReactNode {
         !props.worktreeCard &&
         (settings.models.length === 0 || /no models are enabled/i.test(error))
       ) {
-        return (
-          <InlineModelConnect
-            settings={settings}
-            onSettings={setSettings}
-            onOpenSettings={() => nav.openSettings('models')}
-          />
-        );
+        return modelConnect;
       }
 
       return (

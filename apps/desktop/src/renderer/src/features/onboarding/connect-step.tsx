@@ -1,3 +1,4 @@
+import type {HostErrorInfo} from '@n8n-loop/protocol/host-api/errors';
 import {
   CheckIcon,
   CircleAlertIcon,
@@ -10,7 +11,14 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import {useEffect, useId, useMemo, useRef, useState} from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {ProviderAvatar} from '@/features/settings/provider-avatar';
@@ -20,7 +28,7 @@ import {cn} from '@/lib/utils';
 
 import {chatGptSignInProblem} from './chatgpt-sign-in-problem';
 import {ClaudeCliHelp} from './claude-cli-help';
-import {claudeCliProblem} from './claude-cli-problem';
+import {claudeCliIssue} from './claude-cli-problem';
 
 export type ProviderId = string;
 export const LOCAL: ProviderId = 'local';
@@ -80,10 +88,12 @@ export function ConnectStep({
   busy,
   locked,
   error,
+  errorInfo,
   onConnect,
   onCancelSignIn,
   onContinue,
   onSkipConnect,
+  footer,
 }: {
   provider: ProviderId;
   providerName: string;
@@ -104,16 +114,30 @@ export function ConnectStep({
   busy: boolean;
   locked: boolean;
   error: string | null;
+  /** The code and raw detail the host sent with `error`, which picks a setup card over the plain message. */
+  errorInfo?: HostErrorInfo;
   onConnect: () => void;
   onCancelSignIn: () => void;
   onContinue: () => void;
-  onSkipConnect: () => void;
+  /** Leaves without connecting; shown as "Skip this step" unless `footer` is given. */
+  onSkipConnect?: () => void;
+  /** Replaces the skip link under the card, e.g. a way out to Settings. */
+  footer?: ReactNode;
 }) {
   const [revealKey, setRevealKey] = useState(false);
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
   const listId = useId();
   const listRef = useRef<HTMLDivElement>(null);
+  const signInRef = useRef<HTMLButtonElement>(null);
+  /** Set when the user cancels sign-in, so focus goes back to the sign-in button rather than the link that replaces Cancel. */
+  const refocusSignIn = useRef(false);
+
+  useEffect(() => {
+    if (busy || !refocusSignIn.current) return;
+    refocusSignIn.current = false;
+    signInRef.current?.focus();
+  }, [busy]);
 
   const filteredProviders = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -158,7 +182,7 @@ export function ConnectStep({
 
   const cliProblem =
     useSubscription && provider === 'anthropic' && !busy
-      ? claudeCliProblem(error)
+      ? claudeCliIssue(error ? errorInfo : undefined)
       : null;
 
   const chatGptProblem =
@@ -403,7 +427,7 @@ export function ConnectStep({
                       : 'Opens OpenAI in your browser to sign in with ChatGPT Plus or Pro.')}
                 </p>
 
-                {cliProblem && <ClaudeCliHelp problem={cliProblem} />}
+                {cliProblem && <ClaudeCliHelp issue={cliProblem} />}
 
                 {connected ? (
                   <button
@@ -416,6 +440,7 @@ export function ConnectStep({
                   </button>
                 ) : (
                   <button
+                    ref={signInRef}
                     type="button"
                     disabled={!canSubmit}
                     onClick={onConnect}
@@ -498,7 +523,7 @@ export function ConnectStep({
                     </label>
                     <input
                       id="onboarding-base-url"
-                      autoFocus={isBifrost}
+                      autoFocus
                       type={isBifrost ? 'url' : 'text'}
                       value={baseURL}
                       disabled={locked}
@@ -533,7 +558,7 @@ export function ConnectStep({
                   <div className="relative">
                     <input
                       id="onboarding-api-key"
-                      autoFocus={!isBifrost}
+                      autoFocus={!needsBaseURL}
                       type={revealKey ? 'text' : 'password'}
                       value={apiKey}
                       disabled={locked}
@@ -634,21 +659,27 @@ export function ConnectStep({
           <div className="mt-5 flex justify-center">
             {useSubscription && busy ? (
               <button
+                key="cancel-sign-in"
                 type="button"
-                onClick={onCancelSignIn}
+                onClick={() => {
+                  refocusSignIn.current = true;
+                  onCancelSignIn();
+                }}
                 className="text-[13px] text-muted-soft transition-colors hover:text-ink"
               >
                 Cancel sign-in
               </button>
             ) : (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={onSkipConnect}
-                className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
-              >
-                Skip this step
-              </button>
+              (footer ?? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={onSkipConnect}
+                  className="text-[13px] text-muted-soft transition-colors hover:text-ink disabled:opacity-50"
+                >
+                  Skip this step
+                </button>
+              ))
             )}
           </div>
         </>
