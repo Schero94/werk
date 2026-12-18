@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {McpFollow} from '@n8n-loop/protocol';
 
 import {
+  checkLookups,
   currentNotices,
   fillDetail,
   notice,
@@ -27,9 +28,41 @@ const pagedFollow: McpFollow = {
   ],
 };
 
+test('a filter alone cannot identify which blocked item to enrich', async () => {
+  const rule = {
+    label: 'Blocked',
+    detail: 'reason',
+    link: {field: 'url', label: 'Open'},
+    snapshot: {
+      tool: 'inbox',
+      rows: 'items',
+      where: {state: 'blocked'},
+      onMissingDetail: true,
+    },
+  };
+
+  const f = {...pagedFollow, notices: [rule]};
+  assert.throws(() => checkLookups(f), /matching event key/);
+  const item = notice(f, {state: 'blocked'}, 'push');
+  assert.ok(item);
+  await fillDetail(rule, item, async () => ({
+    items: [
+      {
+        state: 'blocked',
+        reason: 'Wrong item',
+        url: 'https://other.example.com',
+      },
+    ],
+  }));
+
+  assert.equal(item.display?.detail, undefined);
+  assert.equal(item.display?.link, undefined);
+});
+
 test('unavailable optional detail preserves the alert, and unsafe URLs never become actions', async () => {
   const rule = {
     label: 'Blocked',
+    key: 'runId',
     detail: 'reason',
     link: {field: 'url', label: 'View'},
     snapshot: {
@@ -49,7 +82,7 @@ test('unavailable optional detail preserves the alert, and unsafe URLs never bec
     'not a URL',
   ]) {
     assert.equal(McpFollow.safeParse({...f, subjectUrl: url}).success, false);
-    const item = notice(f, {url}, 'push');
+    const item = notice(f, {url, runId: 1}, 'push');
     assert.ok(item);
     await fillDetail(rule, item, async () => {
       throw new Error('unavailable');

@@ -468,6 +468,19 @@ test('an unrelated event supports plain push and approved projections without to
   assert.equal(s.host.context.threads.liveSession(s.id), null);
 });
 
+test('raw pushes keep their payload and approved source URL without a notice rule', async t => {
+  const {fx, updates, controls} = await setup(t);
+  const subjectUrl = 'https://example.com/runs/123';
+  const follow = {...input, notices: undefined, subjectUrl};
+  await controls().change(follow, controls().account(input.name), false);
+  const data = {runId: 123, kind: 'progress'};
+  fx.emit(data, 'raw');
+  await until(() => updates.length === 1);
+  assert.equal(updates[0]?.card?.subjectUrl, subjectUrl);
+  assert.deepEqual(JSON.parse(updates[0]?.card?.detail ?? ''), data);
+  assert.deepEqual(fx.calls, []);
+});
+
 test('Conveyor cards enrich the correct block and keep the PR action separate from the source', async t => {
   const {fx, controls, updates, saved} = await setup(t);
   const subjectUrl = 'https://example.com/runs/123';

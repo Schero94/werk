@@ -40,6 +40,27 @@ function linkify(text: string, renderImage?: RenderImageChip): ReactNode[] {
   return out;
 }
 
+/** Keep balanced parentheses in paths, but not a closing delimiter from the surrounding prose. */
+function trimUrl(value: string): string {
+  let extra = 0;
+
+  for (const char of value) {
+    if (char === '(') extra--;
+    if (char === ')') extra++;
+  }
+
+  let end = value.length;
+
+  while (end > 0) {
+    const last = value.charAt(end - 1);
+    if (last === ')' && extra > 0) extra--;
+    else if (!'.,;:!?]}'.includes(last)) break;
+    end--;
+  }
+
+  return value.slice(0, end);
+}
+
 /** A run of text between mentions, its links and image chips keyed by where they are in the whole message. */
 function links(
   text: string,
@@ -62,8 +83,7 @@ function links(
       continue;
     }
 
-    // Trailing punctuation usually ends the sentence, not the URL.
-    const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
+    const url = trimUrl(match[0]);
     if (start > last) out.push(text.slice(last, start));
     if (allowUrl && !allowUrl(url)) out.push(url);
     else out.push(<LinkChip key={offset + start} url={url} />);

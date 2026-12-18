@@ -29,12 +29,8 @@ export function checkLookups(f: McpFollow): void {
       Object.hasOwn(snapshot.arguments ?? {}, snapshot.page.before)
     )
       throw new Error('A page cursor cannot replace a fixed lookup argument.');
-    if (
-      snapshot?.onMissingDetail &&
-      !key &&
-      !Object.keys(snapshot.where ?? {}).length
-    )
-      throw new Error('Match a detail lookup by key or exact row filters.');
+    if (snapshot?.onMissingDetail && !key)
+      throw new Error('A detail lookup requires a matching event key.');
     if (!response) continue;
     if (
       !snapshot ||
@@ -145,6 +141,8 @@ export async function fillDetail(
 ): Promise<void> {
   if (
     !rule.snapshot?.onMissingDetail ||
+    !rule.key ||
+    item.value === undefined ||
     !rule.detail ||
     !item.display ||
     item.display.detail
@@ -154,7 +152,7 @@ export async function fillDetail(
 
   try {
     for await (const row of items(read, rule.snapshot)) {
-      if (key && row[key] !== item.value) continue;
+      if (row[key] !== item.value) continue;
       const fields = display(rule, row);
       item.display.detail = fields.detail;
       item.display.link ??= fields.link;

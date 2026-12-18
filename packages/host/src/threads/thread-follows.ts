@@ -798,22 +798,26 @@ export class ThreadFollows {
       if (deliver) {
         const key = noticeKey(f, item.id);
         const subject = followSubject(f);
+        const detail = fields ? fields.detail : item.message;
         const card =
-          rule && fields
+          (rule && fields) || f.subjectUrl
             ? {
                 server: f.name,
                 subject,
-                label: rule.label,
+                label: rule?.label ?? 'Update',
                 ...(f.subjectUrl && {subjectUrl: f.subjectUrl}),
-                ...(rule.category && {category: rule.category}),
-                ...(fields.detail && {detail: fields.detail}),
-                ...(fields.link && {link: fields.link}),
+                ...(rule?.category && {category: rule.category}),
+                ...(detail && {detail}),
+                ...(fields?.link && {link: fields.link}),
               }
             : undefined;
 
-        const body = card
-          ? [card.label, card.detail, card.link?.url].filter(Boolean).join(': ')
-          : item.message;
+        const body =
+          rule && fields
+            ? [rule.label, fields.detail, fields.link?.url]
+                .filter(Boolean)
+                .join(': ')
+            : item.message;
 
         const message = `${f.name} · ${subject} — ${body}`;
 

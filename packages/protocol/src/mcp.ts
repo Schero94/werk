@@ -62,7 +62,7 @@ const noticeRule = z.strictObject({
         .boolean()
         .optional()
         .describe(
-          'Also read on a push missing detail. Match the same item by key or exact where filters.',
+          'Also read on a push missing detail. Requires a matching event key. Set snapshot.key if the row field differs.',
         ),
       rows: field.describe('Array field of the structured result.'),
       where: equals

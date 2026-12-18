@@ -38,25 +38,30 @@ export function McpUpdate({
             : 'text-muted-ink',
         )}
       />
+      {/* copyWithUrls reads textContent. Keep line breaks between the flex rows. */}
       <div className="flex min-w-0 flex-col gap-1">
         {card && (
           <>
             <div className="font-medium">{card.label}</div>
+            {'\n'}
             <div className="type-caption text-muted-ink">
               {card.server} · {card.subject}
             </div>
           </>
         )}
+        {card && body && '\n'}
         {body && (
           <div className="whitespace-pre-wrap">
             <NoticeText text={body} />
           </div>
         )}
+        {(action || source) && '\n'}
         {(action || source) && (
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
             {action && (
               <UpdateLink url={action.url} label={action.label} showPath />
             )}
+            {action && source && source !== action.url && '\n'}
             {source && source !== action?.url && (
               <UpdateLink url={source} label="View source" />
             )}
@@ -84,6 +89,7 @@ function UpdateLink({
       <a
         className="inline-flex min-w-0 items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
         href={url}
+        data-link-url={url}
         target="_blank"
         rel="noreferrer"
         title={url}
