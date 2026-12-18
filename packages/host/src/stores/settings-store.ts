@@ -80,6 +80,15 @@ const CHATGPT_SUBSCRIPTION_EXCLUDED_VARIANT =
 const CHATGPT_SUBSCRIPTION_SUPPORTED_FAMILY =
   /^gpt-(?:(?:[6-9]|\d{2,})(?:\.\d+)?(?:-[a-z]+)?|5\.6-[a-z]+)$/i;
 
+/** Whether a settings model id is one of a subscription plan's (Claude / ChatGPT), e.g. `claude-subscription/claude-haiku-5-5`. */
+export function isPlanModelId(id: string | null | undefined): boolean {
+  return (
+    !!id &&
+    (id.startsWith('claude-subscription/') ||
+      id.startsWith('chatgpt-subscription/'))
+  );
+}
+
 /**
  * Whether an OpenAI catalog model ID is supported when authenticating via a ChatGPT subscription.
  * Excludes healthcare/pro/mini/media side variants and legacy bare GPT-5.x models that the

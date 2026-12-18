@@ -1155,12 +1155,12 @@ test('createClaudeCodeFetch returns JSON when stream is omitted, SSE when stream
   }
 });
 
-test('meteringMiddleware records explicit zero cost for subscription calls so downstream does not re-price them', async t => {
+test('meteringMiddleware prices subscription calls at API rates and marks them as plan calls', async t => {
   t.after(() => setUsageMeter(undefined));
   const recorded: Array<Parameters<UsageMeter['record']>[0]> = [];
   setUsageMeter({
     record: entry => void recorded.push(entry),
-    priceOf: () => null,
+    priceOf: c => (c.price as {input: number; output: number}) ?? null,
   });
 
   const config: ModelConfig = {
@@ -1196,14 +1196,9 @@ test('meteringMiddleware records explicit zero cost for subscription calls so do
   await generateText({model, prompt: 'hi'});
 
   assert.equal(recorded.length, 1);
-  assert.deepEqual(recorded[0]?.cost, {
-    input: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    output: 0,
-    total: 0,
-    estimated: false,
-  });
+  assert.equal(recorded[0]?.subscription, true);
+  assert.deepEqual(recorded[0]?.price, {input: 3, output: 15});
+  assert.ok(Math.abs((recorded[0]?.cost?.total ?? 0) - 0.00105) < 1e-9);
 });
 
 test('claudePickerModels and discoverClaudeSubscriptionModels filter catalog models, and claudeCliRefresh updates metadata or rejects account switches', async () => {
@@ -2445,12 +2440,5 @@ test('meteringMiddleware preserves defaults.subscription across nested withUsage
 
   assert.equal(recorded.length, 1);
   assert.equal(recorded[0]?.feature, 'connection-test');
-  assert.deepEqual(recorded[0]?.cost, {
-    input: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    output: 0,
-    total: 0,
-    estimated: false,
-  });
+  assert.equal(recorded[0]?.subscription, true);
 });

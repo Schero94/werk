@@ -350,6 +350,7 @@ export async function runModelStep(
                   : {}),
                 ...(cost ? {cost: cost.total} : {}),
                 ...(cost?.estimated ? {costEstimated: true} : {}),
+                ...(subKind ? {subscription: true} : {}),
               },
             });
           }

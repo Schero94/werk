@@ -84,7 +84,7 @@ import {applySettings} from './settings-apply';
 import {SkillSourcesService} from './skills/skill-sources';
 import {sandboxMounts, type StoredWorktree} from './sources';
 import {ScratchpadStore} from './stores/scratchpad-store';
-import type {SettingsStore} from './stores/settings-store';
+import {isPlanModelId, type SettingsStore} from './stores/settings-store';
 import type {SkillStores} from './stores/skill-store';
 import type {WorkspaceStore} from './stores/workspace-store';
 import {HostTerminals} from './terminals/host-terminals';
@@ -794,6 +794,10 @@ export class AppContext {
               ...(activeTurn.costUsd > 0
                 ? {cost_usd: Number(activeTurn.costUsd.toFixed(6))}
                 : {}),
+              // The model the turn started on: `modelFor` falls back to another model once a plan is signed out.
+              billing: isPlanModelId(activeTurn.modelId ?? modelCfg?.id)
+                ? 'plan'
+                : 'api',
               is_bot: activeTurn.isBot,
             });
           }

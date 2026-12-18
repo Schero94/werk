@@ -43,7 +43,7 @@ import {parseGitErrorFixPrompt} from '@/features/changes/git-error-summary';
 import {StartedThreadsCard} from '@/features/threads/started-card';
 import {useReducedMotion, useAccessibility} from '@/lib/accessibility';
 import {parseCommentsMessage} from '@/lib/comments-message';
-import {totalCost} from '@/lib/cost';
+import {costLabel, totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {scrollBehavior, flash} from '@/lib/motion';
 import {parsePageCommentsMessage} from '@/lib/page-comments-message';
@@ -2518,7 +2518,7 @@ function WorkedGroup({
               className="dark:opacity-70"
               onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
             >
-              Cost of this message
+              {costLabel(item.steps, 'Cost of this message')}
             </CostTag>
           )}
         </span>
@@ -2592,7 +2592,7 @@ function BotWork({
                 className="dark:opacity-70"
                 onClick={onShowCost && (() => onShowCost(item.turnsAfter))}
               >
-                Cost of this message
+                {costLabel(item.steps, 'Cost of this message')}
               </CostTag>
             )}
           </span>

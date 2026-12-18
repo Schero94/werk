@@ -33,6 +33,7 @@ import {
   PlaceActionsPicker,
   worktreeActions,
 } from '@/features/sidebar';
+import {usdCents} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
@@ -53,6 +54,7 @@ export function WorkspaceLine({
   onGoToWorktree,
   onOpenTerminal,
   cost,
+  planCost,
   onShowCost,
   sourceNames,
 }: {
@@ -74,6 +76,8 @@ export function WorkspaceLine({
   onOpenTerminal?: () => void;
   /** What the thread has cost so far in USD; hidden when absent. */
   cost?: number;
+  /** Of `cost`, what plan calls would have cost at API rates; they aren't charged. */
+  planCost?: number;
   /** Opens the cost breakdown, from the thread cost. */
   onShowCost?: () => void;
 }) {
@@ -571,7 +575,11 @@ export function WorkspaceLine({
           className="shrink-0 text-muted-soft"
           onClick={onShowCost}
         >
-          Thread cost so far
+          {planCost
+            ? planCost >= cost - 1e-9
+              ? 'Thread cost so far at API rates, included in your plan'
+              : `Thread cost so far, ${usdCents(planCost)} of it at API rates included in your plan`
+            : 'Thread cost so far'}
         </CostTag>
       )}
       {onOpenTerminal && (

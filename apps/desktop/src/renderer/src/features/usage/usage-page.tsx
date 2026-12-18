@@ -639,6 +639,12 @@ function Explorer({
     spendSub = `${formatCostFigure(b.total / Number(range))} / day avg`;
   }
 
+  // Plan calls are priced at API rates but aren't charged: split them out so real spend reads apart.
+  if (b.planTotal > 0) {
+    spendSub = `API ${formatCostFigure(b.total - b.planTotal)} · Plan ~${formatCostFigure(b.planTotal)}`;
+    spendSubTone = 'muted';
+  }
+
   const taskKpi = describeUnitCostKpi({
     stat: unitCosts.task,
     prevStat: prevUnits.task,
@@ -879,7 +885,11 @@ function Explorer({
           <KpiCard
             label="Spend"
             value={`${spendPrefix(b.approximate, b.estimated)}${formatCostFigure(b.total)}`}
-            title={usd(b.total)}
+            title={
+              b.planTotal > 0
+                ? `${usd(b.total)}: ${usd(b.total - b.planTotal)} on API keys, ${usd(b.planTotal)} at API rates included in your plan`
+                : usd(b.total)
+            }
             sub={spendSub}
             subTone={spendSubTone}
             active={chartMetric === 'spend'}
@@ -964,6 +974,8 @@ function Explorer({
             active={activeBreakdownTab}
             total={b.total}
             subscriptionModels={subscriptionModels}
+            planModels={b.planModels}
+            mixedModels={b.mixedModels}
             onTabChange={setDimension}
             renderIcon={(dim, id) => {
               if (dim === 'models') {
@@ -1214,6 +1226,8 @@ function BreakdownSection({
   active,
   total,
   subscriptionModels,
+  planModels,
+  mixedModels,
   onTabChange,
   renderIcon,
   onPickRow,
@@ -1222,6 +1236,10 @@ function BreakdownSection({
   active: {id: BreakdownDimension; label: string; rows: Slice[]};
   total: number;
   subscriptionModels?: ReadonlySet<string>;
+  /** Models the ledger recorded as run on a plan, even after the plan was signed out. */
+  planModels?: ReadonlySet<string>;
+  /** Models with both plan and API-key calls: no Plan badge, as part of their cost is charged. */
+  mixedModels?: ReadonlySet<string>;
   onTabChange: (dim: BreakdownDimension) => void;
   renderIcon: (dim: BreakdownDimension, id: string) => ReactNode;
   onPickRow: (dim: BreakdownDimension, id: string) => void;
@@ -1288,11 +1306,12 @@ function BreakdownSection({
 
           const isPlanModel =
             active.id === 'models' &&
-            row.cost === 0 &&
             row.tokens > 0 &&
             Boolean(
-              subscriptionModels?.has(row.id) ||
-              subscriptionModels?.has(row.label),
+              planModels?.has(row.id) ||
+              (!mixedModels?.has(row.id) &&
+                (subscriptionModels?.has(row.id) ||
+                  subscriptionModels?.has(row.label))),
             );
 
           return (
@@ -1311,7 +1330,7 @@ function BreakdownSection({
                   </span>
                   {isPlanModel && (
                     <span
-                      title="Included in your subscription plan"
+                      title="Included in your subscription plan; cost shown at API rates"
                       className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset"
                     >
                       Plan
@@ -1322,7 +1341,7 @@ function BreakdownSection({
                   className="shrink-0 type-small font-semibold text-ink tabular-nums sm:hidden"
                   title={
                     isPlanModel
-                      ? 'Included in subscription plan'
+                      ? `${usd(row.cost)} at API rates, included in your plan`
                       : usd(row.cost)
                   }
                 >
@@ -1397,7 +1416,9 @@ function BreakdownSection({
               <span
                 className="w-16 shrink-0 text-right type-small font-medium text-ink tabular-nums max-sm:hidden"
                 title={
-                  isPlanModel ? 'Included in subscription plan' : usd(row.cost)
+                  isPlanModel
+                    ? `${usd(row.cost)} at API rates, included in your plan`
+                    : usd(row.cost)
                 }
               >
                 {formatCostFigure(row.cost)}

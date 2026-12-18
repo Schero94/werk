@@ -2488,6 +2488,7 @@ export function App() {
         // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
         // now. A fork's copied turns are its source's spend, not this thread's.
         cost={threadCost(session.spend)}
+        planCost={session.spend?.planCost}
         onShowCost={() => {
           threadContext.selectFromEnd(0);
           openPage({kind: 'context'});
