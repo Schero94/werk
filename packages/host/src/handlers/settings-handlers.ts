@@ -4,6 +4,7 @@ import {
   chatGptOAuthSchema,
   chatgptSignIn,
   claudeCliAuthSchema,
+  ClaudeCliError,
   claudeCliRefresh,
   claudeSignIn,
   discoverBifrostModels,
@@ -18,6 +19,7 @@ import type {SettingsRequest, SubscriptionProvider} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {logger} from '../log';
 import {
   applySettings,
   type SettingsDeps,
@@ -49,6 +51,8 @@ type SettingsHandlers = Pick<
   | 'selectModel'
   | 'settings'
 >;
+
+const log = logger('settings');
 
 export function settingsHandlers(
   ctx: SettingsDeps &
@@ -228,6 +232,13 @@ export function settingsHandlers(
           const auth = await claudeSignIn({
             signal: controller.signal,
             previous,
+          }).catch((err: unknown) => {
+            // The UI shows a short message; what Claude Code printed goes to the log in full.
+            if (err instanceof ClaudeCliError)
+              log.warn(
+                `Claude sign-in: ${err.problem}${err.detail ? `\n${err.detail}` : ''}`,
+              );
+            throw err;
           });
 
           if (controller.signal.aborted) {

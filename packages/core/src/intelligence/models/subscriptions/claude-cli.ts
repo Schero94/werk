@@ -30,9 +30,36 @@ import {delimiter, dirname, join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {PassThrough, Readable} from 'node:stream';
 
+import {
+  type ClaudeCliProblem,
+  claudeCliCode,
+} from '@n8n-loop/protocol/host-api/claude-cli-problems';
+import {HostError} from '@n8n-loop/protocol/host-api/errors';
 import {z} from 'zod';
 
 import type {Catalog, CatalogModel} from '../catalog.ts';
+
+/**
+ * A Claude Code failure: `message` says what happened and what to do; `detail` keeps what Claude Code itself printed
+ * (exit code, its last output), for logs and a "Details" disclosure rather than the message.
+ */
+export class ClaudeCliError extends HostError {
+  readonly problem: ClaudeCliProblem;
+
+  constructor(problem: ClaudeCliProblem, message: string, detail?: string) {
+    super(message, {code: claudeCliCode(problem), detail});
+    this.problem = problem;
+  }
+}
+
+/** What a failed `claude auth login` printed, trimmed for a log line or a Details box. */
+function loginDetail(code: number | null, output: string): string {
+  const tail = output.trim().slice(-2000);
+
+  return [`claude auth login exited with code ${code ?? 'unknown'}`, tail]
+    .filter(Boolean)
+    .join('\n');
+}
 
 const INSTALL_HINT =
   'n8n Loop could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS or Linux, or `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows. Then run `claude auth login` and connect again.';
@@ -608,12 +635,14 @@ function isPlanAuthStatus(status: AuthStatus): boolean {
 
 function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
   if (status.loggedIn !== true) {
-    throw new Error(LOGIN_HINT);
+    throw new ClaudeCliError('signed-out', LOGIN_HINT);
   }
 
   if (!isPlanAuthStatus(status)) {
-    throw new Error(
+    throw new ClaudeCliError(
+      'api-key',
       'Claude Code is signed in with an API key or cloud backend, which bills API usage instead of a Claude plan. Run `claude auth login` with your Claude account, then connect again.',
+      `auth method: ${status.authMethod ?? 'unknown'}${status.apiProvider ? `, provider: ${status.apiProvider}` : ''}`,
     );
   }
 
@@ -657,7 +686,8 @@ async function verifyAccountIdentity(
   }
 
   if (!status) {
-    throw new Error(
+    throw new ClaudeCliError(
+      'no-status',
       'Claude Code did not report its sign-in status. Reconnect your Claude subscription in Settings → Models.',
     );
   }
@@ -666,7 +696,8 @@ async function verifyAccountIdentity(
 
   if (expectedAccountId && next.accountId !== expectedAccountId) {
     accountCheckCache.delete(cacheKey);
-    throw new Error(
+    throw new ClaudeCliError(
+      'wrong-account',
       'Claude Code is signed in to a different account. Reconnect your Claude subscription in Settings → Models.',
     );
   }
@@ -691,7 +722,7 @@ export async function claudeSignIn(input: {
     throw new Error('Claude sign-in was canceled.');
   }
 
-  if (!command) throw new Error(INSTALL_HINT);
+  if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
 
   await assertMinimumVersion(command, input.signal);
 
@@ -754,7 +785,13 @@ export async function claudeSignIn(input: {
     const timer = setTimeout(() => {
       killTree(child);
       finish(() =>
-        reject(new Error('Claude sign-in timed out. Try connecting again.')),
+        reject(
+          new ClaudeCliError(
+            'login-timed-out',
+            'Claude sign-in timed out. Try connecting again.',
+            loginDetail(null, output),
+          ),
+        ),
       );
     }, LOGIN_TIMEOUT_MS);
 
@@ -763,7 +800,13 @@ export async function claudeSignIn(input: {
     input.signal.addEventListener('abort', abort, {once: true});
     child.on('error', error => {
       finish(() =>
-        reject(new Error(`Claude Code could not start: ${error.message}`)),
+        reject(
+          new ClaudeCliError(
+            'start-failed',
+            `Claude Code could not start: ${error.message}`,
+            `${command}: ${error.message}`,
+          ),
+        ),
       );
     });
 
@@ -774,8 +817,10 @@ export async function claudeSignIn(input: {
       if (code !== 0) {
         finish(() =>
           reject(
-            new Error(
-              `Claude sign-in failed (exit ${code ?? 'unknown'}). ${output.trim().slice(-400) || LOGIN_HINT}`,
+            new ClaudeCliError(
+              'login-failed',
+              'Claude sign-in failed. Claude Code stopped before you finished signing in. Try again.',
+              loginDetail(code, output),
             ),
           ),
         );
@@ -794,8 +839,10 @@ export async function claudeSignIn(input: {
           if (!next) {
             finish(() =>
               reject(
-                new Error(
-                  `Claude sign-in did not finish. ${output.trim().slice(-400) || LOGIN_HINT}`,
+                new ClaudeCliError(
+                  'login-incomplete',
+                  'Claude sign-in did not finish. Claude Code closed without saying whether you’re signed in. Try again.',
+                  loginDetail(code, output),
                 ),
               ),
             );
@@ -824,8 +871,10 @@ async function assertMinimumVersion(
   const version = await cliVersionAsync(command, signal);
 
   if (version && !atLeast(version, MINIMUM_VERSION)) {
-    throw new Error(
+    throw new ClaudeCliError(
+      'outdated',
       `Claude Code ${version.join('.')} is too old. Run \`claude update\`, then connect again.`,
+      `found ${version.join('.')}, needs ${MINIMUM_VERSION.join('.')} or later`,
     );
   }
 }
@@ -839,12 +888,13 @@ export async function claudeCliRefresh(
     commandOverride ??
     (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
-  if (!command) throw new Error(INSTALL_HINT);
+  if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
   await assertMinimumVersion(command, signal);
   const status = await readAuthStatus(command, credential.configDir, signal);
 
   if (!status) {
-    throw new Error(
+    throw new ClaudeCliError(
+      'no-status',
       'Claude Code did not report its sign-in status. Try again.',
     );
   }
@@ -853,7 +903,8 @@ export async function claudeCliRefresh(
 
   if (next.accountId !== credential.accountId) {
     clearAccountCheckCache(command, credential.configDir);
-    throw new Error(
+    throw new ClaudeCliError(
+      'wrong-account',
       'Claude Code is signed in to a different account. Reconnect your Claude subscription in Settings → Models.',
     );
   }
@@ -1980,7 +2031,7 @@ export function createClaudeCodeFetch(
       (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
     if (signal.aborted) throw new Error('Request was aborted');
-    if (!command) throw new Error(INSTALL_HINT);
+    if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
 
     await assertMinimumVersion(command, signal);
     if (signal.aborted) throw new Error('Request was aborted');

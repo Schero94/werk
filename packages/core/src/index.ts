@@ -90,6 +90,7 @@ export {
 } from './intelligence/models/subscriptions/chatgpt-oauth.ts';
 export {
   type ClaudeCliAuth,
+  ClaudeCliError,
   type ClaudePickerModel,
   claudeChildEnv,
   claudeCliAuthSchema,

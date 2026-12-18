@@ -135,6 +135,7 @@ export function Onboarding({
               busy={ob.busy}
               locked={ob.locked}
               error={ob.error}
+              errorInfo={ob.errorInfo}
               onConnect={() => void ob.connect()}
               onCancelSignIn={ob.cancelSignIn}
               onContinue={() =>
