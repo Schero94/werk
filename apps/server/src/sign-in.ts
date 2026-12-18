@@ -81,7 +81,9 @@ export class SignInError extends Error {}
 
 function extractDevHubIdentity(
   raw: unknown,
-): {id: string; email: string; name: string} | undefined {
+):
+  | {id: string; email: string; name: string; emailVerified: boolean}
+  | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const top = raw as Record<string, unknown>;
   const candidates: Record<string, unknown>[] = [];
@@ -116,13 +118,17 @@ function extractDevHubIdentity(
     const rawEmail = obj.email;
     const email =
       typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
+
     if (!id || !email) continue;
 
     const rawName = obj.name ?? obj.displayName ?? obj.fullName;
     const name =
       typeof rawName === 'string' && rawName.trim() ? rawName.trim() : email;
 
-    return {id, email, name};
+    const emailVerified =
+      obj.emailVerified === true || obj.email_verified === true;
+
+    return {id, email, name, emailVerified};
   }
 
   return undefined;
@@ -192,6 +198,7 @@ export class SignIn {
         code_challenge: s256(pending.verifier),
         code_challenge_method: 'S256',
         resource: `${devhubUrl}/api/mcp`,
+        scope: 'mcp identity',
       }).toString();
 
       return {location: url.toString()};
@@ -360,7 +367,7 @@ export class SignIn {
       subject: identity.id,
       email: identity.email,
       name: identity.name,
-      emailVerified: true,
+      emailVerified: identity.emailVerified,
     };
 
     const location = this.finish(state, login, tokens);
@@ -371,7 +378,12 @@ export class SignIn {
   private async fetchDevHubIdentity(
     devhubUrl: string,
     accessToken: string,
-  ): Promise<{id: string; email: string; name: string}> {
+  ): Promise<{
+    id: string;
+    email: string;
+    name: string;
+    emailVerified: boolean;
+  }> {
     const headers = {
       authorization: `Bearer ${accessToken}`,
       accept: 'application/json',

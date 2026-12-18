@@ -85,7 +85,7 @@ export interface TelemetryEventMap {
     source: 'user' | 'agent';
   };
   cloud_signed_in: {
-    provider: 'google' | 'local' | 'pairing';
+    provider: 'google' | 'devhub' | 'local' | 'pairing';
     synced_local_data: boolean;
   };
   cloud_signed_out: {

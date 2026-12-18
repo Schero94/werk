@@ -303,6 +303,7 @@ test('SignIn DevHub OAuth 2.1 + PKCE start, token exchange, and /api/whoami pars
               id: 'usr_99',
               email: 'Alice@n8n.io',
               name: 'Alice Dev',
+              emailVerified: true,
             },
           },
           authMethod: 'oauth',
@@ -354,6 +355,8 @@ test('SignIn DevHub OAuth 2.1 + PKCE start, token exchange, and /api/whoami pars
     authUrl.searchParams.get('resource'),
     'https://devhub.services.n8n.cloud/api/mcp',
   );
+
+  assert.equal(authUrl.searchParams.get('scope'), 'mcp identity');
 
   const state = authUrl.searchParams.get('state')!;
   const sentChallenge = authUrl.searchParams.get('code_challenge')!;
@@ -447,6 +450,7 @@ test('SignIn DevHub falls back to /api/identity/me when /api/whoami is unavailab
   const result = await gate.devhub(state, 'code-2');
 
   assert.equal(result.login.subject, 'dh-u-2');
+  assert.equal(result.login.emailVerified, false);
   assert.equal(result.login.email, 'bob@n8n.io');
   assert.equal(result.login.name, 'Bob Builder');
 });
@@ -543,6 +547,7 @@ test('AccountDirectory encrypts provider_tokens at rest and rotates tokens on re
       String(input),
       'https://devhub.services.n8n.cloud/api/oauth/token',
     );
+
     capturedRefreshBody = new URLSearchParams(String(init?.body ?? ''));
 
     return new Response(

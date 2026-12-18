@@ -302,7 +302,11 @@ export class AccountManager {
     void fetch(`${url}${API_ROUTES.capabilities}`, {
       signal: AbortSignal.timeout(5_000),
     })
-      .then(res => (res.ok ? res.json() : {}))
+      .then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        return res.json();
+      })
       .then(raw => {
         if (this.serverUrl !== url) return;
         const signIn = (raw as {signIn?: unknown}).signIn;

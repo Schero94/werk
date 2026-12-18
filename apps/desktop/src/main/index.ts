@@ -358,7 +358,7 @@ function bootApp(): void {
         });
 
         telemetry.track('cloud_signed_in', {
-          provider: 'google',
+          provider: account.status().signInProvider ?? 'google',
           synced_local_data: true,
         });
 
