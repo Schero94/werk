@@ -89,6 +89,12 @@ export function PrGroupedTree(
         t => t.worktreeId === null && t.placement === pl,
       ),
       prs: prs ?? {},
+      // Outside Default there is no main checkout to list, so an empty fallback group only stays for a worktree being made.
+      emptyFallback:
+        shared.groupId === 'default' ||
+        shared.creating.some(
+          c => c.groupId === shared.groupId && c.placement === pl,
+        ),
     }).map(g => {
       const ids = new Set(g.worktreeIds);
       const main = new Set(g.mainThreadIds);
@@ -101,7 +107,14 @@ export function PrGroupedTree(
         ),
       };
     });
-  }, [shared.visibleWorktrees, threads, prs, pl]);
+  }, [
+    shared.visibleWorktrees,
+    threads,
+    prs,
+    pl,
+    shared.groupId,
+    shared.creating,
+  ]);
 
   return (
     <>
