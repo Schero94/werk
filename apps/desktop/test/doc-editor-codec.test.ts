@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import test from 'node:test';
+
+import {
+  parseInlineMarkdown,
+  parseMarkdownToDoc,
+  serializeDocToMarkdown,
+} from '../src/renderer/src/features/artifacts/doc-editor/markdown-codec';
+
+test('round-trips headings, paragraphs, inline marks, and links', () => {
+  const md = [
+    '# Title',
+    '',
+    'Hello **bold**, *italic*, `code`, ~~strike~~, and [Loop](https://n8n.io).',
+    '',
+    '## Section',
+    '',
+    'Second paragraph.',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
+test('preserves YAML frontmatter, HTML comments, and raw HTML blocks', () => {
+  const md = [
+    '---',
+    'name: my-skill',
+    'description: Helpful skill',
+    '---',
+    '',
+    '<!-- placeholder: GIF or screenshot -->',
+    '',
+    '<p align="center">',
+    '  <img src="icon.svg" width="72" />',
+    '</p>',
+    '',
+    '# Heading',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.[0]?.type, 'frontmatter');
+  assert.equal(doc.content?.[1]?.type, 'htmlComment');
+  assert.equal(doc.content?.[2]?.type, 'rawHtml');
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
+test('round-trips bullet, ordered, task, and nested lists', () => {
+  const md = [
+    '- First',
+    '  - Nested child',
+    '- Second',
+    '',
+    '1. Step one',
+    '2. Step two',
+    '',
+    '- [x] Done task',
+    '- [ ] Open task',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
+test('round-trips fenced code blocks, blockquotes, dividers, tables, and images', () => {
+  const md = [
+    '> **Note:** Something important.',
+    '',
+    '---',
+    '',
+    '![Screenshot](./assets/demo.png)',
+    '',
+    '```ts',
+    'const x = 1;',
+    'console.log(x);',
+    '```',
+    '',
+    '| Command | Description |',
+    '| --- | --- |',
+    '| `pnpm desktop` | Start desktop app |',
+    '| `pnpm check` | Run all checks |',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
+test('parses inline code containing markdown characters without mis-parsing them', () => {
+  const nodes = parseInlineMarkdown('Use `**not bold**` and **bold**');
+  assert.equal(nodes.length, 4);
+  assert.deepEqual(nodes[1], {
+    type: 'text',
+    text: '**not bold**',
+    marks: [{type: 'code'}],
+  });
+  assert.deepEqual(nodes[3], {
+    type: 'text',
+    text: 'bold',
+    marks: [{type: 'bold'}],
+  });
+});
+
+test('parses the repository README.md cleanly and round-trips all major sections', () => {
+  const readme = readFileSync(
+    resolve(import.meta.dirname, '../../../README.md'),
+    'utf8',
+  );
+  const doc = parseMarkdownToDoc(readme);
+  const out = serializeDocToMarkdown(doc);
+  assert.match(out, /## Why n8n Loop/);
+  assert.match(out, /## Features/);
+  assert.match(out, /\| Command \| Description \|/);
+  assert.match(out, /```sh/);
+  assert.match(out, /<p align="center">/);
+});
