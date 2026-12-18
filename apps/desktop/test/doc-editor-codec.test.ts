@@ -99,6 +99,7 @@ test('parses inline code containing markdown characters without mis-parsing them
     text: '**not bold**',
     marks: [{type: 'code'}],
   });
+
   assert.deepEqual(nodes[3], {
     type: 'text',
     text: 'bold',
@@ -111,11 +112,13 @@ test('parses the repository README.md cleanly and round-trips all major sections
     resolve(import.meta.dirname, '../../../README.md'),
     'utf8',
   );
+
   const doc = parseMarkdownToDoc(readme);
   const out = serializeDocToMarkdown(doc);
-  assert.match(out, /## Why n8n Loop/);
-  assert.match(out, /## Features/);
-  assert.match(out, /\| Command \| Description \|/);
-  assert.match(out, /```sh/);
-  assert.match(out, /<p align="center">/);
+
+  for (const [heading] of readme.matchAll(/^#{1,3}\s+.+$/gm)) {
+    assert.ok(out.includes(heading), `missing heading: ${heading}`);
+  }
+
+  assert.equal(serializeDocToMarkdown(parseMarkdownToDoc(out)), out);
 });
