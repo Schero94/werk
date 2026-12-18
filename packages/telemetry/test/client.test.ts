@@ -275,6 +275,66 @@ describe('Browser telemetry', () => {
     assert.equal(log.at(-1), 'out');
   });
 
+  it('keeps the properties posthog-js needs for ingestion when scrubbing in before_send', async () => {
+    let config:
+      | {
+          before_send?: (
+            event: unknown,
+          ) => {properties?: Record<string, unknown>} | null;
+        }
+      | undefined;
+
+    const adapter = createPostHogBrowserAdapter(
+      {apiKey: 'test', host: 'https://example.invalid', optOutByDefault: true},
+      async () =>
+        ({
+          init: (_key: string, options: typeof config) => {
+            config = options;
+          },
+          opt_in_capturing: () => {},
+          opt_out_capturing: () => {},
+          capture: () => {},
+        }) as unknown as BrowserClient,
+    );
+
+    adapter.setEnabled(true);
+    await adapter.flush();
+    assert.ok(config?.before_send, 'before_send is configured');
+
+    // posthog-js puts the project key in `properties.token` and drops any event whose
+    // `token`, `distinct_id` or `$cookieless_mode` a before_send function removed.
+    const projectKey = 'phc_oxjmmCXSEfADNpCyuUsRYJg7XMH7qfetqsqf6F7dpb2q';
+    const result = config.before_send({
+      event: 'message_sent',
+      properties: {
+        token: projectKey,
+        distinct_id: 'host_23aaec5b-2fb0-45b2-a8a5-6510ab11746e',
+        $cookieless_mode: false,
+        $lib: 'web',
+        is_new_thread: true,
+        path: '/Users/alice/secret-repo',
+        note: 'opened /Users/alice/secret-repo with sk-ant-abcdefghijklmnopqrstuvwxyz',
+      },
+    });
+
+    assert.ok(result?.properties, 'event is kept');
+    assert.equal(result.properties.token, projectKey);
+    assert.equal(
+      result.properties.distinct_id,
+      'host_23aaec5b-2fb0-45b2-a8a5-6510ab11746e',
+    );
+
+    assert.equal(result.properties.$cookieless_mode, false);
+    assert.equal(result.properties.is_new_thread, true);
+    assert.equal(result.properties.$lib, 'web');
+    // Scrubbing still applies to everything else.
+    assert.equal('path' in result.properties, false);
+    assert.equal(
+      result.properties.note,
+      'opened <home>/secret-repo with <redacted>',
+    );
+  });
+
   it('retries loading on subsequent events after an import failure', async () => {
     const log: string[] = [];
     let attempts = 0;
