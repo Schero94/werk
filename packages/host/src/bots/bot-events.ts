@@ -16,7 +16,7 @@ import type {AppContext} from '../app-context';
 import {FileDocuments} from '../data/file-documents';
 import {JsonDoc} from '../data/json-doc';
 import {isPgStorage, LOCAL_ACCOUNT_ID} from '../data/pg/pg-storage';
-import {items} from '../threads/follow-updates';
+import {checkSnapshot, items} from '../threads/follow-updates';
 
 type Connection = NonNullable<ReturnType<McpService['eventConnection']>>;
 type Stream = Awaited<
@@ -148,9 +148,7 @@ export class BotEvents {
   }
 
   async validate(when: McpTriggerWhen) {
-    const snap = when.recovery?.snapshot;
-    if (snap?.page && Object.hasOwn(snap.arguments ?? {}, snap.page.before))
-      throw new Error('A page cursor cannot replace a fixed lookup argument.');
+    checkSnapshot(when.recovery?.snapshot);
     await this.service.checkEvent(when);
   }
 
@@ -511,8 +509,11 @@ export class BotEvents {
     const pending = [...row.pending];
     const at = Date.now();
 
+    // Pending items can outlive the bounded history across repeated gaps.
+    const known = new Set([...seen, ...pending.map(item => item.key)]);
+
     for (const [key, data] of current ?? []) {
-      if (seen.includes(key)) continue;
+      if (known.has(key)) continue;
       seen.push(key, 'snapshot:' + key);
       pending.push({
         key,

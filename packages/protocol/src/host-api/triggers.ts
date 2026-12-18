@@ -378,7 +378,7 @@ export function triggerPhrase(when: LoopWhen): string | undefined {
  * What a trigger waits for: an event from a source, narrowed by the values its fields may take. A field left out, or
  * with no values, matches anything.
  */
-const LoopWhen = z.object({
+export const LoopWhen = z.object({
   source: TriggerSource,
   event: TriggerEventType,
   match: z
@@ -386,7 +386,7 @@ const LoopWhen = z.object({
     .optional(),
 });
 
-type LoopWhen = z.infer<typeof LoopWhen>;
+export type LoopWhen = z.infer<typeof LoopWhen>;
 
 export const McpTriggerWhen = McpFollow.pick({
   name: true,
@@ -512,6 +512,34 @@ export function triggerMatches(
   );
 }
 
+function fieldLabel(key: string) {
+  const label = key
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_.-]+/g, ' ')
+    .replace(/\bid\b/gi, 'ID');
+
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function appEventSummary(when: McpTriggerWhen) {
+  const display = (value: unknown): string =>
+    Array.isArray(value)
+      ? value.map(display).join(', ')
+      : value !== null && typeof value === 'object'
+        ? Object.entries(value)
+            .map(([key, v]) => fieldLabel(key) + ': ' + display(v))
+            .join(' · ')
+        : String(value);
+
+  const name = fieldLabel(when.name);
+  const event = fieldLabel(when.event);
+  const heading = event.toLowerCase().startsWith(name.toLowerCase() + ' ')
+    ? event
+    : name + ' · ' + event;
+
+  return [heading, display(when.arguments)].filter(Boolean).join(' · ');
+}
+
 /**
  * A trigger in a line, e.g. "When a thread fails · rokura"; `project` names a project by id.
  */
@@ -519,8 +547,7 @@ export function describeTrigger(
   when: TriggerWhen,
   project: (id: string) => string | undefined = id => id,
 ): string {
-  if (when.source === 'mcp')
-    return `When ${when.name} (${when.account.slice(0, 12)}) sends ${when.event}`;
+  if (when.source === 'mcp') return appEventSummary(when);
   const spec = triggerEventSpec(when.event);
   const phrase = triggerPhrase(when);
   const lead = phrase ? leadField(spec) : undefined;

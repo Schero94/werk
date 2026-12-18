@@ -63,7 +63,6 @@ export const invokeChannels = {
   startThread: 'thread:start',
   markThreadsRead: 'thread:mark-read',
   listBots: 'bot:list',
-  listBotEvents: 'bot:events',
   saveBot: 'bot:save',
   deleteBot: 'bot:delete',
   moveBot: 'bot:move',

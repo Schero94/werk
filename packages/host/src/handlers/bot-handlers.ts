@@ -10,7 +10,6 @@ import type {Handlers} from '../dispatcher';
 type BotHandlers = Pick<
   Handlers,
   | 'listBots'
-  | 'listBotEvents'
   | 'saveBot'
   | 'deleteBot'
   | 'moveBot'
@@ -40,8 +39,6 @@ export function botHandlers(
 
       return view;
     },
-    listBotEvents: names =>
-      ctx.botEvents?.list(names) ?? {events: [], failed: names},
     saveBot: async (id, input) => {
       const bot = await saveBot(ctx, id, input);
 

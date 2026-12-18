@@ -118,7 +118,7 @@ async function setup(t: TestContext) {
 
   const ctx = await boot();
   await ctx.mcpService!.connections(['example']);
-  const event = (await host!.handlers.listBotEvents(['example'])).events.find(
+  const event = (await ctx.botEvents!.list(['example'])).events.find(
     e => e.event === 'library.returns',
   );
 
@@ -373,13 +373,13 @@ test('discovery skips ungranted apps and distinguishes a failed read from an emp
     throw new Error('Unavailable');
   });
 
-  assert.deepEqual(await s.host.handlers.listBotEvents([]), {
+  assert.deepEqual(await s.ctx.botEvents!.list([]), {
     events: [],
     failed: [],
   });
 
   assert.equal(list.mock.callCount(), 0);
-  assert.deepEqual(await s.host.handlers.listBotEvents(['example']), {
+  assert.deepEqual(await s.ctx.botEvents!.list(['example']), {
     events: [],
     failed: ['example'],
   });
@@ -459,6 +459,30 @@ test('a refusal stays paused until the same account reconnects', async t => {
   await until(() => !!s.inbox()?.cursor);
   s.fx.emit({...question, kind: 'question'}, 'after-reconnect');
   await until(() => s.inbox()?.fired === 1);
+});
+
+test('a second gap does not requeue pending items evicted from recent history', async t => {
+  const s = await setup(t);
+  const input = s.input({
+    ...s.when,
+    event: 'conveyor.run',
+    arguments: {runId: 1},
+    recovery: {key: 'askId', snapshot: {rows: 'items', tool: read}},
+  });
+
+  input.triggers![0]!.gather = 1440;
+  await s.host.handlers.saveBot(null, input);
+  await until(() => !!s.inbox()?.cursor);
+  for (let i = 1; i <= 251; i++) s.fx.questions.push({...question, askId: i});
+
+  for (let i = 0; i < 2; i++) {
+    await s.host.dispose();
+    const previous = s.inbox()?.coverage;
+    s.fx.gap();
+    await s.boot();
+    await until(() => s.inbox()?.coverage !== previous);
+    assert.equal(s.inbox()?.pending.length, 251);
+  }
 });
 
 test('snapshot consumes one matching live push and history stays bounded across recovery', async t => {

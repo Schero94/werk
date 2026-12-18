@@ -521,7 +521,15 @@ test('events discovers live app schemas without approval, scoped to the current 
   const me = bot('a', 'Helper', {mcpServers: ['linear'], triggers: [stored]});
   const w = world(me, undefined, undefined, async () => events);
   const request = {action: 'events'};
-  assert.match(w.spec.description, /action events/);
+
+  for (const {spec} of [w, world()]) {
+    assert.match(spec.description, /action events/);
+    assert.match(spec.description, /infer arguments/);
+    assert.match(spec.description, /only for missing or ambiguous/);
+    assert.match(spec.description, /never for JSON/);
+    assert.match(spec.description, /preserve existing triggers/);
+  }
+
   assert.ok(w.spec.parse(request).ok);
   assert.equal(await w.approval(request), null);
   assert.deepEqual(JSON.parse((await w.run(request)).output!), [appEvent]);
@@ -542,7 +550,7 @@ test('MCP subscriptions on create and update need one-time approval with all arg
   const w = world(bot('a', 'Helper', {mcpServers: ['linear'], policy: 'yolo'}));
   const when = {
     ...appTrigger.when,
-    arguments: {team: 'a'.repeat(2100), labels: ['priority', 'review']},
+    arguments: {team: 'x'.repeat(2100), labels: ['priority', 'review']},
   };
 
   const triggers = [{...appTrigger, when}];
@@ -567,7 +575,19 @@ test('MCP subscriptions on create and update need one-time approval with all arg
       .map(c => c.after)
       .join('');
 
-    assert.deepEqual(JSON.parse(text), triggers[0]);
+    assert.match(text, /When linear sends "board.issue.updated"/);
+    assert.match(text, /gathered for 10 minutes/);
+    assert.ok(text.includes(when.arguments.team));
+    assert.match(text, /labels: \["priority", "review"\]/);
+    assert.match(text, /Review this issue/);
+    assert.match(text, /Catch up using "list_issues"/);
+    assert.match(
+      text,
+      /limit: 10.*archived: false.*next: "cursor".*before: "before"/,
+    );
+
+    assert.ok(!text.includes(appEvent.account));
+    assert.doesNotMatch(text, /[{}]/);
     await assert.rejects(w.run(request), /approval/);
     const saved = await w.run(request, proposal);
     assert.ok(saved.ok, saved.output);
@@ -610,14 +630,41 @@ test('MCP changes cannot hide behind a short label, a safe edit or removal under
     assert.equal(gate.decision, 'ask');
     const proposal = gate.action.proposal;
     const change = proposal.changes.find(c => c.label === 'Triggers');
-    assert.deepEqual(JSON.parse(change!.before!), existing);
-    if (triggers.length)
-      assert.deepEqual(JSON.parse(change!.after), triggers[0]);
-    else assert.equal(change!.after, 'None');
+    assert.ok(change?.before);
+    assert.match(change.before, /team: "project-a"/);
+    assert.notEqual(change.before, change.after);
+    assert.doesNotMatch(change.before + change.after, /a{12}|[{}]/);
+    if (!triggers.length) assert.equal(change.after, 'None');
+    if (triggers[0] && triggers[0].when.account !== when.account)
+      assert.match(change.after, /Account changed/);
     const saved = await w.run(request, proposal);
     assert.ok(saved.ok, saved.output);
     assert.deepEqual(w.saved.at(-1)?.input.triggers, triggers);
   }
+});
+
+test('adding a trigger preserves the existing subscription and rejects stale or altered account bindings', async () => {
+  const me = bot('a', 'Helper', {mcpServers: ['linear'], triggers: [stored]});
+  const w = world(me);
+  const triggers = [existing, {...appTrigger, prompt: 'Notify me.'}];
+  const request = {action: 'update', triggers};
+  const gate = await w.approval(request);
+  assert.ok(
+    gate?.action.kind === 'app' && gate.action.proposal.domain === 'bot',
+  );
+
+  const {proposal} = gate.action;
+  const changed = {...stored.when, account: 'a'.repeat(63) + 'b'};
+  me.triggers = [{...stored, when: changed}];
+  assert.equal((await w.run(request, proposal)).ok, false);
+  me.triggers = [stored];
+  assert.ok((await w.run(request, proposal)).ok);
+  assert.deepEqual(w.saved[0]?.input.triggers, triggers);
+  const added = proposal.input.triggers?.[1];
+  assert.ok(added);
+  added.when = changed;
+  assert.equal((await w.run(request, proposal)).ok, false);
+  assert.equal(w.saved.length, 1);
 });
 
 test('an unrelated stale approval cannot restore app subscriptions; Loop-only edits retain normal policy', async () => {

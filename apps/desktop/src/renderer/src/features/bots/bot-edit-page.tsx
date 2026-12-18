@@ -1,6 +1,5 @@
 import {
   type ApprovalPolicy,
-  type McpServerStatus,
   describeRule,
   type PermissionRule,
 } from '@n8n-loop/protocol';
@@ -17,12 +16,14 @@ import {
   randomBotShape,
 } from '@n8n-loop/protocol/host-api/bots';
 import {
+  describeSchedule,
   type Schedule,
   nextRunAt,
   onceScheduleAt,
 } from '@n8n-loop/protocol/host-api/schedule';
 import {
-  type BotAppEvent,
+  describeTrigger,
+  type BotTriggerInput,
   GATHER_CHOICES,
   TRIGGER_EVENTS,
   TRIGGER_SUBJECTS,
@@ -44,7 +45,7 @@ import {
   Trash2Icon,
   UploadIcon,
 } from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
 import {InfoHint} from '@/components/info-hint';
@@ -82,11 +83,9 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
 
-import {AppEventFields, AppEventPicker} from './bot-app-event';
 import {BotFacePicker} from './bot-face';
 import {BotImportDialog} from './bot-import-dialog';
 import {BotShareDialog} from './bot-share-dialog';
-import {type TriggerDraft, readTrigger, triggerDraft} from './trigger-draft';
 
 /** An app's one picker: whether the bot has it at all, and how far it may go there. */
 const ACCESS: {value: BotAccess | 'off'; label: string; description: string}[] =
@@ -174,7 +173,7 @@ interface Draft {
   /** Null until picked here: a new bot then starts on the quick model the host picks. */
   model: string | null;
   routines: BotRoutineInput[];
-  triggers: TriggerDraft[];
+  triggers: BotTriggerInput[];
   canCreateBots: boolean;
   muted: boolean;
 }
@@ -200,7 +199,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       policy: start.policy,
       model: start.model ?? null,
       routines: start.routines,
-      triggers: (start.triggers ?? []).map(triggerDraft),
+      triggers: start.triggers ?? [],
       canCreateBots: start.canCreateBots ?? false,
       muted: start.muted ?? false,
     };
@@ -239,10 +238,147 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       schedule,
       enabled,
     })),
-    triggers: (bot.triggers ?? []).map(triggerDraft),
+    triggers: (bot.triggers ?? []).map(
+      ({id, when, prompt, enabled, gather}) => ({
+        id,
+        when,
+        prompt,
+        enabled,
+        gather,
+      }),
+    ),
     canCreateBots: bot.canCreateBots ?? false,
     muted: bot.muted ?? false,
   };
+}
+
+function AutomationRow({
+  title,
+  prompt,
+  enabled,
+  onToggle,
+  status,
+  children,
+}: {
+  title: string;
+  prompt: string;
+  enabled: boolean;
+  onToggle: (enabled: boolean) => void;
+  status: string;
+  children: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+
+  return (
+    <div className="py-4 [&+&]:border-t [&+&]:border-hairline-soft">
+      <div className="flex items-start gap-3">
+        <button
+          type="button"
+          aria-expanded={editing}
+          onClick={() => setEditing(!editing)}
+          className="min-w-0 flex-1 cursor-pointer text-left wrap-anywhere"
+        >
+          <span className="block type-small font-medium">{title}</span>
+          {!editing && (
+            <span className="mt-1 block type-small text-muted-ink">
+              {prompt}
+            </span>
+          )}
+          <span className="mt-1 block type-caption text-muted-soft">
+            {status}
+          </span>
+        </button>
+        <Button variant="ghost" size="xs" onClick={() => setEditing(!editing)}>
+          {editing ? 'Close' : 'Edit'}
+        </Button>
+        <Switch
+          checked={enabled}
+          onCheckedChange={onToggle}
+          aria-label={title}
+        />
+      </div>
+      {editing && children}
+    </div>
+  );
+}
+
+function AutomationRequest({bot, openChat}: {bot: Bot; openChat: () => void}) {
+  const [request, setRequest] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  if (request === null)
+    return (
+      <Button
+        variant="ghost"
+        size="xs"
+        className="self-start"
+        onClick={() => setRequest('')}
+      >
+        <PlusIcon size={12} /> Add automation
+      </Button>
+    );
+
+  const ask = async () => {
+    if (!request?.trim() || sending) return;
+    setSending(true);
+    setError('');
+
+    try {
+      const sent = await host.messageThread(bot.threadId, {
+        text: 'Set up an automation for me: ' + request.trim(),
+        attachments: [],
+      });
+
+      if (sent) openChat();
+      else
+        setError(
+          'Could not start the conversation. Try again when the bot is free.',
+        );
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Textarea
+        autoFocus
+        aria-label="Describe the automation"
+        placeholder="When a thread fails, tell me what went wrong."
+        value={request}
+        disabled={sending}
+        onChange={e => setRequest(e.target.value)}
+      />
+      {error && (
+        <p role="alert" className="type-caption text-warning-ink">
+          {error}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex-1 type-caption text-muted-ink">
+          {bot.policy === 'auto' || bot.policy === 'yolo'
+            ? 'This bot can set up some automations without asking again.'
+            : 'Review the proposal in chat before it starts.'}
+        </span>
+        <Button
+          variant="ghost"
+          size="xs"
+          disabled={sending}
+          onClick={() => {
+            setRequest(null);
+            setError('');
+          }}
+        >
+          Cancel
+        </Button>
+        <Button size="xs" disabled={sending || !request.trim()} onClick={ask}>
+          Ask {bot.name}
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 function RoutineRow({
@@ -269,113 +405,120 @@ function RoutineRow({
   const onceInPast =
     s.kind === 'once' && routine.enabled && nextRunAt(s, renderedAt) === null;
 
-  const ranAgo = ranOnce ? relativeTime(lastRunAt) : null;
-
   return (
-    <div className="flex flex-col gap-2 py-4 [&+&]:border-t [&+&]:border-hairline-soft">
-      <div className="flex items-start gap-2">
-        <Textarea
-          value={routine.prompt}
-          onChange={e => onChange({...routine, prompt: e.target.value})}
-          placeholder="What to do, e.g. Check Slack and PostHog for new bug reports and group duplicates"
-          className="min-h-10 flex-1"
-        />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onRemove}
-          aria-label="Remove routine"
-        >
-          <Trash2Icon size={14} />
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <SettingsSelect
-          small
-          label={FREQS.find(f => f.value === s.kind)!.label}
-          value={s.kind}
-          onValueChange={v =>
-            onChange({...routine, schedule: withFreq(s, v as Freq)})
-          }
-          options={FREQS}
-        />
-        {s.kind === 'weekly' && (
-          <SettingsSelect
-            small
-            label={`on ${DAYS[s.day]}`}
-            value={String(s.day)}
-            onValueChange={v =>
-              onChange({...routine, schedule: {...s, day: Number(v)}})
-            }
-            options={DAYS.map((name, i) => ({value: String(i), label: name}))}
+    <AutomationRow
+      title={describeSchedule(s)}
+      prompt={routine.prompt}
+      enabled={routine.enabled}
+      onToggle={enabled => onChange({...routine, enabled})}
+      status={[
+        ranOnce
+          ? 'Completed'
+          : !routine.enabled
+            ? 'Paused'
+            : onceInPast
+              ? 'In the past'
+              : 'Scheduled',
+        lastRunAt && lastRunText(lastRunAt),
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+    >
+      <div className="mt-3 flex flex-col gap-2">
+        <div className="flex items-start gap-2">
+          <Textarea
+            value={routine.prompt}
+            onChange={e => onChange({...routine, prompt: e.target.value})}
+            placeholder="What to do, e.g. Check Slack and PostHog for new bug reports and group duplicates"
+            className="min-h-10 flex-1"
           />
-        )}
-        {s.kind === 'once' && (
-          <Input
-            type="date"
-            aria-label="Date"
-            value={s.date}
-            onChange={e =>
-              e.target.value &&
-              onChange({...routine, schedule: {...s, date: e.target.value}})
-            }
-            className="h-7 w-[136px]"
-          />
-        )}
-        {s.kind === 'hourly' ? (
-          <SettingsSelect
-            small
-            label={`at :${String(s.minute).padStart(2, '0')}`}
-            value={String(s.minute)}
-            onValueChange={v =>
-              onChange({...routine, schedule: {...s, minute: Number(v)}})
-            }
-            options={[0, 15, 30, 45].map(m => ({
-              value: String(m),
-              label: `:${String(m).padStart(2, '0')} past the hour`,
-            }))}
-          />
-        ) : (
-          <Input
-            type="time"
-            aria-label="Time"
-            value={s.time}
-            onChange={e =>
-              e.target.value &&
-              onChange({...routine, schedule: {...s, time: e.target.value}})
-            }
-            className="h-7 w-[104px]"
-          />
-        )}
-        {ranAgo && (
-          <span className="type-caption text-muted-soft">
-            Ran {ranAgo === 'now' ? 'just now' : `${ranAgo} ago`}
-          </span>
-        )}
-        {onceInPast && (
-          <span className="type-caption text-warning-ink">In the past</span>
-        )}
-        <span className="flex-1" />
-        {/* Wrapped so the reason still shows on hover while the button is disabled. */}
-        <span title={cantRun ?? 'Send it to the bot now'}>
           <Button
             variant="ghost"
-            size="xs"
-            className="text-muted-ink"
-            disabled={cantRun !== undefined}
-            onClick={onRun}
+            size="icon-sm"
+            onClick={onRemove}
+            aria-label="Remove routine"
           >
-            <PlayIcon size={12} />
-            Run now
+            <Trash2Icon size={14} />
           </Button>
-        </span>
-        <Switch
-          checked={routine.enabled}
-          onCheckedChange={enabled => onChange({...routine, enabled})}
-          aria-label="Run on schedule"
-        />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <SettingsSelect
+            small
+            label={FREQS.find(f => f.value === s.kind)!.label}
+            value={s.kind}
+            onValueChange={v =>
+              onChange({...routine, schedule: withFreq(s, v as Freq)})
+            }
+            options={FREQS}
+          />
+          {s.kind === 'weekly' && (
+            <SettingsSelect
+              small
+              label={`on ${DAYS[s.day]}`}
+              value={String(s.day)}
+              onValueChange={v =>
+                onChange({...routine, schedule: {...s, day: Number(v)}})
+              }
+              options={DAYS.map((name, i) => ({value: String(i), label: name}))}
+            />
+          )}
+          {s.kind === 'once' && (
+            <Input
+              type="date"
+              aria-label="Date"
+              value={s.date}
+              onChange={e =>
+                e.target.value &&
+                onChange({...routine, schedule: {...s, date: e.target.value}})
+              }
+              className="h-7 w-[136px]"
+            />
+          )}
+          {s.kind === 'hourly' ? (
+            <SettingsSelect
+              small
+              label={`at :${String(s.minute).padStart(2, '0')}`}
+              value={String(s.minute)}
+              onValueChange={v =>
+                onChange({...routine, schedule: {...s, minute: Number(v)}})
+              }
+              options={[0, 15, 30, 45].map(m => ({
+                value: String(m),
+                label: `:${String(m).padStart(2, '0')} past the hour`,
+              }))}
+            />
+          ) : (
+            <Input
+              type="time"
+              aria-label="Time"
+              value={s.time}
+              onChange={e =>
+                e.target.value &&
+                onChange({...routine, schedule: {...s, time: e.target.value}})
+              }
+              className="h-7 w-[104px]"
+            />
+          )}
+          {onceInPast && (
+            <span className="type-caption text-warning-ink">In the past</span>
+          )}
+          <span className="flex-1" />
+          {/* Wrapped so the reason still shows on hover while the button is disabled. */}
+          <span title={cantRun ?? 'Send it to the bot now'}>
+            <Button
+              variant="ghost"
+              size="xs"
+              className="text-muted-ink"
+              disabled={cantRun !== undefined}
+              onClick={onRun}
+            >
+              <PlayIcon size={12} />
+              Run now
+            </Button>
+          </span>
+        </div>
       </div>
-    </div>
+    </AutomationRow>
   );
 }
 
@@ -461,73 +604,13 @@ function gatherOptions(current: number) {
 }
 
 /** When it last fired, once it has. */
-function firedText(fired?: {count: number; lastAt: number | null}) {
-  if (!fired?.count || !fired.lastAt) return undefined;
-  const ago = relativeTime(fired.lastAt);
+function lastRunText(at: number) {
+  const ago = relativeTime(at);
 
-  return `Fired ${ago === 'now' ? 'just now' : `${ago} ago`}`;
+  return 'Last ran ' + (ago === 'now' ? 'just now' : ago + ' ago');
 }
 
-/** Share one discovery request across all trigger rows. A refresh never rebinds a saved account. */
-function useAppEvents(names: string[], servers: McpServerStatus[]) {
-  const [version, setVersion] = useState(0);
-  const [result, setResult] = useState<{
-    key: string;
-    events: BotAppEvent[];
-    failed?: string[];
-    error?: string;
-  }>();
-
-  const granted = servers.filter(s => names.includes(s.name));
-  const key = granted.length
-    ? JSON.stringify([
-        granted.map(s => [s.name, s.state, s.signedIn, s.eventAccount]),
-        version,
-      ])
-    : '';
-
-  useEffect(() => {
-    if (!key) return;
-    let live = true;
-
-    void host.listBotEvents(names).then(
-      page => live && setResult({key, ...page}),
-      err => live && setResult({key, events: [], error: ipcErrorMessage(err)}),
-    );
-
-    return () => {
-      live = false;
-    };
-  }, [key, names]);
-
-  const current = result?.key === key ? result : undefined;
-  const available = current?.events ?? [];
-
-  let message = current?.error;
-
-  if (!key)
-    message = 'For app events, give the bot access under “Apps it can use”.';
-  else if (!current) message = 'Looking for app events…';
-  else if (current.failed?.length)
-    message = 'Could not load events for ' + current.failed.join(', ') + '.';
-  else if (!available.length && !message)
-    message = 'No events found in the apps this bot can use.';
-
-  return {
-    available,
-    discovered: (app: string) =>
-      !!current &&
-      !current.error &&
-      !current.failed?.includes(app) &&
-      granted.some(
-        s => s.name === app && s.state === 'connected' && s.eventAccount,
-      ),
-    message,
-    refresh: current && (() => setVersion(n => n + 1)),
-  };
-}
-
-type LoopWhen = Extract<TriggerDraft['when'], {source: 'loop'}>;
+type LoopWhen = Extract<BotTriggerInput['when'], {source: 'loop'}>;
 
 function LoopEventFields({
   when,
@@ -648,111 +731,115 @@ function TriggerRow({
   trigger,
   projects,
   fired,
-  events,
-  discovered,
-  error,
   health,
   onChange,
   onRemove,
 }: {
-  trigger: TriggerDraft;
-  events: BotAppEvent[];
-  discovered: boolean;
-  error?: string;
+  trigger: BotTriggerInput;
   health?: string;
   projects: readonly TriggerProject[];
   /** How often the saved trigger fired, and when last; absent for one not saved yet. */
   fired?: {count: number; lastAt: number | null};
-  onChange: (next: TriggerDraft) => void;
+  onChange: (next: BotTriggerInput) => void;
   onRemove: () => void;
 }) {
-  const fires = firedText(fired);
+  const {when} = trigger;
+  const title = describeTrigger(
+    when,
+    id => projects.find(p => p.id === id)?.name,
+  );
+
+  const status = [
+    !trigger.enabled
+      ? 'Paused'
+      : health === 'Listening'
+        ? 'Watching'
+        : health && health !== 'Off'
+          ? health
+          : when.source === 'loop'
+            ? 'Watching'
+            : 'Enabled',
+    trigger.gather ? gatherLabel(trigger.gather) : null,
+    fired?.lastAt && lastRunText(fired.lastAt),
+    fired?.count
+      ? fired.count + ' ' + (fired.count === 1 ? 'run' : 'runs')
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   const example =
     trigger.when.source === 'loop'
       ? triggerEventSpec(trigger.when.event).example
       : 'Summarize what changed and flag anything urgent';
 
-  const changeWhen = (when: TriggerDraft['when']) =>
+  const changeWhen = (when: BotTriggerInput['when']) =>
     onChange({...trigger, when});
 
   return (
-    <div className="flex flex-col gap-2 py-4 [&+&]:border-t [&+&]:border-hairline-soft">
-      <div className="flex items-start gap-2">
-        <Textarea
-          value={trigger.prompt}
-          onChange={e => onChange({...trigger, prompt: e.target.value})}
-          aria-label="What to do"
-          placeholder={`What to do, e.g. ${example}`}
-          className="min-h-10 flex-1"
-        />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onRemove}
-          aria-label="Remove trigger"
-        >
-          <Trash2Icon size={14} />
-        </Button>
-      </div>
-      {trigger.when.source === 'mcp' && (
-        <AppEventFields
-          events={events}
-          discovered={discovered}
-          when={trigger.when}
-          onChange={changeWhen}
-        />
-      )}
-      {error && (
-        <p role="alert" className="type-caption wrap-anywhere text-danger">
-          {error}
-        </p>
-      )}
-      {health && (
-        <output className="type-caption wrap-anywhere text-muted-ink">
-          Saved status: {health}
-        </output>
-      )}
-      <div className="flex flex-wrap items-center gap-1">
-        {trigger.when.source === 'loop' && (
-          <LoopEventFields
-            when={trigger.when}
-            projects={projects}
-            onChange={changeWhen}
+    <AutomationRow
+      title={title}
+      prompt={trigger.prompt}
+      enabled={trigger.enabled}
+      onToggle={enabled => onChange({...trigger, enabled})}
+      status={status}
+    >
+      <div className="mt-3 flex flex-col gap-2">
+        {trigger.when.source === 'mcp' && (
+          <p className="type-caption text-muted-ink">
+            To change what this app watches, ask the bot in chat.
+          </p>
+        )}
+        <div className="flex items-start gap-2">
+          <Textarea
+            value={trigger.prompt}
+            onChange={e => onChange({...trigger, prompt: e.target.value})}
+            aria-label="What to do"
+            placeholder={`What to do, e.g. ${example}`}
+            className="min-h-10 flex-1"
           />
-        )}
-        <SettingsSelect
-          small
-          variant="ghost"
-          align="start"
-          aria-label="How often"
-          heading="How often"
-          label={gatherLabel(trigger.gather ?? 0)}
-          value={String(trigger.gather ?? 0)}
-          onValueChange={v => {
-            const {gather: _, ...rest} = trigger;
-            onChange(Number(v) ? {...rest, gather: Number(v)} : rest);
-          }}
-          options={gatherOptions(trigger.gather ?? 0)}
-        />
-        <InfoHint size={13} contentClassName="max-w-64" label="About how often">
-          {gatherDescription(trigger.gather ?? 0)}
-        </InfoHint>
-        <span className="flex-1" />
-        {fires && (
-          <span
-            className="type-caption text-muted-soft"
-            title={`${fired!.count} times in all`}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={onRemove}
+            aria-label="Remove trigger"
           >
-            {fires}
-          </span>
-        )}
-        <Switch
-          checked={trigger.enabled}
-          onCheckedChange={enabled => onChange({...trigger, enabled})}
-          aria-label="Fire when it happens"
-        />
+            <Trash2Icon size={14} />
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          {trigger.when.source === 'loop' && (
+            <LoopEventFields
+              when={trigger.when}
+              projects={projects}
+              onChange={changeWhen}
+            />
+          )}
+          <SettingsSelect
+            small
+            variant="ghost"
+            align="start"
+            aria-label="How often"
+            heading="How often"
+            label={gatherLabel(trigger.gather ?? 0)}
+            value={String(trigger.gather ?? 0)}
+            onValueChange={v => {
+              const {gather: _, ...rest} = trigger;
+              onChange(Number(v) ? {...rest, gather: Number(v)} : rest);
+            }}
+            options={gatherOptions(trigger.gather ?? 0)}
+          />
+          <InfoHint
+            size={13}
+            contentClassName="max-w-64"
+            label="About how often"
+          >
+            {gatherDescription(trigger.gather ?? 0)}
+          </InfoHint>
+        </div>
       </div>
-    </div>
+    </AutomationRow>
   );
 }
 
@@ -857,7 +944,8 @@ export function BotEditPage({
   /** The user's projects (not bots'), for triggers to narrow to. */
   projects?: readonly TriggerProject[];
 }) {
-  const [d, setD] = useState(() => toDraft(existing, taken, start));
+  const [initial] = useState(() => toDraft(existing, taken, start));
+  const [d, setD] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -882,8 +970,6 @@ export function BotEditPage({
 
   const model = missingModel ? null : d.model;
   const keptServers = d.mcpServers.filter(n => servers.some(s => s.name === n));
-  const appEvents = useAppEvents(d.mcpServers, servers);
-  const triggers = d.triggers.map(readTrigger);
   const missingApps =
     importWarnings && mcp
       ? d.mcpServers.filter(n => !keptServers.includes(n))
@@ -898,8 +984,7 @@ export function BotEditPage({
   const canSave =
     d.name.trim() !== '' &&
     d.routines.every(r => r.prompt.trim() !== '') &&
-    d.triggers.every(t => t.prompt.trim() !== '') &&
-    triggers.every(t => 'input' in t);
+    d.triggers.every(t => t.prompt.trim() !== '');
 
   // Escape goes back like Back does, wherever focus is (the page usually opens from a menu in the sidebar). In a
   // field it only leaves the field first, so a stray Escape mid-edit doesn't throw the unsaved words away. Menus,
@@ -938,7 +1023,6 @@ export function BotEditPage({
   };
 
   const save = async () => {
-    if (!triggers.every(t => 'input' in t)) return;
     setSaving(true);
     setSaveError('');
 
@@ -962,7 +1046,7 @@ export function BotEditPage({
         policy: d.policy,
         ...(model && {model}),
         routines: d.routines,
-        triggers: triggers.map(t => t.input),
+        triggers: d.triggers,
         ...(d.canCreateBots && {canCreateBots: true}),
         ...(d.muted && {muted: true}),
       });
@@ -985,11 +1069,11 @@ export function BotEditPage({
           title={isNew ? 'New bot' : `${existing.name}'s settings`}
           description={
             importWarnings
-              ? 'Review the imported job, app access, routines and triggers before creating this bot.'
+              ? 'Review the imported job, app access and automations before creating this bot.'
               : start && isNew
                 ? 'Here is how it would work. Change anything, then add it.'
                 : isNew
-                  ? 'An automation with a job of its own, the apps it needs, and routines or triggers that run on their own.'
+                  ? 'Give your bot a job and choose which apps it can use.'
                   : 'Its job, what it may do, and what it did.'
           }
         >
@@ -1127,14 +1211,14 @@ export function BotEditPage({
         </SettingsSection>
 
         <SettingsSection
-          title="On its own"
-          hint="Routines message the bot on a schedule, and it answers in its conversation. Runs need n8n Loop open."
+          title="Automations"
+          hint="Runs while Loop is open. When you return, Loop checks for missed events where the app supports it."
         >
           <SettingsCard>
-            {d.routines.length === 0 && (
+            {!d.routines.length && !d.triggers.length && (
               <SettingsRow
-                title="No routines yet"
-                description="Add one to have it run checks or summaries on a schedule."
+                title="What should I do automatically?"
+                description="Try “Every Monday, summarise my open pull requests” or “When a thread fails, tell me why.”"
               />
             )}
             {d.routines.map((r, i) => {
@@ -1158,53 +1242,14 @@ export function BotEditPage({
                 />
               );
             })}
-          </SettingsCard>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="self-start"
-            onClick={() =>
-              set({
-                routines: [
-                  ...d.routines,
-                  {
-                    prompt: '',
-                    schedule: {kind: 'weekdays', time: '08:00'},
-                    enabled: true,
-                  },
-                ],
-              })
-            }
-          >
-            <PlusIcon size={12} /> Add routine
-          </Button>
-        </SettingsSection>
-
-        <SettingsSection
-          title="When something happens"
-          hint="Triggers tell the bot what happened in n8n Loop or an app it can use. Its own conversation never triggers it."
-        >
-          <SettingsCard>
-            {d.triggers.length === 0 && (
-              <SettingsRow
-                title="No triggers yet"
-                description="Add one to have it step in when a thread fails, needs you, or a branch update finishes."
-              />
-            )}
             {d.triggers.map((t, i) => {
               const saved = existing?.triggers?.find(x => x.id === t.id);
-              const result = triggers[i];
 
               return (
                 <TriggerRow
                   key={t.id ?? `new-${i}`}
                   trigger={t}
-                  events={appEvents.available}
-                  discovered={
-                    t.when.source === 'mcp' && appEvents.discovered(t.when.name)
-                  }
                   health={saved?.health}
-                  error={result && 'error' in result ? result.error : undefined}
                   projects={projects}
                   {...(saved && {
                     fired: {count: saved.fired, lastAt: saved.lastFiredAt},
@@ -1221,48 +1266,14 @@ export function BotEditPage({
               );
             })}
           </SettingsCard>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="ghost"
-              size="xs"
-              className="self-start"
-              onClick={() =>
-                set({
-                  triggers: [
-                    ...d.triggers,
-                    {
-                      when: {
-                        source: 'loop',
-                        event: 'thread.finished',
-                        match: {status: ['failed']},
-                      },
-                      prompt: '',
-                      enabled: true,
-                    },
-                  ],
-                })
-              }
-            >
-              <PlusIcon size={12} /> Add trigger
-            </Button>
-            <AppEventPicker
-              events={appEvents.available}
-              onChange={when =>
-                set({
-                  triggers: [...d.triggers, {when, prompt: '', enabled: true}],
-                })
-              }
-            />
-            {appEvents.refresh && (
-              <Button variant="ghost" size="xs" onClick={appEvents.refresh}>
-                Refresh events
-              </Button>
-            )}
-          </div>
-          {appEvents.message && (
-            <output className="type-caption wrap-anywhere text-muted-ink">
-              {appEvents.message}
-            </output>
+          {existing && d === initial ? (
+            <AutomationRequest bot={existing} openChat={onCancel} />
+          ) : (
+            <span className="type-caption text-muted-ink">
+              {isNew
+                ? 'Once you create this bot, ask it in chat to add an automation.'
+                : 'Save your changes before asking for a new automation in chat.'}
+            </span>
           )}
         </SettingsSection>
 

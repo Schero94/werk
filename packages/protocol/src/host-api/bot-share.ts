@@ -2,7 +2,7 @@ import {z} from 'zod';
 
 import {BROWSER_APP, BotInput, BotRoutineInput, type Bot} from './bots.ts';
 import {ProjectIconInput} from './inputs.ts';
-import {BotTriggerInput, TriggerWhen} from './triggers.ts';
+import {BotTriggerInput, LoopWhen} from './triggers.ts';
 
 export const BOT_SHARE_FORMAT = 'n8n-loop-bot';
 export const BOT_SHARE_VERSION = 1;
@@ -27,11 +27,10 @@ const PortableBot = BotInput.pick({
   triggers: z
     .array(
       BotTriggerInput.pick({
-        when: true,
         prompt: true,
         enabled: true,
         gather: true,
-      }),
+      }).extend({when: LoopWhen}),
     )
     .max(20)
     .optional(),
@@ -50,7 +49,7 @@ function portable(bot: z.infer<typeof PortableBot>) {
   }
 
   for (const {when} of bot.triggers ?? []) {
-    if (when.source !== 'loop' || !when.match) continue;
+    if (!when.match) continue;
 
     for (const [key, values] of Object.entries(when.match)) {
       if (key === 'project' || !values.length) delete when.match[key];
@@ -159,7 +158,7 @@ export function parseBotShare(text: string): ParseResult {
       if (!isObject(trigger) || !isObject(trigger.when)) return true;
       const {source, event} = trigger.when;
       if (typeof source !== 'string' || typeof event !== 'string') return true;
-      if (TriggerWhen.safeParse({source, event}).success) return true;
+      if (LoopWhen.safeParse({source, event}).success) return true;
       warnings.push(`Skipped unsupported trigger "${event}".`);
 
       return false;
@@ -180,11 +179,7 @@ export function parseBotShare(text: string): ParseResult {
     return {ok: false, error: `${label}: ${issue.message}`};
   }
 
-  if (
-    parsed.data.triggers?.some(
-      t => t.when.source === 'loop' && t.when.match?.project?.length,
-    )
-  ) {
+  if (parsed.data.triggers?.some(t => t.when.match?.project?.length)) {
     warnings.push(
       'Removed local project filters. Review which projects each trigger should run on.',
     );
