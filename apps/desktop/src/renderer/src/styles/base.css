@@ -25,16 +25,8 @@ body {
     'liga' 1,
     'cv11',
     'ss01';
-  text-rendering: optimizeLegibility;
-}
-
-/*
- * Light mode keeps macOS's default smoothing (as Notion and native apps do): grayscale "antialiased"
- * thins dark-on-light text until it looks uneven on scaled external displays. Light-on-dark text
- * reads better with it, so dark mode keeps it.
- */
-:root[data-color-mode='dark'] body {
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 /*
@@ -53,12 +45,6 @@ body[data-platform='darwin'] {
   --color-floor: color-mix(in srgb, var(--floor-solid) 90%, transparent);
   --color-floor-hover: rgb(0 0 0 / 5%);
   background: transparent;
-}
-
-/* EXPERIMENT: opaque light-mode window, to test whether the glass shell costs text its font smoothing. */
-:root:not([data-color-mode='dark']) body[data-platform='darwin'] {
-  --color-floor: var(--floor-solid);
-  background: var(--color-floor);
 }
 
 /* Follow the resolved app mode, including explicit choices that differ from the OS. */
