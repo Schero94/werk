@@ -72,7 +72,10 @@ interface PlaceProps {
 
 /** What a project's places share, whichever machine they're on. */
 export interface PlaceShared {
+  /** Git operations still need every checkout, even when only one group is drawn. */
   project: Project;
+  visibleWorktrees: Project['worktrees'];
+  groupId: string;
   /** The project's threads, as the sidebar lists them. */
   threads: ThreadSummary[];
   /** The open thread, lit in its place's list. */
@@ -108,6 +111,7 @@ export interface PlaceShared {
 
 /** A worktree being made: what its row shows until it lands. */
 export interface Creating {
+  groupId: string;
   placement: Placement;
   name: string;
   /** Its branch, when known. */
@@ -279,6 +283,7 @@ export function PlaceTree({
   const pendingCreating = shared.creating.filter(
     c =>
       !inStatus &&
+      c.groupId === shared.groupId &&
       c.placement === pl &&
       !worktrees.some(w => w.createdAt >= c.since && w.name === c.name),
   );
@@ -546,8 +551,12 @@ export function PlaceTree({
               }
               shortName={issue?.title}
               alias={alias}
-              // The branch's own PR, whenever `gh` can read it; kept on a closed worktree, where it links the merged PR.
-              trailing={pr && <PrMark pr={pr} className="-mr-0.5" />}
+              trailing={
+                pr &&
+                !(merged && pr.state === 'merged') && (
+                  <PrMark pr={pr} className="-mr-0.5" />
+                )
+              }
               tooltip={[
                 `${w.name} · ${isBoardWorktree ? 'board worktree' : 'worktree'}`,
                 finishedLine ??
@@ -641,6 +650,7 @@ export function PlaceTree({
                 own,
                 merged,
                 placement: pl,
+                mergedPr: merged && pr?.state === 'merged' ? pr : undefined,
                 onRename: () => onRenaming(w.id),
                 onRemove: force => shared.onRemoveWorktree(w.id, pl, force),
                 openConflicts: openConflicts && (() => openConflicts(w.id, pl)),
@@ -689,8 +699,10 @@ export function PlaceTree({
     );
   };
 
-  const classified = worktrees
-    .filter(w => !listed || listed.has(w.id))
+  const classified = shared.visibleWorktrees
+    .filter(
+      w => (w.placement ?? 'local') === pl && (!listed || listed.has(w.id)),
+    )
     .map(w => ({w, info: classify(w)}));
 
   const activeEntries = classified.filter(
@@ -725,6 +737,7 @@ export function PlaceTree({
         : item.worktrees.map(w => w.id);
     });
 
+    // The host preserves unlisted slots, including other projects' worktrees.
     void host
       .reorderWorktrees(project.id, ids)
       .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
@@ -934,7 +947,8 @@ export function PlaceTree({
 
   return (
     <>
-      {inStatus && mainThreads.length === 0 && !mainDrafting
+      {shared.groupId !== 'default' ||
+      (inStatus && mainThreads.length === 0 && !mainDrafting)
         ? null
         : localGroup}
       {activeWorktreeGroups}

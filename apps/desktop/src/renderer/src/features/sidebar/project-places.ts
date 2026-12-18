@@ -3,6 +3,7 @@ import type {
   Project,
   ThreadSummary,
   Workspace,
+  WorkspaceGroup,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 
@@ -22,6 +23,30 @@ export const sidebarThreads = (
       !t.reviewOf &&
       !t.privateTo,
   );
+
+/** Filter only what the column lists. Git operations and workspace pages still use the complete project. */
+export function groupPlaces(
+  project: Project,
+  threads: ThreadSummary[],
+  group: WorkspaceGroup,
+) {
+  const isDefault = group.id === 'default';
+  const ids = new Set(
+    isDefault
+      ? project.groups?.flatMap(g => (g.id === 'default' ? [] : g.worktreeIds))
+      : group.worktreeIds,
+  );
+
+  // The default project owns the main checkout and every worktree not assigned elsewhere.
+  const visible = (id: string) => (isDefault ? !ids.has(id) : ids.has(id));
+
+  return {
+    visibleWorktrees: project.worktrees.filter(w => visible(w.id)),
+    visibleThreads: threads.filter(t =>
+      t.worktreeId === null ? isDefault : visible(t.worktreeId),
+    ),
+  };
+}
 
 /**
  * What says a project's places changed: a turn finishing, a worktree added or removed. Running threads only count once

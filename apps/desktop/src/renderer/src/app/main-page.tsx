@@ -49,6 +49,8 @@ import {type KeyFix, KeyFixContext} from '@/features/transcript/key-fix';
 import {StartedThreadsWaiting} from '@/features/transcript/started-waiting';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
+import {GroupPage} from '@/features/workspace-groups/page';
+import {useGroupPage} from '@/features/workspace-groups/state';
 import {deferred} from '@/lib/deferred';
 import {host} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
@@ -201,6 +203,7 @@ interface Props {
 /** The page in the main card: a page over the thread, one of the thread's pages, or the conversation itself. */
 export function MainPage(props: Props): ReactNode {
   const {kind, workspace, settings, setSettings, session, nav, project} = props;
+  const groupPage = useGroupPage(project?.id);
   const error = session.error;
   const {scroller} = props;
 
@@ -399,6 +402,16 @@ export function MainPage(props: Props): ReactNode {
     }
 
     case 'overview':
+      if (project && groupPage)
+        return (
+          <GroupPage
+            key={project.id}
+            project={project}
+            workspace={workspace}
+            create={groupPage.create}
+          />
+        );
+
       return (
         project && (
           <OverviewPage

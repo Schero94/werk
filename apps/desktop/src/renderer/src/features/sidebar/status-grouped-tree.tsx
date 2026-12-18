@@ -33,8 +33,8 @@ export function StatusGroupedTree(
   const [folds, setFolded] = usePlaceFolds(project.id);
 
   const placementWorktrees = useMemo(
-    () => project.worktrees.filter(w => (w.placement ?? 'local') === pl),
-    [project.worktrees, pl],
+    () => shared.visibleWorktrees.filter(w => (w.placement ?? 'local') === pl),
+    [shared.visibleWorktrees, pl],
   );
 
   const isGit = props.status?.git === true || placementWorktrees.length > 0;

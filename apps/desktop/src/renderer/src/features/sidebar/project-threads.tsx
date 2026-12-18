@@ -5,6 +5,7 @@ import type {
   Project,
   ThreadSummary,
   Workspace,
+  WorkspaceGroup,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useEffect, useMemo, useState} from 'react';
@@ -18,6 +19,7 @@ import {
   type SidebarIssues,
   useProjectIssues,
 } from '@/features/issues/use-project-issues';
+import {assignWorktree} from '@/features/workspace-groups/state';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, showNotice} from '@/lib/notify';
@@ -77,6 +79,9 @@ export function ProjectThreads({
   project,
   workspace,
   threads,
+  visibleThreads,
+  visibleWorktrees,
+  group,
   signature,
   open,
   home,
@@ -87,6 +92,9 @@ export function ProjectThreads({
   project: Project;
   workspace: Workspace;
   threads: ThreadSummary[];
+  visibleThreads: ThreadSummary[];
+  visibleWorktrees: Project['worktrees'];
+  group: WorkspaceGroup;
   signature: string;
   open: boolean;
   /**
@@ -315,6 +323,7 @@ export function ProjectThreads({
 
     const name = input.name ?? (branch || 'New worktree');
     const entry: Creating = {
+      groupId: group.id,
       placement,
       name,
       branch: branch || null,
@@ -342,8 +351,21 @@ export function ProjectThreads({
 
     void host
       .createWorktree(project.id, input)
-      .then(result => {
+      .then(async result => {
         setNotice({result});
+
+        if (result.worktreeId && group.id !== 'default') {
+          try {
+            await assignWorktree(project.id, group.id, result.worktreeId);
+          } catch (err) {
+            showNotice({
+              tone: 'error',
+              title: `Worktree created but couldn't add it to ${group.name}`,
+              lines: [ipcErrorMessage(err)],
+            });
+          }
+        }
+
         // From the palette, the user goes on in the new worktree, as the sidebar may be folded or hidden.
         if (after && result.worktreeId)
           void host.newThread(project.id, result.worktreeId);
@@ -493,7 +515,9 @@ export function ProjectThreads({
 
   const shared: PlaceShared = {
     project,
-    threads,
+    visibleWorktrees,
+    groupId: group.id,
+    threads: visibleThreads,
     activeThreadId: active ? workspace.activeThreadId : null,
     draftPlace: activePlace,
     draftParentId: activePlace ? (workspace.activeDraftParentId ?? null) : null,
@@ -520,7 +544,7 @@ export function ProjectThreads({
     removing,
     onCreateWorktree: input => createWorktree(input),
     onRemoveWorktree: removeWorktree,
-    outsideCount: outsideOn ? outside.length : 0,
+    outsideCount: outsideOn && group.id === 'default' ? outside.length : 0,
     onImportWorktrees: () => setManaging('outside'),
   };
 
@@ -582,7 +606,7 @@ export function ProjectThreads({
     );
 
   const fallbackThreads = cloudHome
-    ? cloudFallbackThreads(project, threads, cloudReady).sort(
+    ? cloudFallbackThreads(project, visibleThreads, cloudReady).sort(
         (a, b) => b.updatedAt - a.updatedAt,
       )
     : [];

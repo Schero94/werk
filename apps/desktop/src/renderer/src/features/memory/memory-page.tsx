@@ -5,6 +5,9 @@ import {
   type MemoryProposal,
   type MemoryRevision,
   type MemoryScope,
+  workspaceGroupMemoryScope,
+  memoryScopeKey,
+  isWorkspaceGroupMemoryScope,
 } from '@n8n-loop/protocol';
 import type {SettingsUpdate} from '@n8n-loop/protocol/host-api/inputs';
 import type {
@@ -375,6 +378,38 @@ function SourceLine({
 
 /* ---------------------------------------------------------------- A place */
 
+export function ProjectMemory({
+  workspaceId,
+  groupId,
+  threads,
+  projects,
+}: {
+  workspaceId: string;
+  groupId: string;
+  threads: readonly ThreadSummary[];
+  projects: readonly Project[];
+}): ReactNode {
+  const place = useMemo(() => {
+    const scope = workspaceGroupMemoryScope(workspaceId, groupId);
+
+    return {key: memoryScopeKey(scope), scope, name: 'Project memory'};
+  }, [workspaceId, groupId]);
+
+  const lookup = useThreadLookup(threads, projects, host.openThread);
+
+  return (
+    <ThreadsContext.Provider value={lookup}>
+      <div className="flex flex-col gap-4">
+        <PlaceView
+          key={place.key}
+          place={place}
+          onOpenThread={host.openThread}
+        />
+      </div>
+    </ThreadsContext.Provider>
+  );
+}
+
 function PlaceView({
   place,
   onOpenThread,
@@ -430,6 +465,7 @@ function PlaceView({
     );
   }, [entries, searching]);
 
+  const isGroup = isWorkspaceGroupMemoryScope(place.scope);
   const isUser = place.scope.kind === 'user';
 
   return (
@@ -439,7 +475,9 @@ function PlaceView({
         description={
           isUser
             ? 'What the agent remembers about you, in every workspace.'
-            : 'What the agent remembers about this workspace.'
+            : isGroup
+              ? 'Threads in this project use these memories alongside shared workspace memories. When a worktree moves, these memories stay here.'
+              : 'What the agent remembers about this workspace.'
         }
       >
         <Button
@@ -519,7 +557,9 @@ function PlaceView({
             detail={
               isUser
                 ? 'Tell the agent how you like to work, or add a memory here.'
-                : 'The agent suggests facts worth keeping as it works in this workspace.'
+                : isGroup
+                  ? 'Add a fact here or ask in chat: “Remember this for this project.”'
+                  : 'The agent suggests facts worth keeping as it works in this workspace.'
             }
             action={
               adding

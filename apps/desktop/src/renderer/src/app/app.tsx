@@ -197,6 +197,7 @@ import type {
   VoiceAppSnapshot,
   VoicePendingApproval,
 } from '@/features/voice/voice-types';
+import {useGroupNavigation} from '@/features/workspace-groups/state';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
@@ -727,6 +728,7 @@ export function App() {
   );
 
   const projectId = session?.projectId ?? null;
+  useGroupNavigation(workspace);
   const currentProject = workspace?.projects.find(p => p.id === projectId);
 
   // The skills the open thread's agent sees: in a worktree, the project's skills folders are the worktree's copies.
@@ -3705,7 +3707,7 @@ export function App() {
                   event.preventDefault();
                   void openInBrowserTab(link.url, link.target === 'side');
                 }}
-                style={pageFade}
+                style={mainKind === 'overview' ? undefined : pageFade}
                 className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]"
               >
                 <MainPage

@@ -18,6 +18,7 @@ import {
   sourceDetail,
 } from '@/features/projects';
 import {SETTINGS_TABS, type SettingsTabId} from '@/features/settings';
+import {useGroupPage} from '@/features/workspace-groups/state';
 import {cn} from '@/lib/utils';
 
 import {DevDataMenu} from './dev-data-menu';
@@ -91,6 +92,8 @@ export function Titlebar({
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
+  const groupPage = useGroupPage(project?.id);
+
   return (
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
       {todos ? (
@@ -230,7 +233,9 @@ export function Titlebar({
             <BreadcrumbText>{project.name}</BreadcrumbText>
           </span>
           <BreadcrumbSeparator />
-          <BreadcrumbCurrent>Overview</BreadcrumbCurrent>
+          <BreadcrumbCurrent>
+            {groupPage ? 'Projects' : 'Overview'}
+          </BreadcrumbCurrent>
         </Breadcrumb>
       ) : board && project ? (
         <Breadcrumb>

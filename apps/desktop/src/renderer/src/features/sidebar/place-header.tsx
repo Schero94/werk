@@ -259,7 +259,7 @@ export function PlaceHeader({
 
   const iconTone =
     finished === 'merged'
-      ? 'text-unread'
+      ? 'text-violet-500'
       : finished === 'deleted'
         ? 'text-attention-ink'
         : active

@@ -3,14 +3,20 @@ import type {
   Project,
   ThreadSummary,
   Workspace,
+  WorkspaceGroup,
 } from '@n8n-loop/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronDownIcon,
+  ChevronsUpDownIcon,
   ClockIcon,
   Columns3Icon,
   FolderGit2Icon,
+  FolderIcon,
+  FolderPlusIcon,
   GitBranchPlusIcon,
+  InfoIcon,
+  Trash2Icon,
   LayoutGridIcon,
   Rows3Icon,
   SearchIcon,
@@ -19,11 +25,16 @@ import {
 import {memo, type ReactNode, useMemo, useRef, useState} from 'react';
 
 import {ComposeIcon, MoreIcon, TerminalIcon} from '@/components/icons';
+import {Button} from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
 } from '@/components/ui/dropdown-menu';
 import {
   Tooltip,
@@ -44,6 +55,13 @@ import {
   useProjectIssues,
 } from '@/features/issues/use-project-issues';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
+import {DeleteProject} from '@/features/workspace-groups/delete-project';
+import {
+  useGroupPage,
+  openGroupPage,
+  selectGroup,
+  useWorkspaceGroup,
+} from '@/features/workspace-groups/state';
 import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
@@ -68,6 +86,7 @@ import {
 import {worktreeFinished} from './place-format';
 import {
   cloudFallbackThreads,
+  groupPlaces,
   hasProjectCloudGit,
   homePlacement,
   isPlainProject,
@@ -241,12 +260,113 @@ const RECENT_PAGE = 15;
 const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
 
+function ProjectSelector({
+  project,
+  group,
+}: {
+  project: Project;
+  group: WorkspaceGroup;
+}) {
+  const [deleting, setDeleting] = useState<string>();
+  const choices = [
+    {id: 'default', name: 'Default project'},
+    ...(project.groups ?? []).filter(g => g.id !== 'default'),
+  ];
+
+  return (
+    <div className="flex shrink-0 items-center border-b border-hairline-soft px-2 py-1.5">
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-w-0 flex-1 justify-start gap-1.5 px-2 text-ink"
+            />
+          }
+        >
+          <FolderIcon className="text-muted-ink" />
+          <span className="flex-1 truncate text-left">
+            {group.id === 'default' ? 'Default project' : group.name}
+          </span>
+          <ChevronsUpDownIcon className="text-muted-soft" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          sideOffset={4}
+          className="min-w-48 max-w-72"
+        >
+          {choices.map(choice => (
+            <DropdownMenuItem
+              key={choice.id}
+              onClick={() => {
+                selectGroup(project.id, choice.id);
+                openGroupPage(project.id);
+              }}
+            >
+              <FolderIcon size={13} />
+              <span className="flex-1 truncate">{choice.name}</span>
+              {choice.id === group.id && <CheckIcon size={13} />}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => openGroupPage(project.id)}>
+            <InfoIcon size={13} />
+            Project details
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => openGroupPage(project.id, true)}>
+            <FolderPlusIcon size={13} />
+            New project
+          </DropdownMenuItem>
+          {choices.length > 1 && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>
+                  <Trash2Icon size={13} />
+                  Delete project
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent className="max-w-72">
+                  {choices
+                    .filter(c => c.id !== 'default')
+                    .map(c => (
+                      <DropdownMenuItem
+                        key={c.id}
+                        onClick={() => setDeleting(c.id)}
+                      >
+                        <span className="truncate">{c.name}</span>
+                      </DropdownMenuItem>
+                    ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {deleting && (
+        <DeleteProject
+          projectId={project.id}
+          groupId={deleting}
+          onClose={() => setDeleting(undefined)}
+        />
+      )}
+    </div>
+  );
+}
+
 function useProjectThreads(project: Project, all: ThreadSummary[]) {
+  const group = useWorkspaceGroup(project);
+
   return useMemo(() => {
     const threads = sidebarThreads(all, project.id);
 
-    return {threads, signature: placesSignature(project, threads)};
-  }, [project, all]);
+    return {
+      threads,
+      signature: placesSignature(project, threads),
+      group,
+      ...groupPlaces(project, threads, group),
+    };
+  }, [project, all, group]);
 }
 
 /**
@@ -278,8 +398,12 @@ export const ProjectColumn = memo(function ProjectColumn({
 }): ReactNode {
   // The ages its places show move on with nothing else to re-render it.
   useRelativeTimeTick();
-  const {threads, signature} = useProjectThreads(project, workspace.threads);
-  const own = useMemo(() => [...threads].sort(byRecent), [threads]);
+  const places = useProjectThreads(project, workspace.threads);
+  const {threads, signature, group, visibleThreads} = places;
+  const own = useMemo(
+    () => [...visibleThreads].sort(byRecent),
+    [visibleThreads],
+  );
 
   const home = homePlacement(workspace);
   const local = useWorktreeStatus(project.id, true, signature, home);
@@ -343,8 +467,11 @@ export const ProjectColumn = memo(function ProjectColumn({
   };
 
   // The workspace's Overview or Board is open, with no thread.
+  const groupPage = useGroupPage(project.id);
   const overviewOpen =
-    workspace.activeProjectId === project.id && Boolean(workspace.overview);
+    !groupPage &&
+    workspace.activeProjectId === project.id &&
+    Boolean(workspace.overview);
 
   const boardOpen =
     workspace.activeProjectId === project.id && Boolean(workspace.board);
@@ -361,10 +488,10 @@ export const ProjectColumn = memo(function ProjectColumn({
   const allIds = useMemo(() => threads.map(t => t.id), [threads]);
   const boardAttention = useMemo(
     () =>
-      own.filter(
+      threads.filter(
         t => t.board?.status === 'waiting' || t.board?.status === 'sent-back',
       ).length,
-    [own],
+    [threads],
   );
 
   const activePlacement: Placement =
@@ -507,6 +634,7 @@ export const ProjectColumn = memo(function ProjectColumn({
           </button>
         )}
       </div>
+      <ProjectSelector project={project} group={group} />
       <SidebarScroll className="pt-1">
         {showToolbar && (
           <div className="flex h-7 items-center justify-between pr-1">
@@ -568,10 +696,9 @@ export const ProjectColumn = memo(function ProjectColumn({
             </span>
           </div>
         )}
-        {!plain ? (
+        {!plain && (
           <ProjectThreads
-            threads={threads}
-            signature={signature}
+            {...places}
             project={project}
             workspace={workspace}
             open
@@ -580,7 +707,8 @@ export const ProjectColumn = memo(function ProjectColumn({
             onOpenConflicts={onOpenConflicts}
             onOpenCloudSettings={onOpenCloudSettings}
           />
-        ) : (
+        )}
+        {plain && group.id === 'default' && (
           <ProjectIssuesContext.Provider value={plainSidebarIssues}>
             {effectiveGroupBy === 'status' ? (
               <PlainStatusGroupedList
@@ -1020,12 +1148,12 @@ export const HiddenPlaces = memo(function HiddenPlaces({
   project: Project;
   workspace: Workspace;
 }): ReactNode {
-  const {threads, signature} = useProjectThreads(project, workspace.threads);
+  const places = useProjectThreads(project, workspace.threads);
 
   const home = useWorktreeStatus(
     project.id,
     true,
-    signature,
+    places.signature,
     homePlacement(workspace),
   );
 
@@ -1034,8 +1162,7 @@ export const HiddenPlaces = memo(function HiddenPlaces({
   return (
     <div hidden>
       <ProjectThreads
-        threads={threads}
-        signature={signature}
+        {...places}
         project={project}
         workspace={workspace}
         open

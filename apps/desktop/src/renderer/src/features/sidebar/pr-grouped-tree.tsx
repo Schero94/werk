@@ -79,7 +79,7 @@ export function PrGroupedTree(
   const [folds, setFolded] = usePlaceFolds(project.id);
 
   const groups = useMemo(() => {
-    const worktrees = project.worktrees.filter(
+    const worktrees = shared.visibleWorktrees.filter(
       w => (w.placement ?? 'local') === pl,
     );
 
@@ -101,7 +101,7 @@ export function PrGroupedTree(
         ),
       };
     });
-  }, [project.worktrees, threads, prs, pl]);
+  }, [shared.visibleWorktrees, threads, prs, pl]);
 
   return (
     <>

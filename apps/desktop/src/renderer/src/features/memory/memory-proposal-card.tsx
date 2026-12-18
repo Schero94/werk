@@ -2,6 +2,7 @@ import {
   type AppProposal,
   describeProposal,
   type MemoryScope,
+  isWorkspaceGroupMemoryScope,
 } from '@n8n-loop/protocol';
 import {useState} from 'react';
 
@@ -24,7 +25,9 @@ const scopeLabel = (scope: MemoryScope) =>
       ? scope.remote
       : scope.kind === 'system'
         ? `${scope.name} (shared)`
-        : 'This workspace';
+        : isWorkspaceGroupMemoryScope(scope)
+          ? 'This project'
+          : 'This workspace';
 
 /**
  * Something the agent wants to remember, change or forget. The user can reword a new or changed entry, and move a
