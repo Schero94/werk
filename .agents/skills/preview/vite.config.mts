@@ -20,6 +20,17 @@ const {defineConfig} = await import(
   pathToFileURL(require.resolve('vite')).href
 );
 
+// PREVIEW_OUT must be a plain "out" or "out-*" folder name, because the build empties it first.
+const previewOutDir = () => {
+  const name = process.env.PREVIEW_OUT ?? 'out';
+  if (!/^out(-[\w.-]+)?$/.test(name))
+    throw new Error(
+      `PREVIEW_OUT must be "out" or start with "out-" (got "${name}"); the build empties that folder.`,
+    );
+
+  return path.join(here, name);
+};
+
 export default defineConfig({
   root: path.join(here, 'src'),
   base: './',
@@ -70,6 +81,7 @@ export default defineConfig({
         const [suffix, pattern] = (process.env.PREVIEW_STRIP ?? '').split(
           /:(.*)/s,
         );
+
         if (!suffix || !pattern || !id.split('?')[0]!.endsWith(suffix))
           return null;
 
@@ -81,7 +93,7 @@ export default defineConfig({
   ],
   build: {
     // PREVIEW_OUT names another output folder, so one source can be built twice (see "Before and after" in SKILL.md).
-    outDir: path.join(here, process.env.PREVIEW_OUT ?? 'out'),
+    outDir: previewOutDir(),
     emptyOutDir: true,
     chunkSizeWarningLimit: 10_000,
   },

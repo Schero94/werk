@@ -90,6 +90,7 @@ PREVIEW_OUT=out-before PREVIEW_STRIP='/features/changes/source-control.tsx:^\s*s
   pnpm exec vite build --config $CFG                     # before -> out-before/
 ```
 
+`PREVIEW_OUT` must be `out` or start with `out-`, because the build empties that folder; the config rejects anything else.
 `PREVIEW_STRIP=<file suffix>:<regex>` deletes the matching lines from that one real source file, so design the change
 behind a small prop or flag whose call sites the regex can remove (the change's own diff is the guide). When the
 change can't be stripped that way, build "before" in a worktree of `main` instead. Then call `show_page` with
