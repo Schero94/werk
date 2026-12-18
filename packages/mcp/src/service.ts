@@ -405,6 +405,14 @@ export class McpService {
     return hash([plan.launchHash, grant]);
   }
 
+  /** Same account boundary for cached reads, including a local server's expanded launch configuration. */
+  cacheAccount(name: string): string | undefined {
+    const plan = this.plan(this.file()).find(p => p.server.name === name);
+    if (!plan?.launch) return;
+
+    return plan.launch.config.url ? this.eventAccount(name) : plan.launchHash;
+  }
+
   eventConnection(name: string): Connection | undefined {
     return this.manager.get(this.key(name));
   }

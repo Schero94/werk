@@ -24,7 +24,7 @@ import {
   toolCallSubject,
 } from '../src/index.ts';
 
-test('workspace group IPC trims names and rejects malformed groups', () => {
+test('workspace group IPC trims names, normalizes issue keys and rejects malformed groups', () => {
   const schema = invokes.saveWorkspaceGroup.args;
   const group = {
     id: 'default',
@@ -32,19 +32,33 @@ test('workspace group IPC trims names and rejects malformed groups', () => {
     description: '',
     notes: '',
     worktreeIds: [],
+    issueIds: ['cet-123'],
+    linearProjectIds: ['P-ENG-1'],
   };
 
   assert.deepEqual(schema.parse(['project', group])[1], {
     ...group,
     name: 'Home',
+    issueIds: ['CET-123'],
   });
 
-  for (const patch of [{name: ' '}, {id: ''}, {worktreeIds: ['']}]) {
+  for (const patch of [
+    {name: ' '},
+    {id: ''},
+    {issueIds: ['bad']},
+    {worktreeIds: ['']},
+    {linearProjectIds: [' ']},
+  ]) {
     assert.equal(
       schema.safeParse(['project', {...group, ...patch}]).success,
       false,
     );
   }
+
+  assert.deepEqual(
+    invokes.groupLinearIssues.args.parse(['project', {query: ' '}]),
+    ['project', {query: ''}],
+  );
 });
 
 test('client messages round-trip and reject empty text', () => {

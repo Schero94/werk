@@ -262,6 +262,24 @@ export interface SecretFileChoice {
   ignored: boolean;
 }
 
+/** A read-only snapshot of a single project within a workspace. */
+export type ProjectTicketPlan = Pick<
+  ProjectBrief,
+  'tickets' | 'warnings' | 'projects'
+>;
+
+export interface GroupLinearIssues {
+  issues: LinearIssue[];
+  projects: {id: string; name: string; summary?: string; issueIds?: string[]}[];
+}
+export interface ProjectLinearView {
+  plan: ProjectTicketPlan;
+  links: GroupLinearIssues;
+  fetchedAt?: number;
+  refreshing?: boolean;
+  warning?: string;
+}
+
 export interface ProjectActivity {
   threadId: string;
   outcome?: {
@@ -275,12 +293,58 @@ export interface ProjectActivity {
   approval?: boolean;
 }
 
+export interface ProjectBrief {
+  name: string;
+  goal: string;
+  notes: string;
+  memories: string[];
+  projects: {id: string; name: string; description?: string}[];
+  tickets: ProjectTicket[];
+  worktrees: {
+    id: string;
+    name: string;
+    branch: string;
+    changes: string[];
+    ahead?: number;
+  }[];
+  threads: {
+    id: string;
+    title: string;
+    issueId?: string;
+    worktreeId?: string;
+    status: string;
+    latest?: string;
+  }[];
+  warnings: string[];
+  summary: string;
+}
+
+export interface ProjectTicket {
+  issue: LinearIssue;
+  branch: string;
+  state: 'done' | 'canceled' | 'active' | 'blocked' | 'unknown' | 'ready';
+  blockers: string[];
+  reason: string;
+  /** Read-only revision for detecting changes between review and launch. */
+  revision: string;
+}
+
+export interface ProjectLaunchResult {
+  issueId: string;
+  threadId?: string;
+  error?: string;
+}
+
 export interface WorkspaceGroup {
   id: string;
   name: string;
   description: string;
   worktreeIds: string[];
+  issueIds: string[];
+  linearProjectIds: string[];
   notes: string;
+  /** Off only when the user turned it off: Loop moves linked tickets in Linear as agents work. */
+  autoLinearStatus?: boolean;
 }
 
 export interface Project {
@@ -758,6 +822,8 @@ export interface BranchPr {
   baseRefName?: string;
   /** Head commit SHA the PR points at, when known. */
   headSha?: string;
+  /** Unix ms when GitHub created this PR, when known. */
+  createdAt?: number;
   /** Unix ms when the PR was merged or closed, when in a terminal state. */
   closedAt?: number;
   /** Its description, when it has one; issue links are read from it. */

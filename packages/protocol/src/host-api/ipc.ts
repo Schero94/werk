@@ -182,6 +182,9 @@ import type {
   PlaceTabs,
   LinearIssue,
   ProjectActivity,
+  ProjectLinearView,
+  GroupLinearIssues,
+  ProjectLaunchResult,
   ProjectIssues,
   ProviderSummary,
   QueuedMessage,
@@ -278,6 +281,20 @@ const GroupId = z
   .max(200)
   .regex(/^[\w.-]+$/);
 
+const GroupLinks = {
+  issueIds: z
+    .array(
+      z
+        .string()
+        .trim()
+        .max(100)
+        .regex(/^[a-z][a-z0-9]*-\d+$/i)
+        .toUpperCase(),
+    )
+    .max(100),
+  linearProjectIds: z.array(GroupId).max(20),
+};
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -326,6 +343,7 @@ export const invokes = {
     name: string;
     worktrees: number;
     threads: number;
+    links: number;
     memories: number;
     proposals: number;
     revision: string;
@@ -341,7 +359,9 @@ export const invokes = {
         name: z.string().trim().min(1).max(200),
         description: z.string().max(10_000),
         worktreeIds: z.array(Id).max(1000),
+        ...GroupLinks,
         notes: z.string().max(100_000),
+        autoLinearStatus: z.boolean().optional(),
       }),
       z.enum(['create', 'edit']).optional(),
     ]),
@@ -697,6 +717,11 @@ export const invokes = {
   setThreadIssue: returns()(
     z.tuple([Id, z.string().trim().min(1).max(2000).nullable()]),
   ),
+  /** Read ticket status and dependencies without a model call. */
+  projectTicketPlan: returns<ProjectLinearView>()(
+    z.tuple([Id, GroupId, z.enum(['refresh', 'cached']).optional()]),
+  ),
+  validateProjectTicket: returns<LinearIssue>()(z.tuple([Id, GroupId, Id])),
   /** Return cached results and waiting cards. Backfill recent unread turns and the optional resume thread. */
   projectCatchUp: returns<ProjectActivity[]>()(
     z.tuple([Id, GroupId, Id.optional()]),
@@ -710,6 +735,29 @@ export const invokes = {
         .min(1)
         .max(1000),
       z.string().trim().min(1).max(MAX_ANSWER_CHARS),
+    ]),
+  ),
+  launchProjectTickets: returns<ProjectLaunchResult[]>()(
+    z.tuple([
+      Id,
+      GroupId,
+      z
+        .array(
+          z.strictObject({
+            issueId: Id,
+            branch: z.string().min(1).max(200),
+            revision: z.string().min(1).max(200),
+          }),
+        )
+        .min(1)
+        .max(5),
+    ]),
+  ),
+  /** With a query (even empty), search Linear. Otherwise resolve linked issues and projects. */
+  groupLinearIssues: returns<GroupLinearIssues>()(
+    z.tuple([
+      Id,
+      z.object({query: z.string().trim().max(200), ...GroupLinks}).partial(),
     ]),
   ),
   /** Assigned and recent Linear issues for the link picker, optionally filtered by a search query. */
@@ -1418,6 +1466,7 @@ export interface Pushes {
   workspaceChanged: WorkspaceUpdate;
   /** The latest turn has a cached outcome. Refresh an open project drawer. */
   projectCatchUpChanged: {threadId: string};
+  projectLinearChanged: {projectId: string; groupId: string};
   /** A thread's queued messages changed. */
   queueChanged: {
     threadId: string;
