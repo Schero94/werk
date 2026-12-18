@@ -153,7 +153,8 @@ h3 {
   opacity: 1 !important;
 }
 
-/* High-visibility focus rings when Increase contrast is enabled. */
+/* High-visibility focus rings when Increase contrast is enabled. A sidebar row's own button is left out: the row
+   draws the ring for it (features/sidebar/sidebar-parts.tsx). */
 :root[data-increased-contrast]
   :is(
     button,
@@ -168,7 +169,7 @@ h3 {
     [role='menuitem'],
     [role='menuitemradio'],
     [role='menuitemcheckbox']
-  ):focus-visible {
+  ):focus-visible:not([data-row-main]) {
   outline: var(--focus-ring-width) solid var(--color-focus-ring) !important;
   outline-offset: calc(var(--focus-ring-width) * -1) !important;
 }

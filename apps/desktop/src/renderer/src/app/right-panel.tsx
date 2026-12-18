@@ -304,6 +304,9 @@ export function PanelAside({
   return (
     <aside
       aria-label={bottom ? 'Bottom panel' : 'Right panel'}
+      // A place the keyboard moves to in Vim-style navigation (features/vim), and the side it's on.
+      data-nav-region="panel"
+      data-dock={dock}
       style={bottom ? {height: size.width} : {width: size.width}}
       className={cn(
         'relative flex shrink-0 border-hairline-soft [background:var(--color-canvas)]',

@@ -11,7 +11,7 @@ import {
   GitForkIcon,
   LaptopIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useState} from 'react';
+import {type ReactNode, useCallback, useEffect, useState} from 'react';
 
 import {CostTag} from '@/components/cost-tag';
 import {TerminalIcon} from '@/components/icons';
@@ -54,6 +54,7 @@ export function WorkspaceLine({
   onOpenTerminal,
   cost,
   onShowCost,
+  indicator,
   sourceNames,
 }: {
   project: Project;
@@ -76,6 +77,8 @@ export function WorkspaceLine({
   cost?: number;
   /** Opens the cost breakdown, from the thread cost. */
   onShowCost?: () => void;
+  /** Something short the app says of itself, drawn before the cost: the mode of Vim-style navigation. */
+  indicator?: ReactNode;
 }) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -565,6 +568,7 @@ export function WorkspaceLine({
         )}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>
+      {indicator}
       {cost !== undefined && (
         <CostTag
           usd={cost}

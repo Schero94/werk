@@ -817,6 +817,29 @@ export const invokes = {
   /** Shows the themes folder in Finder, making it with an example theme the first time. */
   openThemes: returns()(none),
   /**
+   * The user's keys for Vim-style navigation: what `~/.config/loop/keymap.ts` asks for when run. The file is always
+   * there to edit: when there's none it's written from `starter` first, with `types` beside it as `keymap.d.ts` for
+   * the editor's completion. The window owns the commands, so it writes both texts. Only asked for while the
+   * navigation is on, so the file isn't made or run otherwise.
+   */
+  keymap: returns<UserKeymap>()(
+    z.tuple([
+      z.object({
+        starter: z.string().max(64 * 1024),
+        types: z.string().max(64 * 1024),
+      }),
+    ]),
+  ),
+  /** Opens `keymap.ts` in the user's editor, made the same way when it isn't there. */
+  openKeymap: returns()(
+    z.tuple([
+      z.object({
+        starter: z.string().max(64 * 1024),
+        types: z.string().max(64 * 1024),
+      }),
+    ]),
+  ),
+  /**
    * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Loop doesn't
    * have yet: MCP servers, project folders and skills. Reads their files; changes nothing.
    */
@@ -1453,6 +1476,8 @@ export interface Pushes {
   keepAwakeChanged: KeepAwakeState;
   /** A theme in the themes folder was added, edited or removed; theme lists should fetch again. */
   themesChanged: null;
+  /** The user's `keymap.ts` was saved, made or removed; the keys should be fetched again. */
+  keymapChanged: null;
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
   accountChanged: AccountStatus;
   /** A project's scripts, hooks, or running script output changed; Scripts panels for it should refresh. */
@@ -1463,6 +1488,24 @@ export interface Pushes {
   threadImportRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
+}
+
+/**
+ * A line of the user's `keymap.ts`, in the order written: keys given to a command, or taken away from one command
+ * (from every command when none is named). The host doesn't know the commands; the window checks them.
+ */
+export type KeymapOp =
+  | {op: 'map'; keys: string; command: string}
+  | {op: 'unmap'; keys: string; command?: string};
+
+/** What the user's `keymap.ts` asks for. */
+export interface UserKeymap {
+  /** Where the file is, or would be. */
+  path: string;
+  /** Empty when there's no file, and when it failed: a file that stops halfway changes no keys. */
+  ops: KeymapOp[];
+  /** Why the file couldn't be run, with its line when that's known. */
+  error?: string;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */

@@ -1,0 +1,459 @@
+import {useEffect, useSyncExternalStore} from 'react';
+
+import {CHAT} from '@/features/panes/layout';
+import {focusComposerIn} from '@/lib/focus';
+import {useLatest} from '@/lib/hooks';
+
+import {
+  contextsFor,
+  type Direction,
+  hintsFor,
+  JK_ESCAPE_MS,
+  keyToken,
+  matchKeys,
+  modeOf,
+  type NavLayout,
+  type NavRegion,
+  neighbour,
+  type VimCommand,
+  type VimMode,
+} from './keymap';
+import {refreshModeSlot} from './mode-slot';
+import {useUserKeymap} from './user-keymap';
+
+/** What the commands that aren't about focus or scrolling do; the app's own actions, as its shortcuts run them. */
+export interface VimActions {
+  openPalette(): void;
+  switchThread(): void;
+  newThread(): void;
+  findFile(): void;
+  toggleTerminal(): void;
+  toggleSidebar(): void;
+}
+
+interface VimState {
+  mode: VimMode;
+  /** The keys of a longer binding typed so far, e.g. `Space a`; empty when none is under way. */
+  pending: string;
+  /** What can follow `pending`. */
+  hints: readonly {keys: string; label: string}[];
+}
+
+const IDLE: VimState = {mode: 'normal', pending: '', hints: []};
+let state = IDLE;
+const listeners = new Set<() => void>();
+
+function setState(next: Partial<VimState>) {
+  state = {...state, ...next};
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** The mode and the keys half typed, for the indicator. */
+export const useVimState = (): VimState =>
+  useSyncExternalStore(subscribe, () => state);
+
+const SIDEBAR = '[data-chrome="sidebar"]';
+const TRANSCRIPT = '[data-nav-region="transcript"]';
+const PANEL = '[data-nav-region="panel"]';
+const COMPOSER = '[data-composer-input]';
+const ROW = '[data-nav-row]';
+/** A thread's row in the sidebar, among the rows of other kinds (a branch, a bot). */
+const THREAD_ROW = `[data-archive-row] ${ROW}`;
+/** Where the keyboard lands in the panel: its first control, which is the tab that's open. Not its resize handle. */
+const PANEL_START =
+  '[role="tab"][aria-selected="true"], [role="treeitem"], button:not([disabled])';
+
+/** How far `j` and `k` scroll, in px: about three lines. */
+const LINE_PX = 60;
+/** How many panes in a row a move between panes passes over when they have nothing to stop on. */
+const MAX_PANE_HOPS = 3;
+/**
+ * How long after a thread is opened from normal mode the composer, which takes the keyboard whenever a thread opens,
+ * gives it back to the transcript. Without it every `H` or `L` would end in insert mode and the next would be typed.
+ */
+const STAY_NORMAL_MS = 1500;
+/** How long a closing dialog takes to leave the page, and its field with it. */
+const FOCUS_SETTLE_MS = 300;
+
+function shown(el: HTMLElement | null | undefined): el is HTMLElement {
+  if (!el || el.closest('[inert]')) return false;
+  const box = el.getBoundingClientRect();
+
+  return box.width > 0 && box.height > 0 && box.right > 0;
+}
+
+/** The app's sidebar, not the one an artefact draws inside its own pane. */
+const sidebarEl = () =>
+  [...document.querySelectorAll<HTMLElement>(SIDEBAR)].find(
+    el => !el.closest('[data-pane-content]') && shown(el),
+  ) ?? null;
+
+function chatEl() {
+  const box = document.querySelector<HTMLElement>(
+    `[data-pane-content="${CHAT}"]`,
+  );
+
+  return shown(box) ? box : null;
+}
+
+const transcriptEl = () =>
+  chatEl()?.querySelector<HTMLElement>(TRANSCRIPT) ?? null;
+
+function composerEl() {
+  const el = chatEl()?.querySelector<HTMLElement>(COMPOSER);
+
+  return el?.isContentEditable ? el : null;
+}
+
+const panelEl = () =>
+  [...document.querySelectorAll<HTMLElement>(PANEL)].find(shown) ?? null;
+
+function layout(): NavLayout {
+  const dock = panelEl()?.dataset.dock;
+
+  return {
+    sidebar: Boolean(sidebarEl()),
+    composer: Boolean(composerEl()),
+    panel: dock === 'bottom' || dock === 'right' ? dock : null,
+  };
+}
+
+function regionOf(el: Element | null): NavRegion | null {
+  if (!el) return null;
+  if (el.closest(COMPOSER)) return 'composer';
+  if (sidebarEl()?.contains(el)) return 'sidebar';
+  if (el.closest(PANEL)) return 'panel';
+  if (el.closest(TRANSCRIPT)) return 'transcript';
+
+  return null;
+}
+
+/** What takes the keyboard when it's put in a region other than the composer. */
+function landingIn(region: NavRegion): HTMLElement | null | undefined {
+  if (region === 'transcript') return transcriptEl();
+  if (region === 'panel')
+    return panelEl()?.querySelector<HTMLElement>(PANEL_START);
+
+  const side = sidebarEl();
+
+  // The open thread's row, so `j` and `k` start from where the user is.
+  return (
+    side?.querySelector<HTMLElement>(`[data-active] ${ROW}`) ??
+    side?.querySelector<HTMLElement>(ROW)
+  );
+}
+
+/** Puts the keyboard in a region; false when it isn't on screen. */
+function focusRegion(region: NavRegion): boolean {
+  if (region === 'composer')
+    return Boolean(composerEl()) && focusComposerIn(chatEl());
+
+  const el = landingIn(region);
+  el?.focus({preventScroll: region === 'transcript'});
+
+  return Boolean(el);
+}
+
+/** Leaves whatever is being typed in for normal mode: the keyboard goes to the transcript, what's typed stays. */
+function toNormal() {
+  if (focusRegion('transcript')) return;
+  const at = document.activeElement;
+  if (at instanceof HTMLElement) at.blur();
+}
+
+function scroll(by: 'line' | 'half' | 'page' | 'end', sign: 1 | -1): boolean {
+  const el = transcriptEl();
+  if (!el) return false;
+
+  if (by === 'end') {
+    el.scrollTo({top: sign > 0 ? el.scrollHeight : 0});
+
+    return true;
+  }
+
+  // A page keeps a few lines of the last one in view, to read on from.
+  const px = {
+    line: LINE_PX,
+    half: el.clientHeight / 2,
+    page: Math.max(LINE_PX, el.clientHeight - LINE_PX),
+  };
+
+  el.scrollBy({top: sign * px[by]});
+
+  return true;
+}
+
+function moveRow(to: 1 | -1 | 'first' | 'last'): boolean {
+  const rows = [
+    ...(sidebarEl()?.querySelectorAll<HTMLElement>(ROW) ?? []),
+  ].filter(shown);
+
+  const at = rows.findIndex(row => row.contains(document.activeElement));
+  let index = rows.length - 1;
+  if (to === 'first') index = 0;
+  else if (to !== 'last') index = Math.min(index, Math.max(0, at + to));
+
+  const next = rows[index];
+  next?.focus();
+
+  return Boolean(next);
+}
+
+/** The character just before the caret, when nothing is selected. */
+function typedBeforeCaret(): string | null {
+  const selection = window.getSelection();
+  const node = selection?.anchorNode;
+  if (!selection?.isCollapsed || !(node instanceof Text)) return null;
+
+  return node.data[selection.anchorOffset - 1] ?? null;
+}
+
+const DIRECTIONS: Partial<Record<VimCommand, Direction>> = {
+  'pane.left': 'left',
+  'pane.down': 'down',
+  'pane.up': 'up',
+  'pane.right': 'right',
+};
+
+/**
+ * Vim-style navigation: one listener that reads every key before the rest of the window, works out from where the
+ * keyboard is whether it's a command (normal mode) or text (insert mode), and runs the command the keymap gives it.
+ * It's added after the app's own shortcuts and leaves alone any key one of them took.
+ */
+export function useVimNavigation(enabled: boolean, actions: VimActions): void {
+  const latest = useLatest(actions);
+  // The user's keymap.ts over the default keys; saving the file starts the listener again with the new ones.
+  const {keymap} = useUserKeymap(enabled);
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    let pending = '';
+    let typedJAt = 0;
+    let stayNormalUntil = 0;
+
+    const setPending = (
+      keys: string,
+      contexts: Parameters<typeof hintsFor>[1],
+    ) => {
+      if (keys === pending) return;
+      pending = keys;
+      setState({pending, hints: hintsFor(keymap, contexts, keys)});
+    };
+
+    const syncMode = () => {
+      const mode = modeOf(document.activeElement);
+      if (mode !== state.mode) setState({mode});
+      refreshModeSlot();
+    };
+
+    /** Opens a thread's row and stays in normal mode, on its transcript. */
+    const openThreadRow = (row: HTMLElement) => {
+      stayNormalUntil = performance.now() + STAY_NORMAL_MS;
+      row.click();
+      toNormal();
+    };
+
+    const stepThread = (step: 1 | -1): boolean => {
+      const rows = [
+        ...(sidebarEl()?.querySelectorAll<HTMLElement>(THREAD_ROW) ?? []),
+      ];
+
+      const at = rows.findIndex(row => row.closest('[data-active]'));
+      // With no thread open (a new one, a page), the list is entered from the end the key points away from.
+      const next = at === -1 ? rows.at(step > 0 ? 0 : -1) : rows[at + step];
+      if (next) openThreadRow(next);
+
+      // At either end of the list the key is still the command's, and does nothing.
+      return rows.length > 0;
+    };
+
+    const openRow = (): boolean => {
+      const row = document.activeElement?.closest<HTMLElement>(ROW);
+      if (!row) return false;
+      if (row.closest('[data-archive-row]')) openThreadRow(row);
+      else row.click();
+
+      return true;
+    };
+
+    /** The app's own action for a command, which always has something to do. */
+    const act = (action: keyof VimActions) => () => {
+      latest.current[action]();
+
+      return true;
+    };
+
+    const newThread = () => {
+      stayNormalUntil = 0;
+
+      return act('newThread')();
+    };
+
+    /** What each command does, but for the four that move between panes; false when there was nothing to do. */
+    const commands: Partial<Record<VimCommand, () => boolean>> = {
+      'mode.insert': () => {
+        stayNormalUntil = 0;
+
+        return focusRegion('composer');
+      },
+      'thread.previous': () => stepThread(-1),
+      'thread.next': () => stepThread(1),
+      'thread.new': newThread,
+      'thread.switch': act('switchThread'),
+      'sidebar.toggle': () => {
+        // Hidden with the keyboard in it, the sidebar would take the keyboard along.
+        if (sidebarEl()?.contains(document.activeElement)) toNormal();
+
+        return act('toggleSidebar')();
+      },
+      'palette.open': act('openPalette'),
+      'file.find': act('findFile'),
+      'terminal.toggle': act('toggleTerminal'),
+      'sidebar.down': () => moveRow(1),
+      'sidebar.up': () => moveRow(-1),
+      'sidebar.first': () => moveRow('first'),
+      'sidebar.last': () => moveRow('last'),
+      'sidebar.open': openRow,
+      'sidebar.newThread': newThread,
+      'scroll.down': () => scroll('line', 1),
+      'scroll.up': () => scroll('line', -1),
+      'scroll.halfDown': () => scroll('half', 1),
+      'scroll.halfUp': () => scroll('half', -1),
+      'scroll.pageDown': () => scroll('page', 1),
+      'scroll.pageUp': () => scroll('page', -1),
+      'scroll.top': () => scroll('end', -1),
+      'scroll.bottom': () => scroll('end', 1),
+    };
+
+    /** Runs a command; false when there was nothing for it to do, and the key goes on to the page. */
+    const run = (command: VimCommand, from: NavRegion | null): boolean => {
+      const direction = DIRECTIONS[command];
+      if (!direction) return commands[command]?.() ?? false;
+      const panes = layout();
+      let to = neighbour(from ?? 'transcript', direction, panes);
+
+      // A pane with nothing to stop on (a workspace's list with no thread yet) is passed over for the one beyond.
+      for (let hops = 0; to !== null && hops < MAX_PANE_HOPS; hops++) {
+        // Asked for by name, the composer keeps the keyboard even just after a thread was opened.
+        if (to === 'composer') stayNormalUntil = 0;
+        if (focusRegion(to)) return true;
+        to = neighbour(to, direction, panes);
+      }
+
+      return false;
+    };
+
+    const take = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      // A key one of the app's shortcuts took, or one an input method is still composing with.
+      if (e.defaultPrevented || e.isComposing) return;
+      const token = keyToken(e);
+      if (!token) return;
+      const target = e.target instanceof Element ? e.target : null;
+      const region = regionOf(target);
+      const contexts = contextsFor(target, region);
+
+      if (contexts[0] === 'composer') {
+        // `jk` typed quickly leaves the composer like Escape, taking back the `j` it had typed.
+        if (
+          token === 'k' &&
+          performance.now() - typedJAt < JK_ESCAPE_MS &&
+          typedBeforeCaret() === 'j'
+        ) {
+          take(e);
+          typedJAt = 0;
+          // The composer follows edits through its input events, which this sends as a key press would.
+          document.execCommand('delete');
+          toNormal();
+
+          return;
+        }
+
+        typedJAt = token === 'j' ? performance.now() : 0;
+      }
+
+      const match = matchKeys(keymap, contexts, pending, token);
+
+      if (match.kind === 'pending') {
+        take(e);
+        setPending(match.keys, contexts);
+
+        return;
+      }
+
+      // A run of keys that leads nowhere is dropped whole, its last key with it.
+      if (match.kind === 'none' && pending) take(e);
+      setPending('', contexts);
+      if (match.kind === 'none') return;
+
+      if (match.command === 'mode.normal') {
+        // Escape first closes what the composer has open (the `/` list, the focus editor), which marks the key as
+        // taken; only an Escape nothing wanted leaves for normal mode.
+        window.setTimeout(() => {
+          if (!e.defaultPrevented && document.activeElement === target)
+            toNormal();
+        }, 0);
+
+        return;
+      }
+
+      if (run(match.command, region)) take(e);
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      if (
+        performance.now() < stayNormalUntil &&
+        e.target instanceof Element &&
+        e.target.matches(COMPOSER)
+      )
+        toNormal();
+
+      syncMode();
+    };
+
+    // As the focus leaves it's already on the page itself, and normal mode shows at once; where it lands next is
+    // looked at when it has. A dialog that closes can take its field off the page a moment later with no event to
+    // say so, so each key and click that could have closed one is followed by a second look.
+    const syncSoon = () => {
+      syncMode();
+      window.setTimeout(syncMode, 0);
+      window.setTimeout(syncMode, FOCUS_SETTLE_MS);
+    };
+
+    const onPointerDown = () => {
+      stayNormalUntil = 0;
+      setPending('', []);
+    };
+
+    syncMode();
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', syncSoon, true);
+    window.addEventListener('pointerup', syncSoon, true);
+    window.addEventListener('focusin', onFocusIn, true);
+    window.addEventListener('focusout', syncSoon, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
+
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', syncSoon, true);
+      window.removeEventListener('pointerup', syncSoon, true);
+      window.removeEventListener('focusin', onFocusIn, true);
+      window.removeEventListener('focusout', syncSoon, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      state = IDLE;
+    };
+  }, [enabled, keymap, latest]);
+}
