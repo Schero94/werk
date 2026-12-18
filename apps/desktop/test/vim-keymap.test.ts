@@ -268,6 +268,26 @@ test('a longer binding waits for its next key', () => {
   assert.equal(type('Space z', TRANSCRIPT), 'none');
 });
 
+test('a run started with a taken key takes the keys that follow it, typing keys too', () => {
+  const {keymap, problems} = applyKeymapOps([
+    {op: 'map', keys: 'C-q a b', command: 'pane.left'},
+  ]);
+
+  assert.deepEqual(problems, []);
+  const steps = press('C-q a b', COMPOSER, {typing: true, keymap});
+
+  assert.deepEqual(
+    steps.map(step => step.kind === 'run' || step.take),
+    [true, true, true],
+  );
+
+  assert.deepEqual(steps.at(-1), {
+    kind: 'run',
+    command: 'pane.left',
+    untype: '',
+  });
+});
+
 test('j k typed quickly leaves the composer and takes the j back; slower, both are text', () => {
   const quick = press('j k', COMPOSER, {typing: true});
   assert.deepEqual(quick.at(-1), {

@@ -209,8 +209,24 @@ function moveRow(to: 1 | -1 | 'first' | 'last'): boolean {
   return Boolean(next);
 }
 
-/** Whether `text` is just before the caret, with nothing selected. */
+/** Whether `text` is just before the caret, with nothing selected, in a native field or an editable element. */
 function typedBeforeCaret(text: string): boolean {
+  const field = document.activeElement;
+
+  if (
+    field instanceof HTMLInputElement ||
+    field instanceof HTMLTextAreaElement
+  ) {
+    const end = field.selectionStart;
+
+    return (
+      end !== null &&
+      end === field.selectionEnd &&
+      end >= text.length &&
+      field.value.slice(end - text.length, end) === text
+    );
+  }
+
   const selection = window.getSelection();
   const node = selection?.anchorNode;
   if (!selection?.isCollapsed || !(node instanceof Text)) return false;

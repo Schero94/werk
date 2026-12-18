@@ -425,7 +425,12 @@ export function readKey(
   const match = matchKeys(keymap, contexts, from.keys, token);
 
   if (match.kind === 'pending') {
-    const typed = typing && isTypedKey(token);
+    // Only a run that's all typing keys so far is typed as it comes; one started with a taken key (`C-q a b`) takes
+    // the rest too, as in normal mode, so nothing typed is left behind in the field.
+    const allTyped =
+      from.typed === (from.keys ? from.keys.split(' ').length : 0);
+
+    const typed = typing && allTyped && isTypedKey(token);
 
     return {
       kind: 'pending',
