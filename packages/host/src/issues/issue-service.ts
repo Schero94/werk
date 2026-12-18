@@ -496,6 +496,8 @@ export interface LinearSnapshot {
   statuses: [string, string][];
   /** Projects whose issue listing failed: their `issueIds` are not the full list. */
   unlisted: string[];
+  /** Linked projects whose own row could not be read, with the tickets their listing gave. */
+  unread: {id: string; issueIds: string[]}[];
   warnings: string[];
   complete: boolean;
 }
@@ -573,6 +575,7 @@ export async function fetchLinearSnapshot(
     aliases: [],
     statuses: [],
     unlisted: [],
+    unread: [],
     warnings: [],
     complete: true,
   };
@@ -632,7 +635,7 @@ export async function fetchLinearSnapshot(
       failed(`Could not list issues for ${id}.`);
     }
 
-    return {project, issues};
+    return {id, project, issues};
   });
 
   const listed = new Map(linked.flatMap(p => p.issues).map(i => [i.id, i]));
@@ -646,8 +649,26 @@ export async function fetchLinearSnapshot(
 
   // Verify membership against the live lists. Fetch details only for the approved tickets and their blockers.
   if (selectedIds) {
-    const members = selectedIds.filter(
-      id => direct.includes(id) || listed.has(id),
+    const member = (id: string) => direct.includes(id) || listed.has(id);
+    // A direct link Linear moved to another team is shown, and so selected, by its new ID.
+    const moved = new Map<string, string>();
+
+    if (!selectedIds.every(member))
+      await mapLimit(
+        direct.filter(id => !selectedIds.includes(id)),
+        CONCURRENCY,
+        async id => {
+          const now = await call(mcp, 'get_issue', {id})
+            .then(raw => parseIssue(raw, '')?.id)
+            .catch(() => undefined);
+
+          if (now && selectedIds.includes(now) && !member(now))
+            moved.set(now, id);
+        },
+      );
+
+    const members = selectedIds.flatMap(id =>
+      member(id) ? id : (moved.get(id) ?? []),
     );
 
     ids.splice(0, ids.length, ...members);
@@ -714,16 +735,12 @@ export async function fetchLinearSnapshot(
       extra.set(id, issue);
   }
 
-  snapshot.projects = linked.flatMap(({project, issues}) =>
-    project
-      ? [
-          {
-            ...project,
-            issueIds: [...new Set(issues.map(i => aliases.get(i.id) ?? i.id))],
-          },
-        ]
-      : [],
-  );
+  for (const {id, project, issues} of linked) {
+    const issueIds = [...new Set(issues.map(i => aliases.get(i.id) ?? i.id))];
+
+    if (project) snapshot.projects.push({...project, issueIds});
+    else snapshot.unread.push({id, issueIds});
+  }
 
   const external = [
     ...new Set([...details.values()].flatMap(d => d.blockers ?? [])),

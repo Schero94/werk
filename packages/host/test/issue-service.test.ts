@@ -605,6 +605,97 @@ describe('project Linear cache', () => {
     assert.equal(emptied.warning, undefined);
   });
 
+  it('keeps the row and tickets of a linked project that could not be read while another one loads', async () => {
+    const {open, ctx} = fixture();
+    const group = ctx.store.project('p1')?.groups?.[0];
+    const mcp = ctx.mcpService;
+    assert.ok(group && mcp);
+    group.issueIds = [];
+    group.linearProjectIds = ['P-A', 'P-B'];
+    const call = mcp.callToolRaw.bind(mcp);
+    const broken = new Set<string>();
+    let listedA = ['CET-1296', 'CET-2'];
+
+    mcp.callToolRaw = async (server, tool, args) => {
+      const id = String(args.query ?? args.project);
+      if (id === 'P-A' && broken.has(tool))
+        return {ok: false, text: '', error: 'Rate limited'};
+      if (tool === 'get_project')
+        return {
+          ok: true,
+          text: JSON.stringify({id, name: id, description: 'Goal of ' + id}),
+        };
+      if (tool !== 'list_issues') return call(server, tool, args);
+      const issues = (id === 'P-A' ? listedA : ['CET-3']).map(i => ({
+        ...ISSUE,
+        id: i,
+      }));
+
+      return {ok: true, text: JSON.stringify({issues})};
+    };
+
+    const read = open();
+    const good = await read('p1', 'release');
+    assert.deepEqual(
+      good.links.projects.map(p => [p.id, p.issueIds]),
+      [
+        ['P-A', ['CET-1296', 'CET-2']],
+        ['P-B', ['CET-3']],
+      ],
+    );
+
+    // Neither the project nor its tickets can be read.
+    broken.add('get_project').add('list_issues');
+    const kept = await read('p1', 'release', 'refresh');
+    assert.deepEqual(kept.links, good.links);
+    assert.deepEqual(kept.plan.projects, good.plan.projects);
+    assert.deepEqual(kept.plan.tickets, good.plan.tickets);
+    assert.equal(kept.warning, 'Could not read Linear project P-A.');
+    const restored = await open()('p1', 'release');
+    assert.deepEqual(restored.links, good.links);
+    assert.equal(restored.warning, kept.warning);
+
+    // Only the project fails: its row is the saved one, its tickets the live ones.
+    broken.delete('list_issues');
+    listedA = ['CET-1296'];
+    const relisted = await read('p1', 'release', 'refresh');
+    assert.deepEqual(relisted.links.projects, [
+      {id: 'P-A', name: 'P-A', issueIds: ['CET-1296']},
+      {id: 'P-B', name: 'P-B', issueIds: ['CET-3']},
+    ]);
+
+    assert.deepEqual(relisted.plan.projects, good.plan.projects);
+    assert.deepEqual(
+      relisted.links.issues.map(i => i.id),
+      ['CET-1296', 'CET-3'],
+    );
+
+    assert.equal(relisted.warning, 'Could not read Linear project P-A.');
+
+    // Only the listing fails.
+    broken.clear();
+    broken.add('list_issues');
+    const unlisted = await read('p1', 'release', 'refresh');
+    assert.deepEqual(unlisted.links, relisted.links);
+    assert.equal(unlisted.warning, 'Could not list issues for P-A.');
+
+    // A project the user unlinked is gone, whatever was saved for it.
+    broken.add('get_project');
+    group.linearProjectIds = ['P-B'];
+    const unlinked = await read('p1', 'release', 'refresh');
+    assert.deepEqual(
+      unlinked.links.projects.map(p => p.id),
+      ['P-B'],
+    );
+
+    assert.deepEqual(
+      unlinked.links.issues.map(i => i.id),
+      ['CET-3'],
+    );
+
+    assert.equal(unlinked.warning, undefined);
+  });
+
   it('starts a new fetch for an explicit refresh instead of joining one already running', async () => {
     const {open, expire, details} = fixture();
     let hold: Promise<void> | undefined;
@@ -757,6 +848,34 @@ describe('ticket plan', () => {
       changed.tickets.find(t => t.issue.id === 'ENG-40')?.state,
       'blocked',
     );
+  });
+
+  it('verifies a direct link Linear moved to another team by the ID the plan shows', async () => {
+    const {ctx} = setup({
+      linked: ['CET-3', 'CET-12'],
+      details: {
+        'CET-12': {id: 'ENG-40'},
+        'CET-3': {},
+        'CET-1296': {},
+        'CET-2': {},
+      },
+    });
+
+    const shown = (await ticketPlan(ctx, 'p1', 'release')).tickets.find(
+      t => t.issue.id === 'ENG-40',
+    );
+
+    assert.ok(shown);
+    const start = (id: string) =>
+      validateProjectTicket(ctx, 'p1', 'release', id);
+
+    assert.equal((await start('ENG-40')).id, 'ENG-40');
+    assert.deepEqual(
+      (await ticketPlan(ctx, 'p1', 'release', ['ENG-40'])).tickets,
+      [shown],
+    );
+
+    await assert.rejects(start('ENG-41'), /Could not verify/);
   });
 
   it('keeps all pages and direct issue details in links beyond the plan budget', async () => {

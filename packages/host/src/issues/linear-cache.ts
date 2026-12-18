@@ -28,8 +28,16 @@ const nothingRead = (snapshot: LinearSnapshot) =>
   !snapshot.details.length &&
   !snapshot.extraIssues.length;
 
-// A project whose issue listing failed keeps the tickets it had: a failed read is not an empty project.
+// A linked project that could not be read keeps the row and tickets it had: a failed read is not an empty project.
 function keepUnlisted(snapshot: LinearSnapshot, previous: LinearSnapshot) {
+  if (!snapshot.unread.length && !snapshot.unlisted.length) return;
+
+  // The listing may still have worked: its tickets are the live ones.
+  for (const {id, issueIds} of snapshot.unread) {
+    const before = previous.projects.find(p => p.id === id);
+    if (before) snapshot.projects.push({...before, issueIds});
+  }
+
   const have = new Set([
     ...snapshot.details.map(d => d.issue.id),
     ...snapshot.extraIssues.map(i => i.id),
@@ -38,11 +46,12 @@ function keepUnlisted(snapshot: LinearSnapshot, previous: LinearSnapshot) {
   const statuses = new Map(snapshot.statuses);
   const old = new Map(previous.statuses);
 
-  for (const project of snapshot.projects) {
-    if (!snapshot.unlisted.includes(project.id)) continue;
-    const before = previous.projects.find(p => p.id === project.id);
+  for (const listId of snapshot.unlisted) {
+    const project = snapshot.projects.find(p => p.id === listId);
+    const before = previous.projects.find(p => p.id === listId);
+    if (!project || !before) continue;
 
-    for (const id of before?.issueIds ?? []) {
+    for (const id of before.issueIds) {
       if (!project.issueIds.includes(id)) project.issueIds.push(id);
       if (have.has(id)) continue;
       const detail = previous.details.find(d => d.issue.id === id);
@@ -62,6 +71,18 @@ function keepUnlisted(snapshot: LinearSnapshot, previous: LinearSnapshot) {
   }
 
   snapshot.statuses = [...statuses];
+
+  // Kept rows go back where they were: the order of projects is part of every ticket's revision.
+  const order = <T>(rows: T[], was: T[], id: (row: T) => string) => {
+    const at = new Map(was.map((row, index) => [id(row), index]));
+    const place = (row: T) => at.get(id(row)) ?? was.length;
+
+    rows.sort((a, b) => place(a) - place(b));
+  };
+
+  order(snapshot.projects, previous.projects, p => p.id);
+  order(snapshot.details, previous.details, d => d.issue.id);
+  order(snapshot.extraIssues, previous.extraIssues, i => i.id);
 }
 
 const cacheFile = (projectId: string, groupId: string) =>
