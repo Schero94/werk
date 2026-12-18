@@ -85,6 +85,8 @@ export interface UsageTags {
   parentSpanId?: string;
   /** Keep metering and timings, but never send private prompts, replies or raw errors to AI observers. */
   privateContent?: boolean;
+  /** True when the call is covered by a subscription plan (Claude / ChatGPT), so no API spend is recorded. */
+  subscription?: boolean;
   /** Per-scope AI call observer (overrides process-wide observer for multi-tenant hosts). */
   observer?: AiCallObserver;
 }
@@ -391,11 +393,24 @@ function record(
   if (!sink) return {usage, cost: null};
   let price: ModelPrice | null = null;
 
-  try {
-    price = sink.priceOf(config);
-  } catch {}
+  if (!tags.subscription) {
+    try {
+      price = sink.priceOf(config);
+    } catch {}
+  }
 
-  const cost = usage ? priceCall(usage, price) : null;
+  const cost = usage
+    ? tags.subscription
+      ? {
+          input: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          output: 0,
+          total: 0,
+          estimated: false,
+        }
+      : priceCall(usage, price)
+    : null;
 
   try {
     sink.record({
@@ -440,6 +455,7 @@ export function meteringMiddleware(
       ...s,
       threadId: defaults.threadId ?? s?.threadId,
       projectId: defaults.projectId ?? s?.projectId,
+      subscription: defaults.subscription ?? s?.subscription,
     };
   };
 

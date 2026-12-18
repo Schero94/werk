@@ -50,7 +50,7 @@ import {StartedThreadsWaiting} from '@/features/transcript/started-waiting';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {UsagePage, type useUsage} from '@/features/usage';
 import {deferred} from '@/lib/deferred';
-import {host} from '@/lib/host';
+import {host, local as localApi} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
 
@@ -274,6 +274,20 @@ export function MainPage(props: Props): ReactNode {
             remove: async id =>
               void setSettings(await host.removeCredential(id)),
             test: async id => void setSettings(await host.testCredential(id)),
+            signInSubscription: async (provider, credentialId) => {
+              const api = localApi();
+
+              if (!api) {
+                throw new Error(
+                  'Subscription sign-in is only available in the desktop app.',
+                );
+              }
+
+              setSettings(await api.signInSubscription(provider, credentialId));
+            },
+            cancelSignIn: async provider => {
+              await localApi()?.cancelSubscriptionSignIn(provider);
+            },
           }}
           onModels={{
             add: async inputs => void setSettings(await host.addModels(inputs)),
@@ -293,6 +307,7 @@ export function MainPage(props: Props): ReactNode {
           hourlyError={props.usage.hourlyError}
           workspace={workspace}
           bots={props.bots?.bots ?? []}
+          settings={settings}
           onClose={() => nav.uncover('usage')}
           onOpenThread={id => {
             nav.uncover('usage');

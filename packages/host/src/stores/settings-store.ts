@@ -9,6 +9,9 @@ import {
   bifrostEndpointForAdapter,
   type Catalog,
   type CatalogModel,
+  chatGptOAuthSchema,
+  chatgptRefresh,
+  claudeCliAuthSchema,
   configFromBifrostModel,
   configFromCatalog,
   configFromCustom,
@@ -19,9 +22,11 @@ import {
   listProviders,
   type ModelConfig,
   type ModelKeys,
+  type ModelSubscription,
   modelFastMode,
   modelFromSpec,
   normalizeBifrostGatewayURL,
+  parseChatGptOAuth,
   snapshotCatalog,
   validEffort,
 } from '@n8n-loop/core';
@@ -29,6 +34,7 @@ import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
 import {
   type AdapterId,
   type ApprovalPolicy,
+  type CredentialAuthKind,
   DEFAULT_ARCHIVE_RETENTION_DAYS,
   DEFAULT_BOT_TEAM_MAX_DEPTH,
   FeatureFlagId,
@@ -78,10 +84,22 @@ interface StoredCredential {
   /** Vertex AI with Application Default Credentials: the GCP project and region. */
   project?: string;
   location?: string;
+  /** How this credential authenticates: API key, Vertex ADC, or a Claude/ChatGPT subscription. */
+  authKind?: CredentialAuthKind;
+  /** Connected account email for subscription credentials, when available. */
+  accountEmail?: string;
+  /** Connected plan name for subscription credentials (e.g. "pro", "max"), when available. */
+  accountPlan?: string;
+  /** Host installation id where a local-only subscription credential was connected. */
+  hostId?: string;
   /** Versions 1 to 3 kept the key here; moved to `auth.json` by the version 4 migration. */
   apiKey?: string;
   /** Bifrost routes from the last successful check of this key. Other metadata comes from the current catalog. */
   gatewayModelIds?: string[];
+  /** Models offered by a Claude subscription from the last successful CLI discovery. */
+  subscriptionModelIds?: string[];
+  /** Previous credentialId (or null if unbound) for pre-existing catalog models adopted when this subscription was connected. */
+  adoptedModelBindings?: Record<string, string | null>;
   /** The last connection check of this key and endpoint; dropped when either changes. */
   check?: {ok: boolean; message?: string};
 }
@@ -203,6 +221,10 @@ export class SettingsStore {
   private readonly cloudOnly: boolean;
   private readonly dataDir: string;
   private readonly installHostId: string;
+
+  get hostId(): string {
+    return this.installHostId;
+  }
   private data: StoredSettings;
   private auth: StoredAuth = {};
   /** The versions of the files this copy last read or wrote. */
@@ -560,7 +582,22 @@ export class SettingsStore {
 
     for (const value of encrypted) {
       const plain = this.decrypt(value);
-      if (plain) yield plain;
+      if (!plain) continue;
+      yield plain;
+
+      if (plain.startsWith('{')) {
+        try {
+          const parsed = chatGptOAuthSchema.safeParse(JSON.parse(plain));
+
+          if (parsed.success) {
+            yield parsed.data.access;
+            yield parsed.data.refresh;
+            yield parsed.data.idToken;
+          }
+        } catch {
+          // Not JSON; ignore.
+        }
+      }
     }
   }
 
@@ -618,6 +655,15 @@ export class SettingsStore {
   private catalogIds(c: StoredCredential): string[] {
     if (!this.credentialHasAuth(c.id)) return [];
     if (c.providerId === BIFROST_PROVIDER_ID) return c.gatewayModelIds ?? [];
+
+    if (
+      c.authKind === 'claude-subscription' &&
+      c.subscriptionModelIds &&
+      c.subscriptionModelIds.length > 0
+    ) {
+      return c.subscriptionModelIds;
+    }
+
     const provider = this.catalog[c.providerId];
 
     return provider?.adapter === c.adapter
@@ -641,6 +687,15 @@ export class SettingsStore {
         m.providerId === BIFROST_PROVIDER_ID &&
         c?.gatewayModelIds &&
         !c.gatewayModelIds.includes(m.modelId)
+      )
+        continue;
+
+      if (
+        m.source === 'catalog' &&
+        c?.authKind === 'claude-subscription' &&
+        c.subscriptionModelIds &&
+        c.subscriptionModelIds.length > 0 &&
+        !c.subscriptionModelIds.includes(m.modelId)
       )
         continue;
       const fastMode = modelFastMode(this.catalog, m);
@@ -700,6 +755,20 @@ export class SettingsStore {
     );
 
     if (!credential) return {config: model, keys: {}, env: process.env};
+
+    if (
+      credential.authKind === 'claude-subscription' ||
+      credential.authKind === 'chatgpt-subscription'
+    ) {
+      const subscription = this.subscriptionFor(credential);
+      if (!subscription) return undefined;
+
+      return {
+        config: {...model, baseURL: credential.baseURL},
+        keys: {subscription},
+        env: {},
+      };
+    }
 
     const apiKey = this.decrypt(this.auth.credentials?.[credential.id]);
     const isBifrost = credential.providerId === BIFROST_PROVIDER_ID;
@@ -892,6 +961,12 @@ export class SettingsStore {
       throw new Error('Enter an API key.');
     }
 
+    if (input.providerId === 'anthropic' && apiKey?.startsWith('sk-ant-oat')) {
+      throw new Error(
+        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+      );
+    }
+
     const rawBaseURL = input.baseURL?.trim() || provider?.baseURL;
     const baseURL =
       rawBaseURL && input.providerId === BIFROST_PROVIDER_ID
@@ -943,21 +1018,385 @@ export class SettingsStore {
     return credential.id;
   }
 
+  private readonly chatgptRefreshes = new Map<string, Promise<string>>();
+
+  /** Returns the decrypted JSON object for a subscription credential, if stored and readable. */
+  subscriptionSecret(id: string): unknown {
+    const raw = this.decrypt(this.auth.credentials?.[id]);
+    if (!raw) return undefined;
+
+    try {
+      return JSON.parse(raw) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Validates that `credentialId` exists and matches the subscription provider and auth kind before reconnecting. */
+  assertSubscriptionReconnectTarget(
+    credentialId: string,
+    providerId: 'anthropic' | 'openai',
+    authKind: 'claude-subscription' | 'chatgpt-subscription',
+  ): void {
+    const existing = this.data.credentials.find(c => c.id === credentialId);
+    if (!existing) throw new Error('Credential not found.');
+
+    if (
+      existing.authKind !== 'claude-subscription' &&
+      existing.authKind !== 'chatgpt-subscription'
+    ) {
+      throw new Error(
+        'Cannot reconnect a non-subscription credential as a subscription.',
+      );
+    }
+
+    if (existing.providerId !== providerId || existing.authKind !== authKind) {
+      throw new Error('Credential does not match this subscription provider.');
+    }
+  }
+
+  /** Saves a new subscription credential or updates an existing one on reconnect. */
+  saveSubscriptionCredential(input: {
+    providerId: 'anthropic' | 'openai';
+    authKind: 'claude-subscription' | 'chatgpt-subscription';
+    accountEmail?: string;
+    accountPlan?: string;
+    secretJson: string;
+    credentialId?: string;
+  }): string {
+    if (input.credentialId) {
+      this.assertSubscriptionReconnectTarget(
+        input.credentialId,
+        input.providerId,
+        input.authKind,
+      );
+
+      const existing = this.data.credentials.find(
+        c => c.id === input.credentialId,
+      )!;
+
+      this.chatgptRefreshes.delete(existing.id);
+      existing.authKind = input.authKind;
+      existing.accountEmail = input.accountEmail;
+      existing.accountPlan = input.accountPlan;
+      existing.hostId = this.installHostId;
+      delete existing.subscriptionModelIds;
+      delete existing.check;
+      this.setCredentialKey(existing.id, this.encrypt(input.secretJson));
+      this.save();
+
+      return existing.id;
+    }
+
+    const defaultName =
+      input.providerId === 'anthropic'
+        ? 'Claude subscription'
+        : 'ChatGPT subscription';
+
+    const credential: StoredCredential = {
+      id: randomUUID(),
+      name: this.uniqueSubscriptionName(defaultName, input.accountEmail),
+      providerId: input.providerId,
+      adapter: input.providerId,
+      authKind: input.authKind,
+      hostId: this.installHostId,
+      ...(input.accountEmail ? {accountEmail: input.accountEmail} : {}),
+      ...(input.accountPlan ? {accountPlan: input.accountPlan} : {}),
+    };
+
+    this.data.credentials.push(credential);
+    this.setCredentialKey(credential.id, this.encrypt(input.secretJson));
+
+    // Only adopt existing catalog models that have no working credential; never silently
+    // reassign models that already have a working API key or another working subscription.
+    const adopted: Record<string, string | null> = {};
+
+    for (const m of this.data.models) {
+      if (
+        m.source === 'catalog' &&
+        m.providerId === credential.providerId &&
+        m.adapter === credential.adapter &&
+        (!m.credentialId || !this.credentialHasAuth(m.credentialId))
+      ) {
+        adopted[m.id] = m.credentialId ?? null;
+        m.credentialId = credential.id;
+      }
+    }
+
+    if (Object.keys(adopted).length > 0) {
+      credential.adoptedModelBindings = adopted;
+    }
+
+    this.save();
+
+    return credential.id;
+  }
+
+  private uniqueSubscriptionName(
+    baseName: string,
+    accountEmail?: string,
+  ): string {
+    const used = new Set(
+      this.data.credentials.map(c => c.name.trim().toLowerCase()),
+    );
+
+    if (!used.has(baseName.toLowerCase())) return baseName;
+
+    const email = accountEmail?.trim();
+
+    if (email) {
+      const withEmail = `${baseName} (${email})`;
+      if (!used.has(withEmail.toLowerCase())) return withEmail;
+    }
+
+    let n = 2;
+    while (used.has(`${baseName} ${n}`.toLowerCase())) n += 1;
+
+    return `${baseName} ${n}`;
+  }
+
+  /**
+   * Updates refreshed subscription metadata and auth payload without clearing check state; returns the current fingerprint.
+   * Writes only when account identity, configDir, email, or plan changed so `checkedAt` churn does not invalidate in-flight checks.
+   */
+  refreshSubscriptionMetadata(
+    id: string,
+    input: {
+      accountEmail?: string;
+      accountPlan?: string;
+      secretJson: string;
+    },
+    expectedFingerprint?: string,
+  ): string | undefined {
+    const existing = this.data.credentials.find(c => c.id === id);
+
+    if (!existing || existing.authKind !== 'claude-subscription') {
+      return undefined;
+    }
+
+    if (
+      expectedFingerprint !== undefined &&
+      this.credentialFingerprint(existing) !== expectedFingerprint
+    ) {
+      return undefined;
+    }
+
+    const currentAuth = claudeCliAuthSchema.safeParse(
+      this.subscriptionSecret(id),
+    ).data;
+
+    let nextAuth: ReturnType<typeof claudeCliAuthSchema.safeParse>['data'];
+
+    try {
+      nextAuth = claudeCliAuthSchema.safeParse(
+        JSON.parse(input.secretJson),
+      ).data;
+    } catch {
+      nextAuth = undefined;
+    }
+
+    const changed =
+      existing.accountEmail !== input.accountEmail ||
+      existing.accountPlan !== input.accountPlan ||
+      !currentAuth ||
+      !nextAuth ||
+      currentAuth.accountId !== nextAuth.accountId ||
+      currentAuth.configDir !== nextAuth.configDir ||
+      currentAuth.email !== nextAuth.email ||
+      currentAuth.plan !== nextAuth.plan;
+
+    if (changed) {
+      existing.accountEmail = input.accountEmail;
+      existing.accountPlan = input.accountPlan;
+      this.setCredentialKey(existing.id, this.encrypt(input.secretJson));
+      this.save();
+    }
+
+    return this.credentialFingerprint(existing);
+  }
+
+  /** Returns previously discovered model IDs for a Claude subscription credential, if any. */
+  subscriptionModelIds(id: string): string[] | undefined {
+    const credential = this.data.credentials.find(c => c.id === id);
+
+    if (!credential || credential.authKind !== 'claude-subscription') {
+      return undefined;
+    }
+
+    return credential.subscriptionModelIds;
+  }
+
+  /** Saves discovered subscription model IDs without modifying check status or in-flight check state. */
+  setSubscriptionModels(
+    id: string,
+    models: CatalogModel[],
+    fingerprint: string,
+  ): void {
+    if (models.length === 0) return;
+    const credential = this.data.credentials.find(c => c.id === id);
+
+    if (
+      !credential ||
+      credential.authKind !== 'claude-subscription' ||
+      this.credentialFingerprint(credential) !== fingerprint
+    ) {
+      return;
+    }
+
+    credential.subscriptionModelIds = models.map(m => m.id);
+    this.save();
+  }
+
+  private isLocalSubscriptionUsable(credential: StoredCredential): boolean {
+    if (credential.authKind !== 'claude-subscription') return true;
+    if (this.cloudOnly) return false;
+
+    if (credential.hostId && credential.hostId !== this.installHostId) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private subscriptionFor(
+    credential: StoredCredential,
+  ): ModelSubscription | undefined {
+    if (credential.authKind === 'claude-subscription') {
+      if (!this.isLocalSubscriptionUsable(credential)) return undefined;
+
+      const parsed = claudeCliAuthSchema.safeParse(
+        this.subscriptionSecret(credential.id),
+      );
+
+      if (!parsed.success) return undefined;
+
+      return {
+        kind: 'claude-cli',
+        configDir: parsed.data.configDir,
+        accountId: parsed.data.accountId,
+      };
+    }
+
+    if (credential.authKind === 'chatgpt-subscription') {
+      if (
+        !chatGptOAuthSchema.safeParse(this.subscriptionSecret(credential.id))
+          .success
+      ) {
+        return undefined;
+      }
+
+      const credentialId = credential.id;
+
+      return {
+        kind: 'chatgpt-oauth',
+        getAccessToken: async (forceRefresh = false) => {
+          const current = parseChatGptOAuth(
+            this.subscriptionSecret(credentialId),
+          );
+
+          if (!forceRefresh && Date.now() < current.expires - 60_000) {
+            return current.access;
+          }
+
+          const inflight = this.chatgptRefreshes.get(credentialId);
+          if (inflight) return inflight;
+
+          const pending = (async () => {
+            const refreshed = await chatgptRefresh(current);
+            const stillPresent = this.data.credentials.find(
+              c =>
+                c.id === credentialId && c.authKind === 'chatgpt-subscription',
+            );
+
+            if (!stillPresent) {
+              throw new Error(
+                'Reconnect your ChatGPT subscription in Settings → Models.',
+              );
+            }
+
+            const latest = chatGptOAuthSchema.safeParse(
+              this.subscriptionSecret(credentialId),
+            ).data;
+
+            if (
+              !latest ||
+              latest.refresh !== current.refresh ||
+              latest.accountId !== current.accountId ||
+              latest.clientId !== current.clientId
+            ) {
+              return latest?.access ?? refreshed.access;
+            }
+
+            this.setCredentialKey(
+              credentialId,
+              this.encrypt(JSON.stringify(refreshed)),
+            );
+
+            this.save();
+
+            return refreshed.access;
+          })().finally(() => {
+            if (this.chatgptRefreshes.get(credentialId) === pending) {
+              this.chatgptRefreshes.delete(credentialId);
+            }
+          });
+
+          this.chatgptRefreshes.set(credentialId, pending);
+
+          return pending;
+        },
+      };
+    }
+
+    return undefined;
+  }
+
   private credentialHasAuth(id: string): boolean {
-    if (this.decrypt(this.auth.credentials?.[id])) return true;
     const c = this.data.credentials.find(x => x.id === id);
+
+    if (
+      c?.authKind === 'claude-subscription' ||
+      c?.authKind === 'chatgpt-subscription'
+    ) {
+      return Boolean(this.subscriptionFor(c));
+    }
+
+    if (this.decrypt(this.auth.credentials?.[id])) return true;
 
     return Boolean(c?.adapter === 'google-vertex' && c.project && c.location);
   }
 
   private credentialFingerprint(c: StoredCredential): string {
-    return `${this.auth.credentials?.[c.id]}\n${c.baseURL ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
+    if (c.authKind === 'chatgpt-subscription') {
+      const parsed = chatGptOAuthSchema.safeParse(
+        this.subscriptionSecret(c.id),
+      ).data;
+
+      if (parsed) {
+        return `${c.authKind}\n${parsed.accountId}\n${parsed.clientId}\n${parsed.idToken}`;
+      }
+    }
+
+    return `${c.authKind ?? ''}\n${this.auth.credentials?.[c.id]}\n${c.baseURL ?? ''}\n${c.project ?? ''}\n${c.location ?? ''}`;
   }
 
   updateCredential(id: string, u: CredentialUpdate): void {
     const credential = this.data.credentials.find(c => c.id === id);
     if (!credential) throw new Error('Credential not found.');
-    if (u.name?.trim()) credential.name = u.name.trim();
+
+    if (
+      (credential.authKind === 'claude-subscription' ||
+        credential.authKind === 'chatgpt-subscription') &&
+      (u.apiKey !== undefined || u.baseURL !== undefined)
+    ) {
+      throw new Error(
+        'Subscription credentials cannot be edited with an API key or custom endpoint. Reconnect your subscription in Settings → Models.',
+      );
+    }
+
+    // Validate all inputs before mutating the credential so a rejected update never leaves partial state behind.
+    let nextBaseURL: string | undefined = credential.baseURL;
+    let baseURLChanged = false;
 
     if (u.baseURL !== undefined) {
       const normalized =
@@ -979,9 +1418,28 @@ export class SettingsStore {
           throw new Error(
             "Enter the key again when changing a credential's endpoint.",
           );
-        credential.baseURL = normalized || undefined;
-        delete credential.check;
+        nextBaseURL = normalized || undefined;
+        baseURLChanged = true;
       }
+    }
+
+    const trimmedApiKey = u.apiKey?.trim();
+
+    if (
+      trimmedApiKey &&
+      credential.providerId === 'anthropic' &&
+      trimmedApiKey.startsWith('sk-ant-oat')
+    ) {
+      throw new Error(
+        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+      );
+    }
+
+    if (u.name?.trim()) credential.name = u.name.trim();
+
+    if (baseURLChanged) {
+      credential.baseURL = nextBaseURL;
+      delete credential.check;
     }
 
     if (credential.adapter === 'google-vertex') {
@@ -1005,10 +1463,8 @@ export class SettingsStore {
     }
 
     if (u.apiKey !== undefined) {
-      const trimmed = u.apiKey.trim();
-
-      if (trimmed) {
-        this.setCredentialKey(id, this.encrypt(trimmed));
+      if (trimmedApiKey) {
+        this.setCredentialKey(id, this.encrypt(trimmedApiKey));
         delete credential.check;
       } else if (
         credential.adapter === 'google-vertex' &&
@@ -1029,15 +1485,55 @@ export class SettingsStore {
     if (!credential) return;
     const removed = this.providerModelIds(credential);
     this.checking.delete(id);
+    this.chatgptRefreshes.delete(id);
     this.data.credentials = this.data.credentials.filter(c => c.id !== id);
     this.setCredentialKey(id, undefined);
 
+    const adopted = credential.adoptedModelBindings;
+    const remainingCredIds = new Set(this.data.credentials.map(c => c.id));
+
+    for (const other of this.data.credentials) {
+      if (!other.adoptedModelBindings) continue;
+
+      for (const [modelId, prev] of Object.entries(
+        other.adoptedModelBindings,
+      )) {
+        if (prev !== id) continue;
+
+        if (adopted && Object.hasOwn(adopted, modelId)) {
+          other.adoptedModelBindings[modelId] = adopted[modelId] ?? null;
+        } else if (credential.authKind) {
+          delete other.adoptedModelBindings[modelId];
+        }
+      }
+
+      if (Object.keys(other.adoptedModelBindings).length === 0) {
+        delete other.adoptedModelBindings;
+      }
+    }
+
     if (keepModels) {
-      for (const m of this.data.models)
-        if (m.credentialId === id) delete m.credentialId;
+      for (const m of this.data.models) {
+        if (m.credentialId !== id) continue;
+
+        const prev =
+          adopted && Object.hasOwn(adopted, m.id) ? adopted[m.id] : null;
+
+        if (prev && remainingCredIds.has(prev)) m.credentialId = prev;
+        else delete m.credentialId;
+      }
     } else {
       this.data.models = this.data.models.filter(m => {
         if (m.credentialId !== id) return true;
+
+        if (adopted && Object.hasOwn(adopted, m.id)) {
+          const prev = adopted[m.id];
+          if (prev && remainingCredIds.has(prev)) m.credentialId = prev;
+          else delete m.credentialId;
+
+          return true;
+        }
+
         removed.add(m.id);
 
         return false;
@@ -1362,7 +1858,14 @@ export class SettingsStore {
       baseURL: c.baseURL,
       ...(c.project ? {project: c.project} : {}),
       ...(c.location ? {location: c.location} : {}),
-      hasKey: Boolean(this.decrypt(this.auth.credentials?.[c.id])),
+      ...(c.authKind ? {authKind: c.authKind} : {}),
+      ...(c.accountEmail ? {accountEmail: c.accountEmail} : {}),
+      ...(c.accountPlan ? {accountPlan: c.accountPlan} : {}),
+      hasKey:
+        c.authKind === 'claude-subscription' ||
+        c.authKind === 'chatgpt-subscription'
+          ? Boolean(this.subscriptionFor(c))
+          : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
       status: this.checking.has(c.id)
         ? 'checking'
         : !c.check
@@ -1475,17 +1978,35 @@ export class SettingsStore {
     if (!credential || credential.providerId === BIFROST_PROVIDER_ID)
       return undefined;
     const stored = this.auth.credentials?.[id];
-    const apiKey = this.decrypt(stored);
+    const subscription =
+      credential.authKind === 'claude-subscription' ||
+      credential.authKind === 'chatgpt-subscription'
+        ? this.subscriptionFor(credential)
+        : undefined;
+
+    if (
+      (credential.authKind === 'claude-subscription' ||
+        credential.authKind === 'chatgpt-subscription') &&
+      !subscription
+    ) {
+      return undefined;
+    }
+
+    const apiKey = subscription ? undefined : this.decrypt(stored);
     const hasAdc =
       credential.adapter === 'google-vertex' &&
       Boolean(credential.project && credential.location);
 
-    if (!apiKey && !hasAdc) return undefined;
+    if (!subscription && !apiKey && !hasAdc) return undefined;
     const provider = catalog[credential.providerId];
 
     const model =
       this.data.models.find(m => m.credentialId === id) ??
-      [DEFAULT_MODELS[credential.providerId], provider?.models[0]?.id]
+      [
+        credential.subscriptionModelIds?.[0],
+        DEFAULT_MODELS[credential.providerId],
+        provider?.models[0]?.id,
+      ]
         .filter((m): m is string => Boolean(m))
         .map(m => configFromCatalog(catalog, credential.providerId, m))
         .find(m => m?.adapter === credential.adapter);
@@ -1494,9 +2015,11 @@ export class SettingsStore {
 
     return {
       config: {...model, baseURL: credential.baseURL},
-      keys: apiKey
-        ? {model: apiKey}
-        : {project: credential.project, location: credential.location},
+      keys: subscription
+        ? {subscription}
+        : apiKey
+          ? {model: apiKey}
+          : {project: credential.project, location: credential.location},
       fingerprint: this.credentialFingerprint(credential),
     };
   }
@@ -1509,6 +2032,7 @@ export class SettingsStore {
     for (const credential of this.data.credentials) {
       if (credential.providerId !== 'openai' && credential.adapter !== 'openai')
         continue;
+      if (credential.authKind === 'chatgpt-subscription') continue;
       const apiKey = this.decrypt(
         this.auth.credentials?.[credential.id],
       )?.trim();
@@ -1522,13 +2046,15 @@ export class SettingsStore {
     return null;
   }
 
-  /** Returns the decrypted gateway target for live model discovery (e.g. Bifrost). */
+  /** Returns the decrypted target for live model discovery (e.g. Bifrost or Claude subscription). */
   credentialDiscoveryTarget(id: string):
     | {
         providerId: string;
+        authKind?: CredentialAuthKind;
         baseURL?: string;
         apiKey?: string;
         fingerprint: string;
+        usable: boolean;
       }
     | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
@@ -1536,9 +2062,11 @@ export class SettingsStore {
 
     return {
       providerId: credential.providerId,
+      authKind: credential.authKind,
       baseURL: credential.baseURL,
       apiKey: this.decrypt(this.auth.credentials?.[id]),
       fingerprint: this.credentialFingerprint(credential),
+      usable: this.isLocalSubscriptionUsable(credential),
     };
   }
 
@@ -1573,6 +2101,13 @@ export class SettingsStore {
       credential.providerId === BIFROST_PROVIDER_ID
     )
       credential.gatewayModelIds = result.models.map(m => m.id);
+    if (
+      result.ok &&
+      result.models &&
+      result.models.length > 0 &&
+      credential.authKind === 'claude-subscription'
+    )
+      credential.subscriptionModelIds = result.models.map(m => m.id);
     credential.check = result.ok
       ? {ok: true}
       : {ok: false, message: result.message};

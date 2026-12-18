@@ -1,13 +1,19 @@
 import {
   BIFROST_DOC_URL,
   BIFROST_PROVIDER_ID,
+  chatGptOAuthSchema,
+  chatgptSignIn,
+  claudeCliAuthSchema,
+  claudeCliRefresh,
+  claudeSignIn,
   discoverBifrostModels,
+  discoverClaudeSubscriptionModels,
   listProviders,
   minimalReasoning,
   resolveModel,
   testModelConnection,
 } from '@n8n-loop/core';
-import type {SettingsRequest} from '@n8n-loop/protocol';
+import type {SettingsRequest, SubscriptionProvider} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -29,6 +35,8 @@ type SettingsHandlers = Pick<
   | 'updateCredential'
   | 'removeCredential'
   | 'testCredential'
+  | 'signInSubscription'
+  | 'cancelSubscriptionSignIn'
   | 'discoverCredentialModels'
   | 'testModelKey'
   | 'addModels'
@@ -42,10 +50,15 @@ export function settingsHandlers(
   ctx: SettingsDeps &
     Pick<
       AppContext,
-      'syncFromDisk' | 'refreshCatalog' | 'cloudChanged' | 'broadcastWorkspace'
+      | 'env'
+      | 'syncFromDisk'
+      | 'refreshCatalog'
+      | 'cloudChanged'
+      | 'broadcastWorkspace'
     >,
 ): SettingsHandlers {
   const {settings, store} = ctx;
+  const activeSignIns = new Map<SubscriptionProvider, AbortController>();
   const publicSettings = () => settings.toPublic(ctx.catalog);
 
   const catalogList = () => {
@@ -178,10 +191,188 @@ export function settingsHandlers(
 
       return publicSettings();
     },
+    async signInSubscription(provider, credentialId) {
+      if (ctx.env.cloudOnly) {
+        throw new Error(
+          'Subscription sign-in is only available on the local desktop app.',
+        );
+      }
+
+      if (credentialId) {
+        settings.refresh();
+        settings.assertSubscriptionReconnectTarget(
+          credentialId,
+          provider,
+          provider === 'anthropic'
+            ? 'claude-subscription'
+            : 'chatgpt-subscription',
+        );
+      }
+
+      activeSignIns.get(provider)?.abort();
+      const controller = new AbortController();
+      activeSignIns.set(provider, controller);
+
+      try {
+        if (provider === 'anthropic') {
+          const previous = credentialId
+            ? claudeCliAuthSchema.safeParse(
+                settings.subscriptionSecret(credentialId),
+              ).data
+            : undefined;
+
+          const auth = await claudeSignIn({
+            signal: controller.signal,
+            previous,
+          });
+
+          if (controller.signal.aborted) {
+            throw new Error('Claude sign-in was canceled.');
+          }
+
+          const id = settings.saveSubscriptionCredential({
+            providerId: 'anthropic',
+            authKind: 'claude-subscription',
+            accountEmail: auth.email,
+            accountPlan: auth.plan,
+            secretJson: JSON.stringify(auth),
+            credentialId,
+          });
+
+          ctx.threads.invalidateAll();
+          startCredentialCheck(ctx, id);
+          ctx.broadcastSession(false);
+          ctx.broadcastSettings();
+
+          return publicSettings();
+        }
+
+        const openUrl = ctx.env.desktop?.openExternal;
+
+        if (!openUrl) {
+          throw new Error(
+            'ChatGPT sign-in requires the desktop app to open your browser.',
+          );
+        }
+
+        const previous = credentialId
+          ? chatGptOAuthSchema.safeParse(
+              settings.subscriptionSecret(credentialId),
+            ).data
+          : undefined;
+
+        const auth = await chatgptSignIn({
+          signal: controller.signal,
+          hostId: settings.hostId,
+          previous,
+          openUrl: url => openUrl(url),
+        });
+
+        if (controller.signal.aborted) {
+          throw new Error('ChatGPT sign-in was canceled.');
+        }
+
+        const id = settings.saveSubscriptionCredential({
+          providerId: 'openai',
+          authKind: 'chatgpt-subscription',
+          accountEmail: auth.email,
+          secretJson: JSON.stringify(auth),
+          credentialId,
+        });
+
+        ctx.threads.invalidateAll();
+        startCredentialCheck(ctx, id);
+        ctx.broadcastSession(false);
+        ctx.broadcastSettings();
+
+        return publicSettings();
+      } finally {
+        if (activeSignIns.get(provider) === controller) {
+          activeSignIns.delete(provider);
+        }
+      }
+    },
+    cancelSubscriptionSignIn(provider) {
+      activeSignIns.get(provider)?.abort();
+      activeSignIns.delete(provider);
+    },
     async discoverCredentialModels(credentialId) {
       settings.refresh();
       const target = settings.credentialDiscoveryTarget(credentialId);
       if (!target) throw new Error('Credential not found.');
+
+      if (target.authKind === 'claude-subscription') {
+        if (ctx.env.cloudOnly) {
+          throw new Error(
+            'Claude subscription discovery is only available on the local desktop app.',
+          );
+        }
+
+        if (!target.usable) {
+          throw new Error(
+            'Claude subscription credentials are not available on this device.',
+          );
+        }
+
+        const stored = claudeCliAuthSchema.safeParse(
+          settings.subscriptionSecret(credentialId),
+        ).data;
+
+        if (!stored) {
+          throw new Error(
+            'Claude subscription credentials are not available on this device.',
+          );
+        }
+
+        const refreshed = await claudeCliRefresh(stored);
+        const fingerprint = settings.refreshSubscriptionMetadata(
+          credentialId,
+          {
+            accountEmail: refreshed.email,
+            accountPlan: refreshed.plan,
+            secretJson: JSON.stringify(refreshed),
+          },
+          target.fingerprint,
+        );
+
+        if (!fingerprint) {
+          throw new Error('Credential changed while refreshing. Try again.');
+        }
+
+        await ctx.refreshCatalog();
+        const discovered = await discoverClaudeSubscriptionModels(
+          refreshed.configDir,
+          ctx.catalog,
+        );
+
+        if (discovered && discovered.length > 0) {
+          settings.setSubscriptionModels(credentialId, discovered, fingerprint);
+        }
+
+        ctx.broadcastSession(false);
+        ctx.broadcastSettings();
+
+        const catalogModels = ctx.catalog.anthropic?.models ?? [];
+        const savedIds = settings.subscriptionModelIds(credentialId);
+        const models =
+          discovered ??
+          (savedIds
+            ? catalogModels.filter(m => savedIds.includes(m.id))
+            : catalogModels);
+
+        return models.map(
+          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+          }),
+        );
+      }
+
       if (target.providerId !== BIFROST_PROVIDER_ID) return [];
       if (!target.baseURL)
         throw new Error('Set a Bifrost gateway URL to discover models.');
@@ -220,6 +411,21 @@ export function settingsHandlers(
       const connection = settings.connection(modelId);
       if (!connection) throw new Error('Model not found.');
       const config = {...connection.config};
+
+      const existingCred = config.credentialId
+        ? settings.credentials.find(c => c.id === config.credentialId)
+        : undefined;
+
+      if (
+        connection.keys.subscription ||
+        existingCred?.authKind === 'claude-subscription' ||
+        existingCred?.authKind === 'chatgpt-subscription'
+      ) {
+        throw new Error(
+          'Subscription credentials cannot be updated with an API key. Reconnect your subscription or add an API key credential instead.',
+        );
+      }
+
       await testModelConnection(
         resolveModel(minimalReasoning(config), {model: apiKey}, {}),
       );

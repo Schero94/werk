@@ -52,6 +52,14 @@ export interface ModelConfig {
   price?: CustomModelPrice;
 }
 
+/** Subscription transport for models backed by a user's Claude or ChatGPT plan. */
+export type ModelSubscription =
+  | {kind: 'claude-cli'; configDir?: string; accountId?: string}
+  | {
+      kind: 'chatgpt-oauth';
+      getAccessToken: (forceRefresh?: boolean) => Promise<string>;
+    };
+
 /** What a model connects with: the key and endpoint of its credential, or keys by provider id. */
 export interface ModelKeys {
   providers?: Record<string, string | undefined>;
@@ -62,6 +70,8 @@ export interface ModelKeys {
   /** Google Cloud project and region for Vertex AI Application Default Credentials. */
   project?: string;
   location?: string;
+  /** Subscription transport (Claude Code CLI or ChatGPT OAuth). */
+  subscription?: ModelSubscription;
 }
 
 export interface ResolvedModel {
@@ -72,6 +82,8 @@ export interface ResolvedModel {
   providerOptions?: ProviderOptions;
   /** How to shape each call for this model; pass it to the session with the model. */
   modelHarness: ModelHarness;
+  /** True when the model connects through a Claude or ChatGPT subscription. */
+  subscription?: boolean;
 }
 
 export type KeySource = 'model' | 'provider' | 'env' | 'missing';
@@ -89,7 +101,22 @@ export function findApiKey(
       location: string;
       source: 'model' | 'env';
     }
+  | {
+      key?: undefined;
+      subscription: ModelSubscription;
+      source: 'model';
+    }
   | undefined {
+  if (
+    keys.subscription &&
+    ((keys.subscription.kind === 'claude-cli' &&
+      config.adapter === 'anthropic') ||
+      (keys.subscription.kind === 'chatgpt-oauth' &&
+        config.adapter === 'openai'))
+  ) {
+    return {subscription: keys.subscription, source: 'model'};
+  }
+
   if (keys.model) return {key: keys.model, source: 'model'};
 
   if (config.adapter === 'google-vertex' && keys.project && keys.location) {
