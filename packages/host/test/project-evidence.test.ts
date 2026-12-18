@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {it} from 'node:test';
 
 import type {AppContext} from '../src/app-context';
@@ -72,4 +76,47 @@ it('keeps the implicit project separate and reads only visible evidence', async 
     implicit.threads.map(t => t.id),
     ['main', 'other'],
   );
+});
+
+it('inspects a project folder inside a larger repo, but never a parent of a managed worktree', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'evidence-')));
+
+  try {
+    execFileSync('git', ['init', '-q', '-b', 'trunk', root]);
+    const folder = join(root, 'packages', 'foo');
+    const gone = join(root, 'worktrees', 'gone');
+    mkdirSync(folder, {recursive: true});
+    mkdirSync(gone, {recursive: true});
+
+    const ctx = {
+      store: {
+        project: () => ({
+          id: 'p',
+          memoryOff: true,
+          sources: [{kind: 'folder', path: folder}],
+          worktrees: [{id: 'w', repos: [{path: gone, branch: 'feature'}]}],
+        }),
+        threads: [],
+      },
+      settings: {secretValues: () => []},
+      mcp: {},
+      env: {},
+      cloudHidden: () => false,
+    } as unknown as AppContext;
+
+    const brief = await projectEvidence(ctx, 'p', 'default');
+    assert.deepEqual(
+      brief.worktrees.map(w => [w.id, w.branch]),
+      [
+        ['main', 'trunk'],
+        ['w', 'feature'],
+      ],
+    );
+
+    assert.deepEqual(brief.warnings, [
+      'Some local folders could not be inspected with Git.',
+    ]);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
 });

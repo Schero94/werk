@@ -28,10 +28,11 @@ interface Checkout {
   baseCommit?: string;
 }
 
-async function inspect(repo: Checkout) {
+async function inspect(repo: Checkout, managed: boolean) {
   const cwd = repo.path;
   if (!isAbsolute(cwd)) throw new Error('Missing checkout.');
   // Never fall through to a parent checkout if a managed worktree disappeared.
+  // A project folder may sit inside a larger repository, so it keeps Git's normal discovery.
   const git = (...args: string[]) =>
     withGitSlot(async () => {
       const {stdout} = await run(
@@ -55,7 +56,7 @@ async function inspect(repo: Checkout) {
             GIT_OPTIONAL_LOCKS: '0',
             GIT_NO_LAZY_FETCH: '1',
             GIT_ALLOW_PROTOCOL: '',
-            GIT_CEILING_DIRECTORIES: dirname(cwd),
+            ...(managed && {GIT_CEILING_DIRECTORIES: dirname(cwd)}),
           },
         },
       );
@@ -258,6 +259,7 @@ export async function projectEvidence(
     name: w.name ?? w.repos[0]?.branch ?? 'Worktree',
     repos: w.repos as Checkout[],
     cloud: w.placement === 'cloud',
+    managed: true,
   }));
 
   if (isDefault)
@@ -265,6 +267,7 @@ export async function projectEvidence(
       id: 'main',
       name: 'Main checkout',
       cloud: !!ctx.env.cloudOnly,
+      managed: false,
       repos: project.sources.flatMap(s =>
         s.kind === 'folder' ? [{path: s.path}] : [],
       ),
@@ -292,7 +295,7 @@ export async function projectEvidence(
         }
 
         try {
-          const result = await inspect(repo);
+          const result = await inspect(repo, place.managed);
           branches.add(result.branch);
           if (result.incomplete)
             warnings.add(
