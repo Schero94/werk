@@ -29,12 +29,14 @@ export function newGroupThread(
   group: WorkspaceGroup,
   threads: readonly ThreadSummary[],
   placement: Placement,
+  placements: readonly Placement[],
 ): boolean {
   const worktree = groupThreadWorktree(
     groupPlaces(project, [], group).visibleWorktrees,
     threads,
     viewState.get(lastThreadKey(project.id, group.id)),
     placement,
+    placements,
   );
 
   if (worktree) {

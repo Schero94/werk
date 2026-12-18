@@ -2243,7 +2243,15 @@ export function App() {
     const group = selectedGroup(target);
 
     if (!nextWorktree && group.id !== 'default') {
-      if (newGroupThread(target, group, workspace.threads, nextPlacement))
+      if (
+        newGroupThread(
+          target,
+          group,
+          workspace.threads,
+          nextPlacement,
+          workspace.placements,
+        )
+      )
         dispatch({type: 'to-thread'});
 
       return;

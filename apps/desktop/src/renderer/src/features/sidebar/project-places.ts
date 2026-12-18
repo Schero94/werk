@@ -52,15 +52,19 @@ export function groupPlaces(
 /**
  * The worktree a blank thread starts in for a project other than Default, which alone owns the main checkout: the one
  * of the thread last opened in the project, else its first on the machine shown, else its first. Undefined when the
- * project has no usable worktree.
+ * project has no usable worktree: a broken one, or one on a machine the workspace can't use now, doesn't count.
  */
 export function groupThreadWorktree(
   worktrees: readonly Worktree[],
   threads: readonly ThreadSummary[],
   lastThreadId: unknown,
   placement: Placement,
+  placements: readonly Placement[],
 ): Worktree | undefined {
-  const usable = worktrees.filter(w => !w.problem);
+  const usable = worktrees.filter(
+    w => !w.problem && placements.includes(w.placement ?? 'local'),
+  );
+
   const last = threads.find(t => t.id === lastThreadId)?.worktreeId;
 
   return (

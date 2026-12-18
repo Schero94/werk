@@ -259,6 +259,8 @@ test('a blank thread in a project other than Default starts in one of its worktr
     wt('b'),
   ];
 
+  const both = ['local', 'cloud'] as const;
+
   const threads = [
     t('last', 1, {worktreeId: 'b'}),
     t('main', 2),
@@ -266,27 +268,38 @@ test('a blank thread in a project other than Default starts in one of its worktr
   ];
 
   // The worktree of the thread last opened in the project.
-  assert.equal(groupThreadWorktree(trees, threads, 'last', 'local')?.id, 'b');
+  assert.equal(
+    groupThreadWorktree(trees, threads, 'last', 'local', both)?.id,
+    'b',
+  );
+
   // Else the first on the machine shown; never the main checkout or a broken worktree.
   assert.equal(
-    groupThreadWorktree(trees, threads, undefined, 'local')?.id,
+    groupThreadWorktree(trees, threads, undefined, 'local', both)?.id,
     'a',
   );
 
   assert.equal(
-    groupThreadWorktree(trees, threads, 'main', 'cloud')?.id,
+    groupThreadWorktree(trees, threads, 'main', 'cloud', both)?.id,
     'cloud',
   );
 
-  assert.equal(groupThreadWorktree(trees, threads, 'lost', 'local')?.id, 'a');
+  assert.equal(
+    groupThreadWorktree(trees, threads, 'lost', 'local', both)?.id,
+    'a',
+  );
+
   // Else its first anywhere.
   assert.equal(
-    groupThreadWorktree([wt('a')], threads, undefined, 'cloud')?.id,
+    groupThreadWorktree([wt('a')], threads, undefined, 'cloud', both)?.id,
     'a',
   );
 
   // None: the caller asks for a worktree first.
-  assert.equal(groupThreadWorktree([], threads, 'last', 'local'), undefined);
+  assert.equal(
+    groupThreadWorktree([], threads, 'last', 'local', both),
+    undefined,
+  );
 
   assert.equal(
     groupThreadWorktree(
@@ -294,6 +307,26 @@ test('a blank thread in a project other than Default starts in one of its worktr
       [],
       undefined,
       'local',
+      both,
+    ),
+    undefined,
+  );
+
+  // With cloud unavailable a cloud worktree isn't a candidate, even when the last thread was in it.
+  const inCloud = [t('cloud-last', 1, {worktreeId: 'cloud'})];
+
+  assert.equal(
+    groupThreadWorktree(trees, inCloud, 'cloud-last', 'cloud', ['local'])?.id,
+    'a',
+  );
+
+  assert.equal(
+    groupThreadWorktree(
+      [wt('cloud', {placement: 'cloud'})],
+      inCloud,
+      'cloud-last',
+      'cloud',
+      ['local'],
     ),
     undefined,
   );

@@ -463,7 +463,15 @@ export const ProjectColumn = memo(function ProjectColumn({
     const placement = !plain && cloudOn && switchable ? side : home;
 
     if (group.id !== 'default') {
-      if (newGroupThread(project, group, workspace.threads, placement))
+      if (
+        newGroupThread(
+          project,
+          group,
+          workspace.threads,
+          placement,
+          workspace.placements,
+        )
+      )
         onOpenThread?.();
 
       return;
