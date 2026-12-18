@@ -180,7 +180,7 @@ export {
   cleanBranchSlug,
   detectTopicShift,
   extractThreadTopics,
-  generateBranchSlug,
+  generateThreadNames,
   generateThreadTitle,
   isTrivialFollowUp,
   minimalReasoning,

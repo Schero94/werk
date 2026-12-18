@@ -3,7 +3,7 @@ import {basename} from 'node:path';
 
 import {
   appendCommitTrailers,
-  generateBranchSlug,
+  generateThreadNames,
   generateThreadTitle,
   minimalReasoning,
   resolveModel,
@@ -56,8 +56,8 @@ import {
   type WorktreeService,
 } from '../worktrees/worktree-service';
 
-/** How long a new worktree waits for a model-written branch name before using the first words of the message. */
-const BRANCH_NAME_TIMEOUT_MS = 4000;
+/** How long a new worktree waits for a model-written title and branch name before using the first words of the message. */
+const NAMES_TIMEOUT_MS = 4000;
 
 type ThreadHandlers = Pick<
   Handlers,
@@ -572,16 +572,19 @@ export function threadHandlers(
       const draftParentId = store.draftParentId;
       const prepared = await prepareAttachments(attachments);
       const created = !threadId;
+      // Written together with the branch name when a new worktree needed one, so there is no title to fetch later.
+      let modelTitle: string | null = null;
 
       if (!threadId) {
         // A blank thread becomes real with its first message.
         if (!projectId) throw new Error('Create a project to start.');
         ctx.runtime(projectId, null);
         let worktreeId = draftWorktreeId ?? undefined;
+        let slug: string | null = null;
 
         // A sub-thread works where its parent does, so it never moves to a worktree of its own.
         if (!worktreeId && freshWorktree && !intent && !draftParentId) {
-          const slug = await suggestBranchSlug(text);
+          ({title: modelTitle, slug} = await suggestNames(text));
           worktreeId =
             (await worktrees.createForNewThread(
               projectId,
@@ -592,6 +595,7 @@ export function threadHandlers(
         }
 
         const title =
+          modelTitle ||
           text.trim() ||
           attachments
             .map(a => ('path' in a ? basename(a.path) : a.name))
@@ -660,7 +664,7 @@ export function threadHandlers(
         ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
       }
 
-      if (created && text.trim()) void retitle(threadId, text);
+      if (created && text.trim() && !modelTitle) void retitle(threadId, text);
       else if (!created && text.trim())
         void topicTracker.onMessageSent(threadId, text, intent);
 
@@ -1156,26 +1160,30 @@ export function threadHandlers(
   };
 
   /**
-   * A descriptive branch name for a new worktree, written by the small model from the first message.
-   * Best effort within a few seconds: null (so the first words of the message are used) on any failure.
+   * A title and a branch name for a new thread and its worktree, written by the small model in one call.
+   * Best effort within a few seconds: both null (so the first words of the message are used) on any failure.
    */
-  async function suggestBranchSlug(message: string): Promise<string | null> {
-    if (!message.trim()) return null;
+  async function suggestNames(
+    message: string,
+  ): Promise<{title: string | null; slug: string | null}> {
+    const none = {title: null, slug: null};
+    if (!message.trim()) return none;
 
     try {
       const small = smallThreadModel(ctx);
-      if (!small) return null;
+      if (!small) return none;
 
-      return await generateBranchSlug({
+      return await generateThreadNames({
         model: small.model,
         providerOptions: small.providerOptions,
         message,
-        abortSignal: AbortSignal.timeout(BRANCH_NAME_TIMEOUT_MS),
+        branch: true,
+        abortSignal: AbortSignal.timeout(NAMES_TIMEOUT_MS),
       });
     } catch (err) {
-      console.error('Branch name error:', err);
+      console.error('Thread names error:', err);
 
-      return null;
+      return none;
     }
   }
 

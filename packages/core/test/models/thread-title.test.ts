@@ -10,6 +10,7 @@ import {
   DEFAULT_SMALL_MODELS,
   detectTopicShift,
   extractThreadTopics,
+  generateThreadNames,
   generateThreadTitle,
   isTrivialFollowUp,
   memoryLimits,
@@ -282,4 +283,38 @@ test('cleanBranchSlug keeps a-z, 0-9 and single hyphens, within 40 characters', 
   );
 
   assert.ok(long && long.length <= 40 && !long.endsWith('-'));
+});
+
+test('generates a title and a branch slug in one call', async () => {
+  let calls = 0;
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => {
+      calls++;
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              title: 'Fix login redirect loop',
+              slug: 'Fix login redirect loop!',
+            }),
+          },
+        ],
+        finishReason: {unified: 'stop', raw: 'stop'},
+        usage: {
+          inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+          outputTokens: {total: 10, text: 10, reasoning: 0},
+        },
+        warnings: [],
+      };
+    },
+  });
+
+  assert.deepEqual(
+    await generateThreadNames({model, message: 'Login loops', branch: true}),
+    {title: 'Fix login redirect loop', slug: 'fix-login-redirect-loop'},
+  );
+
+  assert.equal(calls, 1);
 });
