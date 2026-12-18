@@ -1836,7 +1836,10 @@ export function App() {
     onOpenPortUrl,
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
-    scheduleThreadArchived: Boolean(scheduleThread?.archivedAt),
+    scheduleThreadArchived: Boolean(
+      scheduleThread?.archivedAt &&
+      workspace?.activeThreadId === scheduleThread.id,
+    ),
     issueThread,
   });
 
@@ -1942,7 +1945,13 @@ export function App() {
     showingContextPage ||
     showingChanges;
 
-  const archivedAt = thread?.archivedAt ?? null;
+  // Main pushes the workspace (marking the archived thread and switching activeThreadId) before the replacement
+  // session finishes loading. While session still points at the outgoing thread, don't flash archived chrome for it.
+  const archivedAt =
+    thread && workspace.activeThreadId === thread.id
+      ? (thread.archivedAt ?? null)
+      : null;
+
   const isArchived = archivedAt !== null;
   const canAttach = ready && !showingProjectPage && !chatCovered && !isArchived;
   const hasItems = transcript.items.length > 0;

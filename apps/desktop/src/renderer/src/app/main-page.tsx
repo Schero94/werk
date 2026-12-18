@@ -717,7 +717,10 @@ function Transcript({
   readOnly,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
-  const archived = Boolean(thread?.archivedAt);
+  const archived = Boolean(
+    thread?.archivedAt && workspace.activeThreadId === thread.id,
+  );
+
   const frozen = Boolean(readOnly || archived);
   const cantSend = Boolean(frozen || (!bot && place.conflicts.active));
 
