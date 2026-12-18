@@ -395,8 +395,11 @@ export interface KeyRun {
 export const NO_RUN: KeyRun = {keys: '', typed: 0, at: 0};
 
 export type KeyStep =
-  /** Take the key and run the command, after taking back what `untype` says the run typed. */
-  | {kind: 'run'; command: VimCommand; untype: string}
+  /**
+   * Take the key and run the command, after taking back what `untype` says the run typed. `completes` is whether it
+   * ends a run of two or more keys, rather than a single key read on its own (after a run it ended was dropped too).
+   */
+  | {kind: 'run'; command: VimCommand; untype: string; completes: boolean}
   /** The start of a longer binding; `take` is false for a key that's typed in a field meanwhile. */
   | {kind: 'pending'; run: KeyRun; take: boolean}
   /** No command; `take` drops the key with the run it ended. */
@@ -444,6 +447,7 @@ export function readKey(
       kind: 'run',
       command: match.command,
       untype: from.typed > 0 ? typedText(from.keys) : '',
+      completes: from.keys !== '',
     };
 
   if (from.keys && typing)

@@ -412,7 +412,6 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
         return;
       }
 
-      const completesRun = step.kind === 'run' && run.keys !== '';
       endRun();
 
       if (step.kind === 'none') {
@@ -436,7 +435,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
 
           return;
         }
-      } else if (completesRun) {
+      } else if (step.completes) {
         // The last key of a run that was taken as it came (`C-q a b`) is never typed, whatever the command does.
         take(e);
 

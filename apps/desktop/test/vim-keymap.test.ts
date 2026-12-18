@@ -285,6 +285,24 @@ test('a run started with a taken key takes the keys that follow it, typing keys 
     kind: 'run',
     command: 'pane.left',
     untype: '',
+    completes: true,
+  });
+});
+
+test('a key read on its own after a dropped typed run completes nothing', () => {
+  // `j` starts `j k` as text; Escape and Ctrl+J then are single keys, left to the composer when nothing wants them.
+  assert.deepEqual(press('j Esc', COMPOSER, {typing: true}).at(-1), {
+    kind: 'run',
+    command: 'mode.normal',
+    untype: '',
+    completes: false,
+  });
+
+  assert.deepEqual(press('j C-j', COMPOSER, {typing: true}).at(-1), {
+    kind: 'run',
+    command: 'pane.down',
+    untype: '',
+    completes: false,
   });
 });
 
@@ -294,6 +312,7 @@ test('j k typed quickly leaves the composer and takes the j back; slower, both a
     kind: 'run',
     command: 'mode.normal',
     untype: 'j',
+    completes: true,
   });
 
   assert.equal(typedOut(quick, 'j k'), '');
