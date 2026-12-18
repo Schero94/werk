@@ -21,7 +21,7 @@ import {
   onceScheduleAt,
 } from '@n8n-loop/protocol/host-api/schedule';
 import {
-  type BotTriggerInput,
+  type BotAppEvent,
   GATHER_CHOICES,
   TRIGGER_EVENTS,
   TRIGGER_SUBJECTS,
@@ -77,11 +77,15 @@ import {
 import {POLICIES} from '@/features/settings/policies';
 import {useSettings} from '@/features/settings/use-settings';
 import {useLatest} from '@/lib/hooks';
+import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime} from '@/lib/relative-time';
 
+import {AppEventFields, AppEventPicker} from './bot-app-event';
 import {BotFacePicker} from './bot-face';
 import {BotImportDialog} from './bot-import-dialog';
 import {BotShareDialog} from './bot-share-dialog';
+import {type TriggerDraft, readTrigger, triggerDraft} from './trigger-draft';
 
 /** An app's one picker: whether the bot has it at all, and how far it may go there. */
 const ACCESS: {value: BotAccess | 'off'; label: string; description: string}[] =
@@ -169,7 +173,7 @@ interface Draft {
   /** Null until picked here: a new bot then starts on the quick model the host picks. */
   model: string | null;
   routines: BotRoutineInput[];
-  triggers: BotTriggerInput[];
+  triggers: TriggerDraft[];
   canCreateBots: boolean;
   muted: boolean;
 }
@@ -195,7 +199,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       policy: start.policy,
       model: start.model ?? null,
       routines: start.routines,
-      triggers: start.triggers ?? [],
+      triggers: (start.triggers ?? []).map(triggerDraft),
       canCreateBots: start.canCreateBots ?? false,
       muted: start.muted ?? false,
     };
@@ -234,15 +238,7 @@ function toDraft(bot: Bot | undefined, taken: Taken, start?: BotInput): Draft {
       schedule,
       enabled,
     })),
-    triggers: (bot.triggers ?? []).map(
-      ({id, when, prompt, gather, enabled}) => ({
-        id,
-        when,
-        prompt,
-        ...(gather && {gather}),
-        enabled,
-      }),
-    ),
+    triggers: (bot.triggers ?? []).map(triggerDraft),
     canCreateBots: bot.canCreateBots ?? false,
     muted: bot.muted ?? false,
   };
@@ -471,30 +467,72 @@ function firedText(fired?: {count: number; lastAt: number | null}) {
   return `Fired ${ago === 'now' ? 'just now' : `${ago} ago`}`;
 }
 
-function TriggerRow({
-  trigger,
+/** Share one discovery request across all trigger rows. A refresh never rebinds a saved account. */
+function useAppEvents(granted: string[]) {
+  const [version, setVersion] = useState(0);
+  const [result, setResult] = useState<{
+    key: string;
+    events: BotAppEvent[];
+    error?: string;
+  }>();
+
+  const key = granted.length ? JSON.stringify([granted, version]) : '';
+
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+
+    void host.listBotEvents().then(
+      events => live && setResult({key, events}),
+      err => live && setResult({key, events: [], error: ipcErrorMessage(err)}),
+    );
+
+    return () => {
+      live = false;
+    };
+  }, [key]);
+
+  const current = result?.key === key ? result : undefined;
+  const available = (current?.events ?? []).filter(e =>
+    granted.includes(e.name),
+  );
+
+  let message = current?.error;
+
+  if (!key)
+    message = 'For app events, give the bot access under “Apps it can use”.';
+  else if (!current) message = 'Looking for app events…';
+  else if (!available.length && !message)
+    message = 'No events found in the apps this bot can use.';
+
+  return {
+    available,
+    message,
+    refresh: current && (() => setVersion(n => n + 1)),
+  };
+}
+
+type LoopWhen = Extract<TriggerDraft['when'], {source: 'loop'}>;
+
+function LoopEventFields({
+  when,
   projects,
-  fired,
   onChange,
-  onRemove,
 }: {
-  trigger: BotTriggerInput;
+  when: LoopWhen;
   projects: readonly TriggerProject[];
-  /** How often the saved trigger fired, and when last; absent for one not saved yet. */
-  fired?: {count: number; lastAt: number | null};
-  onChange: (next: BotTriggerInput) => void;
-  onRemove: () => void;
+  onChange: (when: LoopWhen) => void;
 }) {
   const boardOn = useFeatureFlag('board');
-  const spec = triggerEventSpec(trigger.when.event);
+  const spec = triggerEventSpec(when.event);
   const subjectChoices = SUBJECT_CHOICES.filter(
     s => s.value !== 'board' || boardOn || spec.subject === 'board',
   );
 
   const lead = leadField(spec);
-  const match = trigger.when.match ?? {};
+  const match = when.match ?? {};
   const leadValues = lead ? (match[lead.key] ?? []) : [];
-  const action = triggerAction(trigger.when);
+  const action = triggerAction(when);
   const narrowed = action !== spec.action;
   // Several values (a bot can set that up) read as the action and its values, until one is picked.
   const actionLabel =
@@ -505,7 +543,7 @@ function TriggerRow({
       : action;
 
   const setMatch = (next: Record<string, string[]>) =>
-    onChange({...trigger, when: {...trigger.when, match: next}});
+    onChange({...when, match: next});
 
   /** Waits for `event`, narrowed by its lead field to `value` if given; fields both events have (the project) carry over. */
   const choose = (event: TriggerEventType, value?: string) => {
@@ -518,17 +556,107 @@ function TriggerRow({
     );
 
     onChange({
-      ...trigger,
-      when: {
-        source: next.source,
-        event,
-        match: value && nextLead ? {...kept, [nextLead.key]: [value]} : kept,
-      },
+      source: 'loop',
+      event,
+      match: value && nextLead ? {...kept, [nextLead.key]: [value]} : kept,
     });
   };
 
   const actions = subjectActions(spec.subject);
+
+  return (
+    <>
+      <SettingsSelect
+        small
+        align="start"
+        aria-label="When"
+        heading="When"
+        label={subjectLabel(spec.subject)}
+        value={spec.subject}
+        onValueChange={v => {
+          // A new subject starts at its first action; staying on the same one keeps what's picked.
+          if (v === spec.subject) return;
+          choose(subjectActions(v as TriggerSubject)[0]!.event);
+        }}
+        options={subjectChoices}
+      />
+      {actions.length > 1 ? (
+        <SettingsSelect
+          small
+          variant="ghost"
+          align="start"
+          aria-label="Does what"
+          heading={`${subjectLabel(spec.subject)}…`}
+          label={actionLabel}
+          value={
+            narrowed
+              ? `${spec.type}:${leadValues[0]}`
+              : leadValues.length
+                ? ANY
+                : spec.type
+          }
+          onValueChange={v => {
+            const a = actions.find(x => x.value === v);
+            if (a) choose(a.event, a.lead);
+          }}
+          options={actions.map(a => ({value: a.value, label: a.action}))}
+        />
+      ) : (
+        <span className="px-1.5 type-caption text-ink">{actionLabel}</span>
+      )}
+      <InfoHint
+        size={13}
+        contentClassName="max-w-64"
+        label="About this trigger"
+      >
+        {triggerDescription(when)}
+      </InfoHint>
+      {spec.fields
+        .filter(f => f !== lead)
+        .map(f => (
+          <FieldPicker
+            key={f.key}
+            field={f}
+            values={match[f.key] ?? []}
+            projects={projects}
+            onChange={values => {
+              const {[f.key]: _, ...rest} = match;
+              setMatch(values.length ? {...rest, [f.key]: values} : rest);
+            }}
+          />
+        ))}
+    </>
+  );
+}
+
+function TriggerRow({
+  trigger,
+  projects,
+  fired,
+  events,
+  error,
+  health,
+  onChange,
+  onRemove,
+}: {
+  trigger: TriggerDraft;
+  events: BotAppEvent[];
+  error?: string;
+  health?: string;
+  projects: readonly TriggerProject[];
+  /** How often the saved trigger fired, and when last; absent for one not saved yet. */
+  fired?: {count: number; lastAt: number | null};
+  onChange: (next: TriggerDraft) => void;
+  onRemove: () => void;
+}) {
   const fires = firedText(fired);
+  const example =
+    trigger.when.source === 'loop'
+      ? triggerEventSpec(trigger.when.event).example
+      : 'Summarize what changed and flag anything urgent';
+
+  const changeWhen = (when: TriggerDraft['when']) =>
+    onChange({...trigger, when});
 
   return (
     <div className="flex flex-col gap-2 py-4 [&+&]:border-t [&+&]:border-hairline-soft">
@@ -537,7 +665,7 @@ function TriggerRow({
           value={trigger.prompt}
           onChange={e => onChange({...trigger, prompt: e.target.value})}
           aria-label="What to do"
-          placeholder={`What to do, e.g. ${spec.example}`}
+          placeholder={`What to do, e.g. ${example}`}
           className="min-h-10 flex-1"
         />
         <Button
@@ -549,66 +677,31 @@ function TriggerRow({
           <Trash2Icon size={14} />
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-1">
-        <SettingsSelect
-          small
-          align="start"
-          aria-label="When"
-          heading="When"
-          label={subjectLabel(spec.subject)}
-          value={spec.subject}
-          onValueChange={v => {
-            // A new subject starts at its first action; staying on the same one keeps what's picked.
-            if (v === spec.subject) return;
-            choose(subjectActions(v as TriggerSubject)[0]!.event);
-          }}
-          options={subjectChoices}
+      {trigger.when.source === 'mcp' && (
+        <AppEventFields
+          events={events}
+          when={trigger.when}
+          onChange={changeWhen}
         />
-        {actions.length > 1 ? (
-          <SettingsSelect
-            small
-            variant="ghost"
-            align="start"
-            aria-label="Does what"
-            heading={`${subjectLabel(spec.subject)}…`}
-            label={actionLabel}
-            value={
-              narrowed
-                ? `${spec.type}:${leadValues[0]}`
-                : leadValues.length
-                  ? ANY
-                  : spec.type
-            }
-            onValueChange={v => {
-              const a = actions.find(x => x.value === v);
-              if (a) choose(a.event, a.lead);
-            }}
-            options={actions.map(a => ({value: a.value, label: a.action}))}
+      )}
+      {error && (
+        <p role="alert" className="type-caption wrap-anywhere text-danger">
+          {error}
+        </p>
+      )}
+      {health && (
+        <output className="type-caption wrap-anywhere text-muted-ink">
+          Saved status: {health}
+        </output>
+      )}
+      <div className="flex flex-wrap items-center gap-1">
+        {trigger.when.source === 'loop' && (
+          <LoopEventFields
+            when={trigger.when}
+            projects={projects}
+            onChange={changeWhen}
           />
-        ) : (
-          <span className="px-1.5 type-caption text-ink">{actionLabel}</span>
         )}
-        <InfoHint
-          size={13}
-          contentClassName="max-w-64"
-          label="About this trigger"
-        >
-          {triggerDescription(trigger.when)}
-        </InfoHint>
-        {spec.fields
-          .filter(f => f !== lead)
-          .map(f => (
-            <FieldPicker
-              key={f.key}
-              field={f}
-              values={match[f.key] ?? []}
-              projects={projects}
-              onChange={values => {
-                const {[f.key]: _, ...rest} = match;
-                setMatch(values.length ? {...rest, [f.key]: values} : rest);
-              }}
-            />
-          ))}
         <SettingsSelect
           small
           variant="ghost"
@@ -748,9 +841,15 @@ export function BotEditPage({
 }) {
   const [d, setD] = useState(() => toDraft(existing, taken, start));
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [importWarnings, setImportWarnings] = useState<string[] | null>(null);
-  const set = (patch: Partial<Draft>) => setD(prev => ({...prev, ...patch}));
+
+  const set = (patch: Partial<Draft>) => {
+    setSaveError('');
+    setD(prev => ({...prev, ...patch}));
+  };
+
   const {view: mcp, send, run} = useMcpView();
   const servers = (mcp?.servers ?? []).filter(s => s.state !== 'disabled');
   const isNew = !existing;
@@ -765,6 +864,8 @@ export function BotEditPage({
 
   const model = missingModel ? null : d.model;
   const keptServers = d.mcpServers.filter(n => servers.some(s => s.name === n));
+  const appEvents = useAppEvents(keptServers);
+  const triggers = d.triggers.map(readTrigger);
   const missingApps =
     importWarnings && mcp
       ? d.mcpServers.filter(n => !keptServers.includes(n))
@@ -779,7 +880,8 @@ export function BotEditPage({
   const canSave =
     d.name.trim() !== '' &&
     d.routines.every(r => r.prompt.trim() !== '') &&
-    d.triggers.every(t => t.prompt.trim() !== '');
+    d.triggers.every(t => t.prompt.trim() !== '') &&
+    triggers.every(t => 'input' in t);
 
   // Escape goes back like Back does, wherever focus is (the page usually opens from a menu in the sidebar). In a
   // field it only leaves the field first, so a stray Escape mid-edit doesn't throw the unsaved words away. Menus,
@@ -818,7 +920,9 @@ export function BotEditPage({
   };
 
   const save = async () => {
+    if (!triggers.every(t => 'input' in t)) return;
     setSaving(true);
+    setSaveError('');
 
     try {
       await onSave({
@@ -840,10 +944,12 @@ export function BotEditPage({
         policy: d.policy,
         ...(model && {model}),
         routines: d.routines,
-        triggers: d.triggers,
+        triggers: triggers.map(t => t.input),
         ...(d.canCreateBots && {canCreateBots: true}),
         ...(d.muted && {muted: true}),
       });
+    } catch (err) {
+      setSaveError(ipcErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -1058,7 +1164,7 @@ export function BotEditPage({
 
         <SettingsSection
           title="When something happens"
-          hint="Triggers message the bot when something happens in n8n Loop, with what happened, and it answers in its conversation. Its own conversation never triggers it."
+          hint="Triggers tell the bot what happened in n8n Loop or an app it can use. Its own conversation never triggers it."
         >
           <SettingsCard>
             {d.triggers.length === 0 && (
@@ -1069,11 +1175,15 @@ export function BotEditPage({
             )}
             {d.triggers.map((t, i) => {
               const saved = existing?.triggers?.find(x => x.id === t.id);
+              const result = triggers[i];
 
               return (
                 <TriggerRow
                   key={t.id ?? `new-${i}`}
                   trigger={t}
+                  events={appEvents.available}
+                  health={saved?.health}
+                  error={result && 'error' in result ? result.error : undefined}
                   projects={projects}
                   {...(saved && {
                     fired: {count: saved.fired, lastAt: saved.lastFiredAt},
@@ -1090,29 +1200,49 @@ export function BotEditPage({
               );
             })}
           </SettingsCard>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="self-start"
-            onClick={() =>
-              set({
-                triggers: [
-                  ...d.triggers,
-                  {
-                    when: {
-                      source: 'loop',
-                      event: 'thread.finished',
-                      match: {status: ['failed']},
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="ghost"
+              size="xs"
+              className="self-start"
+              onClick={() =>
+                set({
+                  triggers: [
+                    ...d.triggers,
+                    {
+                      when: {
+                        source: 'loop',
+                        event: 'thread.finished',
+                        match: {status: ['failed']},
+                      },
+                      prompt: '',
+                      enabled: true,
                     },
-                    prompt: '',
-                    enabled: true,
-                  },
-                ],
-              })
-            }
-          >
-            <PlusIcon size={12} /> Add trigger
-          </Button>
+                  ],
+                })
+              }
+            >
+              <PlusIcon size={12} /> Add trigger
+            </Button>
+            <AppEventPicker
+              events={appEvents.available}
+              onChange={when =>
+                set({
+                  triggers: [...d.triggers, {when, prompt: '', enabled: true}],
+                })
+              }
+            />
+            {appEvents.refresh && (
+              <Button variant="ghost" size="xs" onClick={appEvents.refresh}>
+                Refresh events
+              </Button>
+            )}
+          </div>
+          {appEvents.message && (
+            <output className="type-caption wrap-anywhere text-muted-ink">
+              {appEvents.message}
+            </output>
+          )}
         </SettingsSection>
 
         <SettingsSection
@@ -1236,6 +1366,14 @@ export function BotEditPage({
               Delete bot
             </Button>
           )}
+          {saveError && (
+            <p
+              role="alert"
+              className="max-h-24 min-w-0 overflow-auto self-center type-small wrap-anywhere text-danger"
+            >
+              {saveError}
+            </p>
+          )}
           <Button variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
@@ -1254,6 +1392,7 @@ export function BotEditPage({
           open={dialogOpen}
           onOpenChange={setDialogOpen}
           onImport={(bot, warnings) => {
+            setSaveError('');
             setD(toDraft(undefined, taken, bot));
             setImportWarnings(warnings);
           }}

@@ -108,7 +108,11 @@ export function notice(
   return rule && project(rule, index, data, {eventId, timestamp});
 }
 
-async function* items(read: ReadPage, snapshot: Snapshot, lookup?: Fields) {
+export async function* items(
+  read: ReadPage,
+  snapshot: Snapshot,
+  lookup?: Fields,
+) {
   const {tool, page, where} = snapshot;
   const args = {...snapshot.arguments, ...lookup};
   const seen = new Set<unknown>();

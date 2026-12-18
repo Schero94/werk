@@ -33,7 +33,7 @@ import type {ThreadRegistry} from '../threads/thread-registry';
 import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
 import {threadProjectHost} from '../worktrees/thread-project';
-import {usableApps} from './bots';
+import {saveBot, usableApps} from './bots';
 
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 
@@ -126,7 +126,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       ctx.mcp.forSession(
         store.thread(threadId)?.mcpServers,
         opts?.noWait ? 0 : undefined,
-        follows?.beforeCall,
+        follows?.beforeCall ?? ctx.botEvents?.beforeCall(threadId),
       ),
       memoryOn(store, projectId) && !reviewer
         ? memoryTools({
@@ -205,11 +205,23 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     const boardTool = boardOn ? boardToolProvider(ctx, threadId) : undefined;
     const botSettings = botSettingsTools({
       maxDepth: () => settings.botTeamMaxDepth,
-      self: () => ctx.bots.ofThread(threadId),
-      bots: () => ctx.bots.all(),
+      self: () => {
+        const bot = ctx.bots.ofThread(threadId);
+        if (bot) ctx.botEvents?.describe([bot]);
+
+        return bot;
+      },
+      bots: () => {
+        const bots = ctx.bots.all();
+        ctx.botEvents?.describe(bots);
+
+        return bots;
+      },
       events: id => ctx.threads.cachedEvents(id),
-      save: (id, input) => ctx.bots.save(id, input),
+      save: (id, input) => saveBot(ctx, id, input),
       apps: () => usableApps(ctx),
+      appEvents: async () =>
+        ctx.botEvents?.list(store.thread(threadId)?.mcpServers) ?? [],
       knownModel: id => !!settings.model(id),
       rebuild: id => ctx.threads.invalidate(id),
       boardEnabled: boardOn,

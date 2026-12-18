@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 
 import type {
   ApprovalPolicy,
@@ -633,6 +634,9 @@ export class Bots {
     const existing = this.read().bots;
     const old = id ? existing.find(b => b.id === id) : undefined;
     if (id && !old) throw new Error('Bot not found.');
+    const ids = input.triggers?.flatMap(t => (t.id ? [t.id] : [])) ?? [];
+    if (new Set(ids).size !== ids.length)
+      throw new Error('Duplicate trigger ID.');
     const botId = old?.id ?? randomUUID();
 
     const nextParentId: string | undefined =
@@ -662,7 +666,16 @@ export class Bots {
     });
 
     const triggers: BotTrigger[] = (input.triggers ?? []).map(t => {
-      const had = t.id ? old?.triggers?.find(x => x.id === t.id) : undefined;
+      const previous = t.id
+        ? old?.triggers?.find(x => x.id === t.id)
+        : undefined;
+
+      // A new binding must never inherit another subscription's cursor, gathered work or receipts.
+      const had =
+        (previous?.when.source === 'mcp' || t.when.source === 'mcp') &&
+        (!isDeepStrictEqual(previous?.when, t.when) || !previous?.enabled)
+          ? undefined
+          : previous;
 
       return {
         id: had?.id ?? randomUUID(),

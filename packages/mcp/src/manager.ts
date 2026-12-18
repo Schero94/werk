@@ -606,7 +606,11 @@ export type BeforeCall = (
   args: Record<string, unknown>,
   ctx: Parameters<Tool['run']>[1],
 ) =>
-  | Promise<{input: Record<string, unknown>; pinned: () => boolean}>
+  | Promise<{
+      input: Record<string, unknown>;
+      pinned: () => boolean;
+      meta?: Record<string, unknown>;
+    }>
   | undefined;
 
 export function connectionTools(
@@ -675,6 +679,7 @@ function mcpTool(
         approvalScope,
         steered,
         guard?.pinned,
+        guard?.meta,
       );
     },
   };
@@ -820,6 +825,7 @@ export async function callTool(
   approvalScope?: string,
   steered?: () => boolean,
   pinned?: () => boolean,
+  meta?: Record<string, unknown>,
 ): Promise<ToolResult> {
   const active = conn.current?.() ?? conn;
   let client = active.client;
@@ -854,7 +860,7 @@ export async function callTool(
       throw new Error('The followed account or connection changed.');
 
     return c.callTool(
-      {name: tool, arguments: input},
+      {name: tool, arguments: input, ...(meta && {_meta: meta})},
       {
         signal,
         timeout: CALL_TIMEOUT_MS,

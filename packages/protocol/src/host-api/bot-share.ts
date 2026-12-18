@@ -50,7 +50,7 @@ function portable(bot: z.infer<typeof PortableBot>) {
   }
 
   for (const {when} of bot.triggers ?? []) {
-    if (!when.match) continue;
+    if (when.source !== 'loop' || !when.match) continue;
 
     for (const [key, values] of Object.entries(when.match)) {
       if (key === 'project' || !values.length) delete when.match[key];
@@ -63,7 +63,14 @@ function portable(bot: z.infer<typeof PortableBot>) {
 }
 
 export function exportBotShare(bot: Bot | BotInput) {
-  const parsed = PortableBot.safeParse(bot);
+  // Never share a local account binding or private subscription arguments.
+  const parsed = PortableBot.safeParse({
+    ...bot,
+    ...(bot.triggers && {
+      triggers: bot.triggers.filter(t => t.when.source === 'loop'),
+    }),
+  });
+
   if (!parsed.success) return null;
 
   return {
@@ -173,7 +180,11 @@ export function parseBotShare(text: string): ParseResult {
     return {ok: false, error: `${label}: ${issue.message}`};
   }
 
-  if (parsed.data.triggers?.some(t => t.when.match?.project?.length)) {
+  if (
+    parsed.data.triggers?.some(
+      t => t.when.source === 'loop' && t.when.match?.project?.length,
+    )
+  ) {
     warnings.push(
       'Removed local project filters. Review which projects each trigger should run on.',
     );

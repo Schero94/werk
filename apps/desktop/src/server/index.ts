@@ -233,8 +233,10 @@ function onPush(name: string, payload: unknown): void {
       tell('startError', message);
       setImmediate(() => process.exit(1));
     });
-  else if (name === 'resume') host?.context.follows?.resume();
-  else if (name === 'windowFocus') {
+  else if (name === 'resume') {
+    host?.context.follows?.resume();
+    host?.context.botEvents?.resume();
+  } else if (name === 'windowFocus') {
     focused = payload as boolean;
     host?.context.windowFocus(focused);
   } else if (name === 'notificationClicked')

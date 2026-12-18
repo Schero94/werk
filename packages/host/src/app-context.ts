@@ -33,6 +33,7 @@ import {noopTelemetry, type TelemetryClient} from '@n8n-loop/telemetry';
 
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
+import type {BotEvents} from './bots/bot-events';
 import {botGate} from './bots/bot-gate';
 import {isOpenRequest} from './bots/bot-handoff';
 import type {Bots} from './bots/bots';
@@ -161,6 +162,7 @@ export class AppContext {
   /** Managed MCP service for desktop/host config mutations; absent when `env.mcp` overrides MCP. */
   readonly mcpService?: McpService;
   follows?: ThreadFollows;
+  botEvents?: BotEvents;
   /** The folders the open file tree shows, watched for changes. */
   readonly fileWatch: FileWatch;
   /** The checkout Source Control shows, watched so it refreshes when anything git status shows changes. */
@@ -443,7 +445,10 @@ export class AppContext {
         if (
           bots.some(b =>
             b.triggers?.some(
-              t => t.enabled && t.when.event === 'git.committed',
+              t =>
+                t.enabled &&
+                t.when.source === 'loop' &&
+                t.when.event === 'git.committed',
             ),
           )
         )
@@ -543,6 +548,7 @@ export class AppContext {
         onChange: () => {
           push('mcpChanged', null);
           this.follows?.sync();
+          this.botEvents?.sync();
         },
       });
 
@@ -625,8 +631,10 @@ export class AppContext {
         const list = [autoGate(this, projectId, threadId)];
 
         const owner = () => botForThread(this, projectId, threadId);
-        if (owner()) list.push(botGate(this, owner));
-        else if (this.follows) list.push(this.follows.replyGate(threadId));
+        if (owner()) {
+          list.push(botGate(this, owner));
+          if (this.botEvents) list.push(this.botEvents.guard(threadId));
+        } else if (this.follows) list.push(this.follows.replyGate(threadId));
 
         return list;
       },
@@ -640,8 +648,11 @@ export class AppContext {
       onEvent: event => {
         push('event', event);
         this.queue.onEvent(event);
-        if (this.follows && event.type === 'turn.finished')
-          setImmediate(() => this.follows?.idle(event.sessionId));
+        if (event.type === 'turn.finished')
+          setImmediate(() => {
+            this.follows?.idle(event.sessionId);
+            this.botEvents?.idle(event.sessionId);
+          });
       },
       onThreadEvent: (threadId, event) => {
         // A reviewer's work is followed by its review, and isn't the user's to remember.
@@ -1003,6 +1014,7 @@ export class AppContext {
         this.threads.liveSession(threadId)?.unsteer(index) ?? false,
       cancel: threadId => void this.threads.liveSession(threadId)?.cancel(),
       onChanged: (threadId, queued, botQueue) => {
+        if (!queued.length) setImmediate(() => this.botEvents?.idle(threadId));
         push('queueChanged', {
           threadId,
           queued,
@@ -1081,7 +1093,13 @@ export class AppContext {
     ) {
       const {ThreadFollows} = await import('./threads/thread-follows');
       ctx.follows = await ThreadFollows.open(ctx, ctx.mcpService);
-      store.onThreadAccessChanged = () => ctx.follows?.sync();
+      const {BotEvents} = await import('./bots/bot-events');
+      ctx.botEvents = await BotEvents.open(ctx, ctx.mcpService);
+
+      store.onThreadAccessChanged = () => {
+        ctx.follows?.sync();
+        ctx.botEvents?.sync();
+      };
     }
 
     ctx.threadRoutines.start();
@@ -1131,6 +1149,7 @@ export class AppContext {
   async startTurn(
     threadId: string,
     {text, attachments, intent, edited, firstTurn}: OutgoingMessage,
+    canStart?: () => boolean,
   ): Promise<void> {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
@@ -1153,6 +1172,9 @@ export class AppContext {
       await this.ensureCatalogForModel(this.store.thread(threadId)?.modelId);
       session = await this.threads.session(threadId);
       if (session.running) throw new Error('The agent is still working.');
+
+      if (canStart && !canStart())
+        throw new Error('This delivery is no longer ready.');
 
       // Picking an archived thread back up brings it back.
       if (this.store.thread(threadId)?.archivedAt) {
@@ -1355,6 +1377,7 @@ export class AppContext {
     await this.store.refreshAsync();
     if (await this.settings.refresh()) this.threads.invalidateAll();
     this.follows?.sync();
+    this.botEvents?.sync();
   }
 
   private get catalogFile(): string {
@@ -1470,6 +1493,7 @@ export class AppContext {
 
   broadcastSettings(): void {
     this.follows?.sync();
+    this.botEvents?.sync();
     this.events.push('settingsChanged', this.settings.toPublic(this.catalog));
   }
 

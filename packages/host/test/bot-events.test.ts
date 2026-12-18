@@ -1,0 +1,457 @@
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test, type TestContext} from 'node:test';
+import {setTimeout as wait} from 'node:timers/promises';
+
+import {eventsFixture} from '@n8n-loop/mcp/test/events-fixture';
+import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import type {McpTriggerWhen} from '@n8n-loop/protocol/host-api/triggers';
+import {LocalSandbox} from '@n8n-loop/sandbox';
+import {MockLanguageModelV4} from 'ai/test';
+
+import {createHost, type Host} from '../src/index.ts';
+import {testEnv} from './host-env.ts';
+
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 7000;
+
+  while (!check()) {
+    assert.ok(Date.now() < deadline, 'Timed out: ' + check);
+    await wait(15);
+  }
+}
+
+const book = {branch: 'north', title: 'The Tempest', shelf: 'A'};
+const read = 'list_conveyor_questions';
+const write = 'answer_conveyor_question';
+const question = {runId: 1, jobId: 1, askId: 42, question: 'What next?'};
+const yesterday = new Date(Date.now() - 86_400_000).toISOString();
+
+async function setup(t: TestContext) {
+  const fx = await eventsFixture();
+  const dir = mkdtempSync(join(tmpdir(), 'bot-events-'));
+  const file = join(dir, 'mcp/bot-events.json');
+  mkdirSync(join(dir, 'mcp'));
+  const config = {url: fx.url, headers: {Authorization: 'Bearer fixture-A'}};
+  writeFileSync(
+    join(dir, 'mcp/servers.json'),
+    JSON.stringify({mcpServers: {example: config}}),
+  );
+
+  let host: Host;
+  const calls: {toolName: string; input: object}[] = [];
+  const model = new MockLanguageModelV4({
+    doStream: async () => {
+      const call = calls.shift();
+
+      return {
+        stream: new ReadableStream({
+          start(c) {
+            if (call)
+              c.enqueue({
+                type: 'tool-call',
+                toolName: call.toolName,
+                toolCallId: 'c' + model.doStreamCalls.length,
+                input: JSON.stringify(call.input),
+              });
+            else {
+              c.enqueue({type: 'text-start', id: 't'});
+              c.enqueue({type: 'text-delta', id: 't', delta: 'Done'});
+              c.enqueue({type: 'text-end', id: 't'});
+            }
+
+            c.enqueue({
+              type: 'finish',
+              usage: {
+                inputTokens: {
+                  total: 1,
+                  noCache: 1,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: {total: 1, text: 1, reasoning: 0},
+              },
+              finishReason: {
+                unified: call ? 'tool-calls' : 'stop',
+                raw: 'test',
+              },
+            });
+
+            c.close();
+          },
+        }),
+      };
+    },
+  });
+
+  const boot = async () => {
+    host = await createHost({
+      env: {...testEnv(dir), mcpEvents: true},
+      loadCatalog: false,
+    });
+
+    host.context.runtime = () =>
+      ({
+        model,
+        sandbox: new LocalSandbox({root: dir, isolation: 'none'}),
+        inputs: {image: true, pdf: false},
+        label: 'fake',
+      }) as never;
+
+    return host.context;
+  };
+
+  t.after(async () => {
+    await host.dispose();
+    await fx.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  const ctx = await boot();
+  await ctx.mcpService!.connections(['example']);
+  const event = (await host!.handlers.listBotEvents()).find(
+    e => e.event === 'library.returns',
+  );
+
+  assert.ok(event);
+  const when: McpTriggerWhen = {
+    source: 'mcp',
+    name: event.name,
+    account: event.account,
+    event: event.event,
+    arguments: {branch: 'north'},
+  };
+
+  const input = (binding = when): BotInput => ({
+    name: 'Shelf',
+    job: 'Watch returns',
+    mcpServers: ['example'],
+    policy: 'ask',
+    routines: [],
+    triggers: [{when: binding, enabled: true, prompt: 'Summarize the item.'}],
+  });
+
+  const approve = async (id: string) => {
+    await until(() => host.context.threads.status(id) === 'waiting');
+    const request = host.context.threads
+      .cachedEvents(id)
+      .findLast(e => e.type === 'approval.request');
+
+    assert.ok(request);
+    await host.context.threads.liveSession(id)!.handle({
+      type: 'approval.respond',
+      requestId: request.requestId,
+      decision: 'approve',
+    });
+
+    return request.action;
+  };
+
+  const inbox = () =>
+    existsSync(file)
+      ? Object.values(
+          JSON.parse(readFileSync(file, 'utf8')) as Record<
+            string,
+            {
+              cursor: string;
+              pending: unknown[];
+              fired: number;
+              coverage?: string;
+            }
+          >,
+        )[0]
+      : undefined;
+
+  return {
+    fx,
+    file,
+    calls,
+    model,
+    ctx,
+    when,
+    input,
+    boot,
+    approve,
+    inbox,
+    get host() {
+      return host;
+    },
+  };
+}
+
+test('approved app trigger survives a full queue, offline replay and a crash after turn handoff', async t => {
+  const s = await setup(t);
+  const {ctx, fx, model, inbox} = s;
+  await assert.rejects(
+    async () =>
+      s.host.handlers.saveBot(null, s.input({...s.when, arguments: {}})),
+    /schema/,
+  );
+
+  const project = ctx.store.createProject({
+    name: 'demo',
+    sources: [{kind: 'folder', path: ctx.env.dataDir}],
+  });
+
+  const chat = ctx.store.createThread(project.id, 'Teach Shelf');
+  const {name, job, triggers} = s.input();
+  s.calls.push({
+    toolName: 'loop_bots',
+    input: {action: 'create', name, job, apps: ['example'], triggers},
+  });
+
+  const session = await ctx.threads.session(chat.id);
+  const turn = session.run('Create Shelf with an app trigger');
+  assert.equal((await s.approve(chat.id)).kind, 'app');
+  await turn;
+  ctx.threads.invalidate(chat.id);
+  const bot = ctx.bots.all()[0]!;
+  assert.ok(bot);
+  const id = bot.threadId;
+  for (let i = 0; i < 5; i++)
+    ctx.queue.add(
+      id,
+      {
+        text: 'held',
+        attachments: [],
+        intent: {
+          kind: 'trigger',
+          triggerId: 'busy',
+          event: 'thread.finished',
+          summary: 'busy',
+        },
+      },
+      {hold: true},
+    );
+  await until(() => !!inbox()?.cursor);
+  fx.emit(book, 'a');
+  fx.emit(book, 'a');
+  await until(() => inbox()?.pending.length === 1);
+  await wait(70);
+  assert.equal(ctx.queue.list(id).length, 5);
+  const cursor = inbox()!.cursor;
+  await s.host.dispose();
+  fx.emit({...book, since: yesterday}, 'a');
+  fx.emit({...book, shelf: 'B', title: 'Twelfth Night', since: yesterday}, 'b');
+  const resumed = await s.boot();
+  await until(() => inbox()?.fired === 2);
+  assert.equal(fx.cursors.at(-1), cursor);
+  const starts = (await resumed.store.peekEvents(id)).filter(
+    e => e.type === 'turn.started',
+  );
+
+  assert.equal(starts.length, 2);
+  assert.ok(
+    starts.every(e => e.intent?.kind === 'trigger' && e.intent.deliveryId),
+  );
+
+  assert.match(
+    JSON.stringify(model.doStreamCalls.at(-1)?.prompt),
+    /Twelfth Night/,
+  );
+
+  await s.host.dispose();
+  // Simulate a crash leaving the second handoff in the inbox even though its turn is already durable.
+  const rows = JSON.parse(readFileSync(s.file, 'utf8'));
+  const row = rows[bot.triggers![0]!.id];
+  const last = starts.at(-1)!.intent;
+  assert.ok(last?.kind === 'trigger');
+  row.pending = [
+    {
+      at: Date.now(),
+      timestamp: yesterday,
+      id: last.deliveryId,
+      data: '{}',
+      replay: true,
+    },
+  ];
+
+  row.batch = 1;
+  row.fired = 1;
+  writeFileSync(s.file, JSON.stringify(rows));
+  const again = await s.boot();
+  await until(() => inbox()?.fired === 2);
+  assert.equal(
+    (await again.store.peekEvents(id)).filter(e => e.type === 'turn.started')
+      .length,
+    2,
+  );
+});
+
+test('a live event can use a write only after approval; self-origin events do not trigger another turn', async t => {
+  const s = await setup(t);
+  const {fx, inbox, ctx} = s;
+  const input = s.input({
+    ...s.when,
+    event: 'conveyor.run',
+    arguments: {runId: 1},
+  });
+
+  const bot = await s.host.handlers.saveBot(null, input);
+  await until(() => !!inbox()?.cursor);
+  fx.questions.push(question);
+  s.calls.push({
+    toolName: 'call_tool',
+    input: {
+      namespace: 'example',
+      tool: write,
+      arguments: {askId: 42, reply: 'Yes'},
+    },
+  });
+
+  fx.emit({...question, kind: 'question', originBotId: bot.id}, 'echo');
+  fx.emit({...question, kind: 'question'}, 'live');
+  await until(() => ctx.threads.status(bot.threadId) === 'waiting');
+  assert.equal(fx.calls.length, 0);
+  assert.equal((await s.approve(bot.threadId)).kind, 'mcp');
+  await until(() => inbox()?.fired === 1 && !inbox()?.pending.length);
+  assert.deepEqual(
+    fx.calls.map(c => c.name),
+    [write],
+  );
+});
+
+test('gather survives restart and a denied snapshot never runs, even on a gap', async t => {
+  const s = await setup(t);
+  const {fx, inbox} = s;
+  const input = s.input({
+    ...s.when,
+    recovery: {key: 'title', snapshot: {tool: read, rows: 'items'}},
+  });
+
+  input.triggers![0]!.gather = 1;
+  input.access = {example: 'auto'};
+  input.rules = [
+    {decision: 'deny', match: {kind: 'mcp', server: 'example', tool: read}},
+  ];
+
+  await s.host.handlers.saveBot(null, input);
+  await until(() => !!inbox()?.cursor);
+  fx.emit(book, 'a');
+  fx.emit({...book, title: 'Hamlet'}, 'b');
+  await until(() => inbox()?.pending.length === 2);
+  assert.equal(s.model.doStreamCalls.length, 0);
+  await s.host.dispose();
+  fx.gap();
+  const rows = JSON.parse(readFileSync(s.file, 'utf8'));
+  for (const item of rows[Object.keys(rows)[0]!].pending) item.at -= 86_400_000;
+  writeFileSync(s.file, JSON.stringify(rows));
+  // Even an auto-granted action requested by the model is blocked on an unverified replay.
+  s.calls.push({
+    toolName: 'call_tool',
+    input: {
+      namespace: 'example',
+      tool: write,
+      arguments: {askId: 42, reply: 'Yes'},
+    },
+  });
+
+  await s.boot();
+  await until(() => inbox()?.fired === 1);
+  assert.equal(s.calls.length, 0);
+  assert.match(inbox()!.coverage!, /Incomplete/);
+  assert.equal(fx.calls.length, 0);
+  const prompt = JSON.stringify(s.model.doStreamCalls[0]?.prompt);
+  assert.match(prompt, /Hamlet/);
+  assert.match(prompt, /The Tempest/);
+  assert.equal(inbox()?.pending.length, 0);
+});
+
+test('expired cursor without a read reports missed coverage, resumes live and stops on disable', async t => {
+  const s = await setup(t);
+  const {fx, inbox} = s;
+  const input = s.input();
+  const bot = await s.host.handlers.saveBot(null, input);
+  await until(() => !!inbox()?.cursor);
+  await s.host.dispose();
+  fx.gap();
+  await s.boot();
+  await until(() => !!inbox()?.coverage);
+  assert.match(
+    (await s.host.handlers.listBots()).bots[0]!.triggers![0]!.health!,
+    /Incomplete coverage/,
+  );
+
+  fx.emit(book, 'live');
+  await until(() => inbox()?.fired === 1);
+  await s.host.handlers.saveBot(bot.id, {
+    ...input,
+    triggers: [{...bot.triggers![0]!, enabled: false}],
+  });
+
+  await until(() => !inbox());
+  fx.emit(book, 'disabled');
+  await wait(100);
+  assert.equal(s.model.doStreamCalls.length, 1);
+});
+
+test('permitted gap recovery checks relevance again after write approval; account change stops delivery', async t => {
+  const s = await setup(t);
+  const {fx, inbox} = s;
+  const input = s.input({
+    ...s.when,
+    event: 'conveyor.run',
+    arguments: {runId: 1},
+    recovery: {
+      key: 'askId',
+      snapshot: {rows: 'items', tool: read, where: {runId: 1}},
+    },
+  });
+
+  const bot = await s.host.handlers.saveBot(null, input);
+  await until(() => !!inbox()?.cursor);
+  await s.host.dispose();
+  fx.gap();
+  fx.questions.push(question);
+  s.calls.push({
+    toolName: 'call_tool',
+    input: {
+      namespace: 'example',
+      tool: write,
+      arguments: {askId: 42, reply: 'Yes'},
+    },
+  });
+
+  const ctx = await s.boot();
+  const id = bot.threadId;
+  await until(() => ctx.threads.status(id) === 'waiting');
+  assert.match(inbox()!.coverage!, /checked current/);
+  assert.ok(fx.calls.length && fx.calls.every(c => c.name === read));
+  fx.questions.length = 0;
+  assert.equal((await s.approve(id)).kind, 'mcp');
+  await until(() => inbox()?.fired === 1);
+  assert.ok(!fx.calls.some(c => c.name === write));
+  const before = fx.calls.length;
+  fx.emit(
+    {...question, askId: 43, kind: 'question', since: yesterday},
+    'resolved',
+  );
+
+  await until(() => fx.calls.length > before && !inbox()?.pending.length);
+  assert.equal(inbox()?.fired, 1);
+  await ctx.mcpService!.handle({
+    type: 'mcp.save',
+    name: 'example',
+    config: {url: fx.url, headers: {Authorization: 'Bearer fixture-B'}},
+  });
+
+  ctx.botEvents!.resume();
+  fx.questions.push(question);
+  fx.emit({...question, kind: 'question'}, 'new-account');
+  await wait(100);
+  assert.match(
+    (await s.host.handlers.listBots()).bots[0]!.triggers![0]!.health!,
+    /Paused/,
+  );
+
+  assert.equal(inbox()?.fired, 1);
+});

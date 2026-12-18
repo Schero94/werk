@@ -153,6 +153,7 @@ import {
   type TodosSnapshot,
   TodoUpdateInput,
 } from './todos.ts';
+import type {BotAppEvent} from './triggers.ts';
 import type {
   AccountStatus,
   AgentStaging,
@@ -431,6 +432,7 @@ export const invokes = {
   markThreadsRead: returns()(z.tuple([z.array(Id).max(10_000), z.boolean()])),
   /** Every bot. */
   listBots: returns<BotsView>()(none),
+  listBotEvents: returns<BotAppEvent[]>()(none),
   /** Makes a bot (null id), with a folder and a conversation of its own, or changes one. */
   saveBot: returns<Bot>()(z.tuple([Id.nullable(), BotInput])),
   /** Deletes a bot, its folder and its conversation. */

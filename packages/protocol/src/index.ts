@@ -293,6 +293,8 @@ export const MessageIntent = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('trigger'),
     triggerId: z.string().max(200),
+    /** Durable inbox receipt: only a matching persisted turn acknowledges this delivery. */
+    deliveryId: z.string().max(200).optional(),
     event: z.string().max(200),
     summary: z.string().max(500),
   }),

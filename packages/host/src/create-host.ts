@@ -280,6 +280,7 @@ export async function createHost({
         await bounded(
           Promise.allSettled([
             context.follows?.close(),
+            context.botEvents?.close(),
             context.threads.shutdown(),
             context.releaseAllTurnLeases(),
           ]),

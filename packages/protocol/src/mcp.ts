@@ -32,6 +32,28 @@ const equals = z.record(
   z.union([z.string(), z.number(), z.boolean(), z.null()]),
 );
 
+export const McpSnapshot = z.strictObject({
+  tool: field,
+  arguments: z.record(z.string(), z.unknown()).optional(),
+  onMissingDetail: z
+    .boolean()
+    .optional()
+    .describe(
+      'Also read on a push missing detail. Requires a matching event key. Set snapshot.key if the row field differs.',
+    ),
+  rows: field.describe('Array field of the structured result.'),
+  where: equals
+    .optional()
+    .describe('Exact row fields to match, including the followed subject.'),
+  key: field
+    .optional()
+    .describe('Row identity field if different from the event key.'),
+  page: z
+    .strictObject({next: field, before: field})
+    .optional()
+    .describe('Next cursor result field and corresponding request field.'),
+});
+
 /** A user-approved projection, never supplied by an occurrence. Only flat fields and literal equality. */
 const noticeRule = z.strictObject({
   when: equals.optional().describe('Exact payload fields to match.'),
@@ -54,29 +76,7 @@ const noticeRule = z.strictObject({
     .describe(
       'Stable identity field shared with snapshot rows, or $timestamp for the occurrence timestamp.',
     ),
-  snapshot: z
-    .strictObject({
-      tool: field,
-      arguments: z.record(z.string(), z.unknown()).optional(),
-      onMissingDetail: z
-        .boolean()
-        .optional()
-        .describe(
-          'Also read on a push missing detail. Requires a matching event key. Set snapshot.key if the row field differs.',
-        ),
-      rows: field.describe('Array field of the structured result.'),
-      where: equals
-        .optional()
-        .describe('Exact row fields to match, including the followed subject.'),
-      key: field
-        .optional()
-        .describe('Row identity field if different from the event key.'),
-      page: z
-        .strictObject({next: field, before: field})
-        .optional()
-        .describe('Next cursor result field and corresponding request field.'),
-    })
-    .optional(),
+  snapshot: McpSnapshot.optional(),
   response: z
     .strictObject({
       tool: field,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {AppProposal, CoreEvent} from '@n8n-loop/protocol';
+import {AppProposal, type CoreEvent} from '@n8n-loop/protocol';
 import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
 
 import {
@@ -33,7 +33,12 @@ function bot(
   } as StoredBot;
 }
 
-function world(self?: StoredBot, intent?: object, now?: () => number) {
+function world(
+  self?: StoredBot,
+  intent?: object,
+  now?: () => number,
+  appEvents?: BotSettingsDeps['appEvents'],
+) {
   const saved: {id: string | null; input: BotInput}[] = [];
   const rebuilt: string[] = [];
   const bots = self ? [self, bot('b', 'Scout')] : [bot('b', 'Scout')];
@@ -60,6 +65,7 @@ function world(self?: StoredBot, intent?: object, now?: () => number) {
       });
     },
     apps: () => ['slack', 'linear'],
+    appEvents,
     knownModel: id => id === 'fast',
     rebuild: id => rebuilt.push(id),
     projects: () => [{id: 'p1', name: 'rokura'}],
@@ -80,7 +86,7 @@ function world(self?: StoredBot, intent?: object, now?: () => number) {
       error?: string;
     }>;
 
-  return {saved, rebuilt, approval, run};
+  return {saved, rebuilt, approval, run, spec: tool.spec};
 }
 
 const MAKE = {
@@ -455,6 +461,183 @@ test('a bot can mute and unmute its own notifications', async () => {
   ]);
 
   assert.equal(unmuted.action.proposal.input.muted, undefined);
+});
+
+const appEvent = {
+  name: 'linear',
+  account: 'a'.repeat(64),
+  event: 'board.issue.updated',
+  inputSchema: {type: 'object', properties: {team: {type: 'string'}}},
+  description: 'A task changed',
+};
+
+const appTrigger = {
+  when: {
+    source: 'mcp' as const,
+    name: appEvent.name,
+    account: appEvent.account,
+    event: appEvent.event,
+    arguments: {team: 'project-a'},
+    recovery: {
+      key: 'issue.id',
+      snapshot: {
+        tool: 'list_issues',
+        arguments: {limit: 10},
+        rows: 'items',
+        key: 'id',
+        where: {archived: false},
+        page: {next: 'cursor', before: 'before'},
+      },
+    },
+  },
+  prompt: 'Review this issue.',
+  enabled: true,
+  gather: 10,
+};
+
+const existing = {id: 't1', ...appTrigger};
+const stored = {
+  ...existing,
+  lastFiredAt: null,
+  fired: 0,
+  health: 'Disconnected',
+};
+
+test('events discovers live app schemas without approval, scoped to the current bot', async () => {
+  const events = [
+    appEvent,
+    {...appEvent, name: 'slack', account: 'b'.repeat(64)},
+  ];
+
+  const me = bot('a', 'Helper', {mcpServers: ['linear'], triggers: [stored]});
+  const w = world(me, undefined, undefined, async () => events);
+  const request = {action: 'events'};
+  assert.match(w.spec.description, /action events/);
+  assert.ok(w.spec.parse(request).ok);
+  assert.equal(await w.approval(request), null);
+  assert.deepEqual(JSON.parse((await w.run(request)).output!), [appEvent]);
+  assert.match((await w.run({action: 'show'})).output!, /Disconnected/);
+  me.mcpServers = [];
+  assert.deepEqual(JSON.parse((await w.run(request)).output!), []);
+  assert.doesNotMatch(
+    (await w.run({action: 'show'})).output!,
+    /project-a|board.issue.updated/,
+  );
+
+  const regular = world(undefined, undefined, undefined, async () => events);
+  assert.deepEqual(JSON.parse((await regular.run(request)).output!), events);
+  assert.equal(w.saved.length, 0);
+});
+
+test('MCP subscriptions on create and update need one-time approval with all arguments and recovery details', async () => {
+  const w = world(bot('a', 'Helper', {mcpServers: ['linear'], policy: 'yolo'}));
+  const when = {
+    ...appTrigger.when,
+    arguments: {team: 'a'.repeat(2100), labels: ['priority', 'review']},
+  };
+
+  const triggers = [{...appTrigger, when}];
+
+  for (const request of [
+    {...MAKE, apps: ['linear'], triggers},
+    {action: 'update', triggers},
+  ]) {
+    assert.ok(w.spec.parse(request).ok);
+    const gate = await w.approval(request);
+    assert.ok(
+      gate?.action.kind === 'app' && gate.action.proposal.domain === 'bot',
+    );
+
+    assert.equal(gate.decision, 'ask');
+    assert.equal(gate.noRemember, true);
+    const proposal = gate.action.proposal;
+    assert.equal(proposal.sensitive, true);
+    assert.ok(AppProposal.safeParse(proposal).success);
+    const text = proposal.changes
+      .filter(c => c.label.startsWith('Triggers'))
+      .map(c => c.after)
+      .join('');
+
+    assert.deepEqual(JSON.parse(text), triggers[0]);
+    await assert.rejects(w.run(request), /approval/);
+    const saved = await w.run(request, proposal);
+    assert.ok(saved.ok, saved.output);
+    assert.deepEqual(w.saved.at(-1)?.input.triggers, triggers);
+  }
+
+  await assert.rejects(w.approval({...MAKE, triggers}), /trigger app/);
+});
+
+test('MCP changes cannot hide behind a short label, a safe edit or removal under auto', async () => {
+  const w = world(
+    bot('a', 'Helper', {
+      mcpServers: ['linear'],
+      triggers: [stored],
+      policy: 'auto',
+    }),
+  );
+
+  const {when} = existing;
+
+  for (const triggers of [
+    [],
+    [{...existing, enabled: false}],
+    [{...existing, id: 't2'}],
+    [{...existing, when: {...when, account: 'a'.repeat(63) + 'b'}}],
+    [{...existing, when: {...when, arguments: {team: 'project-b'}}}],
+    [
+      {
+        ...existing,
+        when: {...when, recovery: {...when.recovery, key: 'issue.url'}},
+      },
+    ],
+  ]) {
+    const request = {action: 'update', job: 'Updated job.', triggers};
+    const gate = await w.approval(request);
+    assert.ok(
+      gate?.action.kind === 'app' && gate.action.proposal.domain === 'bot',
+    );
+
+    assert.equal(gate.decision, 'ask');
+    const proposal = gate.action.proposal;
+    const change = proposal.changes.find(c => c.label === 'Triggers');
+    assert.deepEqual(JSON.parse(change!.before!), existing);
+    if (triggers.length)
+      assert.deepEqual(JSON.parse(change!.after), triggers[0]);
+    else assert.equal(change!.after, 'None');
+    const saved = await w.run(request, proposal);
+    assert.ok(saved.ok, saved.output);
+    assert.deepEqual(w.saved.at(-1)?.input.triggers, triggers);
+  }
+});
+
+test('an unrelated stale approval cannot restore app subscriptions; Loop-only edits retain normal policy', async () => {
+  const me = bot('a', 'Helper', {
+    mcpServers: ['linear'],
+    triggers: [stored],
+    policy: 'auto',
+  });
+
+  const w = world(me);
+  const request = {action: 'update', job: 'Updated job.'};
+  const gate = await w.approval(request);
+  assert.ok(
+    gate?.action.kind === 'app' && gate.action.proposal.domain === 'bot',
+  );
+
+  assert.equal(gate.decision, 'allow');
+  me.triggers = [];
+  assert.equal((await w.run(request, gate.action.proposal)).ok, false);
+  assert.equal(w.saved.length, 0);
+  const loop = {
+    when: {source: 'loop', event: 'thread.created'},
+    prompt: 'Report.',
+  };
+
+  assert.equal(
+    (await w.approval({action: 'update', triggers: [loop]}))?.decision,
+    'allow',
+  );
 });
 
 test('loop_bots supports one-off routines by date/time or inMinutes and rejects past times', async () => {
