@@ -412,6 +412,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
         return;
       }
 
+      const completesRun = step.kind === 'run' && run.keys !== '';
       endRun();
 
       if (step.kind === 'none') {
@@ -429,6 +430,15 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
         // The composer follows edits through its input events, which this sends as a key press would.
         for (let i = 0; i < step.untype.length; i += 1)
           document.execCommand('delete');
+
+        if (step.command === 'mode.normal') {
+          toNormal();
+
+          return;
+        }
+      } else if (completesRun) {
+        // The last key of a run that was taken as it came (`C-q a b`) is never typed, whatever the command does.
+        take(e);
 
         if (step.command === 'mode.normal') {
           toNormal();
