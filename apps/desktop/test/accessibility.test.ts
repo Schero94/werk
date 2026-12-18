@@ -17,6 +17,7 @@ import {
   DEFAULT_PHRASES,
   getPhrases,
   setPhrases,
+  resetPhrases,
 } from '../src/renderer/src/lib/working-words.ts';
 
 const values = new Map<string, string>();
@@ -154,6 +155,38 @@ test('Custom phrases fall back to defaults and persist', () => {
   assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
   setPhrases(['']);
   assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
+});
+
+test('Custom phrases are stable until changed, reset to defaults', () => {
+  setPhrases(['A', 'B']);
+  assert.equal(getPhrases(), getPhrases());
+  const first = getPhrases();
+  setPhrases(['A', 'B', 'C']);
+  assert.notEqual(getPhrases(), first);
+  assert.deepEqual(getPhrases(), ['A', 'B', 'C']);
+  assert.equal(
+    JSON.parse(values.get('rokura:working-words-list') ?? '[]').length,
+    3,
+  );
+
+  resetPhrases();
+  assert.equal(values.has('rokura:working-words-list'), false);
+  assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
+});
+
+test('Custom phrases ignore non-string entries and survive blocked storage', t => {
+  const key = 'rokura:working-words-list';
+  values.set(key, JSON.stringify(['Keep', 3, null, '  ', ' Me ']));
+  assert.deepEqual(getPhrases(), ['Keep', 'Me']);
+  values.set(key, '{"not":"a list"}');
+  assert.deepEqual(getPhrases(), DEFAULT_PHRASES);
+  values.delete(key);
+  t.mock.method(storage, 'setItem', () => {
+    throw new Error('Storage blocked');
+  });
+
+  setPhrases(['Memory only']);
+  assert.deepEqual(getPhrases(), ['Memory only']);
 });
 
 test('Increase contrast style stays after user theme styles in document head', async () => {
