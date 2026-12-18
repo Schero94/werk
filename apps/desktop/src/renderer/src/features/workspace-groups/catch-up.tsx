@@ -36,6 +36,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime, useRelativeTimeTick} from '@/lib/relative-time';
 import {viewState} from '@/lib/view-state';
 
+import {findResumeUpdate, groupQuestions} from './catch-up-rows';
 import {lastThreadKey, visitKey} from './state';
 
 interface Props {
@@ -246,7 +247,7 @@ export function CatchUp(props: Props): ReactNode {
   const caught = waiting + unread.length === 0;
   const shown = history ? updates : unread;
   const questions = groupQuestions(asks);
-  const resumeUpdate = updates.find(item => item.thread?.id === resume?.id);
+  const resumeUpdate = findResumeUpdate(updates, resume);
   const rows = resumeUpdate
     ? [...shown.filter(item => item !== resumeUpdate), resumeUpdate]
     : shown;
@@ -330,9 +331,9 @@ export function CatchUp(props: Props): ReactNode {
               )}
               {waiting > 0 && (
                 <section className="space-y-3">
-                  {questions.map(batch => (
+                  {questions.map(([key, batch]) => (
                     <QuestionPrompt
-                      key={batch[0]?.question.requestId}
+                      key={key}
                       projectId={props.projectId}
                       groupId={props.group.id}
                       asks={batch}
@@ -434,20 +435,6 @@ function visitTime(at: number) {
     ', ' +
     time
   );
-}
-
-// Only group questions with matching wording. Recipients must still be selected individually.
-function groupQuestions(asks: Ask[]) {
-  const groups = new Map<string, Ask[]>();
-
-  for (const ask of asks) {
-    const key = ask.question.prompt.trim().replace(/\s+/g, ' ').toLowerCase();
-    const batch = groups.get(key) ?? [];
-    batch.push(ask);
-    groups.set(key, batch);
-  }
-
-  return [...groups.values()];
 }
 
 function age(at: number) {
