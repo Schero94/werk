@@ -86,7 +86,7 @@ Build one preview twice from the same working tree, so no second checkout or Ele
 cd apps/desktop
 CFG=../../.n8n-loop/pages/<thread>/<name>/vite.config.mts
 pnpm exec vite build --config $CFG                       # after  -> out/
-PREVIEW_OUT=out-before PREVIEW_STRIP='/features/changes/source-control.tsx:^\s*showCounts\n' \
+PREVIEW_OUT=out-before PREVIEW_STRIP='/features/changes/source-control.tsx:^\s*showCounts=\{showLineCounts\}\n' \
   pnpm exec vite build --config $CFG                     # before -> out-before/
 ```
 
