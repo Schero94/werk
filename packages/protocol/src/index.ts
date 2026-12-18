@@ -2,6 +2,7 @@ import {z} from 'zod';
 
 import {AppProposal} from './app.ts';
 import {RecalledEntry} from './long-term-memory.ts';
+import {McpUpdateCard} from './mcp.ts';
 import {MAX_REMEMBERED_RULES, PermissionRule} from './permissions.ts';
 import {MAX_QUESTIONS, Question, QuestionAnswer} from './question.ts';
 import {
@@ -542,6 +543,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
   z.object({
     ...base,
     type: z.literal('mcp.update'),
+    card: McpUpdateCard.optional(),
     key: z.string(),
     message: z.string(),
   }),

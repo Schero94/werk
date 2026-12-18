@@ -1,3 +1,4 @@
+import {isFollowUrl} from '@n8n-loop/protocol';
 import {ChevronDownIcon} from 'lucide-react';
 import {
   Fragment,
@@ -44,6 +45,7 @@ function links(
   text: string,
   offset: number,
   renderImage?: RenderImageChip,
+  allowUrl?: (url: string) => boolean,
 ): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
@@ -63,7 +65,8 @@ function links(
     // Trailing punctuation usually ends the sentence, not the URL.
     const url = match[0].replace(/[.,;:!?)\]}]+$/, '');
     if (start > last) out.push(text.slice(last, start));
-    out.push(<LinkChip key={offset + start} url={url} />);
+    if (allowUrl && !allowUrl(url)) out.push(url);
+    else out.push(<LinkChip key={offset + start} url={url} />);
 
     last = start + url.length;
   }
@@ -71,6 +74,11 @@ function links(
   if (last < text.length) out.push(text.slice(last));
 
   return out;
+}
+
+/** Remote notices are plain text, not Markdown, mentions or attachments. */
+export function NoticeText({text}: {text: string}): ReactNode {
+  return <>{links(text, 0, undefined, isFollowUrl)}</>;
 }
 
 /** A sent user message's text bubble; long ones collapse behind a fade that is itself the "Show more" toggle. */
