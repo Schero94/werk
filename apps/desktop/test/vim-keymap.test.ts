@@ -10,9 +10,14 @@ import {
   keymapStarter,
   keymapTypes,
   keyToken,
+  type KeyRun,
+  type KeyStep,
   matchKeys,
   modeOf,
+  NO_RUN,
   neighbour,
+  readKey,
+  TYPED_RUN_MS,
   type VimContext,
   type VimKeymap,
 } from '../src/renderer/src/features/vim/keymap.ts';
@@ -59,6 +64,47 @@ function type(
   }
 
   return result;
+}
+
+const COMPOSER: VimContext[] = ['composer', 'anywhere'];
+
+/**
+ * Each key's step as `readKey` gives it, pressed one after another `gap` ms apart, in a field when `typing`. Only
+ * the last step of a run is what the run does.
+ */
+function press(
+  keys: string,
+  contexts: VimContext[],
+  {
+    typing = false,
+    gap = 50,
+    keymap = DEFAULT_KEYMAP,
+  }: {typing?: boolean; gap?: number; keymap?: VimKeymap} = {},
+): KeyStep[] {
+  let run: KeyRun = NO_RUN;
+  let now = 1000;
+
+  return keys.split(' ').map(token => {
+    now += gap;
+    const step = readKey(keymap, contexts, run, token, now, typing);
+    run = step.kind === 'pending' ? step.run : NO_RUN;
+
+    return step;
+  });
+}
+
+/** What the keys put in a field: each key let through is typed, and a run that completes takes its text back. */
+function typedOut(steps: readonly KeyStep[], keys: string): string {
+  let text = '';
+
+  keys.split(' ').forEach((token, i) => {
+    const step = steps[i];
+    if (step?.kind === 'run')
+      text = text.slice(0, text.length - step.untype.length);
+    else if (!step?.take) text += token === 'Space' ? ' ' : token;
+  });
+
+  return text;
 }
 
 test('a key press is named as bindings write it', () => {
@@ -123,8 +169,12 @@ test('letters are text while typing; only pane keys and Escape are commands', ()
   const inComposer = contextsFor(composer, 'composer');
   assert.deepEqual(inComposer, ['composer', 'anywhere']);
 
-  for (const letter of ['j', 'k', 'H', 'L', 'i', 'n', 'y', ':', 'G', 'Space'])
+  for (const letter of ['k', 'H', 'L', 'i', 'n', 'y', ':', 'G', 'Space'])
     assert.equal(type(letter, inComposer), 'none');
+
+  // Every letter is typed, `j` too, though it may start `j k`.
+  for (const letter of ['j', 'k', 'H', 'L', 'i', 'n', 'y', ':', 'G', 'Space'])
+    assert.equal(press(letter, inComposer, {typing: true})[0]?.take, false);
 
   assert.equal(type('Esc', inComposer), 'mode.normal');
   assert.equal(type('C-k', inComposer), 'pane.up');
@@ -214,6 +264,96 @@ test('a longer binding waits for its next key', () => {
   // A run that leads nowhere ends; its last key doesn't start another.
   assert.equal(type('g j', TRANSCRIPT), 'none');
   assert.equal(type('Space z', TRANSCRIPT), 'none');
+});
+
+test('j k typed quickly leaves the composer and takes the j back; slower, both are text', () => {
+  const quick = press('j k', COMPOSER, {typing: true});
+  assert.deepEqual(quick.at(-1), {
+    kind: 'run',
+    command: 'mode.normal',
+    untype: 'j',
+  });
+
+  assert.equal(typedOut(quick, 'j k'), '');
+
+  const slow = press('j k', COMPOSER, {typing: true, gap: TYPED_RUN_MS + 1});
+  assert.deepEqual(slow.at(-1), {kind: 'none', take: false});
+  assert.equal(typedOut(slow, 'j k'), 'jk');
+
+  // A `j` that ends a run may start the next one.
+  const twice = press('j j k', COMPOSER, {typing: true});
+  assert.equal(twice.at(-1)?.kind, 'run');
+  assert.equal(typedOut(twice, 'j j k'), 'j');
+
+  // `unmap` takes it away like any other binding.
+  const {keymap} = applyKeymapOps([{op: 'unmap', keys: 'j k'}]);
+  assert.equal(
+    typedOut(press('j k', COMPOSER, {typing: true, keymap}), 'j k'),
+    'jk',
+  );
+});
+
+test("a run of the user's in the composer never loses what's typed", () => {
+  const {keymap, problems} = applyKeymapOps([
+    {op: 'map', keys: 'j j', command: 'mode.normal'},
+  ]);
+
+  assert.deepEqual(problems, []);
+  const opts = {typing: true, keymap};
+
+  assert.equal(typedOut(press('j a m', COMPOSER, opts), 'j a m'), 'jam');
+  assert.equal(typedOut(press('h a j', COMPOSER, opts), 'h a j'), 'haj');
+  assert.equal(typedOut(press('a j j', COMPOSER, opts), 'a j j'), 'a');
+  assert.equal(press('j j', COMPOSER, opts).at(-1)?.kind, 'run');
+});
+
+test('a run under way never takes a key where nothing is bound, as in the palette it opened', () => {
+  const started: KeyRun = {keys: 'Space', typed: 0, at: 1000};
+  const contexts = contextsFor(dialog, null);
+
+  assert.deepEqual(
+    readKey(DEFAULT_KEYMAP, contexts, started, 'a', 1010, true),
+    {
+      kind: 'none',
+      take: false,
+    },
+  );
+
+  // In normal mode a run that leads nowhere still takes its last key, as in Vim.
+  assert.deepEqual(press('g j', TRANSCRIPT).at(-1), {kind: 'none', take: true});
+});
+
+test('keys that work while typing must start with Ctrl, or be a run of characters', () => {
+  const {keymap, problems} = applyKeymapOps([
+    {op: 'map', keys: ';', command: 'pane.left'},
+    {op: 'map', keys: 'q', command: 'mode.normal'},
+    {op: 'map', keys: 'j Enter', command: 'mode.normal'},
+    {op: 'map', keys: 'C-w h', command: 'pane.left'},
+    {op: 'map', keys: 'k j', command: 'mode.normal'},
+  ]);
+
+  assert.deepEqual(problems, [
+    "map(';', 'pane.left'): ';' is typed in text fields; start it with Ctrl, like 'C-;'",
+    "map('q', 'mode.normal'): 'q' would stop being typed in the composer; use Ctrl, or a run of characters like 'j k'",
+    "map('j Enter', 'mode.normal'): 'j Enter' would stop being typed in the composer; use Ctrl, or a run of characters like 'j k'",
+  ]);
+
+  assert.deepEqual(keymap['pane.left'].keys, ['C-h', 'C-w h']);
+  assert.deepEqual(keymap['mode.normal'].keys, ['Esc', 'j k', 'k j']);
+  // Normal mode's own keys are free to be letters.
+  assert.deepEqual(
+    applyKeymapOps([{op: 'map', keys: ';', command: 'palette.open'}]).problems,
+    [],
+  );
+
+  // The keys the app comes with keep the same rule.
+  for (const [command, binding] of Object.entries(DEFAULT_KEYMAP))
+    for (const keys of binding.keys)
+      assert.deepEqual(
+        applyKeymapOps([{op: 'map', keys, command}]).problems,
+        [],
+        keys,
+      );
 });
 
 test('the hint lists what can follow the keys typed so far', () => {

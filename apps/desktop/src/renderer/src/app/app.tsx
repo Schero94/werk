@@ -1533,6 +1533,8 @@ export function App() {
     },
     newThread: () => keys.current.newThread(),
     findFile: () => {
+      // As Cmd+P: with no project open there are no files to find, and a finder asked for now would open later.
+      if (!canQuickOpen) return;
       palette.current?.close();
       setQuickOpen(true);
     },

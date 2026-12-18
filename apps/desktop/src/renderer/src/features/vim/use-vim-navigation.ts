@@ -7,14 +7,16 @@ import {useLatest} from '@/lib/hooks';
 import {
   contextsFor,
   type Direction,
+  focusKind,
   hintsFor,
-  JK_ESCAPE_MS,
+  type KeyRun,
   keyToken,
-  matchKeys,
   modeOf,
   type NavLayout,
   type NavRegion,
   neighbour,
+  NO_RUN,
+  readKey,
   type VimCommand,
   type VimMode,
 } from './keymap';
@@ -207,13 +209,14 @@ function moveRow(to: 1 | -1 | 'first' | 'last'): boolean {
   return Boolean(next);
 }
 
-/** The character just before the caret, when nothing is selected. */
-function typedBeforeCaret(): string | null {
+/** Whether `text` is just before the caret, with nothing selected. */
+function typedBeforeCaret(text: string): boolean {
   const selection = window.getSelection();
   const node = selection?.anchorNode;
-  if (!selection?.isCollapsed || !(node instanceof Text)) return null;
+  if (!selection?.isCollapsed || !(node instanceof Text)) return false;
+  const end = selection.anchorOffset;
 
-  return node.data[selection.anchorOffset - 1] ?? null;
+  return end >= text.length && node.data.slice(end - text.length, end) === text;
 }
 
 const DIRECTIONS: Partial<Record<VimCommand, Direction>> = {
@@ -236,18 +239,18 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
   useEffect(() => {
     if (!enabled) return;
 
-    let pending = '';
-    let typedJAt = 0;
+    let run: KeyRun = NO_RUN;
     let stayNormalUntil = 0;
 
-    const setPending = (
-      keys: string,
-      contexts: Parameters<typeof hintsFor>[1],
-    ) => {
-      if (keys === pending) return;
-      pending = keys;
-      setState({pending, hints: hintsFor(keymap, contexts, keys)});
+    /** Follows a run of keys; one typed in a field isn't shown, or every `j` typed would flash the hint. */
+    const setRun = (next: KeyRun, contexts: Parameters<typeof hintsFor>[1]) => {
+      run = next;
+      const pending = next.typed > 0 ? '' : next.keys;
+      if (pending === state.pending) return;
+      setState({pending, hints: hintsFor(keymap, contexts, pending)});
     };
+
+    const endRun = () => setRun(NO_RUN, []);
 
     const syncMode = () => {
       const mode = modeOf(document.activeElement);
@@ -335,7 +338,10 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     };
 
     /** Runs a command; false when there was nothing for it to do, and the key goes on to the page. */
-    const run = (command: VimCommand, from: NavRegion | null): boolean => {
+    const runCommand = (
+      command: VimCommand,
+      from: NavRegion | null,
+    ): boolean => {
       const direction = DIRECTIONS[command];
       if (!direction) return commands[command]?.() ?? false;
       const panes = layout();
@@ -358,48 +364,62 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     };
 
     const onKey = (e: KeyboardEvent) => {
-      // A key one of the app's shortcuts took, or one an input method is still composing with.
-      if (e.defaultPrevented || e.isComposing) return;
+      // A key an input method is still composing with.
+      if (e.isComposing) return;
+
+      // A key one of the app's shortcuts took. It ends a run under way: what the shortcut opens has keys of its own.
+      if (e.defaultPrevented) {
+        endRun();
+
+        return;
+      }
+
       const token = keyToken(e);
       if (!token) return;
       const target = e.target instanceof Element ? e.target : null;
       const region = regionOf(target);
       const contexts = contextsFor(target, region);
+      const typing = focusKind(target) === 'typing';
+      const step = readKey(
+        keymap,
+        contexts,
+        run,
+        token,
+        performance.now(),
+        typing,
+      );
 
-      if (contexts[0] === 'composer') {
-        // `jk` typed quickly leaves the composer like Escape, taking back the `j` it had typed.
-        if (
-          token === 'k' &&
-          performance.now() - typedJAt < JK_ESCAPE_MS &&
-          typedBeforeCaret() === 'j'
-        ) {
-          take(e);
-          typedJAt = 0;
-          // The composer follows edits through its input events, which this sends as a key press would.
-          document.execCommand('delete');
-          toNormal();
-
-          return;
-        }
-
-        typedJAt = token === 'j' ? performance.now() : 0;
-      }
-
-      const match = matchKeys(keymap, contexts, pending, token);
-
-      if (match.kind === 'pending') {
-        take(e);
-        setPending(match.keys, contexts);
+      if (step.kind === 'pending') {
+        if (step.take) take(e);
+        setRun(step.run, contexts);
 
         return;
       }
 
-      // A run of keys that leads nowhere is dropped whole, its last key with it.
-      if (match.kind === 'none' && pending) take(e);
-      setPending('', contexts);
-      if (match.kind === 'none') return;
+      endRun();
 
-      if (match.command === 'mode.normal') {
+      if (step.kind === 'none') {
+        // A run of keys that leads nowhere is dropped whole, its last key with it.
+        if (step.take) take(e);
+
+        return;
+      }
+
+      if (step.untype) {
+        // The run's characters were typed as they came (`j` of `j k`): take them back, unless the caret has moved
+        // since, when they're the user's text and the last key is typed after them.
+        if (!typedBeforeCaret(step.untype)) return;
+        take(e);
+        // The composer follows edits through its input events, which this sends as a key press would.
+        for (let i = 0; i < step.untype.length; i += 1)
+          document.execCommand('delete');
+
+        if (step.command === 'mode.normal') {
+          toNormal();
+
+          return;
+        }
+      } else if (step.command === 'mode.normal') {
         // Escape first closes what the composer has open (the `/` list, the focus editor), which marks the key as
         // taken; only an Escape nothing wanted leaves for normal mode.
         window.setTimeout(() => {
@@ -410,10 +430,13 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
         return;
       }
 
-      if (run(match.command, region)) take(e);
+      if (runCommand(step.command, region)) take(e);
     };
 
     const onFocusIn = (e: FocusEvent) => {
+      // A run belongs where it was started.
+      endRun();
+
       if (
         performance.now() < stayNormalUntil &&
         e.target instanceof Element &&
@@ -435,7 +458,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
 
     const onPointerDown = () => {
       stayNormalUntil = 0;
-      setPending('', []);
+      endRun();
     };
 
     syncMode();
@@ -453,7 +476,8 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('focusout', syncSoon, true);
       window.removeEventListener('pointerdown', onPointerDown, true);
-      state = IDLE;
+      // Told to the indicator too, or a run under way when the keys change would stay on screen.
+      setState(IDLE);
     };
   }, [enabled, keymap, latest]);
 }

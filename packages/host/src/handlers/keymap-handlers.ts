@@ -10,7 +10,7 @@ import {
 import {stripTypeScriptTypes} from 'node:module';
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {createContext, Script} from 'node:vm';
+import {Worker} from 'node:worker_threads';
 
 import {loopHome} from '@n8n-loop/mcp';
 import type {KeymapOp, UserKeymap} from '@n8n-loop/protocol/host-api/ipc';
@@ -46,9 +46,6 @@ export function keymapDir(env: NodeJS.ProcessEnv = process.env): string {
 
 const keymapFile = (): string => join(keymapDir(), FILE);
 
-const keysOf = (value: unknown) =>
-  typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
-
 /** An error's message with the file's line, which a script's errors carry in different places. */
 function describe(err: unknown): string {
   // An error thrown inside the script is its context's Error, not this one's: read it by shape.
@@ -60,57 +57,147 @@ function describe(err: unknown): string {
   return line ? `${text} (line ${line[1]})` : text;
 }
 
+/** The context's own way to give back the calls, fixed so the file can't put another in its place. */
+const READ = '__keymapOps';
+
 /**
- * Runs a keymap file and returns what it asked for, in order. The file is TypeScript with its types taken off, run as
- * a script with `map`, `unmap` and `platform` and nothing of Node's: enough to keep a keymap from reaching for the
- * disk by accident, not a wall against a file that means harm. It's the user's own, like a shell profile.
+ * What a keymap file has to call, made inside its own context and returning how to read back what it was asked. A
+ * function of the host's would hand the file the host's `Function`, and with it `process`; these hand it only its
+ * own context's. What's read back is a string, so nothing of the context's comes out either, and it's read under the
+ * same time limit: the file can change how its calls turn into that string.
  */
-export function runKeymap(source: string): Pick<UserKeymap, 'ops' | 'error'> {
-  const ops: KeymapOp[] = [];
-
-  const add = (op: KeymapOp) => {
-    if (ops.length >= MAX_OPS)
-      throw new RangeError(`More than ${MAX_OPS} map and unmap calls`);
-
+const RUNTIME = `(() => {
+  'use strict';
+  const ops = [];
+  const stringify = JSON.stringify;
+  const keysOf = value => typeof value === 'string' ? value.trim().replace(/\\s+/g, ' ') : '';
+  const add = op => {
+    if (ops.length >= ${MAX_OPS}) throw new RangeError('More than ${MAX_OPS} map and unmap calls');
     ops.push(op);
   };
+  globalThis.map = function map(keys, command) {
+    if (!keysOf(keys) || !keysOf(command))
+      throw new TypeError("map(keys, command) takes two strings, like map('Space p', 'palette.open')");
+    add({op: 'map', keys: keysOf(keys), command: keysOf(command)});
+  };
+  globalThis.unmap = function unmap(keys, command) {
+    if (!keysOf(keys) || (command !== undefined && !keysOf(command)))
+      throw new TypeError("unmap(keys, command?) takes strings, like unmap('H')");
+    add(command === undefined ? {op: 'unmap', keys: keysOf(keys)} : {op: 'unmap', keys: keysOf(keys), command: keysOf(command)});
+  };
+  globalThis.platform = ${JSON.stringify(process.platform)};
+  Object.defineProperty(globalThis, '${READ}', {value: () => stringify(ops)});
+})()`;
 
-  const sandbox: Record<string, unknown> = Object.assign(Object.create(null), {
-    map(keys: unknown, command: unknown) {
-      if (!keysOf(keys) || !keysOf(command))
-        throw new TypeError(
-          "map(keys, command) takes two strings, like map('Space p', 'palette.open')",
-        );
+const isText = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 200;
 
-      add({op: 'map', keys: keysOf(keys), command: keysOf(command)});
-    },
-    unmap(keys: unknown, command?: unknown) {
-      if (!keysOf(keys) || (command !== undefined && !keysOf(command)))
-        throw new TypeError(
-          "unmap(keys, command?) takes strings, like unmap('H')",
-        );
+/** The calls read back from a run, checked again here: the file could have changed what reads them. */
+function opsFrom(json: unknown): KeymapOp[] {
+  const list: unknown = typeof json === 'string' ? JSON.parse(json) : null;
+  if (!Array.isArray(list) || list.length > MAX_OPS)
+    throw new TypeError('The keymap gave back something other than its calls');
 
-      add({
-        op: 'unmap',
-        keys: keysOf(keys),
-        ...(command === undefined ? {} : {command: keysOf(command)}),
-      });
-    },
-    platform: process.platform,
+  return list.map((item: unknown) => {
+    const {op, keys, command} = (item ?? {}) as Record<string, unknown>;
+    if (op === 'map' && isText(keys) && isText(command))
+      return {op, keys, command};
+    if (op === 'unmap' && isText(keys) && command === undefined)
+      return {op, keys};
+    if (op === 'unmap' && isText(keys) && isText(command))
+      return {op, keys, command};
+
+    throw new TypeError('The keymap gave back something other than its calls');
   });
+}
+
+/** How long a run may take, its thread's start included, before the thread is stopped. */
+const RUN_LIMIT_MS = 2000;
+
+/**
+ * The thread a keymap runs in. A file that loops (in a promise too, where `vm`'s own time limit doesn't reach) holds
+ * up only this thread, which is stopped, and never the host that runs every thread of the user's. Its answer is the
+ * calls as a string, or the error as two strings: nothing of the file's own objects leaves its context.
+ */
+const THREAD = `
+const {parentPort, workerData} = require('node:worker_threads');
+const {createContext, Script} = require('node:vm');
+const context = createContext(Object.create(null));
+const run = (code, filename) => new Script(code, {filename}).runInContext(context, {timeout: ${RUN_MS}});
+try {
+  run(${JSON.stringify(RUNTIME)}, 'keymap-runtime');
+  run(workerData.source, ${JSON.stringify(FILE)});
+  parentPort.postMessage({json: String(run('${READ}()', 'keymap-read'))});
+} catch (err) {
+  let message = '', stack = '';
+  try { message = String(err && err.message); stack = String(err && err.stack); } catch {}
+  parentPort.postMessage({error: {message, stack}});
+}
+`;
+
+type Run = Pick<UserKeymap, 'ops' | 'error'>;
+
+/**
+ * Runs a keymap file and returns what it asked for, in order. The file is TypeScript with its types taken off, run as
+ * a script in a context of its own, with `map`, `unmap` and `platform` and nothing of Node's or the host's: enough
+ * to keep a keymap from reaching for the disk by accident, not a wall against a file that means harm, which `node:vm`
+ * isn't. It's the user's own, like a shell profile. It runs in a thread of its own, with a little memory and a time
+ * limit, so no file, however it loops, holds up the host.
+ */
+export function runKeymap(source: string): Promise<Run> {
+  let code: string;
 
   try {
-    const script = new Script(stripTypeScriptTypes(source, {mode: 'strip'}), {
-      filename: FILE,
+    code = stripTypeScriptTypes(source, {mode: 'strip'});
+  } catch (err) {
+    return Promise.resolve({ops: [], error: describe(err)});
+  }
+
+  return new Promise<Run>(resolve => {
+    const thread = new Worker(THREAD, {
+      eval: true,
+      workerData: {source: code},
+      resourceLimits: {maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8},
     });
 
-    script.runInContext(createContext(sandbox), {timeout: RUN_MS});
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    return {ops};
-  } catch (err) {
     // A file that stops halfway changes no keys, so half a keymap is never the one in use.
-    return {ops: [], error: describe(err)};
-  }
+    const finish = (run: Run) => {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = undefined;
+      void thread.terminate();
+      resolve(run);
+    };
+
+    timer = setTimeout(
+      () =>
+        finish({
+          ops: [],
+          error: `It took longer than ${RUN_LIMIT_MS / 1000} s`,
+        }),
+      RUN_LIMIT_MS,
+    );
+
+    thread.once('message', (answer: {json?: unknown; error?: unknown}) => {
+      try {
+        finish(
+          answer.error
+            ? {ops: [], error: describe(answer.error)}
+            : {ops: opsFrom(answer.json)},
+        );
+      } catch (err) {
+        finish({ops: [], error: describe(err)});
+      }
+    });
+
+    // Out of memory, or the thread failed to start.
+    thread.once('error', err => finish({ops: [], error: describe(err)}));
+    thread.once('exit', () =>
+      finish({ops: [], error: 'It stopped before it ended'}),
+    );
+  });
 }
 
 /**
@@ -128,14 +215,16 @@ function ensureKeymap(file: string, starter: string, types: string): void {
 }
 
 /** The user's keymap as it is on disk now; no keys when there's no file. */
-export function readKeymap(path: string = keymapFile()): UserKeymap {
+export async function readKeymap(
+  path: string = keymapFile(),
+): Promise<UserKeymap> {
   if (!existsSync(path)) return {path, ops: []};
 
   try {
     if (statSync(path).size > MAX_BYTES)
       return {path, ops: [], error: `${FILE} is over ${MAX_BYTES / 1024} KB`};
 
-    return {path, ...runKeymap(readFileSync(path, 'utf8'))};
+    return {path, ...(await runKeymap(readFileSync(path, 'utf8')))};
   } catch (err) {
     return {path, ops: [], error: describe(err)};
   }

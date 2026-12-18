@@ -33,7 +33,7 @@ export interface VimBinding {
 
 /** Every command and its keys. The one place bindings are defined; the user's `keymap.ts` changes them from here. */
 export const DEFAULT_KEYMAP = {
-  'mode.normal': {keys: ['Esc'], when: 'composer', label: 'Normal mode'},
+  'mode.normal': {keys: ['Esc', 'j k'], when: 'composer', label: 'Normal mode'},
   'mode.insert': {
     keys: ['i', 'a', 'o', 'A'],
     when: 'normal',
@@ -94,8 +94,41 @@ export const DEFAULT_KEYMAP = {
 export type VimCommand = keyof typeof DEFAULT_KEYMAP;
 export type VimKeymap = Readonly<Record<VimCommand, VimBinding>>;
 
-/** How long after a `j` a `k` still leaves the composer, in ms. Slower than that they're just the two letters. */
-export const JK_ESCAPE_MS = 200;
+/**
+ * How quickly the keys of a run typed in a field (`j k` in the composer) must follow each other, in ms. Slower than
+ * that they're just the letters.
+ */
+export const TYPED_RUN_MS = 200;
+
+/** Whether a key types something in a field: a character, or a space. */
+const isTypedKey = (token: string): boolean =>
+  token.length === 1 || token === 'Space';
+
+/** What a run of keys has typed in a field, to be taken back when the run turns out to be a command. */
+const typedText = (keys: string): string =>
+  keys
+    .split(' ')
+    .filter(isTypedKey)
+    .map(token => (token === 'Space' ? ' ' : token))
+    .join('');
+
+/**
+ * Why keys can't be given to a command, or null when they can. Commands that work while typing (`anywhere`, and the
+ * composer's) would take a key that types from every field: there, a binding starts with Ctrl, or is a run of two
+ * characters or more, which are typed and taken back only when the run is complete.
+ */
+function keysProblem(keys: string, when: VimContext): string | null {
+  const tokens = keys.split(' ');
+  if (!isTypedKey(tokens[0] ?? '')) return null;
+
+  if (when === 'anywhere')
+    return `'${tokens[0]}' is typed in text fields; start it with Ctrl, like 'C-${tokens[0]}'`;
+
+  if (when === 'composer' && (tokens.length < 2 || !tokens.every(isTypedKey)))
+    return `'${keys}' would stop being typed in the composer; use Ctrl, or a run of characters like 'j k'`;
+
+  return null;
+}
 
 const isCommand = (id: string): id is VimCommand =>
   Object.hasOwn(DEFAULT_KEYMAP, id);
@@ -139,6 +172,12 @@ export function applyKeymapOps(ops: readonly KeymapOp[]): {
     }
 
     const {when} = keymap[command];
+    const problem = keysProblem(keys, when);
+
+    if (problem) {
+      problems.push(`map('${keys}', '${command}'): ${problem}`);
+      continue;
+    }
 
     for (const id of ids)
       if (id !== command && keymap[id].when === when) drop(id, keys);
@@ -205,7 +244,8 @@ export function keymapStarter(): string {
     " *   platform               'darwin', 'win32' or 'linux'",
     ' *',
     " * Keys are written as they're pressed, with a space between them: 'j', 'G', 'C-d' (Ctrl+d), 'g g', 'Space a n',",
-    " * 'Esc', 'Enter'. This is a script, run on its own: it can't import anything.",
+    " * 'Esc', 'Enter'. Commands that work while typing (pane.*, mode.normal) take keys that start with Ctrl, or a run",
+    " * of characters typed quickly, like 'j k'. This is a script, run on its own: it can't import anything.",
     ' *',
     ' * The commands, their keys as they come, and where they work. keymap.d.ts, beside this file, lists the ones of',
     " * the version of n8n Loop you're running:",
@@ -340,6 +380,71 @@ export function matchKeys(
   );
 
   return longer ? {kind: 'pending', keys: typed} : {kind: 'none'};
+}
+
+/** A run of keys under way. */
+export interface KeyRun {
+  /** The keys of a longer binding typed so far, e.g. `Space a`; empty when none is under way. */
+  readonly keys: string;
+  /** How many of them were let through into the field being typed in, to be taken back if the run completes. */
+  readonly typed: number;
+  /** When the last of them was pressed, in ms. */
+  readonly at: number;
+}
+
+export const NO_RUN: KeyRun = {keys: '', typed: 0, at: 0};
+
+export type KeyStep =
+  /** Take the key and run the command, after taking back what `untype` says the run typed. */
+  | {kind: 'run'; command: VimCommand; untype: string}
+  /** The start of a longer binding; `take` is false for a key that's typed in a field meanwhile. */
+  | {kind: 'pending'; run: KeyRun; take: boolean}
+  /** No command; `take` drops the key with the run it ended. */
+  | {kind: 'none'; take: boolean};
+
+/**
+ * What a key press does after the run in `from`, at `now`. In normal mode a run waits for its next key, and one
+ * that leads nowhere is dropped with its last key, as in Vim. In a field (`typing`) nothing typed is ever lost: a
+ * run's characters are typed as they come and taken back only when it completes, a key that ends it is typed as usual
+ * and may start a run of its own, and a run left for longer than `TYPED_RUN_MS` is just text. Where nothing is bound
+ * (a dialog, a terminal) every key is left alone, whatever was under way.
+ */
+export function readKey(
+  keymap: VimKeymap,
+  contexts: readonly VimContext[],
+  from: KeyRun,
+  token: string,
+  now: number,
+  typing: boolean,
+): KeyStep {
+  if (contexts.length === 0) return {kind: 'none', take: false};
+
+  if (from.keys && typing && from.typed > 0 && now - from.at > TYPED_RUN_MS)
+    return readKey(keymap, contexts, NO_RUN, token, now, typing);
+
+  const match = matchKeys(keymap, contexts, from.keys, token);
+
+  if (match.kind === 'pending') {
+    const typed = typing && isTypedKey(token);
+
+    return {
+      kind: 'pending',
+      run: {keys: match.keys, typed: from.typed + (typed ? 1 : 0), at: now},
+      take: !typed,
+    };
+  }
+
+  if (match.kind === 'run')
+    return {
+      kind: 'run',
+      command: match.command,
+      untype: from.typed > 0 ? typedText(from.keys) : '',
+    };
+
+  if (from.keys && typing)
+    return readKey(keymap, contexts, NO_RUN, token, now, typing);
+
+  return {kind: 'none', take: Boolean(from.keys)};
 }
 
 /** What can follow the keys in `pending`, for the hint: the keys still to press and what they do. */
