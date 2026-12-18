@@ -402,7 +402,6 @@ function synced(
   );
 }
 
-/** A branch name from the first words of a message, e.g. `fix-the-login-redirect`; null when nothing usable is left. */
 /** Each worktree's pull request by id, leaving out those whose lookup couldn't tell, so readers keep what they had. */
 function told(
   worktrees: readonly StoredWorktree[],
@@ -415,7 +414,8 @@ function told(
   );
 }
 
-function branchFromMessage(text: string): string | null {
+/** A branch name from the first words of a message, e.g. `fix-the-login-redirect`; null when nothing usable is left. */
+export function branchFromMessage(text: string): string | null {
   const words = text
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, ' ')
@@ -1240,6 +1240,8 @@ export function worktreeService(ctx: AppContext) {
     projectId: string,
     placement: Placement,
     text: string,
+    /** A name for the branch a model wrote; the first words of `text` when absent or unusable. */
+    suggestedSlug?: string | null,
   ): Promise<string | null> =>
     withGitPriority('high', () =>
       exclusive(
@@ -1258,7 +1260,9 @@ export function worktreeService(ctx: AppContext) {
             wt.fetchDefaultBranches(roots, m.g),
           ).catch(() => {});
 
-          const slug = branchFromMessage(text);
+          const slug =
+            (suggestedSlug ? branchFromMessage(suggestedSlug) : null) ??
+            branchFromMessage(text);
           let branch = slug ? `werk/${slug}` : `werk/${id.slice(0, 8)}`;
 
           if (slug) {

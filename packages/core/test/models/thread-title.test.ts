@@ -4,6 +4,7 @@ import {test} from 'node:test';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {
+  cleanBranchSlug,
   configFromCatalog,
   configFromCustom,
   DEFAULT_SMALL_MODELS,
@@ -265,4 +266,20 @@ test('extractThreadTopics validates turn indices, fills missing turn 0, and dedu
     {turnIndex: 3, label: 'Staging endpoint retry backoff'},
     {turnIndex: 6, label: 'Q4 eval dashboard latency'},
   ]);
+});
+
+test('cleanBranchSlug keeps a-z, 0-9 and single hyphens, within 40 characters', () => {
+  assert.equal(
+    cleanBranchSlug('Fix Login_Redirect  loop!'),
+    'fix-login-redirect-loop',
+  );
+
+  assert.equal(cleanBranchSlug('--add//dark-mode--'), 'add-dark-mode');
+  assert.equal(cleanBranchSlug('???'), null);
+
+  const long = cleanBranchSlug(
+    'implement-a-really-long-descriptive-branch-name-here',
+  );
+
+  assert.ok(long && long.length <= 40 && !long.endsWith('-'));
 });

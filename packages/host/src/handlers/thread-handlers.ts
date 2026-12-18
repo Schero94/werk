@@ -3,6 +3,7 @@ import {basename} from 'node:path';
 
 import {
   appendCommitTrailers,
+  generateBranchSlug,
   generateThreadTitle,
   minimalReasoning,
   resolveModel,
@@ -54,6 +55,9 @@ import {
   worktreeService,
   type WorktreeService,
 } from '../worktrees/worktree-service';
+
+/** How long a new worktree waits for a model-written branch name before using the first words of the message. */
+const BRANCH_NAME_TIMEOUT_MS = 4000;
 
 type ThreadHandlers = Pick<
   Handlers,
@@ -577,9 +581,14 @@ export function threadHandlers(
 
         // A sub-thread works where its parent does, so it never moves to a worktree of its own.
         if (!worktreeId && freshWorktree && !intent && !draftParentId) {
+          const slug = await suggestBranchSlug(text);
           worktreeId =
-            (await worktrees.createForNewThread(projectId, placement, text)) ??
-            undefined;
+            (await worktrees.createForNewThread(
+              projectId,
+              placement,
+              text,
+              slug,
+            )) ?? undefined;
         }
 
         const title =
@@ -1145,6 +1154,30 @@ export function threadHandlers(
       return attachmentText(store.attachmentsDir(threadId), id);
     },
   };
+
+  /**
+   * A descriptive branch name for a new worktree, written by the small model from the first message.
+   * Best effort within a few seconds: null (so the first words of the message are used) on any failure.
+   */
+  async function suggestBranchSlug(message: string): Promise<string | null> {
+    if (!message.trim()) return null;
+
+    try {
+      const small = smallThreadModel(ctx);
+      if (!small) return null;
+
+      return await generateBranchSlug({
+        model: small.model,
+        providerOptions: small.providerOptions,
+        message,
+        abortSignal: AbortSignal.timeout(BRANCH_NAME_TIMEOUT_MS),
+      });
+    } catch (err) {
+      console.error('Branch name error:', err);
+
+      return null;
+    }
+  }
 
   /**
    * Replaces a new thread's title, its first message cut short, with one a small model writes.
