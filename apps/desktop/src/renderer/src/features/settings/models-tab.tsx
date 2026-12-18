@@ -23,6 +23,7 @@ import {
 import {type KeyboardEvent, useEffect, useRef, useState} from 'react';
 
 import {PlusIcon} from '@/components/icons';
+import {ModelAuthBadge} from '@/components/model-auth-badge';
 import {PickerOption, PickerSection} from '@/components/model-effort-picker';
 import {
   SettingsCard,
@@ -59,6 +60,7 @@ import {AddCredentialDialog} from './add-credential-dialog';
 import type {Save} from './agent-tab';
 import {
   credentialAuthBadge,
+  isSubscriptionCredential,
   modelAuthBadge,
   modelGroupLabel,
 } from './credential-state';
@@ -334,9 +336,7 @@ function FavoriteModelsSection({
                                     {m.name}
                                   </span>
                                   {authBadge && (
-                                    <span className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
-                                      {authBadge}
-                                    </span>
+                                    <ModelAuthBadge badge={authBadge} />
                                   )}
                                   {isFav && (
                                     <CheckIcon className="text-attention-ink!" />
@@ -739,8 +739,12 @@ export function ModelsTab({
                   title={
                     <span className="flex items-center gap-2">
                       <span>{c.name}</span>
-                      {authBadge && (
-                        <Badge variant="secondary">{authBadge}</Badge>
+                      {authBadge && isSubscriptionCredential(c) ? (
+                        <ModelAuthBadge badge={authBadge} />
+                      ) : (
+                        authBadge && (
+                          <Badge variant="secondary">{authBadge}</Badge>
+                        )
                       )}
                     </span>
                   }

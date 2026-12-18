@@ -13,6 +13,7 @@ import {
 } from 'react';
 
 import {EffortIcon} from '@/components/icons';
+import {ModelAuthBadge} from '@/components/model-auth-badge';
 import {Button} from '@/components/ui/button';
 import {
   CommandFooter,
@@ -255,9 +256,7 @@ export function ModelEffortPicker({
           )}
           <span className="min-w-0 truncate">{triggerLabel}</span>
           {triggerAuthBadge && (
-            <span className="shrink-0 rounded-sm bg-surface-soft px-1 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
-              {triggerAuthBadge}
-            </span>
+            <ModelAuthBadge badge={triggerAuthBadge} tooltip={false} compact />
           )}
           <ChevronDownIcon className="shrink-0 opacity-60" />
         </Button>
@@ -353,9 +352,7 @@ export function ModelEffortPicker({
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="min-w-0 truncate">{m.name}</span>
                           {authBadge && (
-                            <span className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
-                              {authBadge}
-                            </span>
+                            <ModelAuthBadge badge={authBadge} tooltip={false} />
                           )}
                         </span>
                         {selected && (
@@ -425,9 +422,7 @@ export function ModelEffortPicker({
           )}
           <span className="min-w-0 truncate">{triggerLabel}</span>
           {triggerAuthBadge && (
-            <span className="shrink-0 rounded-sm bg-surface-soft px-1 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
-              {triggerAuthBadge}
-            </span>
+            <ModelAuthBadge badge={triggerAuthBadge} tooltip={false} compact />
           )}
           <ChevronDownIcon className="opacity-60" />
         </TooltipTrigger>
@@ -538,9 +533,7 @@ export function ModelEffortPicker({
                                   {r.label}
                                 </span>
                                 {authBadge && (
-                                  <span className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset">
-                                    {authBadge}
-                                  </span>
+                                  <ModelAuthBadge badge={authBadge} />
                                 )}
                                 {chosen && (
                                   <CheckIcon className="text-attention-ink!" />

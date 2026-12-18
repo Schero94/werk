@@ -1,5 +1,6 @@
 import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
 
+import {ModelAuthBadge} from '@/components/model-auth-badge';
 import {
   SettingsCard,
   SettingsRow,
@@ -109,20 +110,26 @@ function TaskModelRow({
           label: provider,
           options: settings.models
             .filter(m => m.providerName === provider)
-            .map(m => ({
-              value: m.id,
-              label: m.name,
-              badge: modelAuthBadge(m, settings.credentials) ?? undefined,
-              icon: (
-                <ProviderAvatar
-                  providerId={m.providerId}
-                  name={m.providerName}
-                  size={18}
-                  // The select draws the tile.
-                  className="border-0 bg-transparent"
-                />
-              ),
-            })),
+            .map(m => {
+              const authBadge = modelAuthBadge(m, settings.credentials);
+
+              return {
+                value: m.id,
+                label: m.name,
+                badge: authBadge ? (
+                  <ModelAuthBadge badge={authBadge} />
+                ) : undefined,
+                icon: (
+                  <ProviderAvatar
+                    providerId={m.providerId}
+                    name={m.providerName}
+                    size={18}
+                    // The select draws the tile.
+                    className="border-0 bg-transparent"
+                  />
+                ),
+              };
+            }),
         }))}
       />
     </SettingsRow>
