@@ -35,7 +35,7 @@ export interface Rect {
 }
 
 /** The find bar's view: the bar plus room around it for its shadow. */
-export const FIND_VIEW = {width: 392, height: 64};
+export const FIND_VIEW = {width: 304, height: 52};
 /** Where the bar sits over the app window: under its 40px top bar (window-bar.tsx), at the right. */
 const WINDOW_TOP = 40;
 /** The bar keeps this much from the right edge, as Chrome's does. */
@@ -43,25 +43,28 @@ const RIGHT_GAP = 8;
 
 /**
  * Where the find bar's view goes: at the top right of the browser tab it searches, or under the window's top bar.
- * Never wider than the space it's in, and never off the window's left edge.
+ * Scales with the window's zoom factor so the bar matches the rest of the UI. Never wider than the space it's in,
+ * and never off the window's left edge.
  */
 export function findBarBounds(
   window: {width: number; height: number},
   tab: Rect | null,
+  zoom = 1,
 ): Rect {
+  const top = WINDOW_TOP * zoom;
   const area = tab ?? {
     x: 0,
-    y: WINDOW_TOP,
+    y: top,
     width: window.width,
-    height: window.height - WINDOW_TOP,
+    height: window.height - top,
   };
 
-  const width = Math.min(FIND_VIEW.width, area.width);
+  const width = Math.min(FIND_VIEW.width * zoom, area.width);
 
   return {
-    x: Math.max(0, Math.round(area.x + area.width - width - RIGHT_GAP)),
+    x: Math.max(0, Math.round(area.x + area.width - width - RIGHT_GAP * zoom)),
     y: Math.round(area.y),
     width: Math.round(width),
-    height: FIND_VIEW.height,
+    height: Math.round(FIND_VIEW.height * zoom),
   };
 }

@@ -303,18 +303,18 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
   return (
     <div
       data-web-find-bar=""
-      className="fixed top-2 right-3 z-50 w-80 max-w-[calc(100vw-1.5rem)]"
+      className="fixed top-2 right-3 z-50 w-72 max-w-[calc(100vw-1.5rem)]"
     >
       <div
         className={cn(
           floatShadowClass,
-          'flex h-11 w-full items-center gap-1 rounded-(--radius-md) border border-hairline bg-surface pr-1.5 pl-3 text-ink',
+          'flex h-8 w-full items-center gap-0.5 rounded-(--radius-md) border border-hairline bg-surface pr-1 pl-2.5 text-ink',
         )}
       >
         <input
           ref={input}
           aria-label="Find in page"
-          className="min-w-0 flex-1 bg-transparent type-small outline-none placeholder:text-muted-ink"
+          className="min-w-0 flex-1 bg-transparent type-caption outline-none placeholder:text-muted-ink"
           placeholder={inEditor ? 'Find in file' : 'Find in page'}
           spellCheck={false}
           value={query}
@@ -324,13 +324,13 @@ export function WebFindBar({view}: {view: string}): React.ReactNode {
         <span
           aria-live="polite"
           className={cn(
-            'shrink-0 px-1.5 type-small tabular-nums text-muted-ink',
+            'shrink-0 px-1 type-caption tabular-nums text-muted-ink',
             none && 'text-destructive',
           )}
         >
           {query && result ? `${result.active}/${result.matches}` : ''}
         </span>
-        <div className="mx-1 h-5 w-px shrink-0 bg-hairline" />
+        <div className="mx-0.5 h-3.5 w-px shrink-0 bg-hairline" />
         <BarButton
           label="Match case"
           pressed={matchCase}
@@ -388,7 +388,7 @@ function BarButton({
       onMouseDown={e => e.preventDefault()}
       onClick={onClick}
       className={cn(
-        'flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-ink/10 hover:text-ink disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4',
+        'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-ink hover:bg-ink/10 hover:text-ink disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-3.5',
         pressed && 'bg-ink/10 text-ink',
       )}
     >
