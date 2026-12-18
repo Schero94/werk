@@ -123,6 +123,24 @@ test('a rejected move never refreshes or retries; ambiguous worktree PRs are ign
   assert.deepEqual(calls, ['started APP-1']);
 });
 
+test('main-checkout threads sharing one PR are ambiguous; a lone one moves', async () => {
+  const {thread, threads, groups, triggers, calls} = setup();
+  for (const g of groups) g.autoLinearStatus = true;
+  thread.worktreeId = null;
+  // A worktree thread and another workspace's thread do not share this checkout.
+  threads.push(
+    {...thread, id: 'tree', worktreeId: 'w'},
+    {...thread, id: 'elsewhere', projectId: 'q'},
+    {...thread, id: 'other', issue: {source: 'start', id: 'APP-2'}},
+  );
+
+  await triggers.threadPr('t', pr);
+  assert.deepEqual(calls, []);
+  threads.pop();
+  await triggers.threadPr('t', pr);
+  assert.deepEqual(calls, ['review APP-1', 'refresh p']);
+});
+
 test('gh creation time distinguishes a new PR from an old poll result', () => {
   assert.equal(
     parsePr(JSON.stringify({...pr, createdAt: '1970-01-01T00:00:02Z'}))

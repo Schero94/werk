@@ -90,11 +90,16 @@ export function createLinearTriggers(
     return task;
   }
 
-  function worktreePr(projectId: string, worktreeId: string, pr: BranchPr) {
+  // Threads without a worktree share the main checkout, so `worktreeId` may be absent.
+  function worktreePr(
+    projectId: string,
+    worktreeId: string | null | undefined,
+    pr: BranchPr,
+  ) {
     const linked = ctx.store.threads.filter(
       t =>
         t.projectId === projectId &&
-        t.worktreeId === worktreeId &&
+        (t.worktreeId || null) === (worktreeId || null) &&
         linkedIssue(t),
     );
 
@@ -135,9 +140,7 @@ export function createLinearTriggers(
       const t = ctx.store.thread(threadId);
       if (!t || !linkedIssue(t)) return;
 
-      return t.worktreeId
-        ? worktreePr(t.projectId, t.worktreeId, pr)
-        : observe(t, pr);
+      return worktreePr(t.projectId, t.worktreeId, pr);
     },
     worktreePr,
   };
