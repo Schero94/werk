@@ -132,6 +132,7 @@ async function start(config: ServerStart): Promise<void> {
     runtime: 'desktop-server',
     isProduction: Boolean(config.isPackaged) && isReleaseBuild,
     appVersion: config.app?.version,
+    dataDir: config.dataDir,
   });
 
   telemetry.setDefaultDistinctId(hostId(config.dataDir));
@@ -152,10 +153,7 @@ async function start(config: ServerStart): Promise<void> {
   });
 
   if (config.account?.id) {
-    telemetry.identify(config.account.id, {
-      email: config.account.email,
-      name: config.account.name,
-    });
+    telemetry.identify(config.account.id);
   }
 
   const built = await bootHost({

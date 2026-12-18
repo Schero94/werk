@@ -27,12 +27,6 @@ export interface TelemetrySuperProperties {
   sidebar_view?: 'recent' | 'project' | 'bots';
 }
 
-export interface TelemetryUserTraits {
-  email?: string;
-  name?: string;
-  provider?: string;
-}
-
 export interface TelemetryErrorContext {
   error_source:
     | 'react_boundary'
