@@ -3,7 +3,7 @@ export const UNEXPECTED_SIGN_OUT_EVENT = 'n8n-loop:unexpected-sign-out';
 export interface UnexpectedSignOutDetail {
   reason: string;
   email?: string;
-  provider?: 'google' | 'local' | 'pairing';
+  provider?: 'devhub' | 'google' | 'local' | 'pairing';
 }
 
 let explicitSignOut = false;

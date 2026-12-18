@@ -24,12 +24,17 @@ export function SignInPage({
   error: initial,
 }: {
   base: string;
-  provider: 'google' | 'local';
+  provider: 'devhub' | 'google' | 'local';
   error?: string;
 }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>(initial);
-  const label = provider === 'google' ? 'Continue with Google' : 'Continue';
+  const label =
+    provider === 'devhub'
+      ? 'Continue with DevHub'
+      : provider === 'google'
+        ? 'Continue with Google'
+        : 'Continue';
 
   return (
     <main className="flex h-full flex-col overflow-y-auto text-body [background:var(--canvas-image),var(--color-canvas)]">

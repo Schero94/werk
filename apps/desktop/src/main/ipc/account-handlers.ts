@@ -32,11 +32,16 @@ export function accountHandlers(
 ): AccountHandlers {
   return {
     accountStatus() {
+      account.refreshCapabilities();
+
       return account.status();
     },
 
     accountSetServerUrl(serverUrl) {
-      return account.setServerUrl(serverUrl);
+      const status = account.setServerUrl(serverUrl);
+      account.refreshCapabilities();
+
+      return status;
     },
 
     accountSetAutoSync(enabled) {

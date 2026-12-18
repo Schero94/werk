@@ -37,7 +37,9 @@ export interface ServerConfig {
   databaseUrl?: string;
   /** This server as a browser reaches it; sign-in sends people back here. */
   publicUrl: string;
-  /** Google sign-in; without it, a local stand-in asks for any name and email (for trying things out only). */
+  /** DevHub OAuth 2.1 + PKCE sign-in (takes precedence over Google when configured). */
+  devhub?: {url: string; clientId: string};
+  /** Google sign-in; without DevHub or Google, a local stand-in asks for any name and email (for trying things out only). */
   google?: {clientId: string; clientSecret: string};
   /**
    * Optional email/domain allowlist for sign-in (comma-separated in `N8N_LOOP_ALLOWED_DOMAINS` /
@@ -100,6 +102,19 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   if (clientId && !clientSecret)
     throw new Error('Set GOOGLE_CLIENT_SECRET along with GOOGLE_CLIENT_ID.');
 
+  const devhubUrl = get('DEVHUB_URL')?.trim().replace(/\/+$/, '');
+  const devhubClientId = get('DEVHUB_CLIENT_ID')?.trim();
+
+  if (devhubUrl && !devhubClientId)
+    throw new Error(
+      'Set N8N_LOOP_DEVHUB_CLIENT_ID along with N8N_LOOP_DEVHUB_URL.',
+    );
+
+  if (devhubClientId && !devhubUrl)
+    throw new Error(
+      'Set N8N_LOOP_DEVHUB_URL along with N8N_LOOP_DEVHUB_CLIENT_ID.',
+    );
+
   const parseList = (raw?: string): string[] | undefined => {
     if (!raw) return undefined;
     const items = raw
@@ -139,6 +154,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       /\/$/,
       '',
     ),
+    devhub:
+      devhubUrl && devhubClientId
+        ? {url: devhubUrl, clientId: devhubClientId}
+        : undefined,
     google: clientId && clientSecret ? {clientId, clientSecret} : undefined,
     allowedDomains: parseList(get('ALLOWED_DOMAINS')),
     allowedEmails: parseList(get('ALLOWED_EMAILS')),

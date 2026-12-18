@@ -117,7 +117,11 @@ export function UnexpectedSignOutDialog(): React.JSX.Element | null {
       return;
     }
 
-    if (webNotice?.provider === 'google' || webNotice?.provider === 'local') {
+    if (
+      webNotice?.provider === 'devhub' ||
+      webNotice?.provider === 'google' ||
+      webNotice?.provider === 'local'
+    ) {
       try {
         await startSignIn('');
       } catch (err) {

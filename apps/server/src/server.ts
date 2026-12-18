@@ -6,6 +6,7 @@ import {
   ExternalOAuthCallback,
   GcsBlobStore,
   type Host,
+  KeyCipher,
   previewHandler,
   SharedPgPool,
   stagedDir,
@@ -45,6 +46,7 @@ type Config = Pick<ServerConfig, 'dataDir' | 'secretKey' | 'webDir'> &
       ServerConfig,
       | 'databaseUrl'
       | 'publicUrl'
+      | 'devhub'
       | 'google'
       | 'allowedDomains'
       | 'allowedEmails'
@@ -175,7 +177,10 @@ async function accountsServer(
 
   await pool.ensureSchema('directory');
   const directorySql = pool.forSchema('directory');
-  const directory = await AccountDirectory.open(directorySql);
+  const directory = await AccountDirectory.open(directorySql, {
+    cipher: new KeyCipher(config.secretKey),
+  });
+
   const hosts = new AccountHosts(
     {...config, databaseUrl: config.databaseUrl},
     {...options, mcpOAuthCallback: mcpOAuth, blobs, pool},
@@ -185,6 +190,7 @@ async function accountsServer(
 
   const signIn = new SignIn({
     publicUrl,
+    devhub: config.devhub,
     google: config.google,
     allowedDomains: config.allowedDomains,
     allowedEmails: config.allowedEmails,

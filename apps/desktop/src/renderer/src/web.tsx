@@ -25,7 +25,7 @@ const PRELOAD_RELOAD_KEY = 'n8n-loop.reloadedForAssets';
 // The cloud host serves this page, so its API is on the same origin.
 const BASE = '';
 
-type SignInMode = 'pairing' | 'google' | 'local';
+type SignInMode = 'pairing' | 'devhub' | 'google' | 'local';
 
 // After a server rebuild, an already-open tab can request a retired hashed chunk (e.g. Monaco or xterm loaded via
 // React.lazy). Reload once so the browser fetches the new HTML and chunk manifest instead of crashing into a blank screen.
@@ -61,7 +61,9 @@ async function readCapabilities(): Promise<SignInMode> {
     .then(r => (r.ok ? r.json() : {}))
     .catch(() => ({}))) as {signIn?: SignInMode};
 
-  return caps.signIn === 'google' || caps.signIn === 'local'
+  return caps.signIn === 'devhub' ||
+    caps.signIn === 'google' ||
+    caps.signIn === 'local'
     ? caps.signIn
     : 'pairing';
 }
@@ -130,7 +132,7 @@ async function showFrontDoor(
 
   root.render(
     <StrictMode>
-      {mode === 'google' || mode === 'local' ? (
+      {mode === 'devhub' || mode === 'google' || mode === 'local' ? (
         <SignInPage base={BASE} provider={mode} error={error} />
       ) : (
         <PairPage

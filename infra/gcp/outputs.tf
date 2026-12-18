@@ -28,6 +28,11 @@ output "google_oauth_redirect_uri" {
   description = "Authorized redirect URI to register in Google OAuth client settings."
 }
 
+output "devhub_oauth_redirect_uri" {
+  value       = local.public_url != "" ? "${local.public_url}/auth/devhub/callback" : ""
+  description = "Authorized redirect URI to register with DevHub POST /api/oauth/register."
+}
+
 output "google_oauth_secret_ids" {
   value = {
     client_id     = google_secret_manager_secret.google_client_id.secret_id

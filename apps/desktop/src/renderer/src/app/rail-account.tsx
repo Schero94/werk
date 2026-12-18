@@ -21,6 +21,7 @@ import {
   formatAccountError,
   isCloudActive,
   setAccountStatus,
+  signInProviderLabel,
   useAccountStatus,
 } from '@/lib/account';
 import {local} from '@/lib/host';
@@ -62,7 +63,7 @@ export function RailAccountButton({
 
   const initial = accountInitial(status.account);
 
-  let signInLabel = 'Continue with Google';
+  let signInLabel = signInProviderLabel(status.signInProvider);
   if (status.busy === 'signing-in') signInLabel = 'Waiting for browser…';
   else if (status.busy === 'uploading') signInLabel = 'Syncing…';
 
@@ -314,9 +315,9 @@ export function RailAccountButton({
                 >
                   {working ? (
                     <Loader2Icon size={14} className="animate-spin" />
-                  ) : (
+                  ) : (status.signInProvider ?? 'google') === 'google' ? (
                     <GoogleMark size={14} />
-                  )}
+                  ) : null}
                   {signInLabel}
                 </Button>
               )}

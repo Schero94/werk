@@ -359,6 +359,17 @@ resource "google_cloud_run_v2_service" "server" {
         value = var.allowed_emails
       }
 
+      dynamic "env" {
+        for_each = var.devhub_url != "" && var.devhub_client_id != "" ? {
+          N8N_LOOP_DEVHUB_URL       = var.devhub_url
+          N8N_LOOP_DEVHUB_CLIENT_ID = var.devhub_client_id
+        } : {}
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
       env {
         name = "N8N_LOOP_SECRET_KEY"
         value_source {

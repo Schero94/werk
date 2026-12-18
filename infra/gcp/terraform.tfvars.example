@@ -13,6 +13,10 @@ public_url      = ""
 allowed_domains = "n8n.io"
 allowed_emails  = ""
 
+# Optional: switch sign-in from Google to DevHub OAuth 2.1 + PKCE
+# devhub_url       = "https://devhub.services.n8n.cloud"
+# devhub_client_id = "devhub_cid_..."
+
 min_instances       = 1
 max_instances       = 1
 db_tier             = "db-custom-2-7680"

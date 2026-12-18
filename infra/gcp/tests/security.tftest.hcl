@@ -50,6 +50,11 @@ run "bootstrap_creates_foundations_without_cloud_run" {
     condition     = output.google_oauth_redirect_uri == "https://n8n-loop-804240560056.europe-west1.run.app/auth/google/callback"
     error_message = "OAuth redirect URI must append /auth/google/callback to public_url."
   }
+
+  assert {
+    condition     = output.devhub_oauth_redirect_uri == "https://n8n-loop-804240560056.europe-west1.run.app/auth/devhub/callback"
+    error_message = "DevHub OAuth redirect URI must append /auth/devhub/callback to public_url."
+  }
 }
 
 run "deploy_server_enforces_security_and_scaling_defaults" {

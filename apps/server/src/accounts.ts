@@ -1,6 +1,6 @@
 import {createHash, randomBytes} from 'node:crypto';
 
-import type {Sql} from '@n8n-loop/host';
+import type {SecretCipher, Sql} from '@n8n-loop/host';
 
 /** Someone with data on this server. The id is ours, not the sign-in provider's, so leaving a provider rewrites nothing. */
 export interface Account {
@@ -25,6 +25,26 @@ export interface Login {
   subject: string;
   email: string;
   name: string;
+  /** Whether the provider verified ownership of `email`, enabling automatic account linking by email. */
+  emailVerified?: boolean;
+}
+
+/** Upstream OAuth tokens stored per account and issuer, encrypted at rest. */
+export interface ProviderTokens {
+  issuer: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+}
+
+/** Parameters for refreshing an expired upstream OAuth token. */
+export interface RefreshProviderTokenConfig {
+  issuer: string;
+  tokenUrl: string;
+  clientId: string;
+  /** Refresh proactively when the token expires within this window (ms, default 60s). */
+  skewMs?: number;
+  fetch?: typeof globalThis.fetch;
 }
 
 const hash = (token: string) =>
@@ -53,6 +73,15 @@ create table if not exists sessions (
   last_seen_at bigint not null
 );
 create index if not exists sessions_account on sessions(account_id);
+create table if not exists provider_tokens (
+  account_id text not null references accounts(id) on delete cascade,
+  issuer text not null,
+  encrypted_access_token text not null,
+  encrypted_refresh_token text,
+  expires_at bigint not null,
+  updated_at bigint not null,
+  primary key (account_id, issuer)
+);
 `;
 
 interface AccountRow {
@@ -68,6 +97,13 @@ interface SessionRow {
   device: string;
   created_at: string;
   last_seen_at: string;
+}
+
+interface ProviderTokenRow {
+  issuer: string;
+  encrypted_access_token: string;
+  encrypted_refresh_token: string | null;
+  expires_at: string;
 }
 
 const account = (r: AccountRow): Account => ({
@@ -93,19 +129,26 @@ export class AccountDirectory {
   private constructor(
     private readonly sql: Sql,
     private readonly now: () => number = Date.now,
+    private readonly cipher?: SecretCipher,
   ) {}
 
   static async open(
     sql: Sql,
-    now: () => number = Date.now,
+    options?: {now?: () => number; cipher?: SecretCipher} | (() => number),
   ): Promise<AccountDirectory> {
     await sql.exec(SCHEMA);
 
-    return new AccountDirectory(sql, now);
+    if (typeof options === 'function') {
+      return new AccountDirectory(sql, options);
+    }
+
+    return new AccountDirectory(sql, options?.now ?? Date.now, options?.cipher);
   }
 
   /** The account a login belongs to, made on its first sign-in; name and email follow the provider's latest. */
   async signIn(login: Login): Promise<Account> {
+    const normalizedEmail = login.email.trim().toLowerCase();
+
     return this.sql.transaction(async tx => {
       const known = (
         await tx.query<{account_id: string}>(
@@ -117,12 +160,12 @@ export class AccountDirectory {
       if (known) {
         await tx.query(
           'update accounts set email = $2, name = $3 where id = $1',
-          [known.account_id, login.email, login.name],
+          [known.account_id, normalizedEmail, login.name],
         );
 
         await tx.query(
           'update logins set email = $3 where issuer = $1 and subject = $2',
-          [login.issuer, login.subject, login.email],
+          [login.issuer, login.subject, normalizedEmail],
         );
 
         const row = (
@@ -135,15 +178,47 @@ export class AccountDirectory {
         return account(row);
       }
 
+      if (login.emailVerified && normalizedEmail) {
+        const existing = (
+          await tx.query<AccountRow>(
+            'select id, email, name, created_at::text from accounts where lower(email) = $1 order by created_at asc limit 1',
+            [normalizedEmail],
+          )
+        )[0];
+
+        if (existing) {
+          await tx.query(
+            `insert into logins (issuer, subject, account_id, email)
+             values ($1, $2, $3, $4)
+             on conflict (issuer, subject) do update set email = excluded.email`,
+            [login.issuer, login.subject, existing.id, normalizedEmail],
+          );
+
+          await tx.query(
+            'update accounts set email = $2, name = $3 where id = $1',
+            [existing.id, normalizedEmail, login.name],
+          );
+
+          const row = (
+            await tx.query<AccountRow>(
+              'select id, email, name, created_at::text from accounts where id = $1',
+              [existing.id],
+            )
+          )[0]!;
+
+          return account(row);
+        }
+      }
+
       const id = randomBytes(8).toString('hex');
       await tx.query(
         'insert into accounts (id, email, name, created_at) values ($1, $2, $3, $4)',
-        [id, login.email, login.name, this.now()],
+        [id, normalizedEmail, login.name, this.now()],
       );
 
       await tx.query(
         'insert into logins (issuer, subject, account_id, email) values ($1, $2, $3, $4)',
-        [login.issuer, login.subject, id, login.email],
+        [login.issuer, login.subject, id, normalizedEmail],
       );
 
       const row = (
@@ -270,5 +345,139 @@ export class AccountDirectory {
         )
       ).length > 0
     );
+  }
+
+  /** Persists encrypted upstream OAuth tokens for an account + issuer. */
+  async saveProviderTokens(
+    accountId: string,
+    tokens: ProviderTokens,
+  ): Promise<void> {
+    if (!this.cipher) {
+      throw new Error(
+        'AccountDirectory requires a cipher to store provider tokens.',
+      );
+    }
+
+    const encryptedAccess = this.cipher.encrypt(tokens.accessToken);
+    const encryptedRefresh = tokens.refreshToken
+      ? this.cipher.encrypt(tokens.refreshToken)
+      : null;
+
+    await this.sql.query(
+      `insert into provider_tokens (
+         account_id, issuer, encrypted_access_token, encrypted_refresh_token, expires_at, updated_at
+       )
+       values ($1, $2, $3, $4, $5, $6)
+       on conflict (account_id, issuer) do update set
+         encrypted_access_token = excluded.encrypted_access_token,
+         encrypted_refresh_token = coalesce(excluded.encrypted_refresh_token, provider_tokens.encrypted_refresh_token),
+         expires_at = excluded.expires_at,
+         updated_at = excluded.updated_at`,
+      [
+        accountId,
+        tokens.issuer,
+        encryptedAccess,
+        encryptedRefresh,
+        tokens.expiresAt,
+        this.now(),
+      ],
+    );
+  }
+
+  /** Reads and decrypts stored upstream OAuth tokens for an account + issuer. */
+  async getProviderTokens(
+    accountId: string,
+    issuer: string,
+  ): Promise<ProviderTokens | undefined> {
+    if (!this.cipher) {
+      throw new Error(
+        'AccountDirectory requires a cipher to read provider tokens.',
+      );
+    }
+
+    const row = (
+      await this.sql.query<ProviderTokenRow>(
+        `select issuer, encrypted_access_token, encrypted_refresh_token, expires_at::text
+         from provider_tokens where account_id = $1 and issuer = $2`,
+        [accountId, issuer],
+      )
+    )[0];
+
+    if (!row) return undefined;
+
+    const accessToken = this.cipher.decrypt(row.encrypted_access_token);
+    if (!accessToken) return undefined;
+
+    const refreshToken = row.encrypted_refresh_token
+      ? this.cipher.decrypt(row.encrypted_refresh_token)
+      : undefined;
+
+    return {
+      issuer: row.issuer,
+      accessToken,
+      ...(refreshToken ? {refreshToken} : {}),
+      expiresAt: Number(row.expires_at),
+    };
+  }
+
+  /**
+   * Returns a valid upstream OAuth token for an account + issuer, refreshing and persisting rotated tokens when
+   * expired or within `skewMs` of expiry.
+   */
+  async getValidProviderToken(
+    accountId: string,
+    config: RefreshProviderTokenConfig,
+  ): Promise<ProviderTokens | undefined> {
+    const stored = await this.getProviderTokens(accountId, config.issuer);
+    if (!stored) return undefined;
+
+    const skewMs = config.skewMs ?? 60_000;
+
+    if (stored.expiresAt > this.now() + skewMs) {
+      return stored;
+    }
+
+    if (!stored.refreshToken) return undefined;
+
+    const fetchFn = config.fetch ?? globalThis.fetch;
+    const res = await fetchFn(config.tokenUrl, {
+      method: 'POST',
+      headers: {'content-type': 'application/x-www-form-urlencoded'},
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: stored.refreshToken,
+        client_id: config.clientId,
+      }),
+    });
+
+    const body = (await res.json().catch(() => ({}))) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      error?: string;
+      error_description?: string;
+    };
+
+    if (!res.ok || !body.access_token) {
+      const detail =
+        body.error_description || body.error || `HTTP ${res.status}`;
+      throw new Error(`Failed to refresh provider token (${detail}).`);
+    }
+
+    const expiresInSec =
+      typeof body.expires_in === 'number' && Number.isFinite(body.expires_in)
+        ? body.expires_in
+        : 3600;
+
+    const refreshed: ProviderTokens = {
+      issuer: config.issuer,
+      accessToken: body.access_token,
+      refreshToken: body.refresh_token ?? stored.refreshToken,
+      expiresAt: this.now() + expiresInSec * 1000,
+    };
+
+    await this.saveProviderTokens(accountId, refreshed);
+
+    return refreshed;
   }
 }

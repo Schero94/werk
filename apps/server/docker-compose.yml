@@ -40,6 +40,8 @@ services:
       N8N_LOOP_SANDBOX: ${N8N_LOOP_SANDBOX:-local}
       # Local only: a fixed key so data stays readable across restarts. Use a real secret anywhere else.
       N8N_LOOP_SECRET_KEY: ${N8N_LOOP_SECRET_KEY:-bG9jYWwtZGV2LW9ubHktbm90LWEtcmVhbC1zZWNyZXQ=}
+      N8N_LOOP_DEVHUB_URL: ${N8N_LOOP_DEVHUB_URL:-}
+      N8N_LOOP_DEVHUB_CLIENT_ID: ${N8N_LOOP_DEVHUB_CLIENT_ID:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     ports:

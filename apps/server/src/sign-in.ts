@@ -1,6 +1,6 @@
 import {createHash, randomBytes} from 'node:crypto';
 
-import type {Login} from './accounts';
+import type {Login, ProviderTokens} from './accounts';
 
 /** How long a started sign-in, or a code waiting to be traded for a session, stays good. */
 const PENDING_MS = 10 * 60 * 1000;
@@ -12,10 +12,13 @@ const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
 const GOOGLE_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
 
-/** Where sign-in happens: Google when configured, otherwise a local stand-in that asks for a name and email. */
+export type SignInProvider = 'devhub' | 'google' | 'local';
+
+/** Where sign-in happens: DevHub or Google when configured, otherwise a local stand-in that asks for a name and email. */
 export interface SignInConfig {
-  /** This server as the browser reaches it, e.g. `http://localhost:4317`: Google sends people back here. */
+  /** This server as the browser reaches it, e.g. `http://localhost:4317`: the provider sends people back here. */
   publicUrl: string;
+  devhub?: {url: string; clientId: string};
   google?: {clientId: string; clientSecret: string};
   /** Optional list of allowed email domains (e.g. `['n8n.io']`). */
   allowedDomains?: string[];
@@ -40,6 +43,7 @@ interface Issued {
   challenge: string;
   device: string;
   expiresAt: number;
+  providerTokens?: ProviderTokens;
 }
 
 const base64url = (b: Buffer) => b.toString('base64url');
@@ -75,6 +79,55 @@ const escape = (s: string) =>
 
 export class SignInError extends Error {}
 
+function extractDevHubIdentity(
+  raw: unknown,
+): {id: string; email: string; name: string} | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const top = raw as Record<string, unknown>;
+  const candidates: Record<string, unknown>[] = [];
+
+  if (top.session && typeof top.session === 'object') {
+    const session = top.session as Record<string, unknown>;
+
+    if (session.user && typeof session.user === 'object') {
+      candidates.push(session.user as Record<string, unknown>);
+    }
+  }
+
+  if (top.user && typeof top.user === 'object') {
+    candidates.push(top.user as Record<string, unknown>);
+  }
+
+  if (top.data && typeof top.data === 'object') {
+    candidates.push(top.data as Record<string, unknown>);
+  }
+
+  candidates.push(top);
+
+  for (const obj of candidates) {
+    const rawId = obj.id ?? obj.sub ?? obj.userId;
+    const id =
+      typeof rawId === 'string'
+        ? rawId.trim()
+        : typeof rawId === 'number'
+          ? String(rawId)
+          : '';
+
+    const rawEmail = obj.email;
+    const email =
+      typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
+    if (!id || !email) continue;
+
+    const rawName = obj.name ?? obj.displayName ?? obj.fullName;
+    const name =
+      typeof rawName === 'string' && rawName.trim() ? rawName.trim() : email;
+
+    return {id, email, name};
+  }
+
+  return undefined;
+}
+
 /**
  * Signing in, the same way for every client: it opens `/auth/start` with a PKCE challenge and where to come back to;
  * the provider vouches for who it is; the client gets a one-time code back and trades it, with its verifier, for a
@@ -88,10 +141,14 @@ export class SignIn {
   constructor(
     private readonly config: SignInConfig,
     private readonly now: () => number = Date.now,
+    private readonly fetchFn: typeof globalThis.fetch = globalThis.fetch,
   ) {}
 
-  get provider(): 'google' | 'local' {
-    return this.config.google ? 'google' : 'local';
+  get provider(): SignInProvider {
+    if (this.config.devhub) return 'devhub';
+    if (this.config.google) return 'google';
+
+    return 'local';
   }
 
   /** Starts a sign-in: the URL to send the browser to, or the page to show for the local stand-in. */
@@ -122,6 +179,24 @@ export class SignIn {
       this.pending.delete(oldest);
     }
 
+    const devhub = this.config.devhub;
+
+    if (devhub) {
+      const devhubUrl = devhub.url.replace(/\/+$/, '');
+      const url = new URL(`${devhubUrl}/oauth/authorize`);
+      url.search = new URLSearchParams({
+        client_id: devhub.clientId,
+        redirect_uri: this.devhubCallbackUrl(),
+        response_type: 'code',
+        state,
+        code_challenge: s256(pending.verifier),
+        code_challenge_method: 'S256',
+        resource: `${devhubUrl}/api/mcp`,
+      }).toString();
+
+      return {location: url.toString()};
+    }
+
     const google = this.config.google;
     if (!google) return {page: this.localPage(state)};
 
@@ -150,8 +225,10 @@ export class SignIn {
     return {location: url.toString()};
   }
 
-  /** The local stand-in's form came back: whoever typed an email is signed in as it. Never offered with Google set. */
+  /** The local stand-in's form came back: whoever typed an email is signed in as it. Never offered with DevHub or Google set. */
   local(state: string, email: string, name: string): string {
+    if (this.config.devhub)
+      throw new SignInError('Sign in with DevHub on this server.');
     if (this.config.google)
       throw new SignInError('Sign in with Google on this server.');
     const address = email.trim().toLowerCase();
@@ -174,7 +251,7 @@ export class SignIn {
     if (!pending || pending.expiresAt < this.now())
       throw new SignInError('This sign-in expired. Start again.');
 
-    const res = await fetch(GOOGLE_TOKEN, {
+    const res = await this.fetchFn(GOOGLE_TOKEN, {
       method: 'POST',
       headers: {'content-type': 'application/x-www-form-urlencoded'},
       body: new URLSearchParams({
@@ -215,11 +292,109 @@ export class SignIn {
       subject: claims.sub,
       email: claims.email.toLowerCase(),
       name: typeof claims.name === 'string' ? claims.name : claims.email,
+      emailVerified: true,
     });
   }
 
+  /** DevHub sent the browser back: exchange its code with PKCE, fetch user identity, and issue a Loop code. */
+  async devhub(
+    state: string,
+    code: string,
+  ): Promise<{location: string; login: Login; tokens: ProviderTokens}> {
+    const devhub = this.config.devhub;
+    if (!devhub) throw new SignInError('DevHub sign-in is not set up.');
+    const pending = this.pending.get(state);
+    if (!pending || pending.expiresAt < this.now())
+      throw new SignInError('This sign-in expired. Start again.');
+
+    const devhubUrl = devhub.url.replace(/\/+$/, '');
+    const tokenRes = await this.fetchFn(`${devhubUrl}/api/oauth/token`, {
+      method: 'POST',
+      headers: {'content-type': 'application/x-www-form-urlencoded'},
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: this.devhubCallbackUrl(),
+        client_id: devhub.clientId,
+        code_verifier: pending.verifier,
+      }),
+    });
+
+    const tokenBody = (await tokenRes.json().catch(() => ({}))) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+      error?: string;
+      error_description?: string;
+    };
+
+    if (!tokenRes.ok || !tokenBody.access_token) {
+      const detail = tokenBody.error_description || tokenBody.error;
+      throw new SignInError(
+        `DevHub refused the sign-in${detail ? ` (${detail})` : ''}.`,
+      );
+    }
+
+    const expiresInSec =
+      typeof tokenBody.expires_in === 'number' &&
+      Number.isFinite(tokenBody.expires_in)
+        ? tokenBody.expires_in
+        : 3600;
+
+    const tokens: ProviderTokens = {
+      issuer: devhubUrl,
+      accessToken: tokenBody.access_token,
+      ...(tokenBody.refresh_token
+        ? {refreshToken: tokenBody.refresh_token}
+        : {}),
+      expiresAt: this.now() + expiresInSec * 1000,
+    };
+
+    const identity = await this.fetchDevHubIdentity(
+      devhubUrl,
+      tokenBody.access_token,
+    );
+
+    const login: Login = {
+      issuer: devhubUrl,
+      subject: identity.id,
+      email: identity.email,
+      name: identity.name,
+      emailVerified: true,
+    };
+
+    const location = this.finish(state, login, tokens);
+
+    return {location, login, tokens};
+  }
+
+  private async fetchDevHubIdentity(
+    devhubUrl: string,
+    accessToken: string,
+  ): Promise<{id: string; email: string; name: string}> {
+    const headers = {
+      authorization: `Bearer ${accessToken}`,
+      accept: 'application/json',
+    };
+
+    for (const path of ['/api/whoami', '/api/identity/me']) {
+      const res = await this.fetchFn(`${devhubUrl}${path}`, {headers});
+      if (!res.ok) continue;
+      const body = await res.json().catch(() => undefined);
+      const identity = extractDevHubIdentity(body);
+      if (identity) return identity;
+    }
+
+    throw new SignInError(
+      'Could not read your DevHub account identity. Try signing in again.',
+    );
+  }
+
   /** The client trades its one-time code and PKCE verifier for who signed in. Each code works once. */
-  redeem(code: string, verifier: string): {login: Login; device: string} {
+  redeem(
+    code: string,
+    verifier: string,
+  ): {login: Login; device: string; providerTokens?: ProviderTokens} {
     const issued = this.issued.get(code);
     this.issued.delete(code);
     if (!issued || issued.expiresAt < this.now())
@@ -227,10 +402,18 @@ export class SignIn {
     if (s256(verifier) !== issued.challenge)
       throw new SignInError('That sign-in code was not meant for this app.');
 
-    return {login: issued.login, device: issued.device};
+    return {
+      login: issued.login,
+      device: issued.device,
+      ...(issued.providerTokens ? {providerTokens: issued.providerTokens} : {}),
+    };
   }
 
-  private finish(state: string, login: Login): string {
+  private finish(
+    state: string,
+    login: Login,
+    providerTokens?: ProviderTokens,
+  ): string {
     const pending = this.pending.get(state);
     this.pending.delete(state);
     if (!pending || pending.expiresAt < this.now())
@@ -248,6 +431,7 @@ export class SignIn {
       challenge: pending.challenge,
       device: pending.device,
       expiresAt: this.now() + CODE_MS,
+      ...(providerTokens ? {providerTokens} : {}),
     });
 
     const back = new URL(pending.redirect, this.config.publicUrl);
@@ -274,6 +458,10 @@ export class SignIn {
 
   private callbackUrl(): string {
     return new URL('/auth/google/callback', this.config.publicUrl).toString();
+  }
+
+  private devhubCallbackUrl(): string {
+    return new URL('/auth/devhub/callback', this.config.publicUrl).toString();
   }
 
   private sweep(): void {

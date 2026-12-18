@@ -62,6 +62,23 @@ variable "allowed_emails" {
   description = "Optional comma-separated exact email addresses allowed to sign in."
 }
 
+variable "devhub_url" {
+  type        = string
+  default     = ""
+  description = "Optional DevHub base URL (e.g. https://devhub.services.n8n.cloud) to use DevHub OAuth 2.1 for sign-in."
+}
+
+variable "devhub_client_id" {
+  type        = string
+  default     = ""
+  description = "Public PKCE OAuth 2.1 client ID registered on DevHub for n8n Loop Cloud (required when devhub_url is set)."
+
+  validation {
+    condition     = (var.devhub_url == "") == (var.devhub_client_id == "")
+    error_message = "Set both devhub_url and devhub_client_id together, or leave both empty."
+  }
+}
+
 variable "db_tier" {
   type        = string
   default     = "db-custom-2-7680"

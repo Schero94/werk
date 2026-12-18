@@ -44,9 +44,11 @@ server.http.listen(config.port, config.host, () => {
 
   if (server.accounts) {
     console.log(
-      server.accounts.signIn.provider === 'google'
-        ? `Sign in with Google at ${config.publicUrl}`
-        : `Sign in at ${config.publicUrl} with any email (local test sign-in; set GOOGLE_CLIENT_ID for Google)`,
+      server.accounts.signIn.provider === 'devhub'
+        ? `Sign in with DevHub at ${config.publicUrl}`
+        : server.accounts.signIn.provider === 'google'
+          ? `Sign in with Google at ${config.publicUrl}`
+          : `Sign in at ${config.publicUrl} with any email (local test sign-in; set N8N_LOOP_DEVHUB_URL or GOOGLE_CLIENT_ID)`,
     );
 
     return;

@@ -1170,6 +1170,8 @@ export interface AccountStatus {
   cloudActive: boolean;
   /** The configured account server URL (e.g. `http://localhost:4317`). */
   serverUrl: string;
+  /** Sign-in provider advertised by the configured account server's `/api/capabilities`. */
+  signInProvider?: 'devhub' | 'google' | 'local';
   /** Signed-in user details, when signed in. */
   account?: {
     id: string;

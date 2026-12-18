@@ -150,18 +150,36 @@ export function accountGate(
           return true;
         }
 
+        if (method === 'GET' && path === '/auth/devhub/callback') {
+          const error = url.searchParams.get('error');
+          if (error) throw new SignInError(`DevHub sign-in stopped: ${error}.`);
+          const {location} = await signIn.devhub(
+            url.searchParams.get('state') ?? '',
+            url.searchParams.get('code') ?? '',
+          );
+
+          redirect(res, location);
+
+          return true;
+        }
+
         if (method === 'POST' && path === '/auth/token') {
           const body = (await readJson(req)) as {
             code?: unknown;
             verifier?: unknown;
           };
 
-          const {login, device} = signIn.redeem(
+          const {login, device, providerTokens} = signIn.redeem(
             String(body.code ?? ''),
             String(body.verifier ?? ''),
           );
 
           const account = await directory.signIn(login);
+
+          if (providerTokens) {
+            await directory.saveProviderTokens(account.id, providerTokens);
+          }
+
           const {session: made, token} = await directory.newSession(
             account.id,
             device,

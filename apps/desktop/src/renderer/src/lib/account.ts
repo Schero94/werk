@@ -67,6 +67,16 @@ export function isCloudActive(
   return Boolean(accountStatus?.cloudActive);
 }
 
+/** Button label for the cloud account server's configured sign-in provider. */
+export function signInProviderLabel(
+  provider?: AccountStatus['signInProvider'],
+): string {
+  if (provider === 'devhub') return 'Continue with DevHub';
+  if (provider === 'local') return 'Continue';
+
+  return 'Continue with Google';
+}
+
 /** Single-letter initial for the avatar chip when signed in. */
 export function accountInitial(
   account: AccountStatus['account'] | undefined,

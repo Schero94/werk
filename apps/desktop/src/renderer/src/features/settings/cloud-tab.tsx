@@ -34,6 +34,7 @@ import {
   formatSyncBytes,
   isCloudActive,
   setAccountStatus,
+  signInProviderLabel,
   useAccountStatus,
 } from '@/lib/account';
 import {local} from '@/lib/host';
@@ -631,8 +632,10 @@ function DesktopAccountSection() {
             </div>
           ) : (
             <Button className="h-8 gap-2 px-3" onClick={() => void signIn()}>
-              <GoogleMark size={14} />
-              Continue with Google
+              {(status.signInProvider ?? 'google') === 'google' && (
+                <GoogleMark size={14} />
+              )}
+              {signInProviderLabel(status.signInProvider)}
             </Button>
           )}
         </SettingsRow>

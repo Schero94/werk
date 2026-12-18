@@ -66,6 +66,8 @@ function isSessionSynced(session: StoredAccountSession | null): boolean {
 export class AccountManager {
   private session: StoredAccountSession | null = null;
   private serverUrl: string = DEFAULT_SERVER_URL;
+  private signInProvider: AccountStatus['signInProvider'] | undefined;
+  private capabilitiesUrl: string | undefined;
   private autoSync = false;
   private loaded = false;
   private hasUnreadableSession = false;
@@ -125,6 +127,7 @@ export class AccountManager {
       signedIn: Boolean(this.session),
       cloudActive,
       serverUrl: this.serverUrl,
+      ...(this.signInProvider && {signInProvider: this.signInProvider}),
       autoSync: this.autoSync,
       ...(this.session && !cloudActive && {pendingInitialSync: true}),
       ...(this.session && {
@@ -290,8 +293,43 @@ export class AccountManager {
     }
   }
 
+  /** Fetches `/api/capabilities` for the current `serverUrl` so the UI knows which sign-in provider to label. */
+  refreshCapabilities(): void {
+    const url = this.serverUrl;
+    if (!url || this.capabilitiesUrl === url) return;
+    this.capabilitiesUrl = url;
+
+    void fetch(`${url}${API_ROUTES.capabilities}`, {
+      signal: AbortSignal.timeout(5_000),
+    })
+      .then(res => (res.ok ? res.json() : {}))
+      .then(raw => {
+        if (this.serverUrl !== url) return;
+        const signIn = (raw as {signIn?: unknown}).signIn;
+        const next: AccountStatus['signInProvider'] =
+          signIn === 'devhub' || signIn === 'google' || signIn === 'local'
+            ? signIn
+            : undefined;
+
+        if (next !== this.signInProvider) {
+          this.signInProvider = next;
+          this.emit();
+        }
+      })
+      .catch(() => {
+        if (this.capabilitiesUrl === url) this.capabilitiesUrl = undefined;
+      });
+  }
+
   setServerUrl(raw: string): AccountStatus {
-    this.serverUrl = normalizeServerUrl(raw);
+    const next = normalizeServerUrl(raw);
+
+    if (next !== this.serverUrl) {
+      this.serverUrl = next;
+      this.signInProvider = undefined;
+      this.capabilitiesUrl = undefined;
+    }
+
     this.save();
     this.emit();
 
