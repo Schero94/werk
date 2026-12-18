@@ -202,6 +202,7 @@ export const invokeChannels = {
   editComments: 'comments:edit',
   readFile: 'file:read',
   saveFile: 'file:save',
+  saveFileAsset: 'file:save-asset',
   listDir: 'file:list-dir',
   searchCode: 'file:search-code',
   searchFiles: 'file:search-files',

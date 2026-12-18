@@ -962,6 +962,19 @@ export const invokes = {
     ]),
   ),
   /**
+   * Writes a binary image asset (base64-encoded) into the open project, e.g. pasted or dropped into a Markdown
+   * document. Creates parent folders and avoids overwriting an existing file by adding a numeric suffix when needed.
+   */
+  saveFileAsset: returns<{path: string; relative: string}>()(
+    z.tuple([
+      z.string().min(1).max(4096),
+      z
+        .string()
+        .min(1)
+        .max(16 * 1024 * 1024),
+    ]),
+  ),
+  /**
    * What's in a folder of the open project, for the file explorer: "" lists the project's folders, "folder-name/rest"
    * a folder inside one. Folders first, then files, each by name. `options` defaults to showing dotfiles and
    * git-ignored entries, as a plain listing always has.
