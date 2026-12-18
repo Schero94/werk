@@ -1980,7 +1980,7 @@ const FileRow = memo(function FileRow({
       title={path}
       data-file-path={path}
       className={cn(
-        'group/file flex h-full items-center gap-2 rounded-(--radius-sm) transition-colors hover:bg-floor-hover',
+        'group/file @container/file flex h-full items-center gap-2 rounded-(--radius-sm) transition-colors hover:bg-floor-hover',
         indented ? 'pr-2 pl-4' : 'px-2',
       )}
     >
@@ -2087,6 +2087,7 @@ const FileRow = memo(function FileRow({
           deletions={deletions}
           nativeTooltip
           showCounts
+          countsClassName="hidden @[340px]/file:inline"
         />
       )}
     </div>

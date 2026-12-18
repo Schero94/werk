@@ -116,6 +116,7 @@ export function DiffMeter({
   onClick,
   nativeTooltip = false,
   showCounts = false,
+  countsClassName,
 }: {
   additions: number;
   deletions: number;
@@ -127,6 +128,8 @@ export function DiffMeter({
   nativeTooltip?: boolean;
   /** Also print the exact "+N −M" counts next to the blocks. */
   showCounts?: boolean;
+  /** Extra classes for the counts, e.g. to hide them below a container width. */
+  countsClassName?: string;
 }): ReactNode {
   if (additions === 0 && deletions === 0) return null;
 
@@ -140,7 +143,7 @@ export function DiffMeter({
       <LineStat
         additions={additions}
         deletions={deletions}
-        className="text-[11px]"
+        className={cn('text-[11px]', countsClassName)}
       />
       {meter}
     </span>
