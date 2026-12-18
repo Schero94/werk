@@ -18,7 +18,6 @@ import {
   FrameIcon,
   LayersIcon,
   Maximize2Icon,
-  MessageSquarePlusIcon,
   MinusIcon,
   MonitorIcon,
   PlusIcon,
@@ -74,7 +73,7 @@ import {useIsMobile} from '@/lib/use-is-mobile';
 import {CodeGuideView} from './code-guide-view';
 import {CommentLayer} from './comment-layer';
 import {ThreadView} from './comment-thread';
-import {CommentsBar, CommentsPanel} from './comments-summary';
+import {CommentsBar, CommentsMenu} from './comments-summary';
 import {useArtifacts} from './context';
 import {
   type Artifact,
@@ -1584,21 +1583,35 @@ function PageArtifactView({
             </button>
           )}
           {comments.canComment && (
-            <button
-              type="button"
-              aria-pressed={comments.commenting}
-              onClick={comments.toggleCommenting}
-              title="Comment (C)"
-              className={cn(
-                'flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 type-caption transition-colors',
-                comments.commenting
-                  ? 'border-cta bg-cta text-on-cta'
-                  : 'border-hairline-soft bg-surface text-ink hover:bg-floor-hover',
-              )}
-            >
-              <MessageSquarePlusIcon size={13} />
-              Comment
-            </button>
+            <CommentsMenu
+              commenting={comments.commenting}
+              onToggleCommenting={comments.toggleCommenting}
+              threads={comments.threads}
+              places={comments.places}
+              version={v.n}
+              activeId={comments.activeId}
+              progress={comments.progress}
+              onActive={comments.show}
+              showResolved={comments.showResolved}
+              onToggleShowResolved={comments.toggleShowResolved}
+              onSendOne={t => void comments.sendOne(t)}
+              onSendAll={() => void comments.sendUnsent()}
+              detail={
+                lostComment && (
+                  <ThreadView
+                    t={lostComment}
+                    found={false}
+                    progress={comments.progress(lostComment)}
+                    onReply={(text, now) =>
+                      void comments.reply(lostComment, text, now)
+                    }
+                    onStatus={st => comments.setStatus(lostComment, st)}
+                    onDelete={() => comments.remove(lostComment)}
+                    onClose={() => comments.setActiveId(null)}
+                  />
+                )
+              }
+            />
           )}
           <ViewportMenu
             viewport={viewport}
@@ -1665,6 +1678,7 @@ function PageArtifactView({
                           width={width}
                           height={height}
                           commenting={comments.commenting}
+                          showResolved={comments.showResolved}
                           threads={comments.threads}
                           draft={comments.draft}
                           activeId={comments.activeId}
@@ -1702,31 +1716,6 @@ function PageArtifactView({
           </div>
         </SaveMenu>
       </div>
-      {comments.canComment && (
-        <CommentsPanel
-          threads={comments.threads}
-          places={comments.places}
-          version={v.n}
-          activeId={comments.activeId}
-          progress={comments.progress}
-          onActive={comments.show}
-          detail={
-            lostComment && (
-              <ThreadView
-                t={lostComment}
-                found={false}
-                progress={comments.progress(lostComment)}
-                onReply={(text, now) =>
-                  void comments.reply(lostComment, text, now)
-                }
-                onStatus={st => comments.setStatus(lostComment, st)}
-                onDelete={() => comments.remove(lostComment)}
-                onClose={() => comments.setActiveId(null)}
-              />
-            )
-          }
-        />
-      )}
     </div>
   );
 }
