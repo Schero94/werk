@@ -2,6 +2,10 @@ import {useEffect, useReducer} from 'react';
 
 import {type HubView, isHubView} from '@/features/hub';
 import {PROJECT_TABS, type ProjectTabId} from '@/features/projects';
+import {useStableCallback} from '@/lib/hooks';
+import {leaveBlocked} from '@/lib/unsaved-changes';
+
+import {leavesProject} from './leaves-project';
 
 /** Which project page is open. `projectId` is null while creating one. */
 interface ProjectEditor {
@@ -358,5 +362,21 @@ export function useView(): [View, (action: ViewAction) => void] {
   const [view, dispatch] = useReducer(viewReducer, undefined, readView);
   useEffect(() => writeView(view), [view]);
 
-  return [view, dispatch];
+  // The one leave guard: anything that would close the project page waits for it to agree.
+  const navigate = useStableCallback((action: ViewAction) => {
+    if (
+      leavesProject(view, viewReducer(view, action)) &&
+      leaveBlocked(() => dispatch(action))
+    ) {
+      // The thread already switched underneath; the page stays in front until the user decides.
+      if (action.type === 'thread-shown')
+        dispatch({...action, keepCovers: true});
+
+      return;
+    }
+
+    dispatch(action);
+  });
+
+  return [view, navigate];
 }
