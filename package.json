@@ -33,7 +33,8 @@
     "simple-git-hooks": "^2.14.0",
     "tsx": "^4.23.15",
     "turbo": "^2.11.5",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "yaml": "2.9.1"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"

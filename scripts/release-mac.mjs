@@ -13,6 +13,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseEnv, promisify} from 'node:util';
 
+import {finalizeMacMetadata} from './release-mac-metadata.mjs';
 import {
   checkReleaseAvailable,
   releasesRepo,
@@ -238,14 +239,8 @@ run('spctl', ['-a', '-vv', '-t', 'install', dmg]);
 const latestDmg = join(dist, 'Loop-mac.dmg');
 copyFileSync(dmg, latestDmg);
 
-const files = [
-  dmg,
-  latestDmg,
-  zip,
-  `${zip}.blockmap`,
-  join(dist, 'latest-mac.yml'),
-  cli,
-];
+const manifest = join(dist, 'latest-mac.yml');
+const files = [dmg, latestDmg, zip, `${zip}.blockmap`, manifest, cli];
 
 for (const f of files) {
   if (!existsSync(f)) {
@@ -253,6 +248,8 @@ for (const f of files) {
     process.exit(1);
   }
 }
+
+await finalizeMacMetadata({manifest, version, dmg, zip});
 
 run('gh', [
   'release',
