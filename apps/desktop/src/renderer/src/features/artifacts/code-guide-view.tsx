@@ -1,4 +1,8 @@
-import type {CodeGuideSnapshot} from '@n8n-loop/protocol/host-api/code-guide';
+import {
+  type CodeGuideSnapshot,
+  guideDiagramFile,
+} from '@n8n-loop/protocol/host-api/code-guide';
+import {pageFrameUrl, previewUrl} from '@n8n-loop/protocol/host-api/preview';
 import {cn} from 'cn';
 import {ChevronLeftIcon, FileCode2Icon, ListIcon, XIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
@@ -17,7 +21,7 @@ import {
   SidebarSection,
   SidebarTop,
 } from '@/features/sidebar';
-import {host} from '@/lib/host';
+import {host, previewSrc} from '@/lib/host';
 import {scrollBehavior} from '@/lib/motion';
 import {useIsMobile} from '@/lib/use-is-mobile';
 
@@ -29,6 +33,7 @@ import {
   type ArtifactVersion,
   latest,
 } from './model';
+import {useColorMode, usePageMessages} from './page-frame';
 import {ArtifactIcon, IconButton, KindTag} from './parts';
 
 import './code-guide.css';
@@ -109,12 +114,64 @@ export function CodeGuideView(props: Props) {
   );
 }
 
+/** A diagram before its page has said how tall it is, and the tallest it gets before it scrolls inside. */
+const DIAGRAM_HEIGHT = 160;
+const DIAGRAM_MAX_HEIGHT = 1600;
+
+/**
+ * A step's diagram, saved as a page on the canvas kit when the guide was shown. It is framed as a page in the chat is:
+ * sandboxed, in the app's light or dark mode, as tall as it draws. A box with a path opens the file, and "Ask about
+ * this" starts a question in the composer.
+ */
+function StepDiagram({
+  threadId,
+  callId,
+  index,
+  title,
+}: {
+  threadId: string;
+  callId: string;
+  index: number;
+  title: string;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const mode = useColorMode();
+  const [height, setHeight] = useState(DIAGRAM_HEIGHT);
+  usePageMessages(frame, h =>
+    setHeight(Math.min(DIAGRAM_MAX_HEIGHT, Math.max(24, h))),
+  );
+
+  return (
+    <iframe
+      // Remount on a mode switch: the diagram bakes its colours in when drawn.
+      key={mode}
+      ref={frame}
+      title={`Diagram: ${title}`}
+      src={previewSrc(
+        pageFrameUrl(previewUrl(threadId, callId, guideDiagramFile(index)), {
+          mode,
+          inline: true,
+        }),
+      )}
+      // No allow-same-origin: the page gets an opaque origin, so it can't touch the app.
+      sandbox="allow-scripts allow-forms"
+      loading="lazy"
+      className="code-guide-diagram"
+      style={{height, colorScheme: mode}}
+    />
+  );
+}
+
 function GuideReference({
   guide,
   index,
+  threadId,
+  callId,
 }: {
   guide: CodeGuideSnapshot;
   index: number;
+  threadId: string;
+  callId: string;
 }) {
   const excerpt = guideExcerpt(guide, index);
   if (!excerpt) return null;
@@ -133,6 +190,14 @@ function GuideReference({
           </span>
         </div>
         <Markdown text={reference.comment} />
+        {reference.diagram && (
+          <StepDiagram
+            threadId={threadId}
+            callId={callId}
+            index={index}
+            title={reference.title}
+          />
+        )}
       </aside>
       <div className="code-guide-filebar">
         <FileCode2Icon size={15} />
@@ -174,6 +239,7 @@ function CodeGuideContent({
   onBack,
   onClose,
 }: Props & {guide: CodeGuideSnapshot}) {
+  const {threadId} = useArtifacts();
   const [index, setIndex] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const scrollRoot = useRef<HTMLDivElement>(null);
@@ -376,7 +442,14 @@ function CodeGuideContent({
                   Reference {i + 1} of {guide.references.length}
                 </span>
               </div>
-              <GuideReference guide={guide} index={i} />
+              {threadId && (
+                <GuideReference
+                  guide={guide}
+                  index={i}
+                  threadId={threadId}
+                  callId={version.callId}
+                />
+              )}
             </section>
           ))}
         </div>

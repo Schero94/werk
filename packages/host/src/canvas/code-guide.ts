@@ -1,15 +1,21 @@
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 
 import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
 import {
   CodeGuideInput,
   CodeGuideSnapshot,
+  type GuideDiagram,
+  guideDiagramFile,
   MAX_GUIDE_BYTES,
   MAX_GUIDE_FILE_BYTES,
   SHOW_CODE_GUIDE,
 } from '@n8n-loop/protocol/host-api/code-guide';
 import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+
+import {canvasDocument} from './canvas-kit';
+import {type ThemeChoices, resolveTheme, themeCss} from './canvas-theme';
+import {deduplicatePreviewDir} from './preview-cas';
 
 const snapshotPath = (threadDir: string, callId: string) =>
   join(threadDir, 'code-guides', `${previewKey(callId)}.json`);
@@ -29,12 +35,36 @@ export async function readCodeGuide(
   return guide;
 }
 
+/** A step's diagram as a page on the canvas kit, so it looks and behaves as a diagram in the chat does. */
+export function diagramPage(
+  title: string,
+  diagram: GuideDiagram,
+  theme = '',
+): string {
+  const {type, ...spec} = diagram;
+  // Escaped so that no text in the spec can close the script.
+  const json = JSON.stringify(spec).replaceAll('<', '\\u003c');
+
+  return canvasDocument(
+    title,
+    `<div id="step-diagram"></div><script>canvas.${type}('#step-diagram', ${json});</script>`,
+    theme,
+  );
+}
+
 export function codeGuideTools({
   threadDir,
+  designDir,
+  projectKey,
+  choices,
   deferred = false,
   onShown,
 }: {
   threadDir: string;
+  /** Where to find the project's design for step diagrams, as for show_page. */
+  designDir?: string;
+  projectKey?: string;
+  choices?: ThemeChoices;
   deferred?: boolean;
   onShown?: () => void;
 }): ExtraTools {
@@ -42,7 +72,7 @@ export function codeGuideTools({
     tools: {
       [SHOW_CODE_GUIDE]: toolFromDef({
         description:
-          'Show a guided implementation walkthrough as an artifact. Supply ordered file references and comments on line ranges. The host captures the full current files, including uncommitted changes. The user scrolls through code and guidance, or jumps with a side navigator. Reuse a group to publish another version without changing the old snapshots.',
+          'Show a guided implementation walkthrough as an artifact. Supply ordered file references and comments on line ranges. The host captures the full current files, including uncommitted changes. The user scrolls through code and guidance, or jumps with a side navigator. A reference can have a diagram, drawn under its comment as in show_page: add one only where a picture explains the step better than text. Reuse a group to publish another version without changing the old snapshots.',
         schema: CodeGuideInput,
         async run(input, ctx) {
           if (!ctx.callId)
@@ -115,6 +145,7 @@ export function codeGuideTools({
                 startLine: ref.startLine,
                 endLine: ref.endLine,
                 comment: ref.comment,
+                ...(ref.diagram ? {diagram: ref.diagram} : {}),
               });
             }
 
@@ -128,6 +159,28 @@ export function codeGuideTools({
             };
 
             ctx.signal.throwIfAborted();
+
+            if (references.some(r => r.diagram)) {
+              const dir = join(threadDir, 'previews', previewKey(ctx.callId));
+              const theme = await resolveTheme({
+                choices,
+                projectDir: designDir,
+                projectKey,
+              });
+
+              await mkdir(dir, {recursive: true});
+
+              for (const [i, r] of references.entries()) {
+                if (!r.diagram) continue;
+                await writeFile(
+                  join(dir, guideDiagramFile(i)),
+                  diagramPage(r.title, r.diagram, themeCss(theme.tokens)),
+                );
+              }
+
+              await deduplicatePreviewDir(dir, dirname(dirname(threadDir)));
+            }
+
             await mkdir(join(threadDir, 'code-guides'), {recursive: true});
             await writeFile(
               snapshotPath(threadDir, ctx.callId),
@@ -155,7 +208,7 @@ export function codeGuideTools({
       {
         slot: 'app',
         title: 'Code guides',
-        body: `When the user asks to see an implementation or understand how code works, use ${SHOW_CODE_GUIDE}${deferred ? " (in the tool catalog's display namespace)" : ''} instead of pasting code snippets into chat. Read the files first, and give the references in explanation order. Keep the chat response short; the explanation belongs in the guide. Use show_page for diagrams and interactive UI, not for displaying source files.`,
+        body: `When the user asks to see an implementation or understand how code works, use ${SHOW_CODE_GUIDE}${deferred ? " (in the tool catalog's display namespace)" : ''} instead of pasting code snippets into chat. Read the files first, and give the references in explanation order. Keep the chat response short; the explanation belongs in the guide. When a picture helps a step, give that reference a diagram instead of a separate show_page. Use show_page for other diagrams and interactive UI, not for displaying source files.`,
       },
     ],
   };
