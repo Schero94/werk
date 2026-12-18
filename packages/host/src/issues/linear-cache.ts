@@ -11,7 +11,23 @@ import {
   type LinearSnapshot,
 } from './issue-service';
 
-const TTL = 5 * 60_000;
+// Tickets Linear could not fully read are shown with a warning and reread sooner.
+const ttl = (snapshot: LinearSnapshot) =>
+  snapshotComplete(snapshot) ? 5 * 60_000 : 60_000;
+
+function partialWarning(snapshot: LinearSnapshot): string | undefined {
+  if (snapshotComplete(snapshot)) return undefined;
+
+  return snapshot.warnings[0] ?? 'Some ticket details could not be verified.';
+}
+
+// Nothing could be read: an outage, not one ticket that is gone or hidden.
+const nothingRead = (snapshot: LinearSnapshot) =>
+  !snapshotComplete(snapshot) &&
+  !snapshot.projects.length &&
+  !snapshot.details.length &&
+  !snapshot.extraIssues.length;
+
 const cacheFile = (projectId: string, groupId: string) =>
   'linear-cache/' + hash([projectId, groupId]) + '.json';
 
@@ -108,11 +124,7 @@ export function createLinearCache(
         if (raw) {
           const parsed: Entry = JSON.parse(raw);
 
-          if (
-            parsed.key === key &&
-            Number.isFinite(parsed.at) &&
-            snapshotComplete(parsed.snapshot)
-          ) {
+          if (parsed.key === key && Number.isFinite(parsed.at)) {
             project(parsed);
             saved = parsed;
             recent.set(file, parsed);
@@ -130,32 +142,31 @@ export function createLinearCache(
 
     if (saved && mode !== 'refresh') {
       const age = now() - saved.at;
-      if (mode === 'cached' || (age >= 0 && age < TTL))
+      if (mode === 'cached' || (age >= 0 && age < ttl(saved.snapshot)))
         return project(
           saved,
-          saved.unavailable || offline ? unavailable : undefined,
+          saved.unavailable || offline
+            ? unavailable
+            : partialWarning(saved.snapshot),
           running.has(key),
         );
     }
 
-    const previous = saved;
-
     async function refresh(): Promise<ProjectLinearView> {
+      // A queued refresh starts after an earlier one may have saved newer tickets.
+      const last = recent.get(file);
+      const previous = last?.key === key ? last : undefined;
+
       try {
         const snapshot = await load(ctx, projectId, groupId);
         const next = {key, at: now(), snapshot};
+        const empty = nothingRead(snapshot);
 
-        if (!snapshotComplete(snapshot)) {
-          if (previous) throw new Error('Linear returned incomplete data.');
+        if (empty && previous) throw new Error('Linear returned no data.');
 
-          return project(
-            next,
-            snapshot.warnings[0] ??
-              'Some ticket details could not be verified.',
-          );
-        }
+        const view = project(next, partialWarning(snapshot));
 
-        const view = project(next);
+        if (empty) return view;
         recent.set(file, next);
 
         try {
@@ -180,11 +191,18 @@ export function createLinearCache(
 
     let request = running.get(key);
 
-    if (!request) {
-      request = refresh().finally(() => running.delete(key));
-      running.set(key, request);
+    // A running fetch may predate what an explicit refresh wants to see: start another one after it.
+    if (!request || mode === 'refresh') {
+      const started = (
+        request ? request.then(refresh, refresh) : refresh()
+      ).finally(() => {
+        if (running.get(key) === started) running.delete(key);
+      });
 
-      if (previous) {
+      request = started;
+      running.set(key, started);
+
+      if (saved) {
         void request
           .then(() =>
             ctx.events.push('projectLinearChanged', {projectId, groupId}),
@@ -193,8 +211,8 @@ export function createLinearCache(
       }
     }
 
-    if (previous && !mode)
-      return project(previous, 'Refreshing saved tickets…', true);
+    if (saved && !mode)
+      return project(saved, 'Refreshing saved tickets…', true);
 
     return request;
   }

@@ -436,7 +436,8 @@ describe('project Linear cache', () => {
       server: () => ({state: online ? 'connected' : 'error'}),
     });
 
-    const open = () => createLinearCache(ctx, fetchLinearSnapshot, () => time);
+    const open = (load = fetchLinearSnapshot) =>
+      createLinearCache(ctx, load, () => time);
 
     return {
       open,
@@ -537,6 +538,67 @@ describe('project Linear cache', () => {
     const restored = await open()('p1', 'release');
     assert.deepEqual(restored.links, next.links);
     assert.match(restored.warning ?? '', /saved tickets/);
+  });
+
+  it('saves a partly read snapshot with its warning instead of freezing the last good one', async () => {
+    const {open, expire, details, calls} = fixture();
+    const read = open();
+    await read('p1', 'release');
+    delete details['CET-3'];
+    details['CET-2'] = {title: 'Latest'};
+    const title = (view: Awaited<ReturnType<typeof read>>) =>
+      view.links.issues.find(t => t.id === 'CET-2')?.title;
+
+    const partial = await read('p1', 'release', 'refresh');
+    assert.equal(title(partial), 'Latest');
+    assert.equal(partial.warning, 'Could not read details for CET-3.');
+    const n = calls.length;
+    const restored = await open()('p1', 'release');
+    assert.equal(title(restored), 'Latest');
+    assert.equal(restored.warning, 'Could not read details for CET-3.');
+    assert.equal(calls.length, n);
+
+    details['CET-3'] = {};
+    expire();
+    assert.equal((await read('p1', 'release')).refreshing, true);
+    await new Promise(r => setImmediate(r));
+    const healed = await read('p1', 'release', 'cached');
+    assert.equal(healed.warning, undefined);
+    assert.equal(healed.links.issues.length, 3);
+  });
+
+  it('starts a new fetch for an explicit refresh instead of joining one already running', async () => {
+    const {open, expire, details} = fixture();
+    let hold: Promise<void> | undefined;
+
+    let fetched = () => {};
+
+    const read = open(async (...args) => {
+      const snapshot = await fetchLinearSnapshot(...args);
+      fetched();
+      await hold;
+
+      return snapshot;
+    });
+
+    await read('p1', 'release');
+    expire();
+
+    let release = () => {};
+
+    hold = new Promise(r => (release = r));
+    const reading = new Promise<void>(r => (fetched = r));
+    await read('p1', 'release');
+    await reading;
+    hold = undefined;
+    details['CET-3'] = {statusType: 'completed'};
+    const refreshed = read('p1', 'release', 'refresh');
+    release();
+    const state = (view: Awaited<typeof refreshed>) =>
+      view.plan.tickets.find(t => t.issue.id === 'CET-3')?.state;
+
+    assert.equal(state(await refreshed), 'done');
+    assert.equal(state(await read('p1', 'release', 'cached')), 'done');
   });
 
   it('never serves previous links or a different Linear account from the saved copy', async () => {
