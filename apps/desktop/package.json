@@ -1,6 +1,6 @@
 {
   "name": "@n8n-loop/desktop",
-  "version": "0.1.84",
+  "version": "0.1.85",
   "private": true,
   "description": "n8n Loop, a coding agent for your repositories",
   "author": "Riqwan",
@@ -29,9 +29,7 @@
   },
   "devDependencies": {
     "@base-ui/react": "^1.8.0",
-    "@fontsource-variable/fraunces": "^5.3.0",
     "@fontsource-variable/inter": "^5.3.0",
-    "@fontsource-variable/source-serif-4": "^5.3.0",
     "@json-render/react": "0.23.2",
     "@n8n-loop/config": "workspace:*",
     "@n8n-loop/host": "workspace:*",
