@@ -98,8 +98,12 @@ test('parseChatGptOAuth validates stored ChatGPT OAuth objects', () => {
 });
 
 test('createChatGptFetch injects Bearer token, transforms Responses body, and retries once on 401', async () => {
-  const requests: Array<{auth: string | null; body: Record<string, unknown>}> =
-    [];
+  const requests: Array<{
+    auth: string | null;
+    sessionId: string | null;
+    conversationId: string | null;
+    body: Record<string, unknown>;
+  }> = [];
 
   let refreshCalls = 0;
 
@@ -110,7 +114,12 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
       unknown
     >;
 
-    requests.push({auth: headers.get('authorization'), body});
+    requests.push({
+      auth: headers.get('authorization'),
+      sessionId: headers.get('session_id'),
+      conversationId: headers.get('conversation_id'),
+      body,
+    });
 
     if (requests.length === 1) {
       return new Response('unauthorized', {status: 401});
@@ -163,6 +172,7 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
       reasoning: {effort: 'medium'},
       max_output_tokens: 4096,
       temperature: 0.7,
+      prompt_cache_key: 'workspace-key-123',
       prompt_cache_retention: '24h',
       prompt_cache_options: {foo: 1},
       prompt_cache_breakpoint: {mode: 'explicit'},
@@ -177,6 +187,10 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
   assert.equal(requests.length, 2);
   assert.equal(requests[0]?.auth, 'Bearer stale-token');
   assert.equal(requests[1]?.auth, 'Bearer fresh-token');
+  assert.equal(requests[0]?.sessionId, 'workspace-key-123');
+  assert.equal(requests[0]?.conversationId, 'workspace-key-123');
+  assert.equal(requests[1]?.sessionId, 'workspace-key-123');
+  assert.equal(requests[1]?.conversationId, 'workspace-key-123');
 
   const sentBody = requests[1]?.body ?? {};
   assert.equal('max_output_tokens' in sentBody, false);

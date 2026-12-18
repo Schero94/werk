@@ -1184,6 +1184,7 @@ export function createChatGptFetch(options: {
     assertAllowedChatGptUrl(input);
 
     let wantsStream = true;
+    let promptCacheKey: string | undefined;
     let body = init?.body;
 
     if (typeof body === 'string') {
@@ -1196,6 +1197,14 @@ export function createChatGptFetch(options: {
             : {...(parsed as Record<string, unknown>)};
 
           wantsStream = merged.stream === true;
+
+          if (
+            typeof merged.prompt_cache_key === 'string' &&
+            merged.prompt_cache_key.length > 0
+          ) {
+            promptCacheKey = merged.prompt_cache_key;
+          }
+
           delete merged.max_output_tokens;
           delete merged.temperature;
           delete merged.prompt_cache_retention;
@@ -1229,6 +1238,16 @@ export function createChatGptFetch(options: {
     const send = async (token: string) => {
       const headers = new Headers(init?.headers);
       headers.set('Authorization', `Bearer ${token}`);
+
+      if (promptCacheKey) {
+        if (!headers.has('session_id')) {
+          headers.set('session_id', promptCacheKey);
+        }
+
+        if (!headers.has('conversation_id')) {
+          headers.set('conversation_id', promptCacheKey);
+        }
+      }
 
       return baseFetch(input, {...init, headers, body, redirect: 'error'});
     };
