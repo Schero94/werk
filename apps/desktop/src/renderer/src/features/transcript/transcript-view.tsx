@@ -47,6 +47,7 @@ import {parseCommentsMessage} from '@/lib/comments-message';
 import {totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {scrollBehavior, flash} from '@/lib/motion';
+import {parsePageCommentsMessage} from '@/lib/page-comments-message';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
@@ -91,6 +92,7 @@ import {MemoryChip, MemoryDivider} from './memory-chips';
 import {MemoryMarks} from './memory-marks';
 import {type MemoryItem, memorySummary} from './memory-summary';
 import {learnedByTurn} from './memory-turns';
+import {PageCommentsRequestCard} from './page-comments-request';
 import {parseBoardStageMessage} from './parse-board-stage-message';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
@@ -2045,9 +2047,17 @@ function GroupedItemBody({
       }
 
       const comments = parseCommentsMessage(item.text);
-      const review = comments ? null : parseReviewMessage(item.text);
+      const pageComments = comments
+        ? null
+        : parsePageCommentsMessage(item.text);
+
+      const review =
+        comments || pageComments ? null : parseReviewMessage(item.text);
+
       const gitError =
-        comments || review ? null : parseGitErrorFixPrompt(item.text);
+        comments || pageComments || review
+          ? null
+          : parseGitErrorFixPrompt(item.text);
 
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
       const resolve = item.intent?.kind === 'resolve' ? item.intent : null;
@@ -2088,6 +2098,8 @@ function GroupedItemBody({
               text={item.text}
               replyLabel={botName ? `${botName}’s reply` : undefined}
             />
+          ) : pageComments ? (
+            <PageCommentsRequestCard message={pageComments} text={item.text} />
           ) : review ? (
             <ReviewMessageCard review={review} />
           ) : gitError ? (
