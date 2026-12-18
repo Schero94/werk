@@ -2087,7 +2087,7 @@ const FileRow = memo(function FileRow({
           deletions={deletions}
           nativeTooltip
           showCounts
-          countsClassName="hidden @[340px]/file:inline"
+          countsClassName="hidden @[300px]/file:inline"
         />
       )}
     </div>
