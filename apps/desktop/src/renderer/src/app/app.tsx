@@ -1115,6 +1115,34 @@ export function App() {
   const revealPath = tabs.revealPath;
   const openInSplit = panes.openInSplit;
 
+  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
+  const openBrowserTab = browserTabs.open;
+  const openBesideChat = panes.openBesideChat;
+  const openInBrowserTab = useCallback(
+    async (url: string, side = false, split?: Edge) => {
+      const id = local ? await openBrowserTab() : null;
+      if (!id || !local) return void window.open(url, '_blank');
+      if (split) openInSplit(id, split);
+      else if (side) openBesideChat(id);
+      selectTab(id);
+      await local.browserNavigate(id, url);
+    },
+    [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
+  );
+
+  const front = frontCover(view);
+  // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
+  const overviewOpen =
+    Boolean(currentProject && workspace?.overview) && !session?.threadId;
+
+  const boardOpen =
+    boardOn &&
+    Boolean(currentProject && workspace?.board) &&
+    !session?.threadId;
+
+  const showingThreadArea =
+    Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
+
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
       threadId,
@@ -1172,6 +1200,13 @@ export function App() {
             else setActiveTabId(id);
           }
         : undefined,
+      // A web link opens in a browser tab of the thread; with no thread (or no local host) to hold one, or with a page
+      // such as Settings or Scratchpad covering it (the tab would open out of sight), its menu offers only the default
+      // browser.
+      openUrl:
+        local && threadId && showingThreadArea
+          ? (url, split) => void openInBrowserTab(url, false, split)
+          : undefined,
     }),
     [
       threadId,
@@ -1190,6 +1225,9 @@ export function App() {
       setPanelTab,
       cloudThread,
       setActiveTabId,
+      local,
+      showingThreadArea,
+      openInBrowserTab,
     ],
   );
 
@@ -1604,21 +1642,6 @@ export function App() {
     [place, shells, explorerKey, openInSplit, selectTab],
   );
 
-  /** Opens a link in a browser tab of the thread, or in the default browser when there's no thread to hold one. */
-  const openBrowserTab = browserTabs.open;
-  const openBesideChat = panes.openBesideChat;
-  const openInBrowserTab = useCallback(
-    async (url: string, side = false, split?: Edge) => {
-      const id = local ? await openBrowserTab() : null;
-      if (!id || !local) return void window.open(url, '_blank');
-      if (split) openInSplit(id, split);
-      else if (side) openBesideChat(id);
-      selectTab(id);
-      await local.browserNavigate(id, url);
-    },
-    [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
-  );
-
   const panelBadges = useMemo<Partial<Record<PanelTab, number>>>(
     () => ({changes: changes.length}),
     [changes.length],
@@ -1759,19 +1782,6 @@ export function App() {
     },
     [openInBrowserTab],
   );
-
-  const front = frontCover(view);
-  // The workspace's Overview or Board: its own page, with no thread open, so nothing of a thread's (tabs, files) shows.
-  const overviewOpen =
-    Boolean(currentProject && workspace?.overview) && !session?.threadId;
-
-  const boardOpen =
-    boardOn &&
-    Boolean(currentProject && workspace?.board) &&
-    !session?.threadId;
-
-  const showingThreadArea =
-    Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
 
   const revealForExplorer =
     tabs.reveal?.key === explorerKey ? tabs.reveal : null;
