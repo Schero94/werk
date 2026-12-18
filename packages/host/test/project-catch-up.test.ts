@@ -244,3 +244,56 @@ it('discards superseded results and persists only the current sanitized outcome,
 
   await store.flush();
 });
+
+it('puts the previous outcome back when the turn that replaced it is withdrawn', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'loop-withdrawn-'));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const {SettingsStore} = await import('../src/stores/settings-store');
+  const {ThreadRegistry} = await import('../src/threads/thread-registry');
+  const {testEnv} = await import('./host-env');
+  const store = await WorkspaceStore.open(dir, dir);
+  const project = store.projects[0];
+  assert.ok(project);
+  const {id} = store.createThread(project.id, 'Fix retries');
+  const before = {
+    turn: 1,
+    outcome: {title: 'Retries fixed', detail: 'Tests pass.', kind: 'change'},
+  } as const;
+
+  store.updateThread(id, {catchUp: before});
+
+  const registry = new ThreadRegistry({
+    settings: await SettingsStore.open(testEnv(dir)),
+    store,
+    runtime: () => {
+      throw new Error('unused');
+    },
+    extraTools: async () => ({tools: []}) as never,
+    onEvent: () => {},
+    onTurnFinished: () => {},
+    onStatusChanged: () => {},
+    onThreadChanged: () => {},
+    onTurnWithdrawn: () => {},
+  });
+
+  await registry.events(id);
+  const emit = (event: object) =>
+    (
+      registry as unknown as {
+        onSessionEvent(id: string, event: CoreEvent): void;
+      }
+    ).onSessionEvent(id, {sessionId: id, ...event} as CoreEvent);
+
+  emit({type: 'turn.started', seq: 7, text: 'Too long to fit'});
+  assert.deepEqual(store.thread(id)?.catchUp, {turn: 7});
+  emit({
+    type: 'turn.finished',
+    seq: 8,
+    status: 'context-full',
+    withdrawn: true,
+  });
+
+  assert.deepEqual(store.thread(id)?.catchUp, before);
+  await registry.flush();
+  await store.flush();
+});

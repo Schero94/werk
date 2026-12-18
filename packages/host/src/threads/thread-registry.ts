@@ -35,6 +35,7 @@ import type {SettingsStore} from '../stores/settings-store';
 import type {
   History,
   ThreadData,
+  ThreadMeta,
   WorkspaceStore,
 } from '../stores/workspace-store';
 import {reviewerSession} from './agent-review';
@@ -80,6 +81,8 @@ interface LiveThread {
   minNextSeq?: number;
   /** Keep a new turn from overtaking a transcript-only write. */
   updating?: Promise<void>;
+  /** The thread's catch-up as it was before the running turn started, put back if that turn is withdrawn. */
+  catchUpBefore?: ThreadMeta['catchUp'];
 }
 
 export interface ThreadRegistryDeps {
@@ -1062,6 +1065,7 @@ export class ThreadRegistry {
           : 'running';
 
     if (event.type === 'turn.started') {
+      t.catchUpBefore = this.deps.store.thread(threadId)?.catchUp;
       this.deps.store.updateThread(threadId, {
         updatedAt: Date.now(),
         catchUp: {turn: event.seq},
@@ -1080,6 +1084,8 @@ export class ThreadRegistry {
       if (event.withdrawn) {
         const start = t.events.findLastIndex(e => e.type === 'turn.started');
         t.events.length = Math.max(0, start);
+        // Its start replaced the last real turn's outcome, which catch-up should still show.
+        this.deps.store.updateThread(threadId, {catchUp: t.catchUpBefore});
         if (event.status === 'context-full')
           this.lastStatus.set(threadId, 'context-full');
       } else {
