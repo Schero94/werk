@@ -25,6 +25,7 @@ import {
   claudeSignIn,
   createChatGptFetch,
   createClaudeCodeFetch,
+  discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
   parseChatGptOAuth,
   parseClaudeCliAuth,
@@ -143,12 +144,28 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
     headers: {'content-type': 'application/json'},
     body: JSON.stringify({
       model: 'gpt-5',
-      input: [],
+      input: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: '<context>shared</context>',
+              prompt_cache_breakpoint: {mode: 'explicit'},
+            },
+            {
+              type: 'input_text',
+              text: 'mentions prompt_cache_breakpoint in text',
+            },
+          ],
+        },
+      ],
       reasoning: {effort: 'medium'},
       max_output_tokens: 4096,
       temperature: 0.7,
       prompt_cache_retention: '24h',
       prompt_cache_options: {foo: 1},
+      prompt_cache_breakpoint: {mode: 'explicit'},
       store: true,
     }),
   });
@@ -166,6 +183,23 @@ test('createChatGptFetch injects Bearer token, transforms Responses body, and re
   assert.equal('temperature' in sentBody, false);
   assert.equal('prompt_cache_retention' in sentBody, false);
   assert.equal('prompt_cache_options' in sentBody, false);
+  assert.equal('prompt_cache_breakpoint' in sentBody, false);
+  assert.deepEqual(sentBody.input, [
+    {
+      role: 'user',
+      content: [
+        {
+          type: 'input_text',
+          text: '<context>shared</context>',
+        },
+        {
+          type: 'input_text',
+          text: 'mentions prompt_cache_breakpoint in text',
+        },
+      ],
+    },
+  ]);
+
   assert.equal(sentBody.store, false);
   assert.equal(sentBody.stream, true);
   assert.equal(sentBody.custom_field, 'yes');
@@ -721,6 +755,72 @@ test('chatgptSignIn retries once with issued client_id on 400 invalid_grant and 
     resetChatGptJwksCache();
     globalThis.fetch = originalFetch;
   }
+});
+
+test('discoverChatGptSubscriptionModels matches /v1/models against catalog and returns undefined on error', async () => {
+  const catalog: Catalog = {
+    openai: {
+      id: 'openai',
+      name: 'OpenAI',
+      adapter: 'openai',
+      env: ['OPENAI_API_KEY'],
+      models: [
+        {
+          id: 'gpt-6.3-astra',
+          providerId: 'openai',
+          name: 'GPT-6.3 Astra',
+          contextWindow: 1_050_000,
+          maxOutput: 128_000,
+          input: ['text'],
+          reasoning: {via: 'effort', levels: ['low', 'medium', 'high']},
+          releaseDate: '2026-12-11',
+        },
+        {
+          id: 'gpt-5.5',
+          providerId: 'openai',
+          name: 'GPT-5.5',
+          contextWindow: 1_050_000,
+          maxOutput: 128_000,
+          input: ['text'],
+          reasoning: {via: 'effort', levels: ['low', 'medium', 'high']},
+          releaseDate: '2026-04-23',
+        },
+      ],
+    },
+  };
+
+  const matched = await discoverChatGptSubscriptionModels(
+    async () => 'tok_123',
+    catalog,
+    {
+      baseFetch: (async input => {
+        assert.equal(String(input), 'https://api.openai.com/v1/models');
+
+        return new Response(
+          JSON.stringify({
+            data: [{id: 'gpt-6.3-astra'}, {id: 'unknown-model'}],
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }) as typeof fetch,
+    },
+  );
+
+  assert.deepEqual(
+    matched?.map(m => m.id),
+    ['gpt-6.3-astra'],
+  );
+
+  const denied = await discoverChatGptSubscriptionModels(
+    async () => 'tok_123',
+    catalog,
+    {
+      baseFetch: (async () =>
+        new Response('Forbidden', {status: 403})) as typeof fetch,
+    },
+  );
+
+  assert.equal(denied, undefined);
 });
 
 function createFakeClaudeScript(dir: string, version = '2.1.280'): string {

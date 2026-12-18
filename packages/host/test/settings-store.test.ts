@@ -2732,3 +2732,73 @@ test('subscription and API-key models stay separate for both Anthropic and OpenA
     rmSync(tmp, {recursive: true, force: true});
   }
 });
+
+test('chatgpt-subscription filters unsupported OpenAI catalog models while API key keeps all', async () => {
+  const {SettingsStore, isChatGptSubscriptionModel} =
+    await import('../src/stores/settings-store.ts');
+
+  const {snapshotCatalog, listProviders} = await import('@n8n-loop/core');
+
+  // Direct predicate checks for supported vs unsupported Codex models.
+  assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra'), true);
+  assert.equal(isChatGptSubscriptionModel('gpt-6-sol'), true);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.6-luna'), true);
+  assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra-healthcare'), false);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.6'), false);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.5'), false);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.5-pro'), false);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.4-mini'), false);
+  assert.equal(isChatGptSubscriptionModel('gpt-5.2'), false);
+
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-chatgpt-filter-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    const catalog = snapshotCatalog();
+    const providers = listProviders(catalog);
+    store.setCatalog(catalog);
+
+    const chatgptId = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'user@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'tok',
+        refresh: 'ref',
+        expires: Date.now() + 3_600_000,
+        accountId: 'acc_chatgpt',
+        clientId: 'oai_client',
+        idToken: 'eyJ.id',
+      }),
+    });
+
+    const openaiKeyId = store.addCredential(
+      {name: 'OpenAI', providerId: 'openai', apiKey: 'sk-openai-key'},
+      providers,
+    );
+
+    const chatgptModels = store.models
+      .filter(m => m.credentialId === chatgptId)
+      .map(m => m.modelId);
+
+    const apiKeyModels = store.models
+      .filter(m => m.credentialId === openaiKeyId)
+      .map(m => m.modelId);
+
+    assert.ok(chatgptModels.includes('gpt-6.3-astra'));
+    assert.ok(chatgptModels.includes('gpt-5.6-luna'));
+    assert.equal(chatgptModels.includes('gpt-6.3-astra-healthcare'), false);
+    assert.equal(chatgptModels.includes('gpt-5.6'), false);
+    assert.equal(chatgptModels.includes('gpt-5.5'), false);
+    assert.equal(chatgptModels.includes('gpt-5.4-mini'), false);
+    assert.equal(chatgptModels.includes('gpt-5.2'), false);
+
+    // OpenAI API key still exposes all catalog models including healthcare and GPT-5.x.
+    assert.ok(apiKeyModels.includes('gpt-6.3-astra-healthcare'));
+    assert.ok(apiKeyModels.includes('gpt-5.5'));
+    assert.ok(apiKeyModels.includes('gpt-5.4-mini'));
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});

@@ -4,6 +4,7 @@ import {
   claudeCliRefresh,
   configFromCatalog,
   discoverBifrostModels,
+  discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
   listProviders,
   type ModelConfig,
@@ -351,9 +352,28 @@ export function startCredentialCheck(
   }
 
   if (probe.keys.subscription?.kind === 'chatgpt-oauth') {
+    const subscription = probe.keys.subscription;
+
     void (async () => {
       try {
+        const discoveredModels = await discoverChatGptSubscriptionModels(
+          subscription.getAccessToken,
+          ctx.catalog,
+        );
+
         const candidates = [
+          ...(discoveredModels?.length
+            ? discoveredModels
+                .map(model =>
+                  configFromCatalog(
+                    ctx.catalog,
+                    probe.config.providerId,
+                    model.id,
+                  ),
+                )
+                .filter((m): m is ModelConfig => Boolean(m))
+                .slice(0, 4)
+            : []),
           probe.config,
           ...chatgptSubscriptionProbeModels(ctx.catalog)
             .filter(modelId => modelId !== probe.config.modelId)
@@ -363,9 +383,17 @@ export function startCredentialCheck(
             .filter((m): m is ModelConfig => Boolean(m)),
         ];
 
+        const seen = new Set<string>();
+        const uniqueCandidates = candidates.filter(c => {
+          if (seen.has(c.modelId)) return false;
+          seen.add(c.modelId);
+
+          return true;
+        });
+
         let lastError: unknown;
 
-        for (const candidate of candidates) {
+        for (const candidate of uniqueCandidates) {
           try {
             await testModelConnection(
               resolveModel(
@@ -381,6 +409,7 @@ export function startCredentialCheck(
             settings.setCredentialCheck(id, {
               ok: true,
               fingerprint: probe.fingerprint,
+              ...(discoveredModels ? {models: discoveredModels} : {}),
             });
 
             ctx.broadcastSettings();

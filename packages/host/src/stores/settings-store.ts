@@ -74,13 +74,26 @@ export const PRESET_PROVIDERS = [
   'google-vertex',
 ] as const;
 
-const CHATGPT_PROBE_SIDE_VARIANT =
+const CHATGPT_SUBSCRIPTION_EXCLUDED_VARIANT =
   /mini|nano|pro|audio|realtime|image|tts|search|preview|latest|chat|oss|healthcare|-\d{8}$/i;
 
-const CHATGPT_PROBE_FAMILY = /^gpt-[\d.]+(-[a-z]+)?$/i;
+const CHATGPT_SUBSCRIPTION_SUPPORTED_FAMILY =
+  /^gpt-(?:(?:[6-9]|\d{2,})(?:\.\d+)?(?:-[a-z]+)?|5\.6-[a-z]+)$/i;
 
 /**
- * Latest everyday OpenAI models from the catalog for ChatGPT/Codex subscription connection checks.
+ * Whether an OpenAI catalog model ID is supported when authenticating via a ChatGPT subscription.
+ * Excludes healthcare/pro/mini/media side variants and legacy bare GPT-5.x models that the
+ * ChatGPT Codex backend rejects with HTTP 400.
+ */
+export function isChatGptSubscriptionModel(modelId: string): boolean {
+  return (
+    CHATGPT_SUBSCRIPTION_SUPPORTED_FAMILY.test(modelId) &&
+    !CHATGPT_SUBSCRIPTION_EXCLUDED_VARIANT.test(modelId)
+  );
+}
+
+/**
+ * Latest supported OpenAI models from the catalog for ChatGPT/Codex subscription connection checks.
  * Picks dynamically from the catalog so probes stay current and avoid unsupported defaults like `gpt-5.5`.
  */
 export function chatgptSubscriptionProbeModels(catalog: Catalog): string[] {
@@ -89,12 +102,9 @@ export function chatgptSubscriptionProbeModels(catalog: Catalog): string[] {
     b.releaseDate.localeCompare(a.releaseDate),
   );
 
-  const everyday = sorted.filter(
-    m =>
-      CHATGPT_PROBE_FAMILY.test(m.id) && !CHATGPT_PROBE_SIDE_VARIANT.test(m.id),
-  );
+  const supported = sorted.filter(m => isChatGptSubscriptionModel(m.id));
 
-  return (everyday.length > 0 ? everyday : sorted).slice(0, 4).map(m => m.id);
+  return (supported.length > 0 ? supported : sorted).slice(0, 4).map(m => m.id);
 }
 
 /** A saved endpoint. Its key is in `auth.json`, under the credential's id. */
@@ -743,7 +753,7 @@ export class SettingsStore {
     if (c.providerId === BIFROST_PROVIDER_ID) return c.gatewayModelIds ?? [];
 
     if (
-      c.authKind === 'claude-subscription' &&
+      this.isSubscriptionCredential(c) &&
       c.subscriptionModelIds &&
       c.subscriptionModelIds.length > 0
     ) {
@@ -751,10 +761,17 @@ export class SettingsStore {
     }
 
     const provider = this.catalog[c.providerId];
+    if (provider?.adapter !== c.adapter) return [];
 
-    return provider?.adapter === c.adapter
-      ? provider.models.map(m => m.id)
-      : [];
+    if (c.authKind === 'chatgpt-subscription') {
+      const supported = provider.models.filter(m =>
+        isChatGptSubscriptionModel(m.id),
+      );
+
+      if (supported.length > 0) return supported.map(m => m.id);
+    }
+
+    return provider.models.map(m => m.id);
   }
 
   private isSubscriptionCredential(
@@ -781,6 +798,40 @@ export class SettingsStore {
     );
   }
 
+  private isExcludedCatalogModel(
+    m: ModelConfig,
+    c: StoredCredential | undefined,
+  ): boolean {
+    if (m.source !== 'catalog' || !c) return false;
+
+    if (
+      m.providerId === BIFROST_PROVIDER_ID &&
+      c.gatewayModelIds &&
+      !c.gatewayModelIds.includes(m.modelId)
+    ) {
+      return true;
+    }
+
+    if (this.isSubscriptionCredential(c)) {
+      if (c.subscriptionModelIds && c.subscriptionModelIds.length > 0) {
+        return !c.subscriptionModelIds.includes(m.modelId);
+      }
+
+      if (
+        c.authKind === 'chatgpt-subscription' &&
+        !isChatGptSubscriptionModel(m.modelId) &&
+        (this.catalog[c.providerId]?.models.some(pm =>
+          isChatGptSubscriptionModel(pm.id),
+        ) ??
+          false)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   // Keep saved preferences and custom endpoints. The connection supplies the other models.
   private modelIndex(): Map<string, ModelConfig> {
     if (this.available) return this.available;
@@ -788,22 +839,7 @@ export class SettingsStore {
 
     for (const m of this.data.models) {
       const c = this.data.credentials.find(c => c.id === m.credentialId);
-      if (
-        m.source === 'catalog' &&
-        m.providerId === BIFROST_PROVIDER_ID &&
-        c?.gatewayModelIds &&
-        !c.gatewayModelIds.includes(m.modelId)
-      )
-        continue;
-
-      if (
-        m.source === 'catalog' &&
-        c?.authKind === 'claude-subscription' &&
-        c.subscriptionModelIds &&
-        c.subscriptionModelIds.length > 0 &&
-        !c.subscriptionModelIds.includes(m.modelId)
-      )
-        continue;
+      if (this.isExcludedCatalogModel(m, c)) continue;
       const fastMode = modelFastMode(this.catalog, m);
       models.set(m.id, fastMode ? {...m, fastMode} : m);
     }
@@ -1327,11 +1363,11 @@ export class SettingsStore {
     return this.credentialFingerprint(existing);
   }
 
-  /** Returns previously discovered model IDs for a Claude subscription credential, if any. */
+  /** Returns previously discovered model IDs for a subscription credential, if any. */
   subscriptionModelIds(id: string): string[] | undefined {
     const credential = this.data.credentials.find(c => c.id === id);
 
-    if (!credential || credential.authKind !== 'claude-subscription') {
+    if (!this.isSubscriptionCredential(credential)) {
       return undefined;
     }
 
@@ -1348,8 +1384,7 @@ export class SettingsStore {
     const credential = this.data.credentials.find(c => c.id === id);
 
     if (
-      !credential ||
-      credential.authKind !== 'claude-subscription' ||
+      !this.isSubscriptionCredential(credential) ||
       this.credentialFingerprint(credential) !== fingerprint
     ) {
       return;
@@ -2229,7 +2264,7 @@ export class SettingsStore {
       result.ok &&
       result.models &&
       result.models.length > 0 &&
-      credential.authKind === 'claude-subscription'
+      this.isSubscriptionCredential(credential)
     )
       credential.subscriptionModelIds = result.models.map(m => m.id);
     credential.check = result.ok

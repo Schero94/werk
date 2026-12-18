@@ -11,6 +11,8 @@ import type {AddressInfo} from 'node:net';
 
 import {z} from 'zod';
 
+import type {Catalog, CatalogModel} from '../catalog.ts';
+
 const ISSUER = 'https://auth.openai.com';
 export const CHATGPT_API_BASE_URL = 'https://api.openai.com/v1';
 const RESOURCE = CHATGPT_API_BASE_URL;
@@ -1110,6 +1112,25 @@ function normalizeResponsesObject(value: unknown): unknown {
   return obj;
 }
 
+function stripPromptCacheBreakpoints(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(stripPromptCacheBreakpoints);
+  }
+
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+
+  const out: Record<string, unknown> = {};
+
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (key === 'prompt_cache_breakpoint') continue;
+    out[key] = stripPromptCacheBreakpoints(entry);
+  }
+
+  return out;
+}
+
 function assertAllowedChatGptUrl(input: Parameters<typeof fetch>[0]): void {
   const raw =
     typeof input === 'string'
@@ -1162,6 +1183,12 @@ export function createChatGptFetch(options: {
           delete merged.temperature;
           delete merged.prompt_cache_retention;
           delete merged.prompt_cache_options;
+          delete merged.prompt_cache_breakpoint;
+
+          if (merged.input !== undefined) {
+            merged.input = stripPromptCacheBreakpoints(merged.input);
+          }
+
           merged.store = false;
           merged.stream = true;
 
@@ -1219,4 +1246,44 @@ export function createChatGptFetch(options: {
 
     return response;
   };
+}
+
+const chatGptModelsListSchema = z.object({
+  data: z.array(z.object({id: z.string().min(1)})),
+});
+
+export async function discoverChatGptSubscriptionModels(
+  getAccessToken: (forceRefresh?: boolean) => Promise<string>,
+  catalog: Catalog,
+  options: {baseFetch?: typeof fetch; signal?: AbortSignal} = {},
+): Promise<CatalogModel[] | undefined> {
+  const local = catalog.openai?.models ?? [];
+  if (!local.length) return undefined;
+
+  const chatgptFetch = createChatGptFetch({
+    getAccessToken,
+    ...(options.baseFetch ? {baseFetch: options.baseFetch} : {}),
+  });
+
+  try {
+    const timeout = AbortSignal.timeout(15_000);
+    const response = await chatgptFetch(`${CHATGPT_API_BASE_URL}/models`, {
+      method: 'GET',
+      signal: options.signal
+        ? AbortSignal.any([options.signal, timeout])
+        : timeout,
+    });
+
+    if (!response.ok) return undefined;
+
+    const parsed = chatGptModelsListSchema.safeParse(await response.json());
+    if (!parsed.success) return undefined;
+
+    const ids = new Set(parsed.data.data.map(model => model.id));
+    const matched = local.filter(model => ids.has(model.id));
+
+    return matched.length ? matched : undefined;
+  } catch {
+    return undefined;
+  }
 }

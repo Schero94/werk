@@ -71,9 +71,13 @@ export {
   type ModelConfig,
   type ModelKeys,
   type ModelSubscription,
+  markSubscriptionModel,
   modelFastMode,
   modelFromSpec,
   modelInputs,
+  SUBSCRIPTION_CAPABILITIES,
+  type SubscriptionCapabilities,
+  subscriptionKindOf,
 } from './intelligence/models/model-config.ts';
 export {
   type ChatGptOAuth,
@@ -81,6 +85,7 @@ export {
   chatgptRefresh,
   chatgptSignIn,
   createChatGptFetch,
+  discoverChatGptSubscriptionModels,
   parseChatGptOAuth,
 } from './intelligence/models/subscriptions/chatgpt-oauth.ts';
 export {

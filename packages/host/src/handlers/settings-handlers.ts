@@ -7,6 +7,7 @@ import {
   claudeCliRefresh,
   claudeSignIn,
   discoverBifrostModels,
+  discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
   listProviders,
   minimalReasoning,
@@ -22,7 +23,10 @@ import {
   type SettingsDeps,
   startCredentialCheck,
 } from '../settings-apply';
-import {PRESET_PROVIDERS} from '../stores/settings-store';
+import {
+  isChatGptSubscriptionModel,
+  PRESET_PROVIDERS,
+} from '../stores/settings-store';
 
 type SettingsHandlers = Pick<
   Handlers,
@@ -359,6 +363,59 @@ export function settingsHandlers(
           (savedIds
             ? catalogModels.filter(m => savedIds.includes(m.id))
             : catalogModels);
+
+        return models.map(
+          ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
+            id,
+            name,
+            contextWindow,
+            reasoning,
+            cost,
+            releaseDate,
+            lab,
+          }),
+        );
+      }
+
+      if (target.authKind === 'chatgpt-subscription') {
+        const probe = settings.credentialProbe(credentialId, ctx.catalog);
+
+        if (probe?.keys.subscription?.kind !== 'chatgpt-oauth') {
+          throw new Error(
+            'Reconnect your ChatGPT subscription in Settings → Models.',
+          );
+        }
+
+        await ctx.refreshCatalog();
+        const discovered = await discoverChatGptSubscriptionModels(
+          probe.keys.subscription.getAccessToken,
+          ctx.catalog,
+        );
+
+        if (discovered && discovered.length > 0) {
+          settings.setSubscriptionModels(
+            credentialId,
+            discovered,
+            target.fingerprint,
+          );
+        }
+
+        ctx.broadcastSession(false);
+        ctx.broadcastSettings();
+
+        const catalogModels = ctx.catalog.openai?.models ?? [];
+        const savedIds = settings.subscriptionModelIds(credentialId);
+        const filteredCatalog = catalogModels.filter(m =>
+          isChatGptSubscriptionModel(m.id),
+        );
+
+        const models =
+          discovered ??
+          (savedIds
+            ? catalogModels.filter(m => savedIds.includes(m.id))
+            : filteredCatalog.length > 0
+              ? filteredCatalog
+              : catalogModels);
 
         return models.map(
           ({id, name, contextWindow, reasoning, cost, releaseDate, lab}) => ({
