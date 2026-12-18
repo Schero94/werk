@@ -8,6 +8,8 @@ import {workspaceGroupMemoryScope} from '@n8n-loop/protocol';
 
 import type {AppContext} from '../src/app-context';
 import {fileStorage} from '../src/data/file-storage';
+import {MemoryBackend} from '../src/data/memory-backend';
+import {LOCAL_ACCOUNT} from '../src/data/record';
 import {projectHandlers} from '../src/handlers/project-handlers';
 import {JsonMemoryStore} from '../src/stores/memory-store';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
@@ -17,6 +19,7 @@ import {
   threadToDisk,
   WORKSPACE_VERSION,
 } from '../src/stores/workspace/migrations.ts';
+import {WorkspaceRecords} from '../src/stores/workspace/workspace-records';
 
 const fresh = () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));
@@ -161,6 +164,54 @@ test('a project saved before Linear links existed opens with empty links', async
 
   assert.deepEqual(group?.issueIds, []);
   assert.deepEqual(group?.linearProjectIds, []);
+});
+
+test('a project another backend kept from before Linear links existed loads and reloads with empty links', async () => {
+  const group = {
+    id: 'group',
+    name: 'Group',
+    description: '',
+    notes: '',
+    worktreeIds: [],
+  };
+
+  const project = {
+    id: 'p',
+    accountId: LOCAL_ACCOUNT,
+    name: 'P',
+    sources: [],
+    createdAt: 1,
+  };
+
+  const old = {...project, groups: [group]};
+  const backend = new MemoryBackend({projects: [old]});
+
+  const records = await WorkspaceRecords.open(backend, 'host');
+
+  const links = () => {
+    const g = records.data.projects[0]?.groups?.[0];
+
+    return [g?.name, g?.issueIds, g?.linearProjectIds];
+  };
+
+  assert.deepEqual(links(), ['Group', [], []]);
+
+  // Another host, or a sync import, writes the row as an older copy shaped it.
+  await backend.write({
+    projects: {
+      put: [{...project, rev: 1, groups: [{...group, name: 'Renamed'}]}],
+      delete: [],
+    },
+  });
+
+  await records.refreshAsync();
+  assert.deepEqual(links(), ['Renamed', [], []]);
+
+  // Filling the lists in is not a change to save.
+  const writes = backend.writes;
+  records.save();
+  await records.flush();
+  assert.equal(backend.writes, writes);
 });
 
 test('workspace groups persist, move worktrees exclusively and prune removed worktrees', async () => {
