@@ -73,6 +73,8 @@ export interface TelemetryEventMap {
   };
   provider_connected: {
     provider: string;
+    /** Whether the credential is a subscription plan (Claude / ChatGPT) or an API key. */
+    billing: 'plan' | 'api';
     source: 'user' | 'onboarding' | 'import' | 'agent';
   };
   mcp_server_connected: {
@@ -121,7 +123,10 @@ export interface TelemetryEventMap {
     tool_call_count: number;
     input_tokens?: number;
     output_tokens?: number;
+    /** At API rates; for `billing: 'plan'` it's what the turn would have cost, not a charge. */
     cost_usd?: number;
+    /** Whether the turn ran on a subscription plan (Claude / ChatGPT) or an API key. */
+    billing: 'plan' | 'api';
     is_bot: boolean;
   };
   /** A message the user typed and sent from the composer (renderer). */

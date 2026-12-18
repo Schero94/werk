@@ -243,6 +243,14 @@ export function settingsHandlers(
             credentialId,
           });
 
+          if (!credentialId) {
+            ctx.telemetry?.track('provider_connected', {
+              provider: 'anthropic',
+              billing: 'plan',
+              source: 'user',
+            });
+          }
+
           ctx.threads.invalidateAll();
           startCredentialCheck(ctx, id);
           ctx.broadcastSession(false);
@@ -283,6 +291,14 @@ export function settingsHandlers(
           secretJson: JSON.stringify(auth),
           credentialId,
         });
+
+        if (!credentialId) {
+          ctx.telemetry?.track('provider_connected', {
+            provider: 'openai',
+            billing: 'plan',
+            source: 'user',
+          });
+        }
 
         ctx.threads.invalidateAll();
         startCredentialCheck(ctx, id);
@@ -527,6 +543,12 @@ export function settingsHandlers(
         );
 
         settings.updateModel(modelId, {credentialId});
+
+        ctx.telemetry?.track('provider_connected', {
+          provider: config.providerId,
+          billing: 'api',
+          source: 'user',
+        });
       }
 
       ctx.threads.invalidateAll();

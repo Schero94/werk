@@ -116,6 +116,7 @@ export function applySettings(
 
       ctx.telemetry?.track('provider_connected', {
         provider: req.credential.providerId,
+        billing: 'api',
         source,
       });
 
