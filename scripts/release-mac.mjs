@@ -13,11 +13,16 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseEnv, promisify} from 'node:util';
 
+import {
+  checkReleaseAvailable,
+  releasesRepo,
+  resolveVersion,
+} from './release-version.mjs';
+
 const execFileAsync = promisify(execFile);
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const repoRoot = join(root, '..', '..');
-const releasesRepo = 'n8n-io/loop-releases';
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const root = join(repoRoot, 'apps/desktop');
 
 // Load local gitignored .env files (most specific first, without overriding explicit shell env vars)
 // so release credentials like POSTHOG_CLI_API_KEY and APPLE_KEYCHAIN_PROFILE work automatically.
@@ -89,34 +94,11 @@ if (!works('xcrun', ['notarytool', 'history', ...notaryAuthArgs])) {
   process.exit(1);
 }
 
-if (!works('gh', ['auth', 'status'])) {
-  console.error('The GitHub CLI isn’t signed in. Run once: gh auth login');
-  process.exit(1);
-}
-
 // The next version: installed apps only update to a higher one.
 const pkgPath = join(root, 'package.json');
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-const bump = process.argv[2] ?? 'patch';
-const [major, minor, patch] = pkg.version.split('.').map(Number);
-const version =
-  bump === 'major'
-    ? `${major + 1}.0.0`
-    : bump === 'minor'
-      ? `${major}.${minor + 1}.0`
-      : bump === 'patch'
-        ? `${major}.${minor}.${patch + 1}`
-        : bump;
-
-if (!/^\d+\.\d+\.\d+$/.test(version)) {
-  console.error(`Not a version or bump: ${bump}`);
-  process.exit(1);
-}
-
-if (works('gh', ['release', 'view', `v${version}`, '--repo', releasesRepo])) {
-  console.error(`v${version} is already released. Pick a higher version.`);
-  process.exit(1);
-}
+const version = resolveVersion(pkg.version, process.argv[2]);
+checkReleaseAvailable(version);
 
 /**
  * The commits since the previous release, one per line. The previous release starts at the commit that bumped
