@@ -972,7 +972,11 @@ export function worktreeService(ctx: AppContext) {
     ];
   }
 
-  const create: Handlers['createWorktree'] = (projectId, input) => {
+  const create = (
+    projectId: string,
+    input: Parameters<Handlers['createWorktree']>[1],
+    activate = true,
+  ) => {
     const placement =
       input.placement ?? (ctx.env.cloudOnly ? 'cloud' : 'local');
 
@@ -1061,7 +1065,7 @@ export function worktreeService(ctx: AppContext) {
           ...(input.adopt && {adopted: true}),
         });
 
-        ctx.activate(projectId, null, id, placement);
+        if (activate) ctx.activate(projectId, null, id, placement);
 
         // Its setup is whoever made it's business: the hooks are for worktrees n8n Loop makes.
         if (placement === 'local' && !input.adopt) {

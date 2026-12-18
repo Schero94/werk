@@ -24,6 +24,7 @@ import {pageTools} from '../canvas/page';
 import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
+import {projectBriefTools} from '../issues/project-brief';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
@@ -389,6 +390,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
             },
           }),
+      ...(!isBot && !reviewer && env.appTools !== false
+        ? [projectBriefTools(ctx, projectId, threadId)]
+        : []),
       ...(memory ? [memory] : []),
       ...(memory && isPgStorage(ctx.storage)
         ? [

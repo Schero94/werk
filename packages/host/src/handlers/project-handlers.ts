@@ -11,6 +11,7 @@ import {CloudSetupError} from '../cloud/cloud';
 import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
+import {forgetLinearGroup} from '../issues/linear-cache';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {pruneThreadDrafts} from '../threads/archive-purge';
 
@@ -119,6 +120,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       name: group.name,
       worktrees: trees.size,
       threads: threads.length,
+      links: group.issueIds.length + group.linearProjectIds.length,
       memories: entries.length,
       proposals: proposals.length,
       revision,
@@ -260,6 +262,12 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         store.deleteWorkspaceGroup(id, groupId);
         ctx.broadcastWorkspace();
         await store.flush();
+        await forgetLinearGroup(ctx, id, groupId).catch(err =>
+          console.warn(
+            'Could not clear the deleted project’s ticket cache.',
+            err,
+          ),
+        );
       } finally {
         deleting.delete(id);
       }

@@ -1013,9 +1013,13 @@ export function threadHandlers(
     },
 
     async getBranchPr(threadId) {
-      return shareGitRead(`branchPr:${threadId}`, () =>
+      const pr = await shareGitRead(`branchPr:${threadId}`, () =>
         threadGit(threadId).branchPr(),
       );
+
+      if (pr) void ctx.linearTriggers.threadPr(threadId, pr);
+
+      return pr;
     },
 
     async postPrReview(threadId, input) {

@@ -69,6 +69,8 @@ import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
 import {readThemes, themesDir} from './handlers/theme-handlers';
+import {refreshLinearAfterProgress} from './issues/linear-cache';
+import {createLinearTriggers} from './issues/linear-triggers';
 import {createThreadOutcomes} from './issues/thread-outcomes';
 import type {MemoryWatch} from './memory-watch';
 import type {MemoryCallLog} from './memory-watch/call-log';
@@ -216,6 +218,10 @@ export class AppContext {
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  readonly linearTriggers = createLinearTriggers(
+    this,
+    refreshLinearAfterProgress,
+  );
   readonly requestThreadOutcome = createThreadOutcomes(this);
   /** The agent's guess at each thread's next message, offered in the empty composer. */
   readonly promptSuggestions: PromptSuggestions;
@@ -851,6 +857,7 @@ export class AppContext {
 
         if (event.type === 'turn.started') {
           this.promptSuggestions.clear(threadId);
+          void this.linearTriggers.turnStarted(threadId);
           const meta = store.thread(threadId);
           const isBot = Boolean(meta && this.bots.ofProject(meta.projectId));
           const modelCfg = settings.modelFor(meta?.modelId);

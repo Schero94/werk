@@ -36,7 +36,10 @@ import {viewStateHandlers} from './handlers/view-state-handlers';
 import {voiceHandlers} from './handlers/voice-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
+import {ticketPlan, validateProjectTicket} from './issues/issue-service';
+import {projectLinear} from './issues/linear-cache';
 import {projectCatchUpHandlers} from './issues/project-catch-up';
+import {projectLauncher} from './issues/project-launch';
 import {startCredentialCheck} from './settings-apply';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
@@ -48,6 +51,17 @@ import {worktreeService} from './worktrees/worktree-service';
 function hostHandlers(ctx: AppContext) {
   const worktrees = worktreeService(ctx);
   const threads = threadHandlers(ctx, worktrees);
+  const projectTicketPlan: Handlers['projectTicketPlan'] = (
+    projectId,
+    groupId,
+    mode,
+  ) => projectLinear(ctx, projectId, groupId, mode);
+
+  const validate: Handlers['validateProjectTicket'] = (
+    projectId,
+    groupId,
+    id,
+  ) => validateProjectTicket(ctx, projectId, groupId, id);
 
   return {
     ...settingsHandlers(ctx),
@@ -103,6 +117,13 @@ function hostHandlers(ctx: AppContext) {
     ...worktreeHandlers(ctx, worktrees),
     ...issueHandlers(ctx),
     ...projectCatchUpHandlers(ctx),
+    projectTicketPlan,
+    validateProjectTicket: validate,
+    launchProjectTickets: projectLauncher(
+      ctx,
+      worktrees,
+      (projectId, groupId, ids) => ticketPlan(ctx, projectId, groupId, ids),
+    ),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
     ...threadRoutineHandlers(ctx),
