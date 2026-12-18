@@ -21,6 +21,17 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The release job uses the same runner and needs actool 26+ for the .icon bundle.
+      - name: Check the macOS icon compiler
+        run: |
+          xcode_version=$(xcodebuild -version)
+          echo "$xcode_version"
+          xcode_major=$(awk 'NR == 1 { split($2, version, "."); print version[1] }' <<< "$xcode_version")
+          if [[ ! "$xcode_major" =~ ^[0-9]+$ ]] || (( xcode_major < 26 )); then
+            echo "::error::Select Xcode 26 or later to package the macOS icon."
+            exit 1
+          fi
+          actool --version
       - uses: ./.github/actions/setup
       - name: Use the host's bundled ripgrep for search tests
         working-directory: packages/host

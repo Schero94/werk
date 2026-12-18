@@ -15,6 +15,7 @@ files:
   - '!out/**/*.map'
   - '!**/node_modules/**/*.map'
   - resources/**
+  - '!resources/n8n-loop-macos.icon/**'
   - package.json
 # The skills shipped with the app (canvas, prototype…), as plain files the agent's shell can read: Resources/skills.
 extraResources:
@@ -43,7 +44,7 @@ npmRebuild: true
 electronLanguages: [en]
 mac:
   category: public.app-category.developer-tools
-  icon: resources/icon.png
+  icon: resources/n8n-loop-macos.icon
   target:
     # Apple Silicon only: half the size of a universal build, so macOS's first-launch check of the app is faster.
     - target: dmg

@@ -490,7 +490,8 @@ app.whenReady().then(async () => {
   // electron-builder declares the scheme in the macOS bundle and Linux desktop entry. NSIS needs this at runtime.
   if (app.isPackaged && process.platform === 'win32')
     app.setAsDefaultProtocolClient('loop');
-  if (process.platform === 'darwin' && existsSync(APP_ICON))
+  // Packaged macOS builds use the bundle's native icon and appearance variants.
+  if (!app.isPackaged && process.platform === 'darwin' && existsSync(APP_ICON))
     app.dock?.setIcon(APP_ICON);
 
   // The window first, so Chromium loads and parses the renderer while the host reads its files. The host is built in
