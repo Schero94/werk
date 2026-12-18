@@ -115,6 +115,8 @@ export interface ThreadMeta {
   topicsCheckedTurns?: number;
   /** The Linear issue it works on, and where that link came from (see issues/issue-link.ts). */
   issue?: ThreadIssueLink;
+  /** One-shot Linear actions already considered, even if skipped or unsuccessful. */
+  linearProgress?: {started?: boolean; review?: boolean};
 }
 
 /**

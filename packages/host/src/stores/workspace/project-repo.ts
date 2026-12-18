@@ -326,7 +326,7 @@ export class ProjectRepo {
     this.file.save();
   }
 
-  /** Membership changes never rewrite a caller's stale copy of a project's notes. */
+  /** Membership changes never rewrite a caller's stale copy of a project's notes or links. */
   moveWorktreesToGroup(
     projectId: string,
     groupId: string,
@@ -374,7 +374,7 @@ export class ProjectRepo {
     const project = this.get(projectId);
     if (!project) throw new Error('Project not found');
     const available = new Set(project.worktrees?.map(w => w.id));
-    // A notes edit from another window must not undo a more recent move.
+    // A notes or Linear edit from another window must not undo a more recent move.
     const existing = project.groups?.find(g => g.id === group.id);
     const selected = new Set(existing?.worktreeIds ?? group.worktreeIds);
 
@@ -383,7 +383,12 @@ export class ProjectRepo {
         throw new Error('Worktree not found in this project.');
     }
 
-    const saved = {...group, worktreeIds: [...selected]};
+    const saved = {
+      ...group,
+      worktreeIds: [...selected],
+      issueIds: [...new Set(group.issueIds)],
+      linearProjectIds: [...new Set(group.linearProjectIds)],
+    };
 
     const groups = project.groups ?? [];
     project.groups = groups.map(other =>

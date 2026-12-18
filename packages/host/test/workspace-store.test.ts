@@ -129,6 +129,40 @@ test('the store creates, reloads and deletes threads with normalized places', as
   assert.equal(store.thread(cloud.id), undefined);
 });
 
+test('a project saved before Linear links existed opens with empty links', async () => {
+  const {dataDir, folder} = fresh();
+  const store = await WorkspaceStore.open(folder, dataDir);
+  const projectId = store.projects[0]?.id;
+  assert.ok(projectId);
+  store.saveWorkspaceGroup(projectId, {
+    id: 'group',
+    name: 'Group',
+    description: '',
+    notes: '',
+    issueIds: [],
+    linearProjectIds: [],
+    worktreeIds: [],
+  });
+
+  await store.flush();
+  const file = path.join(dataDir, 'workspace.json');
+  const saved = onDisk(dataDir);
+
+  for (const project of saved.projects) {
+    for (const group of project.groups as Record<string, unknown>[]) {
+      delete group.issueIds;
+      delete group.linearProjectIds;
+    }
+  }
+
+  writeFileSync(file, JSON.stringify(saved));
+  const group = (await WorkspaceStore.open(folder, dataDir)).project(projectId)
+    ?.groups?.[0];
+
+  assert.deepEqual(group?.issueIds, []);
+  assert.deepEqual(group?.linearProjectIds, []);
+});
+
 test('workspace groups persist, move worktrees exclusively and prune removed worktrees', async () => {
   const {dataDir, folder} = fresh();
   const store = await WorkspaceStore.open(folder, dataDir);
@@ -141,6 +175,8 @@ test('workspace groups persist, move worktrees exclusively and prune removed wor
     name: 'Group',
     description: 'Description',
     notes: 'Notes',
+    issueIds: ['CET-1'],
+    linearProjectIds: ['p'],
     worktreeIds: ['w'],
   };
 
@@ -210,6 +246,8 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
     name: 'Launch',
     description: '',
     notes: 'note',
+    issueIds: ['DEV-1'],
+    linearProjectIds: [],
     worktreeIds: [],
   };
 

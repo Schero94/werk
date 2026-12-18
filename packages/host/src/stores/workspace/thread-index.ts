@@ -34,6 +34,7 @@ export type ThreadPatch = Partial<
     | 'topics'
     | 'topicsCheckedTurns'
     | 'issue'
+    | 'linearProgress'
   >
 >;
 

@@ -135,6 +135,15 @@ export class WorkspaceFile implements DataBackend {
     let stored: StoredWorkspace = {...this.stored, version: 1, ...parsed};
     const old = stored.version < WORKSPACE_VERSION;
     if (old) stored = migrateWorkspace(stored);
+
+    // Projects saved before Linear links existed have neither list.
+    for (const project of stored.projects ?? []) {
+      for (const group of project.groups ?? []) {
+        group.issueIds ??= [];
+        group.linearProjectIds ??= [];
+      }
+    }
+
     this.stored = stored;
     if (old) this.save();
 
