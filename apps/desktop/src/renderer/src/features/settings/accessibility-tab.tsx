@@ -100,6 +100,7 @@ export function AccessibilityTab({blurb}: {blurb: string}): ReactElement {
   const wordsId = useId();
   const progressId = useId();
   const readerId = useId();
+  const countsId = useId();
 
   return (
     <>
@@ -151,6 +152,20 @@ export function AccessibilityTab({blurb}: {blurb: string}): ReactElement {
             active={contrast}
             onChange={increaseContrast => setAccessibility({increaseContrast})}
           />
+          <SettingsRow
+            title="Show line counts"
+            descriptionId={countsId}
+            description="Show lines added and removed next to each file and branch in Source control. Hidden in narrow panels."
+          >
+            <Switch
+              aria-label="Show line counts"
+              aria-describedby={countsId}
+              checked={prefs.showLineCounts}
+              onCheckedChange={showLineCounts =>
+                setAccessibility({showLineCounts})
+              }
+            />
+          </SettingsRow>
         </SettingsCard>
       </SettingsSection>
 

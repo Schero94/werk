@@ -70,6 +70,7 @@ import {
   SidebarAction,
   worktreeActions,
 } from '@/features/sidebar';
+import {useAccessibility} from '@/lib/accessibility';
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
@@ -260,6 +261,7 @@ export const SourceControl = memo(function SourceControl({
   /** Opens the conflicts page for a checkout. */
   onOpenConflicts?: (place: Place) => void;
 }) {
+  const {showLineCounts} = useAccessibility();
   const [tab, setTab] = useState<'changes' | 'commits' | 'pr'>('changes');
   const [grouped, setGrouped] = useStoredState(
     'sourceControlGrouped',
@@ -1127,7 +1129,7 @@ export const SourceControl = memo(function SourceControl({
                     <DiffMeter
                       additions={log.lines.additions}
                       deletions={log.lines.deletions}
-                      showCounts
+                      showCounts={showLineCounts}
                       detail={
                         log.base
                           ? `Since ${log.base}, uncommitted included`
@@ -1973,6 +1975,7 @@ const FileRow = memo(function FileRow({
   discardDisabled?: boolean;
 }) {
   const {name, dir} = splitPath(path);
+  const {showLineCounts} = useAccessibility();
   const hasActions = Boolean(onStage || onUnstage || onDiscard);
 
   return (
@@ -2086,7 +2089,7 @@ const FileRow = memo(function FileRow({
           additions={additions}
           deletions={deletions}
           nativeTooltip
-          showCounts
+          showCounts={showLineCounts}
           countsClassName="hidden @[300px]/file:inline"
         />
       )}
