@@ -1049,10 +1049,65 @@ async function collectResponsesSseToJson(
     );
   }
 
-  return new Response(JSON.stringify(completed), {
+  return new Response(JSON.stringify(normalizeResponsesObject(completed)), {
     status: 200,
     headers: {'content-type': 'application/json'},
   });
+}
+
+function normalizeResponsesObject(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+
+  const obj = {...(value as Record<string, unknown>)};
+
+  if (Array.isArray(obj.output)) {
+    obj.output = obj.output.map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+      const entry = {...(item as Record<string, unknown>)};
+
+      if (entry.type === 'reasoning' && !Array.isArray(entry.summary)) {
+        entry.summary = [];
+      }
+
+      if (entry.type === 'message') {
+        if (
+          entry.phase !== undefined &&
+          entry.phase !== null &&
+          entry.phase !== 'commentary' &&
+          entry.phase !== 'final_answer'
+        ) {
+          delete entry.phase;
+        }
+
+        if (Array.isArray(entry.content)) {
+          entry.content = entry.content.map(part => {
+            if (!part || typeof part !== 'object' || Array.isArray(part))
+              return part;
+            const p = {...(part as Record<string, unknown>)};
+
+            if (p.type === 'output_text' && !Array.isArray(p.annotations)) {
+              p.annotations = [];
+            }
+
+            return p;
+          });
+        }
+      }
+
+      return entry;
+    });
+  }
+
+  if (
+    obj.incomplete_details &&
+    typeof obj.incomplete_details === 'object' &&
+    typeof (obj.incomplete_details as Record<string, unknown>).reason !==
+      'string'
+  ) {
+    delete obj.incomplete_details;
+  }
+
+  return obj;
 }
 
 function assertAllowedChatGptUrl(input: Parameters<typeof fetch>[0]): void {
@@ -1153,12 +1208,13 @@ export function createChatGptFetch(options: {
       }
     }
 
-    if (
-      !wantsStream &&
-      response.ok &&
-      response.headers.get('content-type')?.includes('text/event-stream')
-    ) {
-      return collectResponsesSseToJson(response);
+    if (!wantsStream && response.ok) {
+      const contentType =
+        response.headers.get('content-type')?.toLowerCase() ?? '';
+
+      if (!contentType.includes('application/json')) {
+        return collectResponsesSseToJson(response);
+      }
     }
 
     return response;

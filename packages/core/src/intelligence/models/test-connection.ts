@@ -17,20 +17,40 @@ function providerDetail(err: APICallError): {message?: string; code?: string} {
     } catch {}
   }
 
-  const e = (body as {error?: unknown} | undefined)?.error;
+  const obj =
+    typeof body === 'object' && body !== null
+      ? (body as Record<string, unknown>)
+      : undefined;
+
+  const e = obj?.error;
   const inner =
     typeof e === 'object' && e !== null ? (e as Record<string, unknown>) : {};
+
+  const detailObj =
+    typeof obj?.detail === 'object' && obj.detail !== null
+      ? (obj.detail as Record<string, unknown>)
+      : undefined;
 
   const raw =
     typeof inner.message === 'string'
       ? inner.message
       : typeof e === 'string'
         ? e
-        : undefined;
+        : typeof obj?.detail === 'string'
+          ? obj.detail
+          : typeof detailObj?.message === 'string'
+            ? detailObj.message
+            : typeof obj?.message === 'string'
+              ? obj.message
+              : undefined;
 
-  const code = [inner.code, inner.type, inner.status].find(
-    (v): v is string => typeof v === 'string',
-  );
+  const code = [
+    inner.code,
+    inner.type,
+    inner.status,
+    detailObj?.code,
+    obj?.code,
+  ].find((v): v is string => typeof v === 'string');
 
   if (!raw) return {code};
 
@@ -125,6 +145,8 @@ export async function testModelConnection(opts: {
       if (err.statusCode && err.statusCode >= 500)
         say('The provider is unavailable right now. Try again.');
       if (detail.message) say('The provider refused the request.');
+      if (err.statusCode && err.statusCode >= 400)
+        say(`The provider refused the request (HTTP ${err.statusCode}).`);
     }
 
     if (
@@ -144,6 +166,21 @@ export async function testModelConnection(opts: {
         'Could not load Google Application Default Credentials. Run `gcloud auth application-default login` or set GOOGLE_APPLICATION_CREDENTIALS.',
       );
     }
+
+    const causeText =
+      err instanceof Error && err.cause instanceof Error
+        ? ` (cause: ${err.cause.name}: ${err.cause.message})`
+        : '';
+
+    const safeReason =
+      err instanceof Error
+        ? `${err.name}: ${err.message}${causeText}`
+            .replace(/\b(sk|pk|rk|key|xai|gsk|AIza)[-_A-Za-z0-9]{8,}/g, '[key]')
+            .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '[redacted]')
+            .slice(0, 500)
+        : String(err).slice(0, 300);
+
+    console.error('[connection-test] failed:', safeReason);
 
     throw new Error(
       "Couldn't complete the connection test. Check your connection and model settings, then try again.",

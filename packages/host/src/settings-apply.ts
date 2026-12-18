@@ -6,6 +6,7 @@ import {
   discoverBifrostModels,
   discoverClaudeSubscriptionModels,
   listProviders,
+  type ModelConfig,
   minimalReasoning,
   resolveModel,
   testModelConnection,
@@ -14,6 +15,7 @@ import type {SettingsRequest} from '@n8n-loop/protocol';
 
 import type {AppContext} from './app-context';
 import {propagateBotPolicy} from './composition/bots';
+import {chatgptSubscriptionProbeModels} from './stores/settings-store';
 import {modelOwnSettings} from './threads/thread-defaults';
 
 /** What changing settings touches: the stores, the live threads that pick changes up, and the views pushed out. */
@@ -339,6 +341,71 @@ export function startCredentialCheck(
           ok: false,
           message: err instanceof Error ? err.message : 'The check failed.',
           fingerprint,
+        });
+      }
+
+      ctx.broadcastSettings();
+    })();
+
+    return;
+  }
+
+  if (probe.keys.subscription?.kind === 'chatgpt-oauth') {
+    void (async () => {
+      try {
+        const candidates = [
+          probe.config,
+          ...chatgptSubscriptionProbeModels(ctx.catalog)
+            .filter(modelId => modelId !== probe.config.modelId)
+            .map(modelId =>
+              configFromCatalog(ctx.catalog, probe.config.providerId, modelId),
+            )
+            .filter((m): m is ModelConfig => Boolean(m)),
+        ];
+
+        let lastError: unknown;
+
+        for (const candidate of candidates) {
+          try {
+            await testModelConnection(
+              resolveModel(
+                minimalReasoning({
+                  ...candidate,
+                  baseURL: probe.config.baseURL,
+                }),
+                probe.keys,
+                {},
+              ),
+            );
+
+            settings.setCredentialCheck(id, {
+              ok: true,
+              fingerprint: probe.fingerprint,
+            });
+
+            ctx.broadcastSettings();
+
+            return;
+          } catch (err: unknown) {
+            lastError = err;
+            const message = err instanceof Error ? err.message : '';
+
+            if (
+              !/not supported|isn't available on your subscription plan/i.test(
+                message,
+              )
+            ) {
+              throw err;
+            }
+          }
+        }
+
+        throw lastError;
+      } catch (err: unknown) {
+        settings.setCredentialCheck(id, {
+          ok: false,
+          message: err instanceof Error ? err.message : 'The check failed.',
+          fingerprint: probe.fingerprint,
         });
       }
 

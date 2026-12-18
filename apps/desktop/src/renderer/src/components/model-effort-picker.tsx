@@ -37,6 +37,7 @@ import {
   effectiveEffort,
   effortBars,
   formatTokens,
+  matchesModelSearch,
 } from '@/lib/model-format';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
@@ -184,12 +185,14 @@ export function ModelEffortPicker({
     ),
   ];
 
-  const rows = all.filter(
-    r =>
-      !q ||
-      r.label.toLowerCase().includes(q) ||
-      (r.group ?? '').toLowerCase().includes(q) ||
-      (r.model?.providerName ?? '').toLowerCase().includes(q),
+  const rows = all.filter(r =>
+    matchesModelSearch(
+      q,
+      r.label,
+      r.group,
+      r.model?.providerName,
+      r.model?.modelId,
+    ),
   );
 
   const groups = [...new Set(rows.map(r => r.group))].map(label => ({

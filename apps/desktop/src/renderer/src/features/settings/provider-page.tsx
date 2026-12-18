@@ -38,7 +38,7 @@ import {Input} from '@/components/ui/input';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {capitalize, formatTokens} from '@/lib/model-format';
+import {capitalize, formatTokens, matchesModelSearch} from '@/lib/model-format';
 
 import {AddModelDialog} from './add-model-dialog';
 import {
@@ -179,27 +179,46 @@ export function ProviderPage({
       .finally(() => setRefreshing(false));
   };
 
-  // Several keys for one provider share its catalog models; each model picks its key.
+  // Several API keys for one provider share its catalog models; subscription plans have their own models.
   const siblings = settings.credentials.filter(
-    o => o.providerId === c.providerId,
+    o =>
+      o.providerId === c.providerId &&
+      isSubscriptionCredential(o) === isSubscriptionCredential(c),
   );
 
-  // Show the credential picker when more than one saved credential can serve this model
-  // (e.g. a native key alongside a custom endpoint with the same adapter, or a Bifrost gateway).
-  const hasCredentialChoice = (m: ModelSummary) =>
-    settings.credentials.filter(
-      o =>
-        o.adapter === m.adapter ||
-        o.id === m.credentialId ||
-        (o.providerId === 'bifrost' &&
-          (m.adapter === 'anthropic' ||
-            m.adapter === 'openai' ||
-            m.adapter === 'openai-compatible')),
-    ).length > 1;
+  const catalogModelId = (id: string) =>
+    isSubscriptionCredential(c)
+      ? `${c.authKind}/${id}`
+      : `${c.providerId}/${id}`;
+
+  // Show the credential picker when more than one saved credential in the same billing family can serve this model.
+  const hasCredentialChoice = (m: ModelSummary) => {
+    const modelSubKind = m.id.startsWith('claude-subscription/')
+      ? 'claude-subscription'
+      : m.id.startsWith('chatgpt-subscription/')
+        ? 'chatgpt-subscription'
+        : null;
+
+    return (
+      settings.credentials.filter(o => {
+        if (modelSubKind) return o.authKind === modelSubKind;
+        if (isSubscriptionCredential(o)) return false;
+
+        return (
+          o.adapter === m.adapter ||
+          o.id === m.credentialId ||
+          (o.providerId === 'bifrost' &&
+            (m.adapter === 'anthropic' ||
+              m.adapter === 'openai' ||
+              m.adapter === 'openai-compatible'))
+        );
+      }).length > 1
+    );
+  };
 
   const catalogModel = (id: string) =>
     settings.models.find(
-      m => m.source === 'catalog' && m.id === `${c.providerId}/${id}`,
+      m => m.source === 'catalog' && m.id === catalogModelId(id),
     );
 
   const catalogIds = new Set(catalog.map(cm => cm.id));
@@ -214,12 +233,11 @@ export function ProviderPage({
     m =>
       m.source === 'catalog' &&
       m.credentialId === c.id &&
-      !(m.id === `${c.providerId}/${m.modelId}` && catalogIds.has(m.modelId)),
+      !(m.id === catalogModelId(m.modelId) && catalogIds.has(m.modelId)),
   );
 
-  const q = query.trim().toLowerCase();
   const match = (name: string, id: string) =>
-    !q || name.toLowerCase().includes(q) || id.toLowerCase().includes(q);
+    matchesModelSearch(query, name, id);
 
   const customRows = custom.filter(m => match(m.name, m.modelId));
   const attachedCatalogRows = attachedCatalog.filter(m =>

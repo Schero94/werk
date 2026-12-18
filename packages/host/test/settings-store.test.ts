@@ -1994,17 +1994,25 @@ test('SettingsStore guards stale Claude refresh metadata, missing ChatGPT secret
 });
 
 test('disconnecting a subscription restores adopted catalog models, settings, selections, and favorites', async () => {
-  const {SettingsStore, catalog, providers} = await load();
+  const {SettingsStore, catalog} = await load();
   const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-adopt-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
 
-    // Pre-existing unusable Anthropic credential bound to a catalog model with saved preferences and selections.
-    const oldCredId = store.addCredential(
-      {name: 'Old Anthropic', providerId: 'anthropic', apiKey: 'sk-old'},
-      providers,
-    );
+    // Pre-existing unusable Claude subscription bound to a catalog model with saved preferences and selections.
+    const oldCredId = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'old@example.com',
+      accountPlan: 'pro',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc_old',
+        email: 'old@example.com',
+        plan: 'pro',
+      }),
+    });
 
     const [adoptedId] = store.addModels(
       [
@@ -2105,15 +2113,20 @@ test('removing overlapping subscriptions out of order restores the prior keyless
     const store = await SettingsStore.open(testEnv(tmp));
     store.setCatalog(catalog);
 
-    // 1. Save an Anthropic credential whose key is unreadable (keyless), with one saved catalog model.
-    const oldCredId = store.addCredential(
-      {
-        providerId: 'anthropic',
-        name: 'Anthropic Key',
-        apiKey: 'sk-ant-api03-key',
-      },
-      Object.values(catalog),
-    );
+    // 1. Save a Claude subscription whose secret becomes unreadable (keyless), with one saved catalog model.
+    const oldCredId = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'old-sub@example.com',
+      accountPlan: 'pro',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acct-old',
+        email: 'old-sub@example.com',
+        plan: 'pro',
+        checkedAt: Date.now(),
+      }),
+    });
 
     const [savedCatalogId] = store.addModels(
       [
@@ -2420,7 +2433,7 @@ test('SettingsStore keeps working API-key models until switched manually to a su
 });
 
 test('subscription rollback handles originally unbound models, deleted prior credentials, and keepModels=true', async () => {
-  const {SettingsStore, catalog, providers} = await load();
+  const {SettingsStore, catalog} = await load();
   const tmpUnbound = mkdtempSync(
     path.join(tmpdir(), 'rokura-sub-rollback-unbound-'),
   );
@@ -2428,7 +2441,8 @@ test('subscription rollback handles originally unbound models, deleted prior cre
   const tmpKeys = mkdtempSync(path.join(tmpdir(), 'rokura-sub-rollback-keys-'));
 
   try {
-    // Part A: Originally unbound catalog model (e.g. env-var-authenticated before subscription sign-in).
+    // Part A: Connecting a subscription never hijacks an unbound API-key catalog model;
+    // subscription models live in their own `<authKind>/<modelId>` namespace.
     const unboundStore = await SettingsStore.open(testEnv(tmpUnbound));
     unboundStore.setCatalog(catalog);
 
@@ -2457,37 +2471,46 @@ test('subscription rollback handles originally unbound models, deleted prior cre
       }),
     });
 
+    assert.equal(unboundStore.model(unboundModelId)?.credentialId, undefined);
     assert.equal(
-      unboundStore.model(unboundModelId)?.credentialId,
+      unboundStore.model('claude-subscription/claude-sonnet-4-6')?.credentialId,
       unboundSubId,
     );
 
-    // Removing with keepModels = false keeps the adopted model and restores it to unbound.
+    // Removing the subscription leaves the API-key catalog model untouched.
     unboundStore.removeCredential(unboundSubId);
     assert.ok(unboundStore.model(unboundModelId));
     assert.equal(unboundStore.model(unboundModelId)?.credentialId, undefined);
+    assert.equal(
+      unboundStore.model('claude-subscription/claude-sonnet-4-6'),
+      undefined,
+    );
 
-    // Part B: Deleted prior credential + keepModels = true on disconnect.
+    // Part B: Deleted prior subscription credential + keepModels = true on disconnect.
     const initialStore = await SettingsStore.open(testEnv(tmpKeys));
     initialStore.setCatalog(catalog);
 
-    const survivingKeyId = initialStore.addCredential(
-      {
-        providerId: 'anthropic',
-        name: 'Surviving Key',
-        apiKey: 'sk-ant-api03-surviving',
-      },
-      providers,
-    );
+    const survivingKeyId = initialStore.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'surviving@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-surviving',
+        email: 'surviving@example.com',
+      }),
+    });
 
-    const deletedKeyId = initialStore.addCredential(
-      {
-        providerId: 'anthropic',
-        name: 'Soon Deleted Key',
-        apiKey: 'sk-ant-api03-deleted',
-      },
-      providers,
-    );
+    const deletedKeyId = initialStore.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'deleted@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc-deleted',
+        email: 'deleted@example.com',
+      }),
+    });
 
     const [survivingModelId, deletedKeyModelId] = initialStore.addModels(
       [
@@ -2557,8 +2580,7 @@ test('subscription rollback handles originally unbound models, deleted prior cre
     store.removeCredential(subId);
 
     assert.equal(store.model(survivingModelId)?.credentialId, survivingKeyId);
-    assert.ok(store.model(deletedKeyModelId));
-    assert.equal(store.model(deletedKeyModelId)?.credentialId, undefined);
+    assert.equal(store.model(deletedKeyModelId), undefined);
     assert.equal(store.model(subCustomId), undefined);
 
     // Reconnect and remove with keepModels = true: subscription-created model is kept (unbound)
@@ -2595,12 +2617,118 @@ test('subscription rollback handles originally unbound models, deleted prior cre
     store.removeCredential(sub2Id, true);
 
     assert.equal(store.model(survivingModelId)?.credentialId, survivingKeyId);
-    assert.ok(store.model(deletedKeyModelId));
-    assert.equal(store.model(deletedKeyModelId)?.credentialId, undefined);
+    assert.equal(store.model(deletedKeyModelId), undefined);
     assert.ok(store.model(sub2CustomId));
     assert.equal(store.model(sub2CustomId)?.credentialId, undefined);
   } finally {
     rmSync(tmpUnbound, {recursive: true, force: true});
     rmSync(tmpKeys, {recursive: true, force: true});
+  }
+});
+
+test('credentialProbe picks the latest everyday OpenAI model instead of gpt-5.5 for ChatGPT subscriptions', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-chatgpt-probe-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    const chatgptId = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'chatgpt@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'access_v1',
+        refresh: 'refresh_v1',
+        expires: Date.now() + 3_600_000,
+        accountId: 'acc_gpt',
+        clientId: 'client_gpt',
+        idToken: 'id_v1',
+        email: 'chatgpt@example.com',
+      }),
+    });
+
+    const probe = store.credentialProbe(chatgptId, catalog);
+    assert.ok(probe);
+    assert.equal(probe.config.modelId, 'gpt-6.3-astra');
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('subscription and API-key models stay separate for both Anthropic and OpenAI', async () => {
+  const {SettingsStore, catalog, providers} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-separate-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    store.setCatalog(catalog);
+
+    const chatgptId = store.saveSubscriptionCredential({
+      providerId: 'openai',
+      authKind: 'chatgpt-subscription',
+      accountEmail: 'chatgpt@example.com',
+      secretJson: JSON.stringify({
+        type: 'chatgpt_oauth',
+        access: 'access_v1',
+        refresh: 'refresh_v1',
+        expires: Date.now() + 3_600_000,
+        accountId: 'acc_gpt',
+        clientId: 'client_gpt',
+        idToken: 'id_v1',
+        email: 'chatgpt@example.com',
+      }),
+    });
+
+    const openaiKeyId = store.addCredential(
+      {name: 'OpenAI', providerId: 'openai', apiKey: 'sk-openai-key'},
+      providers,
+    );
+
+    const claudeId = store.saveSubscriptionCredential({
+      providerId: 'anthropic',
+      authKind: 'claude-subscription',
+      accountEmail: 'claude@example.com',
+      secretJson: JSON.stringify({
+        type: 'claude_cli',
+        accountId: 'acc_claude',
+        email: 'claude@example.com',
+      }),
+    });
+
+    const anthropicKeyId = store.addCredential(
+      {name: 'Anthropic', providerId: 'anthropic', apiKey: 'sk-ant-key'},
+      providers,
+    );
+
+    assert.equal(
+      store.model('chatgpt-subscription/gpt-6.3-astra')?.credentialId,
+      chatgptId,
+    );
+
+    assert.equal(
+      store.model('openai/gpt-6.3-astra')?.credentialId,
+      openaiKeyId,
+    );
+
+    assert.equal(
+      store.model('claude-subscription/claude-sonnet-4-6')?.credentialId,
+      claudeId,
+    );
+
+    assert.equal(
+      store.model('anthropic/claude-sonnet-4-6')?.credentialId,
+      anthropicKeyId,
+    );
+
+    // Updating one doesn't affect the other.
+    store.updateModel('openai/gpt-6.3-astra', {effort: 'high'});
+    assert.equal(store.model('openai/gpt-6.3-astra')?.effort, 'high');
+    assert.notEqual(
+      store.model('chatgpt-subscription/gpt-6.3-astra')?.effort,
+      'high',
+    );
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
   }
 });

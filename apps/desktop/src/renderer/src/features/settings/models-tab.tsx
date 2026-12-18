@@ -53,6 +53,7 @@ import {
   capitalize,
   contextLimitOptions,
   formatTokens,
+  matchesModelSearch,
 } from '@/lib/model-format';
 import {cn} from '@/lib/utils';
 
@@ -128,13 +129,8 @@ function FavoriteModelsSection({
     })
     .filter((x): x is {fav: FavoriteModel; model: ModelSummary} => Boolean(x));
 
-  const q = query.trim().toLowerCase();
-  const filtered = available.filter(
-    m =>
-      !q ||
-      m.name.toLowerCase().includes(q) ||
-      m.providerName.toLowerCase().includes(q) ||
-      m.modelId.toLowerCase().includes(q),
+  const filtered = available.filter(m =>
+    matchesModelSearch(query, m.name, m.providerName, m.modelId),
   );
 
   const providers = [...new Set(filtered.map(m => m.providerName))];
@@ -743,7 +739,12 @@ export function ModelsTab({
                         <ModelAuthBadge badge={authBadge} />
                       ) : (
                         authBadge && (
-                          <Badge variant="secondary">{authBadge}</Badge>
+                          <Badge
+                            variant="outline"
+                            className="h-[19px] rounded-full border-hairline bg-surface-soft px-2 text-[11px] font-medium text-muted-ink"
+                          >
+                            {authBadge}
+                          </Badge>
                         )
                       )}
                     </span>

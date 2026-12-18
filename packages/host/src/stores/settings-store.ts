@@ -74,6 +74,29 @@ export const PRESET_PROVIDERS = [
   'google-vertex',
 ] as const;
 
+const CHATGPT_PROBE_SIDE_VARIANT =
+  /mini|nano|pro|audio|realtime|image|tts|search|preview|latest|chat|oss|healthcare|-\d{8}$/i;
+
+const CHATGPT_PROBE_FAMILY = /^gpt-[\d.]+(-[a-z]+)?$/i;
+
+/**
+ * Latest everyday OpenAI models from the catalog for ChatGPT/Codex subscription connection checks.
+ * Picks dynamically from the catalog so probes stay current and avoid unsupported defaults like `gpt-5.5`.
+ */
+export function chatgptSubscriptionProbeModels(catalog: Catalog): string[] {
+  const models = catalog.openai?.models ?? [];
+  const sorted = [...models].sort((a, b) =>
+    b.releaseDate.localeCompare(a.releaseDate),
+  );
+
+  const everyday = sorted.filter(
+    m =>
+      CHATGPT_PROBE_FAMILY.test(m.id) && !CHATGPT_PROBE_SIDE_VARIANT.test(m.id),
+  );
+
+  return (everyday.length > 0 ? everyday : sorted).slice(0, 4).map(m => m.id);
+}
+
 /** A saved endpoint. Its key is in `auth.json`, under the credential's id. */
 interface StoredCredential {
   id: string;
@@ -360,6 +383,7 @@ export class SettingsStore {
       );
 
     if (this.data.version < VERSION) this.migrate();
+    this.migrateLegacySubscriptionModels();
     this.syncTelemetryOptOutMarker();
 
     return true;
@@ -369,6 +393,68 @@ export class SettingsStore {
    * Mirrors `telemetryEnabled === false` to a lightweight marker file in `dataDir`
    * so Electron main can honor opt-out synchronously before Postgres/host startup.
    */
+  /**
+   * Moves legacy subscription-bound catalog models (`anthropic/<id>` or `openai/<id>`)
+   * into their own `<authKind>/<id>` namespace so subscription and API-key models never collide.
+   */
+  private migrateLegacySubscriptionModels(): void {
+    const renamed = new Map<string, string>();
+    const existingIds = new Set(this.data.models.map(m => m.id));
+    let changed = false;
+
+    for (const m of this.data.models) {
+      if (m.source !== 'catalog' || !m.credentialId) continue;
+      const c = this.data.credentials.find(cred => cred.id === m.credentialId);
+      if (!this.isSubscriptionCredential(c)) continue;
+      const targetId = `${c.authKind}/${m.modelId}`;
+      if (m.id === targetId || existingIds.has(targetId)) continue;
+
+      const oldId = m.id;
+      m.id = targetId;
+      existingIds.delete(oldId);
+      existingIds.add(targetId);
+      renamed.set(oldId, targetId);
+      changed = true;
+    }
+
+    if (!changed) return;
+
+    const remap = (id: string | null | undefined) =>
+      id && renamed.has(id) ? renamed.get(id)! : id;
+
+    if (this.data.defaultModelId) {
+      this.data.defaultModelId = remap(this.data.defaultModelId) ?? null;
+    }
+
+    if (this.data.smallModelId) {
+      this.data.smallModelId = remap(this.data.smallModelId) ?? null;
+    }
+
+    if (this.data.subagentModelId) {
+      this.data.subagentModelId = remap(this.data.subagentModelId) ?? null;
+    }
+
+    if (this.data.observerModelId) {
+      this.data.observerModelId = remap(this.data.observerModelId) ?? null;
+    }
+
+    if (this.data.decisionModelId) {
+      this.data.decisionModelId = remap(this.data.decisionModelId) ?? null;
+    }
+
+    if (this.data.favoriteModels?.length) {
+      this.data.favoriteModels = this.data.favoriteModels.map(fav => {
+        const nextId = remap(fav.modelId);
+
+        return nextId && nextId !== fav.modelId
+          ? {...fav, modelId: nextId}
+          : fav;
+      });
+    }
+
+    this.save();
+  }
+
   private syncTelemetryOptOutMarker(): void {
     if (this.cloudOnly) return;
 
@@ -671,8 +757,28 @@ export class SettingsStore {
       : [];
   }
 
+  private isSubscriptionCredential(
+    c: Pick<StoredCredential, 'authKind'> | undefined,
+  ): c is {authKind: 'claude-subscription' | 'chatgpt-subscription'} {
+    return (
+      c?.authKind === 'claude-subscription' ||
+      c?.authKind === 'chatgpt-subscription'
+    );
+  }
+
+  private catalogModelIdForCredential(
+    c: Pick<StoredCredential, 'providerId' | 'authKind'>,
+    modelId: string,
+  ): string {
+    return this.isSubscriptionCredential(c)
+      ? `${c.authKind}/${modelId}`
+      : `${c.providerId}/${modelId}`;
+  }
+
   private providerModelIds(c: StoredCredential): Set<string> {
-    return new Set(this.catalogIds(c).map(id => `${c.providerId}/${id}`));
+    return new Set(
+      this.catalogIds(c).map(id => this.catalogModelIdForCredential(c, id)),
+    );
   }
 
   // Keep saved preferences and custom endpoints. The connection supplies the other models.
@@ -704,13 +810,15 @@ export class SettingsStore {
 
     for (const c of this.data.credentials) {
       for (const id of this.catalogIds(c)) {
-        if (models.has(`${c.providerId}/${id}`)) continue;
+        const fullId = this.catalogModelIdForCredential(c, id);
+        if (models.has(fullId)) continue;
         const config =
           c.providerId === BIFROST_PROVIDER_ID
             ? configFromBifrostModel(id, this.catalog)
             : configFromCatalog(this.catalog, c.providerId, id);
 
-        if (config) models.set(config.id, {...config, credentialId: c.id});
+        if (config)
+          models.set(fullId, {...config, id: fullId, credentialId: c.id});
       }
     }
 
@@ -1004,6 +1112,8 @@ export class SettingsStore {
       if (
         m.source === 'catalog' &&
         m.providerId === credential.providerId &&
+        !m.id.startsWith('claude-subscription/') &&
+        !m.id.startsWith('chatgpt-subscription/') &&
         adapterMatch &&
         // Also models whose credential's key can't be read, e.g. one the OS keychain encrypted before keys moved to
         // auth.json: otherwise adding the key again leaves them on the old, keyless credential.
@@ -1107,13 +1217,15 @@ export class SettingsStore {
     this.data.credentials.push(credential);
     this.setCredentialKey(credential.id, this.encrypt(input.secretJson));
 
-    // Only adopt existing catalog models that have no working credential; never silently
-    // reassign models that already have a working API key or another working subscription.
+    // Subscription models live in their own `<authKind>/<modelId>` namespace, so only
+    // adopt unbound models from that same subscription namespace—never API-key catalog models.
     const adopted: Record<string, string | null> = {};
+    const prefix = `${credential.authKind}/`;
 
     for (const m of this.data.models) {
       if (
         m.source === 'catalog' &&
+        m.id.startsWith(prefix) &&
         m.providerId === credential.providerId &&
         m.adapter === credential.adapter &&
         (!m.credentialId || !this.credentialHasAuth(m.credentialId))
@@ -1606,6 +1718,12 @@ export class SettingsStore {
           config.credentialId =
             this.checkedCredential(input.credentialId, adapter) ??
             this.data.credentials.find(
+              c =>
+                c.providerId === config!.providerId &&
+                c.adapter === adapter &&
+                !this.isSubscriptionCredential(c),
+            )?.id ??
+            this.data.credentials.find(
               c => c.providerId === config!.providerId && c.adapter === adapter,
             )?.id;
         }
@@ -1658,6 +1776,9 @@ export class SettingsStore {
           )
             continue;
           config.id = `custom/${endpoint.id}/${config.id}`;
+        } else if (this.isSubscriptionCredential(endpoint)) {
+          // Subscription models stay separate from API-key catalog models for the same provider.
+          config.id = `${endpoint.authKind}/${input.modelId}`;
         }
       }
 
@@ -2004,6 +2125,9 @@ export class SettingsStore {
       this.data.models.find(m => m.credentialId === id) ??
       [
         credential.subscriptionModelIds?.[0],
+        ...(credential.authKind === 'chatgpt-subscription'
+          ? chatgptSubscriptionProbeModels(catalog)
+          : []),
         DEFAULT_MODELS[credential.providerId],
         provider?.models[0]?.id,
       ]
