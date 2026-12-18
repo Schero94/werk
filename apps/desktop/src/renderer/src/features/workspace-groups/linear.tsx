@@ -300,6 +300,7 @@ function SourceList({
   data,
   ask,
   addTicket,
+  view,
   linkedThreads,
   onStart,
 }: GroupLinearProps & {
@@ -309,6 +310,11 @@ function SourceList({
 }) {
   const key = 'linear.' + project.id + '.' + group.id;
   const ids = [...group.linearProjectIds, DIRECT];
+  // The host starts work only on tickets the plan marks ready.
+  const ready = new Set(
+    view.plan?.tickets.filter(t => t.state === 'ready').map(t => t.issue.id),
+  );
+
   const [expanded, setExpanded] = useState<string[]>(() => {
     const last = viewState.get(key);
     if (last === '') return [];
@@ -477,6 +483,7 @@ function SourceList({
                     key={issue.id}
                     issue={issue}
                     thread={linkedThreads.get(issue.id)}
+                    ready={ready.has(issue.id)}
                     onStart={onStart}
                   >
                     {manual && (
@@ -503,11 +510,13 @@ function SourceList({
 function TicketRow({
   issue,
   thread,
+  ready,
   onStart,
   children,
 }: {
   issue: LinearIssue;
   thread?: string;
+  ready: boolean;
   onStart: (issue: LinearIssue) => void;
   children: ReactNode;
 }) {
@@ -567,7 +576,7 @@ function TicketRow({
                 Open thread
               </Button>
             ) : (
-              !['done', 'blocked', 'canceled'].includes(kind) && (
+              ready && (
                 <Button
                   variant="outline"
                   size="xs"
