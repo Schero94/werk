@@ -4,6 +4,7 @@ import type {
   ThreadSummary,
   Workspace,
   WorkspaceGroup,
+  Worktree,
   WorktreeStatus,
 } from '@n8n-loop/protocol/host-api/types';
 
@@ -46,6 +47,27 @@ export function groupPlaces(
       t.worktreeId === null ? isDefault : visible(t.worktreeId),
     ),
   };
+}
+
+/**
+ * The worktree a blank thread starts in for a project other than Default, which alone owns the main checkout: the one
+ * of the thread last opened in the project, else its first on the machine shown, else its first. Undefined when the
+ * project has no usable worktree.
+ */
+export function groupThreadWorktree(
+  worktrees: readonly Worktree[],
+  threads: readonly ThreadSummary[],
+  lastThreadId: unknown,
+  placement: Placement,
+): Worktree | undefined {
+  const usable = worktrees.filter(w => !w.problem);
+  const last = threads.find(t => t.id === lastThreadId)?.worktreeId;
+
+  return (
+    usable.find(w => w.id === last) ??
+    usable.find(w => (w.placement ?? 'local') === placement) ??
+    usable[0]
+  );
 }
 
 /**

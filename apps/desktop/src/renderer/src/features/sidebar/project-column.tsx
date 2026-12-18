@@ -56,6 +56,7 @@ import {
 } from '@/features/issues/use-project-issues';
 import {ProjectGlyph, type ProjectTabId} from '@/features/projects';
 import {DeleteProject} from '@/features/workspace-groups/delete-project';
+import {newGroupThread} from '@/features/workspace-groups/new-thread';
 import {
   useGroupPage,
   openGroupPage,
@@ -456,14 +457,20 @@ export const ProjectColumn = memo(function ProjectColumn({
   );
 
   // A new thread from the list's own menu starts in the main checkout of the machine the list shows, whichever
-  // worktree is open: each worktree has New thread in its own menu.
+  // worktree is open: each worktree has New thread in its own menu. Only the Default project owns the main checkout:
+  // in another project it starts in one of that project's worktrees, so the user stays in the project.
   const newThread = () => {
+    const placement = !plain && cloudOn && switchable ? side : home;
+
+    if (group.id !== 'default') {
+      if (newGroupThread(project, group, workspace.threads, placement))
+        onOpenThread?.();
+
+      return;
+    }
+
     onOpenThread?.();
-    void host.newThread(
-      project.id,
-      undefined,
-      !plain && cloudOn && switchable ? side : home,
-    );
+    void host.newThread(project.id, undefined, placement);
   };
 
   // The workspace's Overview or Board is open, with no thread.

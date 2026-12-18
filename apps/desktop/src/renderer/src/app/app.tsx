@@ -197,7 +197,11 @@ import type {
   VoiceAppSnapshot,
   VoicePendingApproval,
 } from '@/features/voice/voice-types';
-import {useGroupNavigation} from '@/features/workspace-groups/state';
+import {newGroupThread} from '@/features/workspace-groups/new-thread';
+import {
+  selectedGroup,
+  useGroupNavigation,
+} from '@/features/workspace-groups/state';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
@@ -2231,11 +2235,21 @@ export function App() {
           : listedWorkspace.projects[0];
 
     if (!target) return;
-    dispatch({type: 'to-thread'});
     const nextPlacement = workspace.local === false ? 'cloud' : placement;
     const nextWorktree =
       target.id === project?.id ? (placeWorktreeId ?? undefined) : undefined;
 
+    // The main checkout belongs to the Default project: with another one selected, the thread starts in its worktrees.
+    const group = selectedGroup(target);
+
+    if (!nextWorktree && group.id !== 'default') {
+      if (newGroupThread(target, group, workspace.threads, nextPlacement))
+        dispatch({type: 'to-thread'});
+
+      return;
+    }
+
+    dispatch({type: 'to-thread'});
     void host.newThread(target.id, nextWorktree, nextPlacement);
   };
 

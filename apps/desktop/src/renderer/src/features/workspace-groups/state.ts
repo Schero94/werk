@@ -56,6 +56,13 @@ export function forgetGroup(projectId: string, groupId: string): void {
   viewState.set(lastThreadKey(projectId, groupId), undefined);
 }
 
+/** The project selected in a workspace, read now: for a handler. A component uses `useWorkspaceGroup`. */
+export function selectedGroup(project: Project): WorkspaceGroup {
+  const id = choices()[project.id] ?? 'default';
+
+  return project.groups?.find(g => g.id === id) ?? defaultGroup;
+}
+
 export function useWorkspaceGroup(project: Project): WorkspaceGroup {
   const id = useSyncExternalStore(
     subscribe,

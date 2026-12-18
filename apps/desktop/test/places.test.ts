@@ -10,6 +10,7 @@ import type {
 import {
   cloudFallbackThreads,
   cloudSidebarView,
+  groupThreadWorktree,
   isPlainProject,
   showMainPlaceHeader,
 } from '../src/renderer/src/features/sidebar/project-places.ts';
@@ -240,4 +241,60 @@ test('main place header is hidden for non-git folders with no worktrees', () => 
   assert.equal(showMainPlaceHeader(git, 0, 0), true);
   assert.equal(showMainPlaceHeader(nonGit, 1, 0), true);
   assert.equal(showMainPlaceHeader(nonGit, 0, 1), true);
+});
+
+test('a blank thread in a project other than Default starts in one of its worktrees', () => {
+  const wt = (id: string, extra: Record<string, unknown> = {}) =>
+    ({
+      id,
+      placement: 'local',
+      problem: null,
+      ...extra,
+    }) as Project['worktrees'][number];
+
+  const trees = [
+    wt('broken', {problem: 'gone'}),
+    wt('cloud', {placement: 'cloud'}),
+    wt('a'),
+    wt('b'),
+  ];
+
+  const threads = [
+    t('last', 1, {worktreeId: 'b'}),
+    t('main', 2),
+    t('lost', 3, {worktreeId: 'broken'}),
+  ];
+
+  // The worktree of the thread last opened in the project.
+  assert.equal(groupThreadWorktree(trees, threads, 'last', 'local')?.id, 'b');
+  // Else the first on the machine shown; never the main checkout or a broken worktree.
+  assert.equal(
+    groupThreadWorktree(trees, threads, undefined, 'local')?.id,
+    'a',
+  );
+
+  assert.equal(
+    groupThreadWorktree(trees, threads, 'main', 'cloud')?.id,
+    'cloud',
+  );
+
+  assert.equal(groupThreadWorktree(trees, threads, 'lost', 'local')?.id, 'a');
+  // Else its first anywhere.
+  assert.equal(
+    groupThreadWorktree([wt('a')], threads, undefined, 'cloud')?.id,
+    'a',
+  );
+
+  // None: the caller asks for a worktree first.
+  assert.equal(groupThreadWorktree([], threads, 'last', 'local'), undefined);
+
+  assert.equal(
+    groupThreadWorktree(
+      [wt('broken', {problem: 'gone'})],
+      [],
+      undefined,
+      'local',
+    ),
+    undefined,
+  );
 });
