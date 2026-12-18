@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 
 import {
+  isWorkspaceGroupMemoryScope,
   type MemoryActor,
   type MemoryChange,
   type MemoryChangesQuery,
@@ -22,6 +23,7 @@ import {
 
 import {findSecrets} from '../../secret-scan';
 import type {DocumentStore, EntryLog} from '../storage';
+import {PgDocuments} from './pg-records';
 import {buildOrTsQuery} from './search-text';
 import type {Sql, SqlValue} from './sql';
 
@@ -438,6 +440,46 @@ export class PgMemoryStore implements MemoryStore {
     this.notify();
 
     return entry;
+  }
+
+  async deleteGroupMemory(scope: MemoryScope): Promise<void> {
+    if (!isWorkspaceGroupMemoryScope(scope))
+      throw new Error('Only project group memory can be deleted.');
+    const key = memoryScopeKey(scope);
+    await this.ensureMigrated();
+    await this.sql.transaction(async tx => {
+      await tx.query(
+        'delete from memory_proposals where account_id = $1 and scope_key = $2',
+        [this.accountId, key],
+      );
+
+      const entries = await tx.query<{id: string}>(
+        'delete from memories where account_id = $1 and scope_key = $2 returning id',
+        [this.accountId, key],
+      );
+
+      // Match changes()'s scope; a removal only has a before snapshot.
+      const revisions = await tx.query<{id: string}>(
+        `delete from log_entries where account_id = $1 and stream = $2
+           and coalesce(entry #> '{after,scope}', entry #> '{before,scope}')::jsonb = $3::jsonb
+         returning entry->>'entryId' as id`,
+        [this.accountId, HISTORY_LOG, JSON.stringify(scope)],
+      );
+
+      const ids = new Set([...entries, ...revisions].map(row => row.id));
+      if (!ids.size) return;
+      // Keep counts for entries that moved out of the group.
+      await tx.query(
+        `update documents set body = (body::jsonb - array(
+           select unnest($3::text[]) except select id from memories where account_id = $1
+         ))::text, version = nextval('versions'), updated_at = now()
+         where account_id = $1 and name = $2`,
+        [this.accountId, READS_DOC, pgTextArray([...ids])],
+      );
+    });
+
+    if (this.docs instanceof PgDocuments) this.docs.forget();
+    this.notify();
   }
 
   async history(entryId: string): Promise<MemoryRevision[]> {

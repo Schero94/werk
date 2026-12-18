@@ -14,6 +14,7 @@ import type {
 import type {
   Project,
   RepoIdentity,
+  WorkspaceGroup,
   WorktreeCopy,
 } from '@n8n-loop/protocol/host-api/types';
 
@@ -325,6 +326,79 @@ export class ProjectRepo {
     this.file.save();
   }
 
+  /** Membership changes never rewrite a caller's stale copy of a project's notes. */
+  moveWorktreesToGroup(
+    projectId: string,
+    groupId: string,
+    worktreeIds: string[],
+  ): void {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Workspace not found.');
+    const target = project.groups?.find(g => g.id === groupId);
+    if (!target && groupId !== 'default')
+      throw new Error('Destination project not found.');
+    const available = new Set(project.worktrees?.map(w => w.id));
+    const moved = new Set(worktreeIds);
+
+    for (const id of moved) {
+      if (!available.has(id))
+        throw new Error('Worktree not found in this workspace.');
+    }
+
+    project.groups = project.groups?.map(group => ({
+      ...group,
+      worktreeIds:
+        group.id === groupId
+          ? [...new Set([...group.worktreeIds, ...moved])]
+          : group.worktreeIds.filter(id => !moved.has(id)),
+    }));
+
+    this.file.save();
+  }
+
+  /** Unassigned worktrees are in Default. Their threads and Git checkouts stay in place. */
+  deleteWorkspaceGroup(projectId: string, groupId: string): void {
+    this.file.refresh();
+    if (groupId === 'default')
+      throw new Error('The Default project cannot be deleted.');
+    const project = this.get(projectId);
+    if (!project?.groups?.some(g => g.id === groupId))
+      throw new Error('Project not found.');
+    project.groups = project.groups.filter(g => g.id !== groupId);
+    this.file.save();
+  }
+
+  saveWorkspaceGroup(projectId: string, group: WorkspaceGroup): void {
+    this.file.refresh();
+    const project = this.get(projectId);
+    if (!project) throw new Error('Project not found');
+    const available = new Set(project.worktrees?.map(w => w.id));
+    // A notes edit from another window must not undo a more recent move.
+    const existing = project.groups?.find(g => g.id === group.id);
+    const selected = new Set(existing?.worktreeIds ?? group.worktreeIds);
+
+    for (const id of selected) {
+      if (!available.has(id))
+        throw new Error('Worktree not found in this project.');
+    }
+
+    const saved = {...group, worktreeIds: [...selected]};
+
+    const groups = project.groups ?? [];
+    project.groups = groups.map(other =>
+      other.id === saved.id
+        ? saved
+        : {
+            ...other,
+            worktreeIds: other.worktreeIds.filter(id => !selected.has(id)),
+          },
+    );
+
+    if (!groups.some(g => g.id === saved.id)) project.groups.push(saved);
+    this.file.save();
+  }
+
   /** Saves or clears the project's custom board configuration. */
   updateBoard(projectId: string, board: StoredProject['board']): void {
     this.file.refresh();
@@ -342,6 +416,13 @@ export class ProjectRepo {
     project.worktrees = (project.worktrees ?? []).filter(
       w => w.id !== worktreeId,
     );
+
+    if (project.groups) {
+      project.groups = project.groups.map(group => ({
+        ...group,
+        worktreeIds: group.worktreeIds.filter(id => id !== worktreeId),
+      }));
+    }
 
     return true;
   }

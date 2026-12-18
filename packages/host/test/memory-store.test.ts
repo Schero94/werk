@@ -4,9 +4,16 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {MemorySecretError, type MemoryScope} from '@n8n-loop/protocol';
+import {memoryTools} from '@n8n-loop/core';
+import {
+  MemorySecretError,
+  type MemoryScope,
+  workspaceGroupMemoryScope,
+} from '@n8n-loop/protocol';
 
+import {projectMemoryScopes} from '../src/memory/long-term-memory.ts';
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
+import type {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {testEnv} from './host-env.ts';
 
 const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
@@ -23,6 +30,117 @@ const add = (text: string, topic?: string) =>
     kind: 'add',
     fields: {text, confidence: 'observed', ...(topic && {topic})},
   }) as const;
+
+test('deleting a group forgets even removed entries without touching shared or sibling memory', async () => {
+  const {store, dir} = fresh();
+  const workspace: MemoryScope = {kind: 'project', projectId: 'p'};
+  const group = workspaceGroupMemoryScope('p', 'a');
+  const sibling = workspaceGroupMemoryScope('p', 'ab');
+  const shared = await store.apply(workspace, add('Shared'), 'user');
+  const current = await store.apply(group, add('Private'), 'user');
+  const past = await store.apply(group, add('Removed'), 'user');
+  assert.ok(shared && current && past);
+  await store.noteReads([shared.id, current.id, past.id]);
+  await store.apply(group, {kind: 'remove', entryId: past.id}, 'user');
+  const propose = (scope: MemoryScope) =>
+    store.propose({
+      scope,
+      change: add('Suggestion'),
+      source: 'thread:t',
+      origin: 'user',
+    });
+
+  await propose(group);
+  const keep = await propose(sibling);
+
+  await assert.rejects(store.deleteGroupMemory(workspace));
+  await assert.rejects(store.deleteGroupMemory(repo));
+  await store.deleteGroupMemory(group);
+
+  const reopened = new JsonMemoryStore(testEnv(dir));
+  assert.deepEqual(
+    await reopened.find({scopes: [group, workspace], all: true}),
+    [shared],
+  );
+
+  assert.deepEqual(await reopened.proposals(), [keep]);
+  assert.deepEqual(Object.keys(await reopened.reads()), [shared.id]);
+  assert.deepEqual(
+    (await reopened.changes()).map(r => r.entryId),
+    [shared.id],
+  );
+});
+
+test('a worktree keeps shared memory but changes project memory when reassigned', async () => {
+  const {store} = fresh();
+  const group = {id: 'a', worktreeIds: ['w']};
+  const workspace = {
+    projects: [{id: 'p', groups: [group]}],
+    thread: () => ({worktreeId: 'w'}),
+  } as unknown as WorkspaceStore;
+
+  const load = async () => {
+    const {tools} = await memoryTools({
+      store,
+      threadId: 't',
+      ...projectMemoryScopes(workspace, 'p', 't'),
+    });
+
+    assert.ok(tools.memory);
+
+    return tools.memory;
+  };
+
+  const tool = await load();
+
+  for (const input of [
+    {
+      action: 'remember',
+      scope: 'project',
+      text: 'Alpha deployments use staging',
+    },
+    {action: 'remember', text: 'All packages use pnpm'},
+  ]) {
+    const gate = await tool.policy.approval?.(input, {} as never);
+    await tool.run(input, {approved: gate?.action} as never);
+  }
+
+  const [alpha] = await store.find({
+    scopes: [workspaceGroupMemoryScope('p', 'a')],
+  });
+
+  assert.ok(alpha);
+  assert.equal(alpha.text, 'Alpha deployments use staging');
+  await store.apply(
+    user,
+    {
+      kind: 'add',
+      fields: {...add('Prefers concise answers').fields, links: [alpha.id]},
+    },
+    'user',
+  );
+
+  await store.apply(
+    workspaceGroupMemoryScope('p', 'default'),
+    add('Default deployments use preview'),
+    'user',
+  );
+
+  group.worktreeIds = [];
+  const moved = await load();
+  const search = async (scope?: string) =>
+    (await moved.run({action: 'search', scope}, {} as never)).output;
+
+  const all = await search();
+  assert.match(all, /concise answers/);
+  assert.match(all, /pnpm/);
+  assert.match(all, /preview/);
+  assert.doesNotMatch(all, /staging/);
+  assert.match(await search('workspace'), /pnpm/);
+  assert.doesNotMatch(await search('workspace'), /preview/);
+  assert.match(await search('project'), /preview/);
+  assert.doesNotMatch(await search('project'), /pnpm/);
+});
 
 test('a proposal becomes an entry only once approved', async () => {
   const {store} = fresh();

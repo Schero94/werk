@@ -4,6 +4,12 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
+import {workspaceGroupMemoryScope} from '@n8n-loop/protocol';
+
+import type {AppContext} from '../src/app-context';
+import {fileStorage} from '../src/data/file-storage';
+import {projectHandlers} from '../src/handlers/project-handlers';
+import {JsonMemoryStore} from '../src/stores/memory-store';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {
   migrateWorkspace,
@@ -121,6 +127,131 @@ test('the store creates, reloads and deletes threads with normalized places', as
   store.deleteThread(cloud.id);
   assert.equal(store.activeThreadId, null);
   assert.equal(store.thread(cloud.id), undefined);
+});
+
+test('workspace groups persist, move worktrees exclusively and prune removed worktrees', async () => {
+  const {dataDir, folder} = fresh();
+  const store = await WorkspaceStore.open(folder, dataDir);
+  const projectId = store.projects[0]?.id;
+  assert.ok(projectId);
+  store.addWorktree(projectId, {id: 'w', repos: [], createdAt: 1});
+  assert.equal(store.project(projectId)?.groups, undefined);
+  const group = {
+    id: 'group',
+    name: 'Group',
+    description: 'Description',
+    notes: 'Notes',
+    worktreeIds: ['w'],
+  };
+
+  store.saveWorkspaceGroup(projectId, group);
+  const home = {...group, id: 'default', name: 'Home'};
+  store.saveWorkspaceGroup(projectId, {...home, worktreeIds: ['w', 'w']});
+  assert.throws(
+    () =>
+      store.saveWorkspaceGroup(projectId, {
+        ...group,
+        id: 'other',
+        worktreeIds: ['foreign'],
+      }),
+    /Worktree not found/,
+  );
+
+  await store.flush();
+  const reopened = await WorkspaceStore.open(folder, dataDir);
+  const project = reopened.project(projectId);
+  assert.ok(project);
+  assert.deepEqual(reopened.toPublicProject(project).groups, [
+    {...group, worktreeIds: []},
+    home,
+  ]);
+
+  assert.throws(
+    () => reopened.moveWorktreesToGroup(projectId, 'missing', ['w']),
+    /not found/,
+  );
+
+  assert.throws(
+    () => reopened.moveWorktreesToGroup(projectId, group.id, ['w', 'foreign']),
+    /not found/,
+  );
+
+  assert.deepEqual(reopened.project(projectId)?.groups?.[1], home);
+  reopened.moveWorktreesToGroup(projectId, group.id, ['w']);
+  reopened.saveWorkspaceGroup(projectId, home); // A stale save must not move w back.
+  assert.deepEqual(reopened.project(projectId)?.groups, [
+    group,
+    {...home, worktreeIds: []},
+  ]);
+
+  reopened.saveWorkspaceGroup(projectId, {...group, name: 'Renamed'});
+  reopened.removeWorktree(projectId, 'w');
+  assert.deepEqual(reopened.project(projectId)?.groups, [
+    {...group, name: 'Renamed', worktreeIds: []},
+    {...home, worktreeIds: []},
+  ]);
+});
+
+test('deleting a group rejects stale confirmation and keeps the original worktree and thread after reload', async () => {
+  const {dataDir, folder} = fresh();
+  const store = await WorkspaceStore.open(folder, dataDir);
+  const id = store.projects[0]!.id;
+  const memory = new JsonMemoryStore({dataDir});
+  const scope = workspaceGroupMemoryScope(id, 'g');
+  const handlers = projectHandlers({
+    store,
+    memory,
+    storage: fileStorage(dataDir),
+    broadcastWorkspace() {},
+  } as unknown as AppContext);
+
+  const group = {
+    id: 'g',
+    name: 'Launch',
+    description: '',
+    notes: 'note',
+    worktreeIds: [],
+  };
+
+  await handlers.saveWorkspaceGroup(id, group, 'create');
+  store.addWorktree(id, {id: 'w', repos: [], createdAt: 1});
+  store.moveWorktreesToGroup(id, 'g', ['w']);
+  const t = store.createThread(id, 'Keep this', undefined, 'w');
+  const before = await handlers.workspaceGroupImpact(id, 'g');
+  assert.equal(before.threads, 1);
+  assert.equal(before.worktrees, 1);
+  await memory.apply(
+    scope,
+    {
+      kind: 'add',
+      fields: {text: 'Keep until confirmation', confidence: 'observed'},
+    },
+    'user',
+  );
+
+  await assert.rejects(
+    async () => handlers.deleteWorkspaceGroup(id, 'g', before.revision),
+    /changed/,
+  );
+
+  await assert.rejects(
+    async () => handlers.deleteWorkspaceGroup(id, 'default', before.revision),
+    /Default/,
+  );
+
+  const current = await handlers.workspaceGroupImpact(id, 'g');
+  assert.equal(current.memories, 1);
+  await handlers.deleteWorkspaceGroup(id, 'g', current.revision);
+  await assert.rejects(
+    async () => handlers.saveWorkspaceGroup(id, group),
+    /no longer exists/,
+  );
+
+  const reopened = await WorkspaceStore.open(folder, dataDir);
+  assert.deepEqual(reopened.project(id)?.groups, []);
+  assert.equal(reopened.thread(t.id)?.worktreeId, 'w');
+  assert.equal(reopened.project(id)?.worktrees?.[0]?.id, 'w');
+  assert.deepEqual(await memory.find({scopes: [scope], all: true}), []);
 });
 
 test('removing a worktree moves its threads to Local and lets go of a blank thread there', async () => {
@@ -294,6 +425,7 @@ test('migrating v5 -> v6 upgrades unmodified preset stage prompts and preserves 
     stages[0]!.prompt,
     /Judge whether an issue is user-facing by its symptom/,
   );
+
   assert.equal(stages[1]!.prompt, 'custom build');
   assert.match(stages[2]!.prompt, /Never fabricate synthetic UI mockups/);
   assert.match(stages[3]!.prompt, /Publish evidence:/);

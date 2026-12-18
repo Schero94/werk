@@ -36,6 +36,7 @@ import {viewStateHandlers} from './handlers/view-state-handlers';
 import {voiceHandlers} from './handlers/voice-handlers';
 import {worktreeHandlers} from './handlers/worktree-handlers';
 import {hostId} from './host-id';
+import {projectCatchUpHandlers} from './issues/project-catch-up';
 import {startCredentialCheck} from './settings-apply';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
@@ -101,6 +102,7 @@ function hostHandlers(ctx: AppContext) {
     ...viewStateHandlers(ctx),
     ...worktreeHandlers(ctx, worktrees),
     ...issueHandlers(ctx),
+    ...projectCatchUpHandlers(ctx),
     ...cloudHandlers(ctx),
     ...botHandlers(ctx),
     ...threadRoutineHandlers(ctx),

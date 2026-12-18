@@ -14,7 +14,11 @@ import type {
   UpdateHookInput,
   UpdateScriptInput,
 } from '@n8n-loop/protocol/host-api/scripts';
-import type {Project, RepoIdentity} from '@n8n-loop/protocol/host-api/types';
+import type {
+  Project,
+  RepoIdentity,
+  WorkspaceGroup,
+} from '@n8n-loop/protocol/host-api/types';
 
 import {threadPagesRoot} from '../canvas/preview-files';
 import {NotThreadOwner} from '../data/record';
@@ -315,6 +319,22 @@ export class WorkspaceStore {
 
   markWorktreeBoardManaged(projectId: string, worktreeId: string): void {
     this.projectRepo.markWorktreeBoardManaged(projectId, worktreeId);
+  }
+
+  moveWorktreesToGroup(
+    projectId: string,
+    groupId: string,
+    worktreeIds: string[],
+  ): void {
+    this.projectRepo.moveWorktreesToGroup(projectId, groupId, worktreeIds);
+  }
+
+  deleteWorkspaceGroup(projectId: string, groupId: string): void {
+    this.projectRepo.deleteWorkspaceGroup(projectId, groupId);
+  }
+
+  saveWorkspaceGroup(projectId: string, group: WorkspaceGroup): void {
+    this.projectRepo.saveWorkspaceGroup(projectId, group);
   }
 
   updateBoard(projectId: string, board: StoredProject['board']): void {

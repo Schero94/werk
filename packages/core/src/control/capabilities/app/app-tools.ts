@@ -80,7 +80,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   const worktree = opts.worktree
-    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking.`
+    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking. To move a whole worktree between projects in this workspace, use ${APP_TOOLS.worktree} show then move_to_project, not switch or ${APP_TOOLS.project}. This changes project membership only.`
     : '';
 
   const threads = opts.threadsReportBack
@@ -112,7 +112,11 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
           "n8n Loop's settings: this thread's model, reasoning effort, approval policy, internet access, context limit, subagent model/effort, enabled models and API keys",
         ]
       : []),
-    ...(opts.worktree ? ['moving this thread into a git worktree'] : []),
+    ...(opts.worktree
+      ? [
+          'moving this thread into a git worktree or moving a worktree between projects',
+        ]
+      : []),
     ...(opts.project
       ? [
           'managing workspaces, their settings, scripts, and hooks, and moving this thread between them',

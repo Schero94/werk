@@ -69,6 +69,7 @@ import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
 import {readThemes, themesDir} from './handlers/theme-handlers';
+import {createThreadOutcomes} from './issues/thread-outcomes';
 import type {MemoryWatch} from './memory-watch';
 import type {MemoryCallLog} from './memory-watch/call-log';
 import type {Dreamer} from './memory/dreaming';
@@ -215,6 +216,7 @@ export class AppContext {
   readonly themeChoices: ThemeChoices;
   /** Which threads have news the user hasn't seen. */
   readonly attention: ThreadAttention;
+  readonly requestThreadOutcome = createThreadOutcomes(this);
   /** The agent's guess at each thread's next message, offered in the empty composer. */
   readonly promptSuggestions: PromptSuggestions;
   /** Notifications for what bots need or did while the user wasn't looking. */
@@ -578,12 +580,12 @@ export class AppContext {
       runtime: (projectId, threadId) => this.runtime(projectId, threadId),
       images: this.env.images,
       longTerm: {
-        render: async projectId =>
+        render: async (projectId, threadId) =>
           !memoryOn(store, projectId)
             ? ''
             : longTermForObserver(
                 this.memory,
-                projectMemoryScopes(store, projectId),
+                projectMemoryScopes(store, projectId, threadId),
               ),
         durable: () => {},
         sessionSummary: (projectId, threadId, title, observations) => {
@@ -653,6 +655,12 @@ export class AppContext {
 
           return;
         }
+
+        if (event.type === 'turn.finished' && !event.withdrawn)
+          this.requestThreadOutcome(
+            threadId,
+            this.threads.cachedEvents(threadId),
+          );
 
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);

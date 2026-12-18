@@ -8,6 +8,7 @@ import type {ThreadBoardState} from '@n8n-loop/protocol/host-api/board';
 import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
 import type {
   Project,
+  ProjectActivity,
   ThreadIssueLink,
   ThreadTopic,
 } from '@n8n-loop/protocol/host-api/types';
@@ -62,6 +63,8 @@ export interface ThreadMeta {
   archivedAt?: number;
   /** A turn finished while the user wasn't looking at the thread, and they haven't opened it since. */
   unread?: boolean;
+  /** Start sequence invalidates both cached and in-flight outcomes, including after a rewind. */
+  catchUp?: {turn: number; outcome?: ProjectActivity['outcome']};
   /** Its turn was cut off because the app quit or crashed while it ran, and the user hasn't opened it since. */
   interrupted?: boolean;
   /**

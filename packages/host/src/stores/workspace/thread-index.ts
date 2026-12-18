@@ -19,6 +19,7 @@ export type ThreadPatch = Partial<
     | 'subagentEffort'
     | 'archivedAt'
     | 'unread'
+    | 'catchUp'
     | 'interrupted'
     | 'failed'
     | 'cloudBoxId'

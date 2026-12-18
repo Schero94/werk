@@ -96,6 +96,7 @@ test('a reload keeps the prompt stable when only tool order changes', async () =
 test("a provider's change applies at the next turn, never mid-turn", async () => {
   const {sandbox} = tempSandbox();
   let version = 1;
+  let group = 'default';
   let notify: (() => void) | undefined;
   let loads = 0;
   const provider = (): ToolProvider => ({
@@ -118,9 +119,12 @@ test("a provider's change applies at the next turn, never mid-turn", async () =>
         textStep('ok'),
         callsStep(['probe', {}, 'c3']),
         textStep('ok'),
+        callsStep(['probe', {}, 'c4']),
+        textStep('ok'),
       ],
     }),
     sandbox,
+    toolsKey: () => group,
     loadTools: async () => {
       loads++;
 
@@ -144,6 +148,12 @@ test("a provider's change applies at the next turn, never mid-turn", async () =>
   await session.handle({type: 'session.message', text: 'two'});
   assert.deepEqual(outputs, ['v1', 'v1', 'v2']);
   assert.equal(loads, 2);
+
+  // A worktree can move between projects without a change notification from the memory store.
+  group = 'release';
+  version = 3;
+  await session.handle({type: 'session.message', text: 'three'});
+  assert.equal(outputs.at(-1), 'v3');
   session.dispose();
   assert.equal(notify, undefined);
 });

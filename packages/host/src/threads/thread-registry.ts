@@ -29,6 +29,7 @@ import type {
 
 import {type ImageCodec, passthroughImages} from '../env';
 import {editsIn, type PathEdits} from '../git/thread-commit';
+import {threadMemoryGroupId} from '../memory/long-term-memory';
 import type {Runtime} from '../runtime';
 import type {SettingsStore} from '../stores/settings-store';
 import type {
@@ -100,7 +101,7 @@ export interface ThreadRegistryDeps {
   ): Promise<ExtraTools>;
   /** Long-term memory: what the Observer is shown, and where the facts it finds worth keeping go. */
   longTerm?: {
-    render(projectId: string): Promise<string>;
+    render(projectId: string, threadId: string): Promise<string>;
     durable(
       projectId: string,
       threadId: string,
@@ -341,6 +342,11 @@ export class ThreadRegistry {
     t.saved = cut.events.length;
     t.unsavedFrom = undefined;
     this.lastStatus.delete(threadId);
+    this.deps.store.updateThread(threadId, {
+      catchUp: {
+        turn: cut.events.findLast(e => e.type === 'turn.started')?.seq ?? -1,
+      },
+    });
 
     const write = t.writeQueue.then(async () => {
       await this.deps.store.saveThread(threadId, {
@@ -518,6 +524,8 @@ export class ThreadRegistry {
 
     t.session = new Session({
       ...harness,
+      toolsKey: () =>
+        threadMemoryGroupId(this.deps.store, meta.projectId, threadId),
       ...(this.deps.ephemeral && {ephemeral: true}),
       ...((readOnlyEphemeral || this.deps.reviewProfile) && {
         tools: reviewerSession.tools,
@@ -619,7 +627,7 @@ export class ThreadRegistry {
       memory: {
         ...(typeof harness.memory === 'object' && harness.memory),
         ...(this.deps.longTerm && {
-          longTerm: () => this.deps.longTerm!.render(meta.projectId),
+          longTerm: () => this.deps.longTerm!.render(meta.projectId, threadId),
         }),
       },
       onMemory: event => {
@@ -1056,6 +1064,7 @@ export class ThreadRegistry {
     if (event.type === 'turn.started') {
       this.deps.store.updateThread(threadId, {
         updatedAt: Date.now(),
+        catchUp: {turn: event.seq},
         interrupted: false,
         failed: undefined,
       });

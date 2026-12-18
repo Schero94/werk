@@ -135,7 +135,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
               searchThreads(ctx.storage, store, threadId, query),
-            ...projectMemoryScopes(store, projectId),
+            ...projectMemoryScopes(store, projectId, threadId),
           })
         : undefined,
     ]);

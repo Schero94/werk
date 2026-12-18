@@ -143,6 +143,7 @@ export class Session {
   private systemPrompt: string | undefined;
   private promptSizes: PromptSizes | undefined;
   private toolsStale = false;
+  private loadedToolsKey?: string;
   private abort: AbortController | undefined;
   /** Messages the user steered the running turn with, waiting for the agent's next step. */
   private readonly steers: Steer[] = [];
@@ -1202,10 +1203,13 @@ export class Session {
    * keeps the ones it has. Returns the system prompt.
    */
   private async loadTools(): Promise<string> {
-    if (this.systemPrompt && !this.toolsStale) return this.systemPrompt;
+    const key = this.opts.toolsKey?.();
+    if (this.systemPrompt && !this.toolsStale && this.loadedToolsKey === key)
+      return this.systemPrompt;
     this.toolsStale = false;
     this.unwatch?.();
     this.extra = await (this.opts.loadTools?.() ?? NO_PROVIDER);
+    this.loadedToolsKey = key;
     this.unwatch = this.extra.onChange?.(() => this.reloadTools());
     this.tools = assembleTools(
       this.extra,

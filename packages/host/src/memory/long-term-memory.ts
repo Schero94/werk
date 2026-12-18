@@ -3,6 +3,7 @@ import {
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
+  workspaceGroupMemoryScope,
 } from '@n8n-loop/protocol';
 
 import type {WorkspaceStore} from '../stores/workspace-store';
@@ -13,6 +14,8 @@ export interface ProjectMemoryScopes {
    * remote) doesn't leave its memory behind.
    */
   project: MemoryScope;
+  /** Only present for a specific thread, never for workspace-wide maintenance. */
+  group?: MemoryScope;
   /** Other memories its threads read too; none today. */
   alsoRead: MemoryScope[];
 }
@@ -22,11 +25,39 @@ export function memoryOn(store: WorkspaceStore, projectId: string): boolean {
   return !store.projects.find(p => p.id === projectId)?.memoryOff;
 }
 
-export function projectMemoryScopes(
-  _store: WorkspaceStore,
+export function threadMemoryGroupId(
+  store: WorkspaceStore,
   projectId: string,
+  threadId: string,
+): string {
+  const worktreeId = store.thread(threadId)?.worktreeId;
+  if (!worktreeId) return 'default';
+
+  return (
+    store.projects
+      .find(p => p.id === projectId)
+      ?.groups?.find(g => g.worktreeIds.includes(worktreeId))?.id ?? 'default'
+  );
+}
+
+export function projectMemoryScopes(
+  store: WorkspaceStore,
+  projectId: string,
+  threadId?: string,
 ): ProjectMemoryScopes {
-  return {project: {kind: 'project', projectId}, alsoRead: []};
+  const scopes: ProjectMemoryScopes = {
+    project: {kind: 'project', projectId},
+    alsoRead: [],
+  };
+
+  if (threadId) {
+    scopes.group = workspaceGroupMemoryScope(
+      projectId,
+      threadMemoryGroupId(store, projectId, threadId),
+    );
+  }
+
+  return scopes;
 }
 
 /** What the Observer is shown, so it doesn't suggest keeping facts memory already has. */
@@ -37,6 +68,7 @@ export async function longTermForObserver(
   const all: MemoryScope[] = [
     {kind: 'user'},
     scopes.project,
+    ...(scopes.group ? [scopes.group] : []),
     ...scopes.alsoRead,
   ];
 

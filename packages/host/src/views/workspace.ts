@@ -48,7 +48,12 @@ export function workspaceView(
         const queued = ctx.queue.list(t.id);
         const waitingFrom = threadsWaiting(queued);
         const queuedBots = botsQueued(queued);
-        const {topicsCheckedTurns: _checked, topics, ...pub} = t;
+        const {
+          topicsCheckedTurns: _checked,
+          catchUp: _catchUp,
+          topics,
+          ...pub
+        } = t;
 
         return {
           ...pub,

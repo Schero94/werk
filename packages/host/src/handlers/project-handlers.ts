@@ -1,7 +1,9 @@
+import {createHash} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import path from 'node:path';
 
+import {workspaceGroupMemoryScope} from '@n8n-loop/protocol';
 import type {ProjectInput} from '@n8n-loop/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
@@ -22,6 +24,10 @@ type ProjectHandlers = Pick<
   | 'updateProject'
   | 'deleteProject'
   | 'moveProject'
+  | 'moveWorktreesToGroup'
+  | 'workspaceGroupImpact'
+  | 'deleteWorkspaceGroup'
+  | 'saveWorkspaceGroup'
 >;
 
 /** Where the Personal project lives: a folder Rokura makes for users who don't want to pick one. */
@@ -67,6 +73,57 @@ async function bindExisting(
 
 export function projectHandlers(ctx: AppContext): ProjectHandlers {
   const {store} = ctx;
+  const deleting = new Set<string>();
+
+  async function impact(id: string, groupId: string) {
+    if (groupId === 'default')
+      throw new Error('The Default project cannot be deleted.');
+    if (!store.project(id)?.groups?.some(g => g.id === groupId))
+      throw new Error('Project not found.');
+    const scope = workspaceGroupMemoryScope(id, groupId);
+    const [entries, proposals] = await Promise.all([
+      ctx.memory.find({
+        scopes: [scope],
+        all: true,
+        limit: Number.MAX_SAFE_INTEGER,
+      }),
+      ctx.memory.proposals([scope]),
+    ]);
+
+    const project = store.project(id);
+    const group = project?.groups?.find(g => g.id === groupId);
+    if (!project || !group) throw new Error('Project not found.');
+    const trees = new Set(
+      project.worktrees
+        ?.filter(w => group.worktreeIds.includes(w.id))
+        .map(w => w.id),
+    );
+
+    const threads = store.threads.filter(
+      t => t.projectId === id && t.worktreeId && trees.has(t.worktreeId),
+    );
+
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([
+          id,
+          group,
+          threads.map(t => t.id).sort(),
+          entries.map(e => e.id + ':' + e.version).sort(),
+          proposals.map(p => p.id).sort(),
+        ]),
+      )
+      .digest('hex');
+
+    return {
+      name: group.name,
+      worktrees: trees.size,
+      threads: threads.length,
+      memories: entries.length,
+      proposals: proposals.length,
+      revision,
+    };
+  }
 
   return {
     getWorkspace() {
@@ -176,6 +233,61 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.broadcastWorkspace();
       // The project's options don't change what the open thread did, so its events stay out of the push.
       if (store.activeProjectId === id) ctx.broadcastSession(false);
+    },
+
+    moveWorktreesToGroup(id, groupId, worktreeIds) {
+      if (deleting.has(id)) throw new Error('A project is being deleted.');
+      store.moveWorktreesToGroup(id, groupId, worktreeIds);
+      ctx.broadcastWorkspace();
+    },
+    workspaceGroupImpact: impact,
+    async deleteWorkspaceGroup(id, groupId, revision) {
+      if (deleting.has(id))
+        throw new Error('Another project is being deleted.');
+      deleting.add(id);
+
+      try {
+        await store.refresh();
+        const current = await impact(id, groupId);
+        if (current.revision !== revision)
+          throw new Error(
+            'Project contents changed. Reopen the dialog to review the new counts.',
+          );
+        await ctx.memory.deleteGroupMemory(
+          workspaceGroupMemoryScope(id, groupId),
+        );
+
+        store.deleteWorkspaceGroup(id, groupId);
+        ctx.broadcastWorkspace();
+        await store.flush();
+      } finally {
+        deleting.delete(id);
+      }
+    },
+    saveWorkspaceGroup(id, group, mode) {
+      if (deleting.has(id)) throw new Error('A project is being deleted.');
+      const groups = store.project(id)?.groups ?? [];
+      const existing = groups.find(g => g.id === group.id);
+      if (mode === 'create' && (existing || group.id === 'default'))
+        throw new Error('Project already exists.');
+      if (!existing && mode !== 'create' && group.id !== 'default')
+        throw new Error('Project no longer exists.');
+      if (mode && group.id === 'default')
+        throw new Error('The Default project cannot be renamed.');
+      const name = group.name.toLowerCase();
+      if (
+        mode &&
+        (name === 'default project' ||
+          groups.some(g => g.id !== group.id && g.name.toLowerCase() === name))
+      )
+        throw new Error('This project name is already in use.');
+      const saved =
+        existing && mode === 'edit'
+          ? {...existing, name: group.name, description: group.description}
+          : group;
+
+      store.saveWorkspaceGroup(id, saved);
+      ctx.broadcastWorkspace();
     },
 
     moveProject(id, index) {
