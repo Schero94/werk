@@ -109,6 +109,7 @@ test('Loop follows device changes, then keeps an explicit preference across wind
     increaseContrast: true,
     screenReader: true,
     announceProgress: true,
+    showLineCounts: false,
   });
 
   motion.matches = false;
