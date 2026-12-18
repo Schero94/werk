@@ -90,6 +90,12 @@ export function createPostHogBrowserAdapter(
           event.properties = scrubBrowserEventProperties(event.properties);
         }
 
+        // Person properties travel next to `properties`. posthog-js fills `$set_once` with the
+        // initial URL and pathname, which in a packaged app are `file://` paths under the
+        // user's home folder on a per-user install.
+        if (event.$set) event.$set = scrubProperties(event.$set);
+        if (event.$set_once) event.$set_once = scrubProperties(event.$set_once);
+
         return event;
       },
     });

@@ -335,6 +335,73 @@ describe('Browser telemetry', () => {
     );
   });
 
+  it('scrubs the $set and $set_once person properties in before_send', async () => {
+    let config:
+      | {
+          before_send?: (event: unknown) => {
+            $set?: Record<string, unknown>;
+            $set_once?: Record<string, unknown>;
+          } | null;
+        }
+      | undefined;
+
+    const adapter = createPostHogBrowserAdapter(
+      {apiKey: 'test', host: 'https://example.invalid', optOutByDefault: true},
+      async () =>
+        ({
+          init: (_key: string, options: typeof config) => {
+            config = options;
+          },
+          opt_in_capturing: () => {},
+          opt_out_capturing: () => {},
+          capture: () => {},
+        }) as unknown as BrowserClient,
+    );
+
+    adapter.setEnabled(true);
+    await adapter.flush();
+    assert.ok(config?.before_send, 'before_send is configured');
+
+    // A packaged app loads the window from a file:// URL, which posthog-js copies into the
+    // initial person properties. On a per-user Windows install it sits under the home folder.
+    const initialUrl =
+      'file:///C:/Users/alice/AppData/Local/Programs/n8n%20Loop/resources/app.asar/out/renderer/index.html';
+
+    const result = config.before_send({
+      event: '$identify',
+      properties: {
+        token: 'phc_test_key_0123456789abcdef',
+        distinct_id: 'acct_1',
+      },
+      $set: {email: 'alice@example.com', $current_url: initialUrl},
+      $set_once: {
+        $initial_current_url: initialUrl,
+        $initial_pathname:
+          '/C:/Users/alice/AppData/Local/Programs/n8n%20Loop/index.html',
+      },
+    });
+
+    assert.ok(result, 'event is kept');
+    assert.equal(result.$set?.email, 'alice@example.com');
+
+    for (const value of [
+      result.$set?.$current_url,
+      result.$set_once?.$initial_current_url,
+      result.$set_once?.$initial_pathname,
+    ]) {
+      assert.equal(typeof value, 'string');
+      assert.ok(
+        !String(value).includes('alice'),
+        `home folder scrubbed: ${value}`,
+      );
+
+      assert.ok(
+        String(value).includes('<home>'),
+        `home folder replaced: ${value}`,
+      );
+    }
+  });
+
   it('retries loading on subsequent events after an import failure', async () => {
     const log: string[] = [];
     let attempts = 0;
