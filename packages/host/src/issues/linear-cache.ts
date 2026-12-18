@@ -28,6 +28,42 @@ const nothingRead = (snapshot: LinearSnapshot) =>
   !snapshot.details.length &&
   !snapshot.extraIssues.length;
 
+// A project whose issue listing failed keeps the tickets it had: a failed read is not an empty project.
+function keepUnlisted(snapshot: LinearSnapshot, previous: LinearSnapshot) {
+  const have = new Set([
+    ...snapshot.details.map(d => d.issue.id),
+    ...snapshot.extraIssues.map(i => i.id),
+  ]);
+
+  const statuses = new Map(snapshot.statuses);
+  const old = new Map(previous.statuses);
+
+  for (const project of snapshot.projects) {
+    if (!snapshot.unlisted.includes(project.id)) continue;
+    const before = previous.projects.find(p => p.id === project.id);
+
+    for (const id of before?.issueIds ?? []) {
+      if (!project.issueIds.includes(id)) project.issueIds.push(id);
+      if (have.has(id)) continue;
+      const detail = previous.details.find(d => d.issue.id === id);
+      const extra = previous.extraIssues.find(i => i.id === id);
+
+      if (detail) snapshot.details.push(detail);
+      else if (extra) snapshot.extraIssues.push(extra);
+      else continue;
+      have.add(id);
+
+      // Only the statuses the kept tickets need: nothing else may look verified.
+      for (const key of [id, ...(detail?.blockers ?? [])]) {
+        const status = old.get(key);
+        if (status && !statuses.has(key)) statuses.set(key, status);
+      }
+    }
+  }
+
+  snapshot.statuses = [...statuses];
+}
+
 const cacheFile = (projectId: string, groupId: string) =>
   'linear-cache/' + hash([projectId, groupId]) + '.json';
 
@@ -163,6 +199,7 @@ export function createLinearCache(
         const empty = nothingRead(snapshot);
 
         if (empty && previous) throw new Error('Linear returned no data.');
+        if (previous) keepUnlisted(snapshot, previous.snapshot);
 
         const view = project(next, partialWarning(snapshot));
 

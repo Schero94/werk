@@ -567,6 +567,44 @@ describe('project Linear cache', () => {
     assert.equal(healed.links.issues.length, 3);
   });
 
+  it('keeps the tickets of a project whose listing failed, but not of one that is now empty', async () => {
+    const {open, ctx} = fixture();
+    const group = ctx.store.project('p1')?.groups?.[0];
+    const mcp = ctx.mcpService;
+    assert.ok(group && mcp);
+    group.issueIds = [];
+    const call = mcp.callToolRaw.bind(mcp);
+    let listing: 'live' | 'failed' | 'empty' = 'live';
+
+    mcp.callToolRaw = async (server, tool, args) => {
+      if (tool !== 'list_issues' || listing === 'live')
+        return call(server, tool, args);
+
+      return listing === 'failed'
+        ? {ok: false, text: '', error: 'Rate limited'}
+        : {ok: true, text: JSON.stringify({issues: []})};
+    };
+
+    const read = open();
+    const good = await read('p1', 'release');
+    assert.equal(good.plan.tickets.length, 2);
+
+    listing = 'failed';
+    const kept = await read('p1', 'release', 'refresh');
+    assert.deepEqual(kept.links, good.links);
+    assert.deepEqual(kept.plan.tickets, good.plan.tickets);
+    assert.equal(kept.warning, 'Could not list issues for P-ENG-1.');
+    const restored = await open()('p1', 'release');
+    assert.deepEqual(restored.links, good.links);
+    assert.equal(restored.warning, kept.warning);
+
+    listing = 'empty';
+    const emptied = await read('p1', 'release', 'refresh');
+    assert.deepEqual(emptied.links.projects[0]?.issueIds, []);
+    assert.deepEqual(emptied.links.issues, []);
+    assert.equal(emptied.warning, undefined);
+  });
+
   it('starts a new fetch for an explicit refresh instead of joining one already running', async () => {
     const {open, expire, details} = fixture();
     let hold: Promise<void> | undefined;

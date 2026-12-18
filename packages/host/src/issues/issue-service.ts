@@ -494,6 +494,8 @@ export interface LinearSnapshot {
   extraIssues: LinearIssue[];
   aliases: [string, string][];
   statuses: [string, string][];
+  /** Projects whose issue listing failed: their `issueIds` are not the full list. */
+  unlisted: string[];
   warnings: string[];
   complete: boolean;
 }
@@ -570,6 +572,7 @@ export async function fetchLinearSnapshot(
     extraIssues: [],
     aliases: [],
     statuses: [],
+    unlisted: [],
     warnings: [],
     complete: true,
   };
@@ -625,6 +628,7 @@ export async function fetchLinearSnapshot(
         issues.push(...parsed);
       }
     } catch {
+      snapshot.unlisted.push(id);
       failed(`Could not list issues for ${id}.`);
     }
 
