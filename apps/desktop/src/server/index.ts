@@ -135,7 +135,9 @@ async function start(config: ServerStart): Promise<void> {
     dataDir: config.dataDir,
   });
 
-  telemetry.setDefaultDistinctId(hostId(config.dataDir));
+  const installId = hostId(config.dataDir);
+  telemetry.setDefaultDistinctId(installId);
+  telemetry.setSuperProperties({install_id: installId});
 
   // Use uncaughtExceptionMonitor so Node preserves default fatal crash behavior.
   process.on('uncaughtExceptionMonitor', err => {
