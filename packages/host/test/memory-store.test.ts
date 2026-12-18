@@ -142,6 +142,60 @@ test('a worktree keeps shared memory but changes project memory when reassigned'
   assert.doesNotMatch(await search('project'), /pnpm/);
 });
 
+test('project memory follows a worktree moved mid-session, and a card for a deleted project is refused', async () => {
+  const {store} = fresh();
+  const a = {id: 'a', worktreeIds: ['w']};
+  const b = {id: 'b', worktreeIds: [] as string[]};
+  const project = {id: 'p', groups: [a, b]};
+  const workspace = {
+    projects: [project],
+    thread: () => ({worktreeId: 'w'}),
+  } as unknown as WorkspaceStore;
+
+  let askFirst = false;
+  // Built once while the worktree is in project a, as a session builds them at the start of a turn.
+  const {tools} = await memoryTools({
+    store,
+    threadId: 't',
+    askFirst: () => askFirst,
+    ...projectMemoryScopes(workspace, 'p', 't'),
+  });
+
+  const tool = tools.memory;
+  assert.ok(tool);
+  const inGroup = async (id: string) =>
+    (await store.find({scopes: [workspaceGroupMemoryScope('p', id)]})).map(
+      e => e.text,
+    );
+
+  a.worktreeIds = [];
+  b.worktreeIds = ['w'];
+  const direct = {action: 'remember', scope: 'project', text: 'Beta uses bun'};
+  const gate = await tool.policy.approval?.(direct, {} as never);
+  await tool.run(direct, {approved: gate?.action} as never);
+  assert.deepEqual(await inGroup('a'), []);
+  assert.deepEqual(await inGroup('b'), ['Beta uses bun']);
+
+  askFirst = true;
+  const carded = {
+    action: 'remember',
+    scope: 'project',
+    text: 'Beta ships on Fridays',
+  };
+
+  const card = await tool.policy.approval?.(carded, {} as never);
+  assert.equal(card?.decision, 'ask');
+  // The user deletes project b while the card waits; its worktree falls back to Default.
+  project.groups = [a];
+  await assert.rejects(
+    async () => tool.run(carded, {approved: card?.action} as never),
+    /no longer in the project/,
+  );
+
+  assert.deepEqual(await inGroup('b'), ['Beta uses bun']);
+  assert.deepEqual(await inGroup('default'), []);
+});
+
 test('a proposal becomes an entry only once approved', async () => {
   const {store} = fresh();
   const proposal = await store.propose({

@@ -11,6 +11,7 @@ import {
   type MemoryScope,
   type MemoryStore,
   isOutsideSource,
+  isWorkspaceGroupMemoryScope,
   memoryScopeKey,
   systemName,
 } from '@n8n-loop/protocol';
@@ -156,6 +157,11 @@ export interface MemoryToolsOptions {
   project: MemoryScope;
   /** The current project within this workspace, including the default project. */
   group?: MemoryScope;
+  /**
+   * The thread's project right now, or undefined when the thread is gone: its worktree may move to another project, or
+   * its project be deleted, after these tools were built or while a card waits. Writes go by this one, not `group`.
+   */
+  currentGroup?: () => MemoryScope | undefined;
   /** Other scopes the thread reads, e.g. the project's other repositories. */
   alsoRead?: MemoryScope[];
   maxChars?: number;
@@ -261,6 +267,9 @@ export async function memoryTools(
     (s, i, all) =>
       all.findIndex(o => memoryScopeKey(o) === memoryScopeKey(s)) === i,
   );
+
+  /** Where "remember for this project" writes: `group` is what the context was rendered from, and may be out of date. */
+  const groupNow = () => group && (opts.currentGroup?.() ?? group);
 
   const known = new Map<string, MemoryEntry>();
 
@@ -447,6 +456,7 @@ export async function memoryTools(
 
       case 'remember': {
         const from = input.from?.trim();
+        const ownGroup = input.scope === 'project' ? groupNow() : undefined;
 
         return {
           domain: 'memory',
@@ -455,9 +465,7 @@ export async function memoryTools(
               ? user
               : input.scope === 'system'
                 ? systemOf(input)
-                : input.scope === 'project' && group
-                  ? group
-                  : project,
+                : (ownGroup ?? project),
           change: {
             kind: 'add',
             fields: {
@@ -595,10 +603,11 @@ export async function memoryTools(
     autoApprove: () => !opts.askFirst?.(),
     revise(proposed, revised) {
       // The user may reword the entry or move it between their own memory, the project's and the system's it named.
+      const ownGroup = groupNow();
       const allowed = [
         memoryScopeKey(user),
         memoryScopeKey(project),
-        ...(group ? [memoryScopeKey(group)] : []),
+        ...(ownGroup ? [memoryScopeKey(ownGroup)] : []),
         ...(proposed.scope.kind === 'system'
           ? [memoryScopeKey(proposed.scope)]
           : []),
@@ -768,6 +777,20 @@ export async function memoryTools(
       }
 
       const {proposal} = approved;
+
+      // A card can wait a long time: never save to a project the thread has left or the user has deleted since.
+      if (
+        proposal.change.kind === 'add' &&
+        opts.currentGroup &&
+        isWorkspaceGroupMemoryScope(proposal.scope)
+      ) {
+        const now = opts.currentGroup();
+        if (!now || memoryScopeKey(now) !== memoryScopeKey(proposal.scope))
+          throw new Error(
+            'Not saved: this thread is no longer in the project the entry was for (it was deleted, or the worktree moved). Call remember again to save it to the current project.',
+          );
+      }
+
       const gated = await gateWrite(proposal);
       if (gated) return gated;
 

@@ -16,6 +16,11 @@ export interface ProjectMemoryScopes {
   project: MemoryScope;
   /** Only present for a specific thread, never for workspace-wide maintenance. */
   group?: MemoryScope;
+  /**
+   * The thread's project read again now, or undefined when the thread is gone: `group` is from when the scopes were
+   * made, and the thread's worktree can move to another project (or its project be deleted) since.
+   */
+  currentGroup?: () => MemoryScope | undefined;
   /** Other memories its threads read too; none today. */
   alsoRead: MemoryScope[];
 }
@@ -51,10 +56,15 @@ export function projectMemoryScopes(
   };
 
   if (threadId) {
-    scopes.group = workspaceGroupMemoryScope(
-      projectId,
-      threadMemoryGroupId(store, projectId, threadId),
-    );
+    const current = () =>
+      workspaceGroupMemoryScope(
+        projectId,
+        threadMemoryGroupId(store, projectId, threadId),
+      );
+
+    scopes.group = current();
+    scopes.currentGroup = () =>
+      store.thread(threadId) ? current() : undefined;
   }
 
   return scopes;
