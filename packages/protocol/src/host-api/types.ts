@@ -271,6 +271,8 @@ export type ProjectTicketPlan = Pick<
 export interface GroupLinearIssues {
   issues: LinearIssue[];
   projects: {id: string; name: string; summary?: string; issueIds?: string[]}[];
+  /** Linked IDs Linear has since changed, each paired with the current ID that `issues` uses. */
+  aliases?: [string, string][];
 }
 export interface ProjectLinearView {
   plan: ProjectTicketPlan;

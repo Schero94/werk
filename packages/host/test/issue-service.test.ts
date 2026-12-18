@@ -866,6 +866,13 @@ describe('ticket plan', () => {
     );
 
     assert.ok(shown);
+    // The Linear tab finds the stored direct link through the alias.
+    assert.deepEqual(
+      linksFromSnapshot(await fetchLinearSnapshot(ctx, 'p1', 'release'))
+        .aliases,
+      [['CET-12', 'ENG-40']],
+    );
+
     const start = (id: string) =>
       validateProjectTicket(ctx, 'p1', 'release', id);
 

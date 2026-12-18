@@ -776,6 +776,7 @@ export function linksFromSnapshot(
       ({description: _description, ...project}) => project,
     ),
     issues: [...snapshot.details.map(d => d.issue), ...snapshot.extraIssues],
+    ...(snapshot.aliases.length > 0 && {aliases: snapshot.aliases}),
   };
 }
 

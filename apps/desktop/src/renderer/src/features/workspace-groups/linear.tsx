@@ -44,6 +44,7 @@ import {viewState} from '@/lib/view-state';
 
 import {type LinearData, type Link} from './linear-data';
 import {LinkDrawer, ProjectMark} from './linear-drawer';
+import {currentIssueId} from './linear-links';
 import type {LinearView} from './use-project-linear';
 
 interface GroupLinearProps {
@@ -65,7 +66,9 @@ function removedCount(
   if (!remove || !data) return;
   const isProject = remove.field === 'linearProjectIds';
   const remaining = new Set([
-    ...group.issueIds.filter(id => isProject || id !== remove.id),
+    ...group.issueIds
+      .filter(id => isProject || id !== remove.id)
+      .map(id => currentIssueId(data, id)),
     ...data.projects
       .filter(p => !isProject || p.id !== remove.id)
       .flatMap(p => p.issueIds ?? []),
@@ -327,13 +330,18 @@ function SourceList({
   const [hide, setHide] = useState(false);
   const q = query.trim().toLowerCase();
   const [folded, setFolded] = useState<string[]>([]);
+  // A direct link is shown by its current ID and unlinked by the stored one.
+  const stored = new Map(
+    group.issueIds.map(id => [currentIssueId(data, id), id]),
+  );
+
   const sources = [
     ...data.projects.map(p => ({
       id: p.id,
       name: p.name,
       ids: p.issueIds ?? [],
     })),
-    {id: DIRECT, name: 'Linked directly', ids: group.issueIds},
+    {id: DIRECT, name: 'Linked directly', ids: [...stored.keys()]},
   ];
 
   const lookup = new Map(data.issues.map(t => [t.id, t]));
@@ -490,7 +498,7 @@ function SourceList({
                       <Actions
                         link={{
                           field: 'issueIds',
-                          id: issue.id,
+                          id: stored.get(issue.id) ?? issue.id,
                           label: issue.id,
                         }}
                         ask={ask}

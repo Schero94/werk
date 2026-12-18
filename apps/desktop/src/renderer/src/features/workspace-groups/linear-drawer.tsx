@@ -23,6 +23,7 @@ import {
   type Source,
   useLinear,
 } from './linear-data';
+import {currentIssueId} from './linear-links';
 
 const tabs = ['All', 'Projects', 'Tickets', 'Linked'] as const;
 type Tab = (typeof tabs)[number];
@@ -67,7 +68,13 @@ export function LinkDrawer({
     manage ? null : {query: q.trim()},
   );
 
-  const selected = pending.filter(l => !group[l.field].includes(l.id));
+  // Search gives a moved ticket's current ID, which is not the one stored.
+  const direct = new Set(group.issueIds.map(id => currentIssueId(linked, id)));
+  const has = (l: Link) =>
+    group[l.field].includes(l.id) ||
+    (l.field === 'issueIds' && direct.has(l.id));
+
+  const selected = pending.filter(l => !has(l));
   const projects = selected
     .filter(l => l.field === 'linearProjectIds')
     .map(l => l.id);
@@ -98,7 +105,9 @@ export function LinkDrawer({
     ...group.issueIds.map(id => ({
       field: 'issueIds' as const,
       id,
-      label: linked?.issues.find(t => t.id === id)?.title ?? id,
+      label:
+        linked?.issues.find(t => t.id === currentIssueId(linked, id))?.title ??
+        id,
     })),
   ];
 
@@ -134,7 +143,7 @@ export function LinkDrawer({
 
   function renderOption(item: Source | LinearIssue) {
     const l = linkOf(item);
-    const already = group[l.field].includes(l.id);
+    const already = has(l);
     const checked = selected.some(x => x.id === l.id && x.field === l.field);
     const via =
       'title' in item && linked?.projects.find(p => p.issueIds?.includes(l.id));
