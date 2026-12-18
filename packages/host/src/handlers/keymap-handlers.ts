@@ -24,6 +24,10 @@ type KeymapDeps = Pick<AppContext, 'env' | 'events'>;
 const FILE = 'keymap.ts';
 /** What the editor reads the file's `map`, `unmap` and command names from. */
 const TYPES_FILE = 'keymap.d.ts';
+/** The types file's first line: one that starts otherwise was written by someone else, and is theirs to keep. */
+const TYPES_HEADER =
+  '// Written by n8n Loop, and again whenever its commands change. Changes made here are lost.';
+
 /** Bigger files are skipped: a keymap is a page of `map` calls. */
 const MAX_BYTES = 64 * 1024;
 const MAX_OPS = 1000;
@@ -203,15 +207,17 @@ export function runKeymap(source: string): Promise<Run> {
 /**
  * Puts the user's file where it's looked for when there's none, so there's always one to edit, and its types beside
  * it. The types are written again whenever they differ: the commands they name are this version of the app's. A
- * file that's there is the user's, and never written over.
+ * keymap that's there is the user's, and never written over; so are types the app didn't write.
  */
 function ensureKeymap(file: string, starter: string, types: string): void {
   const typesFile = join(dirname(file), TYPES_FILE);
   mkdirSync(dirname(file), {recursive: true});
   if (!existsSync(file)) writeFileSync(file, starter);
 
-  if (!existsSync(typesFile) || readFileSync(typesFile, 'utf8') !== types)
-    writeFileSync(typesFile, types);
+  const ours = `${TYPES_HEADER}\n\n${types}`;
+  const there = existsSync(typesFile) ? readFileSync(typesFile, 'utf8') : null;
+  if (there === null || (there !== ours && there.startsWith(TYPES_HEADER)))
+    writeFileSync(typesFile, ours);
 }
 
 /** The user's keymap as it is on disk now; no keys when there's no file. */

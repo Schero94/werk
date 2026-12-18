@@ -26,7 +26,8 @@ const DEFAULTS: UserKeymapState = {
 };
 
 let state = DEFAULTS;
-let started = false;
+/** Stops following the file's saves; set while anyone wants the keys. */
+let stopFollowing: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
 /** What the host writes when the file isn't there, so there's always one to edit. */
@@ -52,15 +53,20 @@ async function refresh(): Promise<void> {
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
 
-  // The file is first made and run when Vim-style navigation is first on, and never for a user who leaves it off.
-  if (!started) {
-    started = true;
-    local()?.onKeymapChanged(() => void refresh());
+  // The file is made and run when Vim-style navigation is on, and never for a user who leaves it off. Read again
+  // each time it's turned on, for what was saved while it was off.
+  if (!stopFollowing) {
+    stopFollowing =
+      local()?.onKeymapChanged(() => void refresh()) ?? (() => {});
+
     void refresh();
   }
 
   return () => {
     listeners.delete(listener);
+    if (listeners.size > 0) return;
+    stopFollowing?.();
+    stopFollowing = undefined;
   };
 }
 

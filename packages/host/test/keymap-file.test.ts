@@ -190,16 +190,17 @@ test("there's always a file: made when asked for, never written over, and a save
   );
 
   assert.equal(readFileSync(file, 'utf8'), '// mine');
-  assert.equal(readFileSync(typesFile, 'utf8'), '// v1');
+  const typesNow = () => readFileSync(typesFile, 'utf8');
+  assert.match(typesNow(), /^\/\/ Written by n8n Loop.*\n\n\/\/ v1$/);
 
   // The file is the user's from then on; the types follow the app.
   await handlers.keymap({starter: '// not this', types: '// v2'});
   assert.equal(readFileSync(file, 'utf8'), '// mine');
-  assert.equal(readFileSync(typesFile, 'utf8'), '// v2');
+  assert.match(typesNow(), /\n\/\/ v2$/);
 
   await handlers.openKeymap({starter: '// nor this', types: '// v3'});
   assert.equal(readFileSync(file, 'utf8'), '// mine');
-  assert.equal(readFileSync(typesFile, 'utf8'), '// v3');
+  assert.match(typesNow(), /\n\/\/ v3$/);
   assert.deepEqual(opened, [file]);
   assert.deepEqual(shown, []);
 
@@ -227,6 +228,20 @@ test("there's always a file: made when asked for, never written over, and a save
   );
 
   assert.equal(readFileSync(file, 'utf8'), '// again');
+});
+
+test("types the app didn't write are left as they are", async t => {
+  const home = ownHome(t);
+  const typesFile = join(home, 'keymap.d.ts');
+  writeFileSync(typesFile, '// my own declarations');
+
+  const handlers = keymapHandlers({
+    env: {desktop: {}},
+    events: {push: () => {}},
+  } as unknown as Deps);
+
+  await handlers.keymap({starter: '// mine', types: '// v1'});
+  assert.equal(readFileSync(typesFile, 'utf8'), '// my own declarations');
 });
 
 test("a host that serves others makes and runs nobody's file", async t => {

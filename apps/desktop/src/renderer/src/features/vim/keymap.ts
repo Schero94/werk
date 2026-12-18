@@ -203,8 +203,6 @@ export function keymapTypes(): string {
   );
 
   return [
-    '// Written by n8n Loop, and again whenever its commands change. Changes made here are lost.',
-    '',
     '/** What a key can run in Vim-style navigation. */',
     'type VimCommand =',
     `${commands.join('\n')};`,
