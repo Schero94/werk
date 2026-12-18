@@ -664,7 +664,8 @@ export function threadHandlers(
         ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
       }
 
-      if (created && text.trim() && !modelTitle) void retitle(threadId, text);
+      if (created && modelTitle) topicTracker.onRetitled(threadId, modelTitle);
+      else if (created && text.trim()) void retitle(threadId, text);
       else if (!created && text.trim())
         void topicTracker.onMessageSent(threadId, text, intent);
 
