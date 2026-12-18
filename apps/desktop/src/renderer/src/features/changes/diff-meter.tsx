@@ -115,6 +115,7 @@ export function DiffMeter({
   align = 'start',
   onClick,
   nativeTooltip = false,
+  showCounts = false,
 }: {
   additions: number;
   deletions: number;
@@ -124,66 +125,84 @@ export function DiffMeter({
   onClick?: () => void;
   /** Use a native `title` attribute instead of a floating Tooltip, for virtualized rows. */
   nativeTooltip?: boolean;
+  /** Also print the exact "+N −M" counts next to the blocks. */
+  showCounts?: boolean;
 }): ReactNode {
   if (additions === 0 && deletions === 0) return null;
 
   const label = formatLineStat(additions, deletions);
+  const meter = renderMeter();
 
-  if (nativeTooltip) {
-    return (
-      <span
-        className="inline-flex shrink-0 items-center py-0.5"
-        title={detail ? `${label} - ${detail}` : label}
-      >
-        <DiffBar
-          additions={additions}
-          deletions={deletions}
-          scale="magnitude"
-        />
-        <span className="sr-only">{label}</span>
-      </span>
-    );
-  }
+  if (!showCounts) return meter;
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          onClick ? (
-            <button
-              type="button"
-              onClick={onClick}
-              className="inline-flex shrink-0 cursor-pointer items-center py-1"
-              aria-label={label}
-            />
-          ) : (
-            <span className="inline-flex shrink-0 items-center py-0.5" />
-          )
-        }
-      >
-        <DiffBar
-          additions={additions}
-          deletions={deletions}
-          scale="magnitude"
-        />
-        {!onClick && <span className="sr-only">{label}</span>}
-      </TooltipTrigger>
-      <TooltipContent
-        side={side}
-        align={align}
-        className={cn(detail && 'flex-col items-start gap-0.5 py-1.5')}
-      >
-        <LineStat
-          additions={additions}
-          deletions={deletions}
-          className="text-[11px]"
-        />
-        {detail && (
-          <span className="text-[11px] font-normal text-muted-soft">
-            {detail}
-          </span>
-        )}
-      </TooltipContent>
-    </Tooltip>
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      <LineStat
+        additions={additions}
+        deletions={deletions}
+        className="text-[11px]"
+      />
+      {meter}
+    </span>
   );
+
+  function renderMeter(): ReactNode {
+    if (nativeTooltip) {
+      return (
+        <span
+          className="inline-flex shrink-0 items-center py-0.5"
+          title={detail ? `${label} - ${detail}` : label}
+        >
+          <DiffBar
+            additions={additions}
+            deletions={deletions}
+            scale="magnitude"
+          />
+          <span className="sr-only">{label}</span>
+        </span>
+      );
+    }
+
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            onClick ? (
+              <button
+                type="button"
+                onClick={onClick}
+                className="inline-flex shrink-0 cursor-pointer items-center py-1"
+                aria-label={label}
+              />
+            ) : (
+              <span className="inline-flex shrink-0 items-center py-0.5" />
+            )
+          }
+        >
+          <DiffBar
+            additions={additions}
+            deletions={deletions}
+            scale="magnitude"
+          />
+          {!onClick && <span className="sr-only">{label}</span>}
+        </TooltipTrigger>
+        <TooltipContent
+          side={side}
+          align={align}
+          className={cn(detail && 'flex-col items-start gap-0.5 py-1.5')}
+        >
+          <LineStat
+            additions={additions}
+            deletions={deletions}
+            className="text-[11px]"
+          />
+          {detail && (
+            <span className="text-[11px] font-normal text-muted-soft">
+              {detail}
+            </span>
+          )}
+        </TooltipContent>
+      </Tooltip>
+    );
+  }
 }

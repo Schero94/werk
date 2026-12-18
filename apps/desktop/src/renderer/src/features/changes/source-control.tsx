@@ -1127,6 +1127,7 @@ export const SourceControl = memo(function SourceControl({
                     <DiffMeter
                       additions={log.lines.additions}
                       deletions={log.lines.deletions}
+                      showCounts
                       detail={
                         log.base
                           ? `Since ${log.base}, uncommitted included`
@@ -2081,7 +2082,12 @@ const FileRow = memo(function FileRow({
         </div>
       )}
       {additions !== undefined && deletions !== undefined && (
-        <DiffMeter additions={additions} deletions={deletions} nativeTooltip />
+        <DiffMeter
+          additions={additions}
+          deletions={deletions}
+          nativeTooltip
+          showCounts
+        />
       )}
     </div>
   );
