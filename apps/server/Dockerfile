@@ -26,6 +26,7 @@ COPY packages/telemetry/package.json packages/telemetry/
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
   pnpm install --frozen-lockfile --offline --ignore-scripts --filter @n8n-loop/desktop...
 
+COPY THIRD_PARTY_NOTICES.txt ./
 COPY packages ./packages
 COPY apps/desktop ./apps/desktop
 RUN pnpm --filter @n8n-loop/desktop build:web
@@ -55,6 +56,7 @@ COPY packages/telemetry/package.json packages/telemetry/
 RUN --mount=type=cache,id=pnpm-store-target,target=/root/.local/share/pnpm/store \
   pnpm install --frozen-lockfile --offline --ignore-scripts --filter @n8n-loop/server... --filter .
 
+COPY THIRD_PARTY_NOTICES.txt ./
 COPY packages ./packages
 COPY apps/server ./apps/server
 COPY --from=web-builder /app/apps/desktop/out/web /app/apps/desktop/out/web
