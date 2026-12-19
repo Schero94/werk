@@ -174,7 +174,7 @@ export const ThreadListRow = memo(function ThreadListRow({
             {thread.title}
           </SidebarLabel>
           {note && (
-            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[:focus-visible]/row:hidden">
+            <SidebarMeta className="max-w-[35%] truncate group-hover/row:hidden group-has-[[data-row-actions]_:focus-visible]/row:hidden">
               {note}
             </SidebarMeta>
           )}

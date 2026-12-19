@@ -88,6 +88,7 @@ import {PlainStatusGroupedList} from './status-grouped-tree';
 import {ThreadGroupItems} from './thread-group-items';
 import {groupContains, groupPlaceThreads} from './thread-groups';
 import {ThreadListRow} from './thread-list-row';
+import {enterSidebarThreadsFromFilter} from './thread-nav';
 import {threadPlace} from './thread-place';
 import {
   cachedWorktreePrs,
@@ -795,6 +796,7 @@ export function HomeColumn({
 
   const shown = activeRecent.slice(0, limit);
   const list = useRef<HTMLUListElement>(null);
+  const scrollRef = useRef<HTMLElement>(null);
   useGlide(
     list,
     shown.map(t => t.id),
@@ -862,6 +864,8 @@ export function HomeColumn({
               if (e.key === 'Escape') {
                 setQuery('');
                 e.currentTarget.blur();
+              } else {
+                enterSidebarThreadsFromFilter(e, scrollRef.current);
               }
             }}
             placeholder="Filter threads..."
@@ -880,7 +884,7 @@ export function HomeColumn({
           )}
         </div>
       </div>
-      <SidebarScroll className="pt-1">
+      <SidebarScroll ref={scrollRef} className="pt-1">
         <ul className="flex flex-col gap-px empty:hidden">
           {drafts.map((d, i) => (
             <DraftItem

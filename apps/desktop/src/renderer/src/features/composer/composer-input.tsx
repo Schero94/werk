@@ -722,8 +722,13 @@ export const ComposerInput = forwardRef<
       }
     }
 
+    const inSidebarThreadRow =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.closest('[data-thread-row]') !== null;
+
     if (
       node &&
+      !inSidebarThreadRow &&
       (autoFocus || performance.now() - focusTakenDownAt < CARRY_FOCUS_MS)
     ) {
       node.focus();

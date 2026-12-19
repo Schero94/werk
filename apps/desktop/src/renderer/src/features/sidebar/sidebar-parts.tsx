@@ -254,7 +254,10 @@ function SidebarRowActions({
     // actions up. Out of sight they're visually hidden rather than display:none, so they stay focusable: Tab blurs the
     // row before it focuses the row's first action, and in that instant nothing in the row has focus, so an action
     // hidden then can't take focus and it fell to the page instead.
-    <span className="sr-only flex shrink-0 group-hover/row:not-sr-only group-has-[:focus-visible]/row:not-sr-only has-data-popup-open:not-sr-only">
+    <span
+      data-row-actions=""
+      className="sr-only flex shrink-0 group-hover/row:not-sr-only has-[:focus-visible]:not-sr-only has-data-popup-open:not-sr-only"
+    >
       {inline ? (
         <span
           className={cn('mr-1 flex items-center gap-px', className)}
