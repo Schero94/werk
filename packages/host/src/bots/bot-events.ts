@@ -16,12 +16,15 @@ import type {AppContext} from '../app-context';
 import {FileDocuments} from '../data/file-documents';
 import {JsonDoc} from '../data/json-doc';
 import {isPgStorage, LOCAL_ACCOUNT_ID} from '../data/pg/pg-storage';
+import {
+  PushSubscription,
+  SubscriptionStore,
+  checkpoint,
+  InboxFull,
+  type Connection,
+} from '../mcp-subscription';
 import {checkSnapshot, items} from '../threads/follow-updates';
 
-type Connection = NonNullable<ReturnType<McpService['eventConnection']>>;
-type Stream = Awaited<
-  ReturnType<NonNullable<Connection['events']>['subscribe']>
->;
 const Pending = z.object({
   id: z.string(),
   at: z.number(),
@@ -43,24 +46,18 @@ const Inbox = z.object({
 });
 
 type Inbox = z.infer<typeof Inbox>;
-interface Live {
+interface Live extends PushSubscription {
   id: string;
   threadId: string;
   when: McpTriggerWhen;
   gather?: number;
   connection?: Connection;
-  abort: AbortController;
-  queue: Promise<void>;
-  client?: Connection['client'];
-  stream?: Stream;
   timer?: NodeJS.Timeout;
   status: string;
   // Only the still-relevant subset shown to the model may authorize work.
   delivery?: {id: string; keys: string[]; reportOnly: boolean};
-  since: number;
 }
 
-const MAX_SEEN = 500;
 const ORIGIN = 'n8n.io/loop-origin';
 const origin = (threadId: string, account: string) =>
   digest(threadId + ':' + account);
@@ -90,9 +87,7 @@ const receipt = (e: CoreEvent) =>
 
 /** Bot subscriptions have their own authority and inbox. They never make a bot eligible for a thread follow. */
 export class BotEvents {
-  private readonly doc: JsonDoc<Record<string, Inbox>>;
-  private saved: Record<string, Inbox> = {};
-  private writes = Promise.resolve();
+  private readonly inbox: SubscriptionStore<Record<string, Inbox>>;
   private readonly live = new Map<string, Live>();
   private closed = false;
 
@@ -105,19 +100,22 @@ export class BotEvents {
       ? ctx.storage.accountId
       : LOCAL_ACCOUNT_ID;
 
-    this.doc = new JsonDoc(
-      new FileDocuments(ctx.env.dataDir),
-      account === LOCAL_ACCOUNT_ID
-        ? 'mcp/bot-events.json'
-        : 'mcp/bot-events-' + digest(account) + '.json',
-      {},
-      {parse: value => z.record(z.string(), Inbox).parse(value)},
+    this.inbox = new SubscriptionStore(
+      new JsonDoc<Record<string, Inbox>>(
+        new FileDocuments(ctx.env.dataDir),
+        account === LOCAL_ACCOUNT_ID
+          ? 'mcp/bot-events.json'
+          : 'mcp/bot-events-' + digest(account) + '.json',
+        {},
+        {parse: value => z.record(z.string(), Inbox).parse(value)},
+      ),
+      () => this.changed(),
     );
   }
 
   static async open(ctx: AppContext, service: McpService) {
     const self = new BotEvents(ctx, service);
-    self.saved = await self.doc.read();
+    await self.inbox.load();
     self.sync();
 
     return self;
@@ -156,7 +154,7 @@ export class BotEvents {
     for (const b of bots)
       for (const t of b.triggers ?? []) {
         if (t.when.source !== 'mcp') continue;
-        const row = this.saved[t.id];
+        const row = this.inbox.saved[t.id];
         t.fired = row?.fired ?? 0;
         t.lastFiredAt = row?.lastFiredAt ?? null;
         t.health = !t.enabled
@@ -175,28 +173,9 @@ export class BotEvents {
   private changed() {
     this.ctx.events.push('botsChanged', null);
   }
-  private write(
-    change: (rows: Record<string, Inbox>) => Record<string, Inbox>,
-  ) {
-    const task = this.writes.then(async () => {
-      const next = change(this.saved);
-      await this.doc.write(next);
-      this.saved = next;
-      this.changed();
-    });
-
-    this.writes = task.catch(() =>
-      console.warn('[bots] Could not save app event inbox.'),
-    );
-
-    return task;
-  }
-
   private update(l: Live, next: Inbox) {
-    return this.write(rows => {
+    return this.inbox.write(rows => {
       if (!this.current(l)) throw new Error('Subscription stopped.');
-
-      if (next.seen.length > MAX_SEEN) next.seen = next.seen.slice(-MAX_SEEN);
 
       return {...rows, [l.id]: next};
     });
@@ -253,39 +232,42 @@ export class BotEvents {
         if (live?.abort.signal.aborted) {
           // Keep transient backoff, but a refusal only applies to the client that received it.
           if (
-            live.timer ||
+            live.retry ||
             (live.connection === conn && live.client === conn?.client)
           )
             continue;
         } else if (live && (!live.client || this.current(live))) {
           if (live.gather !== t.gather) {
             live.gather = t.gather;
-            if (live.stream) void this.queue(live, () => this.drain(live));
+            if (live.stream) void live.queue(() => this.drain(live));
           }
 
           continue;
         }
 
         if (live) this.stop(live);
-        const l: Live = {
-          id: t.id,
-          threadId: b.threadId,
-          when: t.when,
-          gather: t.gather,
-          abort: new AbortController(),
-          queue: Promise.resolve(),
-          status: 'Connecting',
-          since: Date.now(),
-        };
+        const l: Live = Object.assign(
+          new PushSubscription(
+            (): boolean => !!this.current(l),
+            err => this.retry(l, err),
+          ),
+          {
+            id: t.id,
+            threadId: b.threadId,
+            when: t.when,
+            gather: t.gather,
+            status: 'Connecting',
+          },
+        );
 
         this.live.set(t.id, l);
         void this.start(l).catch(err => this.retry(l, err));
       }
 
     for (const l of this.live.values()) if (!keep.has(l.id)) this.stop(l);
-    const removed = Object.keys(this.saved).filter(id => !keep.has(id));
+    const removed = Object.keys(this.inbox.saved).filter(id => !keep.has(id));
     if (removed.length)
-      void this.write(rows => {
+      void this.inbox.write(rows => {
         const next = {...rows};
         for (const id of removed) delete next[id];
 
@@ -297,8 +279,7 @@ export class BotEvents {
     this.live.delete(l.id);
     clearTimeout(l.timer);
     l.timer = undefined;
-    l.abort.abort();
-    void l.stream?.cancel().catch(() => {});
+    l.stop();
     this.changed();
   }
   resume() {
@@ -308,11 +289,11 @@ export class BotEvents {
   async close() {
     this.closed = true;
     for (const l of this.live.values()) this.stop(l);
-    await this.writes;
+    await this.inbox.writes;
   }
   private retry(l: Live, err?: unknown) {
     if (l.abort.signal.aborted) return;
-    this.stop(l);
+    clearTimeout(l.timer);
     const refused = z
       .object({
         kind: z.enum(['forbidden', 'invalidParams', 'notFound', 'unsupported']),
@@ -321,28 +302,20 @@ export class BotEvents {
 
     l.status = refused
       ? 'Paused: check app permissions and event settings'
-      : 'Disconnected: retrying';
+      : err instanceof InboxFull
+        ? 'Inbox full: retrying'
+        : 'Disconnected: retrying';
 
-    this.live.set(l.id, l);
+    if (refused) l.stop();
+    else
+      l.reconnect(10_000, () => {
+        this.stop(l);
+        this.sync();
+      });
     this.changed();
-    if (refused) return;
-    l.timer = setTimeout(() => {
-      this.stop(l);
-      this.sync();
-    }, 10_000).unref();
   }
-  private queue(l: Live, work: () => Promise<void>) {
-    l.queue = l.queue
-      .then(async () => {
-        if (this.current(l)) await work();
-      })
-      .catch(() => this.retry(l));
-
-    return l.queue;
-  }
-
   private async start(l: Live) {
-    await this.writes;
+    await this.inbox.writes;
     const {name, event} = l.when;
     if (l.abort.signal.aborted) return;
     const [conn] = await this.service.connections([name]);
@@ -352,98 +325,68 @@ export class BotEvents {
     if (!this.current(l)) throw new Error('App changed.');
     await this.validate(l.when);
     if (!this.current(l)) throw new Error('App changed.');
-    const saved = this.saved[l.id];
-    // onGap can run before subscribe resolves, including on the very first active frame.
-    let gap = !!saved && saved.cursor === null;
-    // SDK 2.6 forwards the same arguments object on each reopen. Give this stream
-    // its own reference even when two bots subscribe with identical filters.
-    const streamArgs = {...l.when.arguments};
-    const stream = await conn.events.subscribe({
-      name: event,
-      arguments: streamArgs,
-      delivery: 'push',
-      cursor: saved?.cursor ?? null,
-      onGap: () => {
-        l.since = Date.now();
-        // The SDK may still be holding earlier events. Never commit past them.
-        if (!l.stream) gap = true;
-        else void this.queue(l, () => this.reconcile(l, stream.cursor));
-      },
-    });
-
-    if (!this.current(l)) {
-      await stream.cancel();
-      throw new Error('App changed.');
-    }
-
-    l.stream = stream;
-    l.since = Date.now();
-    l.status = 'Listening';
-
-    const active = (type: string, args: unknown) => {
-      if (type === event && args === streamArgs) l.since = Date.now();
-    };
-
-    conn.active?.add(active);
-    l.abort.signal.addEventListener(
-      'abort',
-      () => conn.active?.delete(active),
-      {once: true},
+    const saved = this.inbox.saved[l.id];
+    const {cursor, gap} = await l.open(
+      conn,
+      l.when,
+      saved?.cursor ?? null,
+      at => this.reconcile(l, at),
     );
 
-    await this.queue(l, async () => {
+    l.status = 'Listening';
+    await l.queue(async () => {
       if (!saved)
         await this.update(l, {
-          cursor: stream.cursor,
+          cursor,
           pending: [],
           seen: [],
           fired: 0,
           lastFiredAt: null,
         });
-      if (gap) await this.reconcile(l, stream.cursor);
+      if (gap || saved?.cursor === null) await this.reconcile(l, cursor);
       else await this.drain(l);
       this.changed();
     });
 
-    for await (const e of stream) {
-      if (!this.current(l)) break;
-      await this.queue(l, async () => {
-        const row = this.saved[l.id]!;
-        const seen = [...row.seen];
-        const pending = [...row.pending];
-        const eventKey = digest('event:' + e.eventId);
-        const b = this.ctx.bots.ofThread(l.threadId)!;
-        const own = [e.data, e._meta].some(d => fromBot(b, l.when.account, d));
+    await l.consume(async e => {
+      const row = this.inbox.saved[l.id]!;
+      const seen = [...row.seen];
+      const pending = [...row.pending];
+      const eventKey = digest('event:' + e.eventId);
+      const b = this.ctx.bots.ofThread(l.threadId)!;
+      const own = [e.data, e._meta].some(d => fromBot(b, l.when.account, d));
 
-        if (e.name === event && e.eventId && !seen.includes(eventKey)) {
-          seen.push(eventKey);
-          const key = l.when.recovery && itemKey(e.data[l.when.recovery.key]);
-          // A push buffered during the snapshot can be newer than the active frame.
-          const replay = !(Date.parse(e.timestamp) >= l.since);
-          const marker = key ? seen.indexOf('snapshot:' + key) : -1;
-          if (marker >= 0) seen.splice(marker, 1);
-          if (key && !seen.includes(key)) seen.push(key);
-          if (!own && marker < 0)
-            pending.push({
-              id: randomUUID(),
-              at: Date.now(),
-              timestamp: e.timestamp,
-              data: payload(e.data),
-              key,
-              replay,
-            });
-        }
+      if (e.name === event && e.eventId && !seen.includes(eventKey)) {
+        seen.push(eventKey);
+        const key = l.when.recovery && itemKey(e.data[l.when.recovery.key]);
+        // A push buffered during the snapshot can be newer than the active frame.
+        const replay = !(Date.parse(e.timestamp) >= l.since);
+        const marker = key ? seen.indexOf('snapshot:' + key) : -1;
+        if (marker >= 0) seen.splice(marker, 1);
+        if (key && !seen.includes(key)) seen.push(key);
+        if (!own && marker < 0)
+          pending.push({
+            id: randomUUID(),
+            at: Date.now(),
+            timestamp: e.timestamp,
+            data: payload(e.data),
+            key,
+            replay,
+          });
+      }
 
-        await this.update(l, {
+      await this.update(
+        l,
+        checkpoint({
           ...row,
           seen,
           pending,
           cursor: e.cursor ?? row.cursor,
-        });
+        }),
+      );
 
-        await this.drain(l);
-      });
-    }
+      await this.drain(l);
+    });
 
     this.retry(l);
   }
@@ -465,7 +408,6 @@ export class BotEvents {
       if (
         !this.current(l) ||
         !b ||
-        !l.client ||
         !info?.annotations?.readOnlyHint ||
         info.annotations.destructiveHint
       )
@@ -480,18 +422,10 @@ export class BotEvents {
         decideMcp(b.policy, true);
 
       if (decision !== 'allow') throw new Error('Not permitted.');
-      const page = await l.client.callTool(
-        {
-          name: tool,
-          arguments: input,
-          _meta: {[ORIGIN]: origin(l.threadId, l.when.account)},
-        },
-        {signal: l.abort.signal},
-      );
 
-      if (page.isError || !this.current(l)) throw new Error('Read failed.');
-
-      return page.structuredContent;
+      return l.read(tool, input, {
+        [ORIGIN]: origin(l.threadId, l.when.account),
+      });
     }, recovery.snapshot)) {
       if (fromBot(owner, l.when.account, row)) continue;
       const key = itemKey(row[recovery.snapshot.key ?? recovery.key]);
@@ -503,8 +437,9 @@ export class BotEvents {
   }
 
   private async reconcile(l: Live, cursor: string | null) {
+    await this.drain(l);
     const current = await this.snapshot(l).catch(() => undefined);
-    const row = this.saved[l.id]!;
+    const row = this.inbox.saved[l.id]!;
     const seen = [...row.seen];
     const pending = [...row.pending];
     const at = Date.now();
@@ -532,7 +467,7 @@ export class BotEvents {
       ' at ' +
       new Date(at).toISOString();
 
-    await this.update(l, {...row, cursor, coverage, seen, pending});
+    await this.update(l, checkpoint({...row, cursor, coverage, seen, pending}));
     await this.drain(l);
   }
 
@@ -541,9 +476,9 @@ export class BotEvents {
       if (
         l.threadId === threadId &&
         l.stream &&
-        this.saved[l.id]?.pending.length
+        this.inbox.saved[l.id]?.pending.length
       )
-        void this.queue(l, () => this.drain(l));
+        void l.queue(() => this.drain(l));
   }
 
   private ready(l: Live) {
@@ -560,7 +495,7 @@ export class BotEvents {
   }
 
   private async drain(l: Live) {
-    const row = this.saved[l.id]!;
+    const row = this.inbox.saved[l.id]!;
     const first = row.pending[0];
     const t = this.current(l);
     if (!first || !t) return;

@@ -461,6 +461,51 @@ test('a refusal stays paused until the same account reconnects', async t => {
   await until(() => s.inbox()?.fired === 1);
 });
 
+test('a full inbox keeps its cursor and replays the next event when space returns', async t => {
+  const s = await setup(t);
+  const input = s.input();
+  input.triggers![0]!.gather = 1440;
+  const bot = await s.host.handlers.saveBot(null, input);
+  await until(() => !!s.inbox()?.cursor);
+  s.fx.emit(book, 'first');
+  await until(() => s.inbox()?.pending.length === 1);
+  await s.host.dispose();
+
+  // Seed an almost-full gather without 499 network round trips.
+  const rows = JSON.parse(readFileSync(s.file, 'utf8'));
+  const row = rows[bot.triggers![0]!.id];
+  row.pending = Array.from({length: 499}, (_, i) => ({
+    ...row.pending[0],
+    id: String(i),
+  }));
+
+  writeFileSync(s.file, JSON.stringify(rows));
+  await s.boot();
+  s.fx.emit(book, 'last-slot');
+  await until(() => s.inbox()?.pending.length === 500);
+  const cursor = s.inbox()?.cursor;
+  s.fx.emit({...book, title: 'Overflow'}, 'overflow');
+  await until(() => {
+    const bots = s.host.context.bots.all();
+    s.host.context.botEvents!.describe(bots);
+
+    return !!bots[0]?.triggers?.[0]?.health?.includes('Inbox full');
+  });
+
+  await s.host.dispose();
+  assert.equal(s.inbox()?.cursor, cursor);
+  assert.equal(s.inbox()?.pending.length, 500);
+
+  const saved = JSON.parse(readFileSync(s.file, 'utf8'));
+  saved[bot.triggers![0]!.id].pending.shift();
+  writeFileSync(s.file, JSON.stringify(saved));
+  await s.boot();
+  await until(() => s.inbox()?.pending.length === 500);
+  assert.equal(s.fx.cursors.at(-1), cursor);
+  assert.match(JSON.stringify(s.inbox()?.pending.at(-1)), /Overflow/);
+  assert.notEqual(s.inbox()?.cursor, cursor);
+});
+
 test('a second gap does not requeue pending items evicted from recent history', async t => {
   const s = await setup(t);
   const input = s.input({
