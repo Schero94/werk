@@ -131,6 +131,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? ctx.follows?.forThread(threadId)
         : undefined;
 
+    const scriptMode = settings.featureFlag('scriptMode');
+
     const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
       ctx.mcp.forSession(
@@ -142,6 +144,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? memoryTools({
             store: ctx.memory,
             threadId,
+            scriptMode,
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
               searchThreads(ctx.storage, store, threadId, query),
@@ -246,7 +249,6 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           .map(({id, name}) => ({id, name})),
     });
 
-    const scriptMode = settings.featureFlag('scriptMode');
     const orgMemorySqlOpts =
       !headless && memory && isPgStorage(ctx.storage)
         ? {
