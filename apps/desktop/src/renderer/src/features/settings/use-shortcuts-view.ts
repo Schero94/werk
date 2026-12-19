@@ -3,30 +3,28 @@ import {useCallback, useEffect, useMemo, useState} from 'react';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
 import {useSendKey} from '@/lib/send-key';
 import {registerShortcutsCapture} from '@/lib/shortcuts-capture';
 
 import {
-  SHORTCUT_CATEGORIES,
   type KeyboardKey,
+  buildKeyboardRows,
+  eventToKeyId,
+} from './keyboard-map-keys';
+import {
+  SHORTCUT_CATEGORIES,
   type ShortcutCategory,
   type ShortcutEntry,
   type ShortcutFilter,
   activeKeyIdsForShortcut,
   bindingForPlatform,
-  buildKeyboardRows,
+  boundKeyIdsForShortcut,
   buildShortcutEntries,
-  eventToKeyId,
   filterShortcuts,
   matchesAnyShortcut,
   shortcutsForKey,
 } from './shortcut-catalog';
-
-function detectMacPlatform(): boolean {
-  return (
-    typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac')
-  );
-}
 
 const MODIFIER_KEY_IDS: ReadonlySet<string> = new Set([
   'shift-left',
@@ -57,11 +55,12 @@ function collectKeyIds(
   entries: readonly ShortcutEntry[],
   isMac: boolean,
   includeModifierMirrors = false,
+  keyIdsOf = activeKeyIdsForShortcut,
 ): ReadonlySet<string> {
   const ids = new Set<string>();
 
   for (const entry of entries) {
-    for (const keyId of activeKeyIdsForShortcut(entry, isMac)) {
+    for (const keyId of keyIdsOf(entry, isMac)) {
       ids.add(keyId);
     }
   }
@@ -93,7 +92,7 @@ export function useShortcutsView() {
   const voiceControl = useFeatureFlag('voiceControl');
   const isLocal = Boolean(local());
 
-  const [isMac, setIsMacState] = useState(detectMacPlatform);
+  const [isMac, setIsMacState] = useState(IS_MAC);
   const [filter, setFilter] = useState<ShortcutFilter>('all');
   const [selectedShortcutId, setSelectedShortcutId] = useState<string | null>(
     null,
@@ -150,7 +149,7 @@ export function useShortcutsView() {
   );
 
   const boundKeyIds = useMemo(
-    () => collectKeyIds(visibleShortcuts, isMac, true),
+    () => collectKeyIds(visibleShortcuts, isMac, true, boundKeyIdsForShortcut),
     [visibleShortcuts, isMac],
   );
 
@@ -160,7 +159,11 @@ export function useShortcutsView() {
     for (const entry of visibleShortcuts) {
       const binding = bindingForPlatform(entry, isMac);
       if (!binding) continue;
-      for (const keyId of binding.keyIds) ids.add(keyId);
+      const alternates = isMac ? entry.alternates.mac : entry.alternates.win;
+
+      for (const {keyIds} of [binding, ...alternates]) {
+        for (const keyId of keyIds) ids.add(keyId);
+      }
     }
 
     return ids;
@@ -199,7 +202,7 @@ export function useShortcutsView() {
     [inspectedShortcuts],
   );
 
-  const hostIsMac = detectMacPlatform();
+  const hostIsMac = IS_MAC;
   const hostShortcuts = useMemo(
     () => filterShortcuts(entries, 'all', hostIsMac),
     [entries, hostIsMac],
@@ -253,6 +256,8 @@ export function useShortcutsView() {
       }
 
       if (event.key === 'Escape') return;
+      // Selected text keeps its keys (Cmd+C copies it), as in the image viewer.
+      if (window.getSelection()?.toString()) return;
 
       if (matchesAnyShortcut(event, currentHostShortcuts, currentHostIsMac)) {
         event.preventDefault();

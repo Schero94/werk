@@ -36,6 +36,7 @@ import {
 import {usdCents} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {shortcutHint} from '@/lib/shortcuts';
 
 import {pickFreshWorktree, useFreshWorktree} from './fresh-worktree';
 
@@ -604,9 +605,7 @@ export function WorkspaceLine({
                 ? `Open terminal on ${worktree ? `${worktree.name}, ` : ''}${branch}`
                 : 'Open terminal'}
             </span>
-            <TooltipShortcut>
-              {navigator.platform.startsWith('Mac') ? '⌃`' : 'Ctrl+`'}
-            </TooltipShortcut>
+            <TooltipShortcut>{shortcutHint('toggle-terminal')}</TooltipShortcut>
           </TooltipContent>
         </Tooltip>
       )}
