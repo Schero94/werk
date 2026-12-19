@@ -32,6 +32,8 @@ const NOT_SHORTCUTS: Record<string, string> = {
     "Cmd/Ctrl with Enter picks the row's other action",
   'renderer/src/lib/tab-keys.ts':
     'arrow keys in a tab list step aside for modified presses',
+  'renderer/src/features/sidebar/thread-nav.ts':
+    'arrow keys in the sidebar thread list step aside for modified presses',
   'renderer/src/features/command-palette/command-palette.tsx':
     "Ctrl+N/P move in the palette's list",
   'renderer/src/features/sidebar/new-worktree-dialog.tsx':

@@ -6,7 +6,7 @@ import {
   LinkIcon,
   PencilIcon,
 } from 'lucide-react';
-import {memo, type ReactNode, useContext, useState} from 'react';
+import {memo, type ReactNode, useContext, useRef, useState} from 'react';
 
 import {ComposeIcon} from '@/components/icons';
 import {
@@ -84,6 +84,7 @@ export const ThreadListRow = memo(function ThreadListRow({
   // Every mark but the spinner is something for you to see to (an answer, a restart, a finished turn), so its title
   // stands out; a running thread needs nothing yet, and the open one is lit by its row already.
   const needsYou = mark && thread.status !== 'running' && !active;
+  const mainRef = useRef<HTMLButtonElement>(null);
   const [renaming, setRenaming] = useState(false);
   const [linking, setLinking] = useState(false);
   const topicHover = useThreadTopicHover(thread, renaming);
@@ -136,7 +137,7 @@ export const ThreadListRow = memo(function ThreadListRow({
     <SidebarRow
       active={active}
       className={cn(
-        'h-[28px]',
+        'h-[28px] has-[[data-thread-row]:focus-visible]:ring-1 has-[[data-thread-row]:focus-visible]:ring-inset has-[[data-thread-row]:focus-visible]:ring-focus-ring/50',
         dimmed &&
           !active &&
           !needsYou &&
@@ -147,9 +148,11 @@ export const ThreadListRow = memo(function ThreadListRow({
         <RenameInput initial={thread.title} onDone={rename} />
       ) : (
         <SidebarRowMain
+          ref={mainRef}
+          data-thread-row=""
           aria-current={active ? 'page' : undefined}
           aria-description={mark ? sideNeed([thread])?.label : undefined}
-          className="gap-2 pr-1"
+          className="gap-2 pr-1 focus-visible:outline-none"
           title={topicHover.hasTopics ? undefined : title}
           onClick={open}
           onMouseEnter={e => {
@@ -204,7 +207,10 @@ export const ThreadListRow = memo(function ThreadListRow({
           'flex h-full shrink-0 cursor-pointer items-center pr-2',
           mark ? 'w-6 justify-center' : 'pl-1',
         )}
-        onClick={open}
+        onClick={() => {
+          mainRef.current?.focus({preventScroll: true});
+          open();
+        }}
       >
         {mark ? (
           <ThreadStatusMark thread={thread} />

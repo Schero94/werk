@@ -4,6 +4,8 @@ import {ChevronDownIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
+import {moveSidebarThread} from './thread-nav';
+
 /** The sidebar column. */
 function SidebarFrame({className, ...props}: ComponentProps<'div'>) {
   return (
@@ -91,13 +93,21 @@ function SidebarAction({className, ...props}: ComponentProps<typeof Button>) {
  * The column's scrolling body. Its scrollbar's 8px track always stands in for the right padding, so the rows sit 8px
  * from each side whether or not the list is long enough to scroll.
  */
-function SidebarScroll({className, ...props}: ComponentProps<'nav'>) {
+function SidebarScroll({
+  className,
+  onKeyDown,
+  ...props
+}: ComponentProps<'nav'>) {
   return (
     <nav
       className={cn(
         'flex-1 overflow-y-auto pb-4 pl-2 [scrollbar-gutter:stable] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:border-2',
         className,
       )}
+      onKeyDown={e => {
+        onKeyDown?.(e);
+        moveSidebarThread(e);
+      }}
       {...props}
     />
   );

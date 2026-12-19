@@ -1,0 +1,70 @@
+import type {KeyboardEvent} from 'react';
+
+const TEXT_CONTROL = 'input, textarea, select, [contenteditable]';
+
+/** Next index in a list of `total` threads when stepping by `step`, clamped to the ends. */
+export function nextThreadIndex(
+  current: number,
+  total: number,
+  step: 1 | -1,
+): number {
+  if (total <= 0) return -1;
+  if (current < 0) return step > 0 ? 0 : total - 1;
+
+  return Math.max(0, Math.min(total - 1, current + step));
+}
+
+/**
+ * Steps through the visible thread rows in a sidebar scroll container on plain ArrowUp / ArrowDown,
+ * focusing and opening each row as you go. Skips rows inside folded (`inert`) groups and steps aside
+ * when a modifier is held or focus is in a text field or menu.
+ */
+export function moveSidebarThread(event: KeyboardEvent<HTMLElement>): void {
+  if (
+    event.defaultPrevented ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey
+  )
+    return;
+
+  const step: 1 | -1 | 0 =
+    event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+
+  if (step === 0) return;
+
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) return;
+  if (target.closest(TEXT_CONTROL) || target.closest('[role="menu"]')) return;
+
+  const rows = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      '[data-thread-row]:not(:disabled)',
+    ),
+  ).filter(el => !el.closest('[inert], [hidden]'));
+
+  if (rows.length === 0) return;
+
+  const focusedRow =
+    target.closest<HTMLButtonElement>('[data-thread-row]') ??
+    target
+      .closest('li[data-archive-row]')
+      ?.querySelector<HTMLButtonElement>(':scope > div [data-thread-row]') ??
+    null;
+
+  const currentIndex = focusedRow
+    ? rows.indexOf(focusedRow)
+    : rows.findIndex(r => r.getAttribute('aria-current') === 'page');
+
+  const nextIndex = nextThreadIndex(currentIndex, rows.length, step);
+
+  event.preventDefault();
+  if (nextIndex < 0 || nextIndex === currentIndex) return;
+
+  const next = rows[nextIndex];
+  if (!next) return;
+  next.focus({preventScroll: true});
+  next.scrollIntoView({block: 'nearest'});
+  next.click();
+}
