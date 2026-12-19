@@ -3,6 +3,8 @@ import {join} from 'node:path';
 
 import {
   type Catalog,
+  CommitAttributionTracker,
+  formatAttributionLabel,
   loadCatalog,
   type SettingsHost,
   snapshotCatalog,
@@ -79,6 +81,7 @@ import {
 import type {SkillWatch} from './memory/skill-watch';
 import {modelPrice} from './model-price';
 import {resolveRuntime} from './runtime';
+import {threadEffort} from './runtime';
 import {ScriptRunner} from './scripts/script-runner';
 import {applySettings} from './settings-apply';
 import {SkillSourcesService} from './skills/skill-sources';
@@ -152,6 +155,8 @@ export class AppContext {
   private agentsWorking = false;
   /** Messages sent while a thread's agent was working. */
   readonly queue: MessageQueue;
+  /** Per-thread commit attribution: which models' subagents assisted work not yet committed. */
+  private readonly commitTrackers = new Map<string, CommitAttributionTracker>();
   /** Git changes waiting for their places' threads to finish their turns. */
   readonly gitQueue: GitQueue;
   /** The one lock over git work, so a worktree operation and a commit never run on a checkout at once. */
@@ -252,6 +257,31 @@ export class AppContext {
   >();
   /** Tool `callId`s whose approval was rejected, so they aren't counted as `tool_failed`. */
   private readonly deniedToolCalls = new Set<string>();
+
+  /** The commit-attribution tracker for a thread, created on first use. */
+  commitAttributionFor(threadId: string): CommitAttributionTracker {
+    let tracker = this.commitTrackers.get(threadId);
+
+    if (!tracker) {
+      tracker = new CommitAttributionTracker({
+        enabled: () => this.settings.commitAttribution,
+        selfLabel: () => {
+          const thread = this.store.thread(threadId);
+          const model = this.settings.modelFor(thread?.modelId);
+          if (!model) return null;
+
+          return formatAttributionLabel(
+            model.name,
+            threadEffort(model, thread?.effort),
+          );
+        },
+      });
+
+      this.commitTrackers.set(threadId, tracker);
+    }
+
+    return tracker;
+  }
 
   /** Resolves the tool or action name for a pending approval request, for telemetry. */
   approvalToolName(requestId: string): string {
@@ -399,6 +429,7 @@ export class AppContext {
     store.onDeleted = id => {
       this.threadRoutines?.removeThread(id);
       this.follows?.removeThread(id);
+      this.commitTrackers.delete(id);
     };
 
     store.onArchived = ids => {

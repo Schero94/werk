@@ -135,7 +135,7 @@ export function resolveRuntime(
 }
 
 /** A thread's own effort when its model offers it (a bot's conversation keeps one), else the model's setting. */
-function threadEffort(
+export function threadEffort(
   config: ModelConfig,
   own: string | undefined,
 ): string | null {
@@ -336,6 +336,7 @@ export function resolveSubagentModel(
     return {
       model,
       modelName: config.name,
+      effort,
       providerOptions,
       modelHarness,
       contextWindow: subagentWindow(settings, thread, config),
@@ -401,6 +402,7 @@ export function resolveRequestedSubagentModel(
   return {
     model,
     modelName: choice.model.name,
+    effort: threadEffort(connected, choice.effort),
     providerOptions,
     modelHarness,
     contextWindow:
