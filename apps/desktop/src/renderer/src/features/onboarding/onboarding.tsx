@@ -132,6 +132,8 @@ export function Onboarding({
               onBaseURLChange={ob.handleBaseURLChange}
               connected={ob.connected}
               connectedModel={ob.connectedModel}
+              connectedAccount={ob.connectedAccount}
+              detectedClaudeSession={ob.detectedClaudeSession}
               busy={ob.busy}
               locked={ob.locked}
               error={ob.error}

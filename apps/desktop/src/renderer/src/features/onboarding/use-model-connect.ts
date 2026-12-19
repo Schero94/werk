@@ -9,9 +9,11 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
 import {host, local} from '@/lib/host';
 import {ipcError} from '@/lib/ipc-error';
+import {capitalize} from '@/lib/model-format';
 
 import {
   BIFROST,
+  type ClaudeSessionInfo,
   LOCAL,
   type ProviderId,
   type ProviderRow,
@@ -105,6 +107,12 @@ export function useModelConnect({
   const [catalog, setCatalog] = useState<CatalogModelSummary[]>([]);
   const [modelId, setModelId] = useState('');
   const [connectedModel, setConnectedModel] = useState<string | null>(null);
+  const [connectedAccount, setConnectedAccount] =
+    useState<ClaudeSessionInfo | null>(null);
+
+  const [detectedClaudeSession, setDetectedClaudeSession] =
+    useState<ClaudeSessionInfo | null>(null);
+
   const [catalogProviders, setCatalogProviders] = useState<ProviderSummary[]>(
     [],
   );
@@ -144,6 +152,25 @@ export function useModelConnect({
         if (active) setCatalogProviders(list);
       })
       .catch(() => {});
+
+    const desktopApi = local();
+
+    if (desktopApi) {
+      void desktopApi
+        .subscriptionCliStatus('anthropic')
+        .then(status => {
+          if (!active) return;
+          setDetectedClaudeSession(
+            status
+              ? {
+                  email: status.email,
+                  plan: status.plan ? capitalize(status.plan) : undefined,
+                }
+              : null,
+          );
+        })
+        .catch(() => {});
+    }
 
     return () => {
       active = false;
@@ -215,6 +242,7 @@ export function useModelConnect({
     setError(null);
     setErrorInfo(undefined);
     setConnectedModel(null);
+    setConnectedAccount(null);
     if (!credentialId) return;
     const stale = credentialId;
     setCredentialId(null);
@@ -456,6 +484,18 @@ export function useModelConnect({
 
         setConnectedModel(name);
 
+        if (provider === 'anthropic') {
+          setConnectedAccount({
+            email: credential.accountEmail ?? detectedClaudeSession?.email,
+            plan: credential.accountPlan
+              ? capitalize(credential.accountPlan)
+              : detectedClaudeSession?.plan,
+          });
+
+          // Stay on the confirmation summary so the user sees what connected and clicks Continue.
+          return;
+        }
+
         await new Promise(r => setTimeout(r, 650));
         if (!mountedRef.current || attemptRef.current !== attempt) return;
 
@@ -594,6 +634,7 @@ export function useModelConnect({
     waitForCheck,
     needsModel,
     enableModel,
+    detectedClaudeSession,
   ]);
 
   /** Enables the model picked on the model step and makes it the default. */
@@ -654,6 +695,8 @@ export function useModelConnect({
     credentialId,
     connected,
     connectedModel,
+    connectedAccount,
+    detectedClaudeSession,
     needsModel,
     busy,
     locked,

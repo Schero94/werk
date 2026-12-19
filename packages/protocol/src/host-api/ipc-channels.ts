@@ -12,6 +12,7 @@ export const invokeChannels = {
   updateCredential: 'credential:update',
   removeCredential: 'credential:remove',
   testCredential: 'credential:test',
+  subscriptionCliStatus: 'credential:subscription-cli-status',
   signInSubscription: 'credential:sign-in-subscription',
   cancelSubscriptionSignIn: 'credential:cancel-subscription-sign-in',
   discoverCredentialModels: 'credential:discover-models',

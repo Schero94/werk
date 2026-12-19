@@ -10,6 +10,7 @@ import {
   discoverBifrostModels,
   discoverChatGptSubscriptionModels,
   discoverClaudeSubscriptionModels,
+  inspectClaudeCliSession,
   listProviders,
   minimalReasoning,
   resolveModel,
@@ -41,6 +42,7 @@ type SettingsHandlers = Pick<
   | 'updateCredential'
   | 'removeCredential'
   | 'testCredential'
+  | 'subscriptionCliStatus'
   | 'signInSubscription'
   | 'cancelSubscriptionSignIn'
   | 'discoverCredentialModels'
@@ -198,6 +200,11 @@ export function settingsHandlers(
       startCredentialCheck(ctx, credentialId);
 
       return publicSettings();
+    },
+    async subscriptionCliStatus(provider) {
+      if (ctx.env.cloudOnly || provider !== 'anthropic') return null;
+
+      return inspectClaudeCliSession();
     },
     async signInSubscription(provider, credentialId) {
       if (ctx.env.cloudOnly) {

@@ -94,6 +94,7 @@ export {
 export {
   type ClaudeCliAuth,
   ClaudeCliError,
+  type ClaudeCliSessionInfo,
   type ClaudePickerModel,
   claudeChildEnv,
   claudeCliAuthSchema,
@@ -103,6 +104,7 @@ export {
   claudeSignIn,
   createClaudeCodeFetch,
   discoverClaudeSubscriptionModels,
+  inspectClaudeCliSession,
   parseClaudeCliAuth,
   resolveClaudeCli,
 } from './intelligence/models/subscriptions/claude-cli.ts';

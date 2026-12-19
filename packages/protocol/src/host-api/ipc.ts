@@ -155,6 +155,7 @@ import {
 } from './todos.ts';
 import type {
   AccountStatus,
+  SubscriptionCliStatus,
   AgentStaging,
   AgentTranscript,
   AppSettings,
@@ -284,6 +285,10 @@ export const invokes = {
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
   /** Checks a saved credential against its provider; the result arrives as its `status`. */
   testCredential: returns<AppSettings>()(z.tuple([Id])),
+  /** Checks whether a local CLI subscription session (e.g. Claude Code) is already signed in, without enabling or saving anything. */
+  subscriptionCliStatus: returns<SubscriptionCliStatus | null>()(
+    z.tuple([SubscriptionProvider]),
+  ),
   /** Signs in with a Claude or ChatGPT subscription and saves (or reconnects) the credential. */
   signInSubscription: returns<AppSettings>()(
     z.tuple([SubscriptionProvider, Id.optional()]),

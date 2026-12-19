@@ -4,7 +4,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 
-import {ClaudeCliError, claudeSignIn} from '../../src/index.ts';
+import {
+  ClaudeCliError,
+  claudeSignIn,
+  inspectClaudeCliSession,
+} from '../../src/index.ts';
 
 /** A fake `claude` whose answers are given per run. */
 function fakeClaude(body: string): {path: string; done(): void} {
@@ -93,4 +97,51 @@ if (args[0] === 'auth' && args[1] === 'login') { process.exit(0); }
 `);
 
   assert.equal(err.problem, 'signed-out');
+});
+
+test('inspectClaudeCliSession reports a logged-in Claude plan and returns null for signed-out or API-key sessions', async () => {
+  const planCli = fakeClaude(`
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({loggedIn: true, authMethod: 'claude.ai', email: 'dev@example.com', subscriptionType: 'max'}));
+  process.exit(0);
+}
+process.exit(2);
+`);
+
+  const signedOutCli = fakeClaude(`
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({loggedIn: false}));
+  process.exit(0);
+}
+process.exit(2);
+`);
+
+  const apiKeyCli = fakeClaude(`
+if (args[0] === 'auth' && args[1] === 'status') {
+  console.log(JSON.stringify({loggedIn: true, authMethod: 'api_key', email: 'dev@example.com'}));
+  process.exit(0);
+}
+process.exit(2);
+`);
+
+  try {
+    assert.deepEqual(await inspectClaudeCliSession({command: planCli.path}), {
+      email: 'dev@example.com',
+      plan: 'max',
+    });
+
+    assert.equal(
+      await inspectClaudeCliSession({command: signedOutCli.path}),
+      null,
+    );
+
+    assert.equal(
+      await inspectClaudeCliSession({command: apiKeyCli.path}),
+      null,
+    );
+  } finally {
+    planCli.done();
+    signedOutCli.done();
+    apiKeyCli.done();
+  }
 });

@@ -102,6 +102,8 @@ export function InlineModelConnect({
               onBaseURLChange={mc.handleBaseURLChange}
               connected={mc.connected}
               connectedModel={mc.connectedModel}
+              connectedAccount={mc.connectedAccount}
+              detectedClaudeSession={mc.detectedClaudeSession}
               busy={mc.busy}
               locked={mc.locked}
               error={mc.error}
@@ -115,6 +117,7 @@ export function InlineModelConnect({
               onCancelSignIn={mc.cancelSignIn}
               onContinue={() => {
                 if (mc.needsModel) setPickingModel(true);
+                else onConnected?.();
               }}
               footer={settingsLink}
             />

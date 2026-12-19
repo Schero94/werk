@@ -27,6 +27,12 @@ import type {ProjectBoard, ThreadBoardState} from './board.ts';
 import type {ProjectHook, ProjectScript} from './scripts.ts';
 import type {ImportedFrom} from './thread-bundle.ts';
 
+/** Read-only status of an existing local CLI subscription session (e.g. Claude Code). */
+export interface SubscriptionCliStatus {
+  email?: string;
+  plan?: string;
+}
+
 /** A provider Rokura can connect to, for creating credentials. */
 export interface ProviderSummary {
   id: string;

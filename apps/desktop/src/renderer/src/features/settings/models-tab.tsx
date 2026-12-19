@@ -602,6 +602,7 @@ export function ModelsTab({
   const dialog = connecting && (
     <AddCredentialDialog
       providerId={connecting === 'any' ? undefined : connecting}
+      credentials={settings.credentials}
       onClose={() => setConnecting(null)}
       onAdd={async input => {
         await onCredentials.add(input);
@@ -612,6 +613,10 @@ export function ModelsTab({
         setQuery('');
       }}
       onCancelSignIn={onCredentials.cancelSignIn}
+      onConfigure={id => {
+        setConnecting(null);
+        setOpen(id);
+      }}
     />
   );
 

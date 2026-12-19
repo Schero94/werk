@@ -705,6 +705,39 @@ async function verifyAccountIdentity(
   accountCheckCache.set(cacheKey, Date.now());
 }
 
+export interface ClaudeCliSessionInfo {
+  email?: string;
+  plan?: string;
+}
+
+/**
+ * Checks whether the local Claude Code CLI is already signed in to a Claude plan
+ * without launching a browser or saving anything. Returns `null` when the CLI is
+ * missing, signed out, or using an API key / third-party backend.
+ */
+export async function inspectClaudeCliSession(input?: {
+  signal?: AbortSignal;
+  command?: string;
+  configDir?: string;
+}): Promise<ClaudeCliSessionInfo | null> {
+  const signal = input?.signal;
+  if (signal?.aborted) return null;
+
+  const command =
+    input?.command ??
+    (await resolveClaudeCliAsync(process.env, process.platform, signal));
+
+  if (!command || signal?.aborted) return null;
+
+  const status = await readAuthStatus(command, input?.configDir, signal);
+  if (!status || !isPlanAuthStatus(status)) return null;
+
+  return {
+    ...(status.email ? {email: status.email} : {}),
+    ...(status.subscriptionType ? {plan: status.subscriptionType} : {}),
+  };
+}
+
 export async function claudeSignIn(input: {
   signal: AbortSignal;
   previous?: ClaudeCliAuth;
