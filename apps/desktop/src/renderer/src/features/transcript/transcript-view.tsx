@@ -47,6 +47,7 @@ import {costLabel, hasSubscriptionCost, totalCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
 import {scrollBehavior, flash} from '@/lib/motion';
 import {parsePageCommentsMessage} from '@/lib/page-comments-message';
+import {parsePreviewErrorMessage} from '@/lib/preview-error-message';
 import {parseReviewMessage} from '@/lib/review-message';
 import {cn} from '@/lib/utils';
 import {
@@ -95,6 +96,7 @@ import {type MemoryItem, memorySummary} from './memory-summary';
 import {learnedByTurn} from './memory-turns';
 import {PageCommentsRequestCard} from './page-comments-request';
 import {parseBoardStageMessage} from './parse-board-stage-message';
+import {PreviewErrorRequestCard} from './preview-error-request';
 import {ProposalCard} from './proposal-card';
 import {QuestionCard} from './question-card';
 import {type ResolveOutcome, resolveOutcomes} from './resolve-outcomes';
@@ -2375,6 +2377,11 @@ function GroupedItemBody({
           ? null
           : parseGitErrorFixPrompt(item.text);
 
+      const previewError =
+        comments || pageComments || review || gitError
+          ? null
+          : parsePreviewErrorMessage(item.text);
+
       const commit = item.intent?.kind === 'commit' ? item.intent : null;
       const resolve = item.intent?.kind === 'resolve' ? item.intent : null;
 
@@ -2420,6 +2427,8 @@ function GroupedItemBody({
             <ReviewMessageCard review={review} />
           ) : gitError ? (
             <GitErrorRequestCard error={gitError} />
+          ) : previewError ? (
+            <PreviewErrorRequestCard message={previewError} />
           ) : (
             item.text && (
               <UserMessage

@@ -68,6 +68,11 @@ import {
   notify,
   showNotice,
 } from '@/lib/notify';
+import {
+  type PreviewErrorFrame as FrameOf,
+  previewErrorKey as fixKey,
+  previewErrorMessage as fixText,
+} from '@/lib/preview-error-message';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {useIsMobile} from '@/lib/use-is-mobile';
 
@@ -87,24 +92,6 @@ import {
 import {useColorMode, usePageMessages} from './page-frame';
 import {ArtifactIcon, IconButton, KindTag, Thumb} from './parts';
 import {usePageComments} from './use-page-comments';
-
-/** Which artifact a frame shows, for naming it in a fix. */
-interface FrameOf {
-  title: string;
-  n: number;
-  /** The page's label, when the version has several. */
-  label?: string;
-}
-
-/** Names an artifact's version in a fix; a queued fix with it is the one a newer error replaces. */
-function fixKey(of: FrameOf): string {
-  return `"${of.title}"${of.label ? ` (${of.label})` : ''} v${of.n}`;
-}
-
-/** The message Fix it sends. */
-function fixText(of: FrameOf, error: string): string {
-  return `The preview ${fixKey(of)} throws an error:\n\n\`\`\`\n${error}\n\`\`\`\n\nFix it and show the preview again.`;
-}
 
 let errorNotices = 0;
 
