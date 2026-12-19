@@ -229,6 +229,8 @@ export interface ChartBucket {
   /** Unique bucket key: YYYY-MM-DD for daily ranges, String(hourStartMs) for hourly ranges. */
   key: string;
   cost: number;
+  /** The part of `cost` made on a subscription plan, estimated at pay-as-you-go rates. */
+  planCost: number;
   calls: number;
   tokens: number;
   cacheReadTokens: number;
@@ -257,6 +259,7 @@ function emptyUnitCostStat(): UnitCostStat {
 
 interface BucketAccumulator {
   cost: number;
+  planCost: number;
   calls: number;
   tokens: number;
   cacheReadTokens: number;
@@ -275,6 +278,7 @@ interface BucketAccumulator {
 function makeBucketAccumulator(): BucketAccumulator {
   return {
     cost: 0,
+    planCost: 0,
     calls: 0,
     tokens: 0,
     cacheReadTokens: 0,
@@ -293,7 +297,10 @@ function makeBucketAccumulator(): BucketAccumulator {
 
 function addEntryToBucket(
   acc: BucketAccumulator,
-  e: Pick<UsageEntry, 'threadId' | 'botId' | 'cost' | 'calls' | 'usage'>,
+  e: Pick<
+    UsageEntry,
+    'threadId' | 'botId' | 'cost' | 'calls' | 'usage' | 'subscription'
+  >,
 ): void {
   acc.calls += e.calls;
   if (!e.cost) return;
@@ -301,6 +308,7 @@ function addEntryToBucket(
   const c = e.cost.total;
   const tok = e.usage.inputTokens + e.usage.outputTokens;
   acc.cost += c;
+  if (e.subscription) acc.planCost += c;
   acc.tokens += tok;
   acc.cacheReadTokens += e.usage.cacheReadTokens;
 
@@ -394,6 +402,7 @@ export function dailyBuckets(
     return {
       key: day,
       cost: acc.cost,
+      planCost: acc.planCost,
       calls: acc.calls,
       tokens: acc.tokens,
       cacheReadTokens: acc.cacheReadTokens,
@@ -428,6 +437,7 @@ export function hourlyBuckets(
     return {
       key: String(hourStartMs),
       cost: acc.cost,
+      planCost: acc.planCost,
       calls: acc.calls,
       tokens: acc.tokens,
       cacheReadTokens: acc.cacheReadTokens,
@@ -453,6 +463,8 @@ export interface Slice {
   id: string;
   label: string;
   cost: number;
+  /** The part of `cost` made on a subscription plan, estimated at pay-as-you-go rates. */
+  planCost: number;
   calls: number;
   tokens: number;
   inputTokens: number;
@@ -504,6 +516,7 @@ function emptySlice(id: string, label: string): Slice {
     id,
     label,
     cost: 0,
+    planCost: 0,
     calls: 0,
     tokens: 0,
     inputTokens: 0,
@@ -554,11 +567,13 @@ function breakdownEntries<E extends UsageSample>(
     make: () => S,
     id: K,
     cost: number,
+    planCost: number,
     calls: number,
     usage: UsageEntry['usage'],
   ) => {
     const s = map.get(id) ?? make();
     s.cost += cost;
+    s.planCost += planCost;
     s.calls += calls;
     s.tokens += usage.inputTokens + usage.outputTokens;
     s.inputTokens += usage.inputTokens;
@@ -579,8 +594,9 @@ function breakdownEntries<E extends UsageSample>(
     }
 
     const cost = e.cost.total;
+    const planCost = e.subscription ? cost : 0;
     result.total += cost;
-    if (e.subscription) result.planTotal += cost;
+    result.planTotal += planCost;
     result.tokens += e.usage.inputTokens + e.usage.outputTokens;
     result.inputTokens += e.usage.inputTokens;
     result.outputTokens += e.usage.outputTokens;
@@ -592,6 +608,7 @@ function breakdownEntries<E extends UsageSample>(
       () => emptySlice(kind, kind),
       kind,
       cost,
+      planCost,
       e.calls,
       e.usage,
     );
@@ -601,7 +618,15 @@ function breakdownEntries<E extends UsageSample>(
     const model = e.modelName || 'Unknown model';
     if (e.subscription) planSeen.add(model);
     else apiSeen.add(model);
-    add(models, () => emptySlice(model, model), model, cost, e.calls, e.usage);
+    add(
+      models,
+      () => emptySlice(model, model),
+      model,
+      cost,
+      planCost,
+      e.calls,
+      e.usage,
+    );
 
     // Work no project owns (dreaming, memory upkeep) counts under no project, and as one row, '', among threads. A
     // bot's work counts under the bot instead of the project its thread is in, so the two never add up to more.
@@ -614,6 +639,7 @@ function breakdownEntries<E extends UsageSample>(
         () => emptySlice(botId, names.bot(botId)),
         botId,
         cost,
+        planCost,
         e.calls,
         e.usage,
       );
@@ -623,6 +649,7 @@ function breakdownEntries<E extends UsageSample>(
         () => emptySlice(projectId, names.project(projectId)),
         projectId,
         cost,
+        planCost,
         e.calls,
         e.usage,
       );
@@ -636,6 +663,7 @@ function breakdownEntries<E extends UsageSample>(
       }),
       threadId,
       cost,
+      planCost,
       e.calls,
       e.usage,
     );

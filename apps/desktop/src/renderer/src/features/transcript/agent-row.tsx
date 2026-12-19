@@ -17,7 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {costLabel, totalCost} from '@/lib/cost';
+import {costLabel, hasSubscriptionCost, totalCost} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {cn} from '@/lib/utils';
@@ -109,7 +109,12 @@ function Spend({
 }) {
   if (cost !== null)
     return (
-      <CostTag usd={cost}>{steps ? costLabel(steps, label) : label}</CostTag>
+      <CostTag
+        usd={cost}
+        subscription={Boolean(steps && hasSubscriptionCost(steps))}
+      >
+        {steps ? costLabel(steps, label) : label}
+      </CostTag>
     );
 
   return tokens > 0 ? (

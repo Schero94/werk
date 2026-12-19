@@ -33,7 +33,7 @@ import {
   PlaceActionsPicker,
   worktreeActions,
 } from '@/features/sidebar';
-import {usdCents} from '@/lib/cost';
+import {subscriptionCostNote} from '@/lib/cost';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {shortcutHint} from '@/lib/shortcuts';
@@ -570,19 +570,25 @@ export function WorkspaceLine({
         )}
         {(cloud || canSwitch) && <PlacementSwitch placement={placement} />}
       </p>
-      {cost !== undefined && (
-        <CostTag
-          usd={cost}
-          className="shrink-0 text-muted-soft"
-          onClick={onShowCost}
-        >
-          {planCost
-            ? planCost >= cost - 1e-9
-              ? 'Thread cost so far at API rates, included in your plan'
-              : `Thread cost so far, ${usdCents(planCost)} of it at API rates included in your plan`
-            : 'Thread cost so far'}
-        </CostTag>
-      )}
+      {cost !== undefined &&
+        (() => {
+          const subNote = planCost
+            ? subscriptionCostNote(cost, planCost)
+            : null;
+
+          return (
+            <CostTag
+              usd={cost}
+              subscription={Boolean(subNote)}
+              className="shrink-0 text-muted-soft"
+              onClick={onShowCost}
+            >
+              {subNote
+                ? `Thread cost so far. ${subNote}`
+                : 'Thread cost so far'}
+            </CostTag>
+          );
+        })()}
       {onOpenTerminal && (
         <Tooltip>
           <TooltipTrigger

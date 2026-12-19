@@ -7,6 +7,7 @@ import type {
 import {CpuIcon, LayersIcon} from 'lucide-react';
 import {type ReactNode, useMemo, useState} from 'react';
 
+import {SubscriptionCostHint} from '@/components/cost-tag';
 import {Mascot} from '@/components/mascot';
 import {Page, PageHeader, PageTitle} from '@/components/page';
 import {Pager} from '@/components/pager';
@@ -19,7 +20,7 @@ import {BotFace} from '@/features/bots/bot-face';
 import {ProjectGlyph} from '@/features/projects';
 import {isSubscriptionCredential} from '@/features/settings/credential-state';
 import {SidebarNav, SidebarSection} from '@/features/sidebar/sidebar-parts';
-import {usd, usdCents} from '@/lib/cost';
+import {subscriptionCostNote, usd, usdCents} from '@/lib/cost';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {cn} from '@/lib/utils';
 
@@ -639,9 +640,15 @@ function Explorer({
     spendSub = `${formatCostFigure(b.total / Number(range))} / day avg`;
   }
 
-  // Plan calls are priced at API rates but aren't charged: split them out so real spend reads apart.
+  // Plan calls are estimated at pay-as-you-go rates and aren't charged extra.
+  const spendPlanNote = subscriptionCostNote(b.total, b.planTotal);
+
   if (b.planTotal > 0) {
-    spendSub = `API ${formatCostFigure(b.total - b.planTotal)} · Plan ~${formatCostFigure(b.planTotal)}`;
+    spendSub =
+      b.planTotal >= b.total - 1e-9
+        ? 'Included in your subscription'
+        : `Paid ${formatCostFigure(b.total - b.planTotal)} · Subscription ~${formatCostFigure(b.planTotal)}`;
+
     spendSubTone = 'muted';
   }
 
@@ -884,10 +891,11 @@ function Explorer({
         >
           <KpiCard
             label="Spend"
+            info={spendPlanNote}
             value={`${spendPrefix(b.approximate, b.estimated)}${formatCostFigure(b.total)}`}
             title={
-              b.planTotal > 0
-                ? `${usd(b.total)}: ${usd(b.total - b.planTotal)} on API keys, ${usd(b.planTotal)} at API rates included in your plan`
+              spendPlanNote
+                ? `${usd(b.total)} — ${spendPlanNote}`
                 : usd(b.total)
             }
             sub={spendSub}
@@ -897,6 +905,7 @@ function Explorer({
           />
           <KpiCard
             label="Avg / task"
+            info={unitCosts.task.totalCost > 0 ? spendPlanNote : null}
             value={taskKpi.value}
             title={taskKpi.title}
             sub={taskKpi.sub}
@@ -906,6 +915,7 @@ function Explorer({
           />
           <KpiCard
             label="Avg / bot"
+            info={unitCosts.bot.totalCost > 0 ? spendPlanNote : null}
             value={botKpi.value}
             title={botKpi.title}
             sub={botKpi.sub}
@@ -933,6 +943,7 @@ function Explorer({
           />
           <KpiCard
             label="Model calls"
+            info={b.calls > 0 && b.total > 0 ? spendPlanNote : null}
             value={b.calls.toLocaleString()}
             sub={
               b.calls > 0 && b.total > 0
@@ -1015,6 +1026,7 @@ function Explorer({
               {visible.map(t => {
                 const p = lookup.project(t.projectId);
                 const share = b.total > 0 ? t.cost / b.total : 0;
+                const threadPlanNote = subscriptionCostNote(t.cost, t.planCost);
                 const dreaming = t.id === NO_THREAD;
                 let detail: string | undefined;
 
@@ -1067,10 +1079,17 @@ function Explorer({
                         )}
                       </span>
                       <span
-                        className="shrink-0 type-small font-medium text-ink tabular-nums sm:hidden"
+                        className="inline-flex shrink-0 items-center gap-1 type-small font-medium text-ink tabular-nums sm:hidden"
                         title={usd(t.cost)}
                       >
-                        {formatCostFigure(t.cost)}
+                        <span>{formatCostFigure(t.cost)}</span>
+                        {threadPlanNote && (
+                          <SubscriptionCostHint
+                            asSpan
+                            size={11}
+                            note={threadPlanNote}
+                          />
+                        )}
                       </span>
                     </span>
 
@@ -1111,10 +1130,17 @@ function Explorer({
                       {percent(t.cost, b.total)}
                     </span>
                     <span
-                      className="relative w-20 shrink-0 text-right type-small text-ink tabular-nums max-sm:hidden"
+                      className="relative inline-flex w-20 shrink-0 items-center justify-end gap-1 type-small text-ink tabular-nums max-sm:hidden"
                       title={usd(t.cost)}
                     >
-                      {formatCostFigure(t.cost)}
+                      <span>{formatCostFigure(t.cost)}</span>
+                      {threadPlanNote && (
+                        <SubscriptionCostHint
+                          asSpan
+                          size={11}
+                          note={threadPlanNote}
+                        />
+                      )}
                     </span>
                   </button>
                 );
@@ -1137,6 +1163,7 @@ function Explorer({
 
 function KpiCard({
   label,
+  info,
   value,
   sub,
   subTone = 'muted',
@@ -1145,6 +1172,7 @@ function KpiCard({
   onClick,
 }: {
   label: string;
+  info?: string | null;
   value: string;
   sub: string;
   subTone?: 'up' | 'down' | 'muted';
@@ -1155,7 +1183,16 @@ function KpiCard({
   const content = (
     <>
       <span className="flex items-center justify-between gap-1.5">
-        <span className="type-caption font-medium text-muted-ink">{label}</span>
+        <span className="inline-flex items-center gap-1 type-caption font-medium text-muted-ink">
+          <span>{label}</span>
+          {info && (
+            <SubscriptionCostHint
+              asSpan={Boolean(onClick)}
+              size={12}
+              note={info}
+            />
+          )}
+        </span>
         {active && (
           <span
             aria-hidden
@@ -1314,6 +1351,11 @@ function BreakdownSection({
                   subscriptionModels?.has(row.label))),
             );
 
+          const rowPlanNote = subscriptionCostNote(
+            row.cost,
+            row.planCost > 0 ? row.planCost : isPlanModel ? row.cost : 0,
+          );
+
           return (
             <button
               key={row.id}
@@ -1330,7 +1372,7 @@ function BreakdownSection({
                   </span>
                   {isPlanModel && (
                     <span
-                      title="Included in your subscription plan; cost shown at API rates"
+                      title="Included in your subscription. Cost is estimated from pay-as-you-go prices, so it doesn't cost you extra."
                       className="shrink-0 rounded-sm bg-surface-soft px-1.5 py-0.5 text-[10px] leading-none font-medium text-muted-ink ring-1 ring-hairline-soft ring-inset"
                     >
                       Plan
@@ -1338,14 +1380,17 @@ function BreakdownSection({
                   )}
                 </span>
                 <span
-                  className="shrink-0 type-small font-semibold text-ink tabular-nums sm:hidden"
+                  className="inline-flex shrink-0 items-center gap-1 type-small font-semibold text-ink tabular-nums sm:hidden"
                   title={
-                    isPlanModel
-                      ? `${usd(row.cost)} at API rates, included in your plan`
+                    rowPlanNote
+                      ? `${usd(row.cost)} — ${rowPlanNote}`
                       : usd(row.cost)
                   }
                 >
-                  {formatCostFigure(row.cost)}
+                  <span>{formatCostFigure(row.cost)}</span>
+                  {rowPlanNote && (
+                    <SubscriptionCostHint asSpan size={11} note={rowPlanNote} />
+                  )}
                 </span>
               </span>
 
@@ -1414,14 +1459,17 @@ function BreakdownSection({
                 {plural(row.calls, 'call')}
               </span>
               <span
-                className="w-16 shrink-0 text-right type-small font-medium text-ink tabular-nums max-sm:hidden"
+                className="inline-flex w-20 shrink-0 items-center justify-end gap-1 type-small font-medium text-ink tabular-nums max-sm:hidden"
                 title={
-                  isPlanModel
-                    ? `${usd(row.cost)} at API rates, included in your plan`
+                  rowPlanNote
+                    ? `${usd(row.cost)} — ${rowPlanNote}`
                     : usd(row.cost)
                 }
               >
-                {formatCostFigure(row.cost)}
+                <span>{formatCostFigure(row.cost)}</span>
+                {rowPlanNote && (
+                  <SubscriptionCostHint asSpan size={11} note={rowPlanNote} />
+                )}
               </span>
             </button>
           );
