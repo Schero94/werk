@@ -89,6 +89,7 @@ import {
   classifyEmptyReply,
   decideEmptyRetry,
   emptyReplyMessage,
+  incompleteReplyFailure,
   sleepAbortable,
 } from './empty-reply.ts';
 import {
@@ -988,6 +989,31 @@ export class Session {
         if (calls.length === 0) {
           // The user steered while the agent was giving its final reply: it answers that before finishing.
           if (await this.takeSteers()) continue;
+
+          // A stream that emitted partial text and then ended with an abnormal finish reason (e.g. token limit,
+          // upstream gateway error, or safety block) was cut off mid-reply: fail the turn so the user can Continue
+          // instead of silently marking a half-sentence as completed.
+          const incomplete = incompleteReplyFailure(finishReason);
+
+          if (incomplete) {
+            if (incomplete.kind === 'safety') {
+              this.emit({
+                type: 'safety.notice',
+                kind: 'blocked',
+                message: incomplete.message,
+                ...(finishReason ? {reason: finishReason} : {}),
+              });
+
+              return await finish(
+                'failed',
+                incomplete.message,
+                false,
+                'safety',
+              );
+            }
+
+            return await finish('failed', incomplete.message);
+          }
 
           if (safetyMarker) {
             this.emit({
