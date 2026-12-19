@@ -17,6 +17,7 @@ import {
   PushSubscription,
   SubscriptionStore,
   checkpoint,
+  INBOX_LIMIT,
   type Connection,
 } from '../mcp-subscription';
 import {
@@ -653,6 +654,7 @@ export class ThreadFollows {
     const pending = [...f.pending];
 
     for (const item of items) {
+      if (eventId === undefined && pending.length >= INBOX_LIMIT) break;
       if (
         f.delivered.some(ref => ref.id === item.id) ||
         pending.some(p => p.id === item.id)

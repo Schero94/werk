@@ -8,9 +8,9 @@ type Stream = Awaited<
 >;
 type Push = Stream extends AsyncIterable<infer E> ? E : never;
 
-// Reject the whole checkpoint before advancing its cursor. Reconnect from the
-// last durable position rather than dropping pending work to make room.
-const INBOX_LIMIT = 500;
+// Snapshots fill only free slots. Live pushes must instead reject the whole
+// checkpoint and reconnect from the last durable cursor when full.
+export const INBOX_LIMIT = 500;
 export class InboxFull extends Error {}
 
 export function checkpoint<T extends {pending: unknown[]; seen: string[]}>(
@@ -115,11 +115,10 @@ export class PushSubscription {
       this.since = Date.now();
 
       // The first active frame may arrive before subscribe resolves.
-      if (!this.stream) gap = true;
-      else {
-        const at = this.stream.cursor;
-        void this.queue(() => onGap(at));
-      }
+      const stream = this.stream;
+      if (!stream) gap = true;
+      // The SDK advances its safe cursor after notifying us of the gap.
+      else void this.queue(() => onGap(stream.cursor));
     };
 
     const stream = await conn.events!.subscribe({

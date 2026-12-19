@@ -20,6 +20,7 @@ import {
   PushSubscription,
   SubscriptionStore,
   checkpoint,
+  INBOX_LIMIT,
   InboxFull,
   type Connection,
 } from '../mcp-subscription';
@@ -37,6 +38,10 @@ const Pending = z.object({
 const Inbox = z.object({
   cursor: z.string().nullable(),
   seen: z.array(z.string()),
+  // One slot per item, independent of the replay window for stable event IDs.
+  itemHistory: z
+    .array(z.object({key: z.string(), snapshotAt: z.number().optional()}))
+    .default([]),
   pending: z.array(Pending),
   // Freeze a gather before sending: an arrival during the turn belongs to the next batch.
   batch: z.number().optional(),
@@ -58,6 +63,7 @@ interface Live extends PushSubscription {
   delivery?: {id: string; keys: string[]; reportOnly: boolean};
 }
 
+const CLOCK_SKEW_MS = 2000;
 const ORIGIN = 'n8n.io/loop-origin';
 const origin = (threadId: string, account: string) =>
   digest(threadId + ':' + account);
@@ -124,17 +130,19 @@ export class BotEvents {
   async list(only?: readonly string[]) {
     const names = this.service
       .view()
-      .servers.filter(
-        s =>
-          (!only || only.includes(s.name)) &&
-          s.eventAccount &&
-          s.state !== 'error',
-      )
+      .servers.filter(s => (!only || only.includes(s.name)) && s.eventAccount)
       .map(s => s.name);
 
-    await this.service.connections(names);
+    // connections() retries errored apps. pushEvents() alone would return an
+    // empty list for a failed connection, just like an app without events.
+    const connected = await this.service.connections(names);
     const pages = await Promise.allSettled(
-      names.map(name => this.service.pushEvents(name)),
+      names.map(async name => {
+        if (!connected.some(c => c.server === name))
+          throw new Error('App unavailable.');
+
+        return this.service.pushEvents(name);
+      }),
     );
 
     return {
@@ -340,6 +348,7 @@ export class BotEvents {
           cursor,
           pending: [],
           seen: [],
+          itemHistory: [],
           fired: 0,
           lastFiredAt: null,
         });
@@ -351,6 +360,7 @@ export class BotEvents {
     await l.consume(async e => {
       const row = this.inbox.saved[l.id]!;
       const seen = [...row.seen];
+      let itemHistory = row.itemHistory;
       const pending = [...row.pending];
       const eventKey = digest('event:' + e.eventId);
       const b = this.ctx.bots.ofThread(l.threadId)!;
@@ -359,19 +369,33 @@ export class BotEvents {
       if (e.name === event && e.eventId && !seen.includes(eventKey)) {
         seen.push(eventKey);
         const key = l.when.recovery && itemKey(e.data[l.when.recovery.key]);
-        // A push buffered during the snapshot can be newer than the active frame.
-        const replay = !(Date.parse(e.timestamp) >= l.since);
-        const marker = key ? seen.indexOf('snapshot:' + key) : -1;
-        if (marker >= 0) seen.splice(marker, 1);
-        if (key && !seen.includes(key)) seen.push(key);
-        if (!own && marker < 0)
+        const timestamp = Date.parse(e.timestamp);
+        // A buffered push can postdate the active frame. Consume the marker once,
+        // but never let a lost push suppress a later update to the same item.
+        let recovered = false;
+
+        if (key) {
+          const snapshotAt = itemHistory.find(
+            item => item.key === key,
+          )?.snapshotAt;
+
+          recovered =
+            snapshotAt !== undefined && timestamp <= snapshotAt + CLOCK_SKEW_MS;
+
+          itemHistory = [
+            ...itemHistory.filter(item => item.key !== key),
+            {key},
+          ].slice(-INBOX_LIMIT);
+        }
+
+        if (!own && !recovered)
           pending.push({
             id: randomUUID(),
             at: Date.now(),
             timestamp: e.timestamp,
             data: payload(e.data),
             key,
-            replay,
+            replay: !(timestamp >= l.since),
           });
       }
 
@@ -380,6 +404,7 @@ export class BotEvents {
         checkpoint({
           ...row,
           seen,
+          itemHistory,
           pending,
           cursor: e.cursor ?? row.cursor,
         }),
@@ -440,16 +465,25 @@ export class BotEvents {
     await this.drain(l);
     const current = await this.snapshot(l).catch(() => undefined);
     const row = this.inbox.saved[l.id]!;
-    const seen = [...row.seen];
+    const itemHistory = [...row.itemHistory];
     const pending = [...row.pending];
     const at = Date.now();
+    let coverage = current
+      ? 'Gap: checked current items'
+      : 'Incomplete coverage: missed events';
 
     // Pending items can outlive the bounded history across repeated gaps.
-    const known = new Set([...seen, ...pending.map(item => item.key)]);
+    const known = new Set([...itemHistory, ...pending].map(item => item.key));
 
     for (const [key, data] of current ?? []) {
       if (known.has(key)) continue;
-      seen.push(key, 'snapshot:' + key);
+
+      if (pending.length >= INBOX_LIMIT) {
+        coverage = 'Incomplete coverage: snapshot exceeded inbox capacity';
+        break;
+      }
+
+      itemHistory.push({key, snapshotAt: at});
       pending.push({
         key,
         data,
@@ -460,14 +494,17 @@ export class BotEvents {
       });
     }
 
-    const coverage =
-      (current
-        ? 'Gap: checked current items'
-        : 'Incomplete coverage: missed events') +
-      ' at ' +
-      new Date(at).toISOString();
+    await this.update(
+      l,
+      checkpoint({
+        ...row,
+        cursor,
+        coverage: coverage + ' at ' + new Date(at).toISOString(),
+        itemHistory: itemHistory.slice(-INBOX_LIMIT),
+        pending,
+      }),
+    );
 
-    await this.update(l, checkpoint({...row, cursor, coverage, seen, pending}));
     await this.drain(l);
   }
 

@@ -164,7 +164,8 @@ async function setup(t: TestContext) {
             {
               cursor: string;
               seen: string[];
-              pending: unknown[];
+              itemHistory: {key: string; snapshotAt?: number}[];
+              pending: {data: string}[];
               fired: number;
               coverage?: string;
             }
@@ -387,6 +388,23 @@ test('discovery skips ungranted apps and distinguishes a failed read from an emp
   assert.equal(list.mock.callCount(), 1);
 });
 
+test('discovery retries errored granted apps and reports those still disconnected', async t => {
+  const s = await setup(t);
+  const service = s.ctx.mcpService!;
+  service.eventConnection('example')!.state = 'error';
+  const connect = t.mock.method(service, 'connections', async () => []);
+  assert.deepEqual(await s.ctx.botEvents!.list(['example']), {
+    events: [],
+    failed: ['example'],
+  });
+
+  assert.deepEqual(connect.mock.calls[0]?.arguments, [['example']]);
+  connect.mock.restore();
+  const result = await s.ctx.botEvents!.list(['example']);
+  assert.deepEqual(result.failed, []);
+  assert.ok(result.events.some(e => e.event === s.when.event));
+});
+
 test('another identical stream does not age a gathered event; turning gathering off drains it', async t => {
   const s = await setup(t);
   const input = s.input();
@@ -506,7 +524,7 @@ test('a full inbox keeps its cursor and replays the next event when space return
   assert.notEqual(s.inbox()?.cursor, cursor);
 });
 
-test('a second gap does not requeue pending items evicted from recent history', async t => {
+test('large snapshots retain early markers across gaps and only fill free slots', async t => {
   const s = await setup(t);
   const input = s.input({
     ...s.when,
@@ -516,18 +534,37 @@ test('a second gap does not requeue pending items evicted from recent history', 
   });
 
   input.triggers![0]!.gather = 1440;
-  await s.host.handlers.saveBot(null, input);
+  const bot = await s.host.handlers.saveBot(null, input);
   await until(() => !!s.inbox()?.cursor);
-  for (let i = 1; i <= 251; i++) s.fx.questions.push({...question, askId: i});
+  await s.host.dispose();
+  for (let i = 1; i <= 300; i++) s.fx.questions.push({...question, askId: i});
+  s.fx.gap();
+  s.fx.emit(
+    {...question, askId: 1, kind: 'question', since: yesterday},
+    'buffered',
+  );
 
-  for (let i = 0; i < 2; i++) {
-    await s.host.dispose();
-    const previous = s.inbox()?.coverage;
-    s.fx.gap();
-    await s.boot();
-    await until(() => s.inbox()?.coverage !== previous);
-    assert.equal(s.inbox()?.pending.length, 251);
-  }
+  await s.boot();
+  await until(() => s.inbox()?.seen.length === 1);
+  assert.equal(s.inbox()?.pending.length, 300);
+  assert.equal(s.inbox()?.itemHistory.length, 300);
+  const cursor = s.inbox()?.cursor;
+
+  await s.host.dispose();
+  // Pending work must still deduplicate even after its history entry expires.
+  const rows = JSON.parse(readFileSync(s.file, 'utf8'));
+  rows[bot.triggers![0]!.id].itemHistory.shift();
+  writeFileSync(s.file, JSON.stringify(rows));
+  for (let i = 301; i <= 501; i++) s.fx.questions.push({...question, askId: i});
+  s.fx.gap();
+  await s.boot();
+  await until(() => s.inbox()?.cursor !== cursor);
+  const saved = s.inbox()!;
+  assert.match(saved.coverage!, /Incomplete coverage/);
+  assert.equal(saved.pending.length, 500);
+  assert.equal(saved.itemHistory.length, 499);
+  assert.equal(saved.seen.length, 1);
+  assert.equal(JSON.parse(saved.pending.at(-1)!.data).askId, 500);
 });
 
 test('snapshot consumes one matching live push and history stays bounded across recovery', async t => {
@@ -543,18 +580,24 @@ test('snapshot consumes one matching live push and history stays bounded across 
   await until(() => !!s.inbox()?.cursor);
   await s.host.dispose();
   const rows = JSON.parse(readFileSync(s.file, 'utf8'));
-  rows[bot.triggers![0]!.id].seen = Array.from({length: 500}, (_, i) =>
-    String(i),
-  );
+  const row = rows[bot.triggers![0]!.id];
+  row.seen = Array.from({length: 500}, (_, i) => String(i));
+  row.itemHistory = row.seen.map((key: string) => ({key}));
 
   writeFileSync(s.file, JSON.stringify(rows));
   s.fx.gap();
   s.fx.questions.push(question);
   await s.boot();
   await until(() => s.inbox()?.fired === 1);
-  assert.equal(s.inbox()?.seen.length, 500);
-  const cursor = s.inbox()?.cursor;
-  s.fx.emit({...question, kind: 'question'}, 'buffered');
+  const saved = s.inbox()!;
+  assert.deepEqual(saved.seen, row.seen);
+  assert.equal(saved.itemHistory.length, 500);
+  const cursor = saved.cursor;
+  const since = new Date(
+    saved.itemHistory.at(-1)!.snapshotAt! + 1000,
+  ).toISOString();
+
+  s.fx.emit({...question, kind: 'question', since}, 'buffered');
   await until(() => s.inbox()?.cursor !== cursor);
   assert.equal(s.inbox()?.pending.length, 0);
   assert.equal(s.inbox()?.fired, 1);
@@ -562,6 +605,30 @@ test('snapshot consumes one matching live push and history stays bounded across 
   s.fx.emit({...question, kind: 'question'}, 'distinct');
   await until(() => s.inbox()?.fired === 2);
   assert.equal(s.inbox()?.seen.length, 500);
+});
+
+test('a later event is not lost when the snapshot push never arrived', async t => {
+  const s = await setup(t);
+  const input = s.input({
+    ...s.when,
+    event: 'conveyor.run',
+    arguments: {runId: 1},
+    recovery: {key: 'askId', snapshot: {rows: 'items', tool: read}},
+  });
+
+  await s.host.handlers.saveBot(null, input);
+  await until(() => !!s.inbox()?.cursor);
+  await s.host.dispose();
+  s.fx.gap();
+  s.fx.questions.push(question);
+  await s.boot();
+  await until(() => s.inbox()?.fired === 1);
+  await s.host.dispose();
+  const since = new Date(Date.now() + 3_600_000).toISOString();
+  s.fx.emit({...question, kind: 'question', since}, 'updated');
+  await s.boot();
+  await until(() => s.inbox()?.fired === 2);
+  assert.equal(s.inbox()?.itemHistory[0]?.snapshotAt, undefined);
 });
 
 test('expired cursor without a read reports missed coverage, resumes live and stops on disable', async t => {

@@ -519,7 +519,7 @@ test('events discovers live app schemas without approval, scoped to the current 
   ];
 
   const me = bot('a', 'Helper', {mcpServers: ['linear'], triggers: [stored]});
-  const w = world(me, undefined, undefined, async () => events);
+  const w = world(me, undefined, undefined, async () => ({events, failed: []}));
   const request = {action: 'events'};
 
   for (const {spec} of [w, world()]) {
@@ -541,9 +541,33 @@ test('events discovers live app schemas without approval, scoped to the current 
     /project-a|board.issue.updated/,
   );
 
-  const regular = world(undefined, undefined, undefined, async () => events);
+  const regular = world(undefined, undefined, undefined, async () => ({
+    events,
+    failed: [],
+  }));
+
   assert.deepEqual(JSON.parse((await regular.run(request)).output!), events);
   assert.equal(w.saved.length, 0);
+});
+
+test('events reports failed discovery without hiding working apps or exposing revoked ones', async () => {
+  const me = bot('a', 'Helper', {mcpServers: ['linear', 'slack']});
+  const w = world(me, undefined, undefined, async () => ({
+    events: [appEvent],
+    failed: ['slack', 'other'],
+  }));
+
+  const request = {action: 'events'};
+  assert.deepEqual(JSON.parse((await w.run(request)).output!), {
+    events: [appEvent],
+    failed: ['slack'],
+  });
+
+  me.mcpServers = ['slack'];
+  const result = await w.run(request);
+  assert.equal(result.ok, false);
+  assert.match(result.output!, /slack/);
+  assert.doesNotMatch(result.output!, /other|linear/);
 });
 
 test('MCP subscriptions on create and update need one-time approval with all arguments and recovery details', async () => {

@@ -50,7 +50,9 @@ export interface BotSettingsDeps {
   /** Connected apps a bot can be given, by name. */
   apps(): readonly string[];
   /** Live MCP event definitions; requested only for discovery. */
-  appEvents?(): Promise<readonly BotAppEvent[]>;
+  appEvents?(): Promise<
+    {events: readonly BotAppEvent[]; failed: readonly string[]} | undefined
+  >;
   /** Whether a model id is one the user has on. */
   knownModel(id: string): boolean;
   /** Rebuilds a conversation's session after its turn, so it picks up a change (e.g. a new bot to ask). */
@@ -989,10 +991,10 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
             if (input.action === 'events') {
               if (me && !me.mcpServers.length)
                 return ok('[]', 'Listed app events');
-              let events: readonly BotAppEvent[];
+              let discovery;
 
               try {
-                events = (await deps.appEvents?.()) ?? [];
+                discovery = await deps.appEvents?.();
               } catch {
                 return fail(
                   'Could not discover connected app events. Try again later.',
@@ -1003,11 +1005,24 @@ export function botSettingsTools(deps: BotSettingsDeps): ExtraTools {
               const current = deps.self();
               if (isBot && !current)
                 return fail('This conversation is no longer a bot.');
-              const visible = events.filter(
-                e => !current || current.mcpServers.includes(e.name),
-              );
+              const visible = (name: string) =>
+                !current || current.mcpServers.includes(name);
 
-              return ok(JSON.stringify(visible), 'Listed app events');
+              const events =
+                discovery?.events.filter(e => visible(e.name)) ?? [];
+
+              const failed = discovery?.failed.filter(visible) ?? [];
+              if (failed.length && !events.length)
+                return fail(
+                  'Could not discover events for ' +
+                    failed.join(', ') +
+                    '. Try again later.',
+                );
+
+              return ok(
+                JSON.stringify(failed.length ? {events, failed} : events),
+                'Listed app events',
+              );
             }
 
             if (!me) {
