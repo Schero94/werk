@@ -749,7 +749,7 @@ export function ProjectIconPicker({
                       Drop an image, click to browse, or paste {keyHint('V')}
                     </div>
                     <div className="text-[11px] text-balance text-muted-soft">
-                      PNG, SVG, WebP, or GIF — scaled to a crisp square tile
+                      PNG, SVG, WebP, or GIF, scaled to a crisp square tile
                     </div>
                   </>
                 )}

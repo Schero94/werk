@@ -819,7 +819,7 @@ export class ThreadFollows {
                 .join(': ')
             : item.message;
 
-        const message = `${f.name} · ${subject} — ${body}`;
+        const message = `${f.name} · ${subject} - ${body}`;
 
         if (
           !(await threads.appendMcpUpdate(

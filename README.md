@@ -28,13 +28,13 @@ Building a product is easy today with AI, building a good one is still hard.
 
 ## Features
 
-- **See it before you ship it.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread—so you make product decisions by looking at the work, not reading walls of text.
+- **See it before you ship it.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
 - **Pin feedback directly on the work.** Drop comments straight onto a prototype or diagram, like a design review, and the agent updates it in place.
 - **Scannable views, built-in browser.** Options, comparisons, and statuses render as structured cards instead of walls of bullets, and a built-in browser lets you inspect running apps without leaving the thread.
 - **Read diffs as a guide.** Package and review changes as a structured walkthrough instead of raw git hunks, or have an agent check a branch before you commit.
 - **Run agents side by side.** Every task can run in its own git worktree, so parallel work never collides in your checkout.
 - **Bots that fit your workflow.** Give a bot a job, a schedule, or a trigger. They triage issues, run recurring checks, hand off coding work to threads, and coordinate with other bots.
-- **Memory that carries over.** Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions—all inspectable and yours to edit.
+- **Memory that carries over.** Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions, all inspectable and yours to edit.
 - **Connected to your stack.** Plug in MCP servers (Linear, Slack, Notion, Google Workspace, and more), and turn repeatable multi-step workflows into reusable skills.
 - **Open, sandboxed, and yours.** Inspect or change the open-source agent loop, bring your own keys (Anthropic, OpenAI, Google, or local models), see the cost of every message, and control what runs with a macOS sandbox and approval policies.
 

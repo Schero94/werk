@@ -64,7 +64,7 @@ export function voiceHandlers(ctx: AppContext) {
 
         throw new Error(
           hasChatGptSub
-            ? 'Voice control requires an OpenAI API key — ChatGPT subscriptions do not support OpenAI Realtime. Add an OpenAI API key in Settings -> Models or set OPENAI_API_KEY.'
+            ? 'Voice control requires an OpenAI API key - ChatGPT subscriptions do not support OpenAI Realtime. Add an OpenAI API key in Settings -> Models or set OPENAI_API_KEY.'
             : 'No OpenAI API key found. Add an OpenAI key in Settings -> Models or set OPENAI_API_KEY.',
         );
       }

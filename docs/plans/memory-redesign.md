@@ -10,7 +10,7 @@ What a week of real use (Nov 13–17: 212 threads, 187 active entries, 861 watch
 - The day budget (20) runs out by mid-afternoon every day, on whatever came first. Reviews keep running after it's spent and pay for labels nothing can use.
 - Messages the app writes for the user (commit, continue) read as the user's words. The canned commit prompt became "the user commits only staged changes", which later made the agent refuse to stage a version bump.
 - The feedback loop is open: auto-saves record no proposal, so removing an auto-saved entry never counts against the source that saved it, and three proposals the user already answered are still "open" in `watch.json`.
-- Task replies become preferences ("lets do them all — six Reflector improvements in one PR", recalled 29 times). The user's real, repeated corrections ("don't change anything yet, just review", "short and simple") are never kept.
+- Task replies become preferences ("lets do them all - six Reflector improvements in one PR", recalled 29 times). The user's real, repeated corrections ("don't change anything yet, just review", "short and simple") are never kept.
 - Near copies and contradictions pile up (read_history twice, Observer threshold 20% vs 15%, the commit rule twice), because a new fact is only compared by exact text or 70% word overlap.
 
 **Reading**

@@ -472,7 +472,7 @@ function CallText({call, ongoing}: {call: AgentCall; ongoing: boolean}) {
       )}
       {call.status === 'error' && call.summary && (
         <span className="min-w-0 shrink truncate text-warning-ink">
-          — {call.summary}
+          - {call.summary}
         </span>
       )}
     </span>

@@ -664,7 +664,7 @@ function Explorer({
   const cacheHitPct =
     b.inputTokens > 0
       ? `${Math.round((b.cacheReadTokens / b.inputTokens) * 100)}%`
-      : '—';
+      : '-';
 
   const notes = [
     b.unpricedCalls > 0 &&
@@ -1105,7 +1105,7 @@ function Explorer({
 
                     {/* Desktop right columns (sm:+) */}
                     <span className="relative w-16 shrink-0 text-right type-caption text-muted-soft tabular-nums max-sm:hidden">
-                      {t.tokens > 0 ? compactTokens(t.tokens) : '—'}
+                      {t.tokens > 0 ? compactTokens(t.tokens) : '-'}
                     </span>
                     <span className="relative w-10 shrink-0 text-right type-caption text-muted-soft tabular-nums max-sm:hidden">
                       {percent(t.cost, b.total)}
@@ -1407,7 +1407,7 @@ function BreakdownSection({
                 </span>
               </span>
               <span className="w-24 shrink-0 text-right type-caption text-muted-ink tabular-nums max-sm:hidden">
-                {row.tokens > 0 ? `${compactTokens(row.tokens)} tok` : '—'}
+                {row.tokens > 0 ? `${compactTokens(row.tokens)} tok` : '-'}
                 {cachePct !== null ? ` · ${cachePct}%` : ''}
               </span>
               <span className="w-14 shrink-0 text-right type-caption text-muted-soft tabular-nums max-sm:hidden">

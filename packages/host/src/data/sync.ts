@@ -53,7 +53,7 @@ export interface SyncManifest {
   tombstones?: Record<string, Record<string, number>>;
 }
 
-/** Portable workspace metadata (records, documents, logs — no thread histories or blobs). */
+/** Portable workspace metadata (records, documents, logs - no thread histories or blobs). */
 export interface SyncMeta {
   version: 1;
   collections: Record<string, unknown[]>;

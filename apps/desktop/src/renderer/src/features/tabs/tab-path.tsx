@@ -235,7 +235,7 @@ function ThreadStep({
               onViewArchived ? (
                 <button
                   type="button"
-                  aria-label="Archived thread — view all threads"
+                  aria-label="Archived thread: view all threads"
                   onClick={onViewArchived}
                   className={cn(
                     badgeClass,

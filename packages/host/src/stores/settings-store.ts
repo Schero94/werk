@@ -1293,7 +1293,7 @@ export class SettingsStore {
     this.setCredentialKey(credential.id, this.encrypt(input.secretJson));
 
     // Subscription models live in their own `<authKind>/<modelId>` namespace, so only
-    // adopt unbound models from that same subscription namespace—never API-key catalog models.
+    // adopt unbound models from that same subscription namespace - never API-key catalog models.
     const adopted: Record<string, string | null> = {};
     const prefix = `${credential.authKind}/`;
 

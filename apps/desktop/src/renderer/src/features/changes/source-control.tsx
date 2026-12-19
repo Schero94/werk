@@ -1863,7 +1863,7 @@ function formatAheadBehind(log: BranchLog): {
     log.upstream.behind === log.behind
   ) {
     if (log.upstream.ahead > 0 && log.upstream.behind > 0) {
-      detail = 'Diverged from remote — sync to reconcile';
+      detail = 'Diverged from remote. Sync to reconcile';
     } else if (log.upstream.ahead > 0) {
       detail = 'Not yet pushed to remote';
     } else {

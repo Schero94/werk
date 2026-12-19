@@ -387,7 +387,7 @@ function callbackHtml(ok: boolean): {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${title} — n8n Loop</title>
+<title>${title} - n8n Loop</title>
 <style>
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f1115; color: #f3f4f6; display: grid; place-items: center; min-height: 100vh; }
   .card { max-width: 400px; padding: 28px 32px; border-radius: 12px; background: #181b21; border: 1px solid #2a2f3a; text-align: center; }

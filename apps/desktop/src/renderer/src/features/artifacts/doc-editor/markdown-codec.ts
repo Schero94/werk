@@ -633,7 +633,7 @@ export function parseMarkdownToDoc(markdown: string): JSONContent {
       continue;
     }
 
-    // Lists (bullet, ordered, task — including nested)
+    // Lists (bullet, ordered, task, including nested)
     if (parseListLine(line)) {
       const entries: ListEntry[] = [];
 

@@ -60,7 +60,7 @@ export function UsageCard({
           <MiniSpendChart totals={totals} className="h-3 w-[22px] shrink-0" />
         )}
         <span className="shrink-0 type-caption font-normal text-muted-soft tabular-nums">
-          {entries ? `${usdCents(today)} today` : '—'}
+          {entries ? `${usdCents(today)} today` : '-'}
         </span>
       </span>
     </button>

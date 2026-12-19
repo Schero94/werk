@@ -54,8 +54,8 @@ const options = [
 
 const linkOptions = [
   {value: 'system', label: 'System browser'},
-  {value: 'tab', label: 'Loop — new tab'},
-  {value: 'side', label: 'Loop — side by side'},
+  {value: 'tab', label: 'Loop - new tab'},
+  {value: 'side', label: 'Loop - side by side'},
 ];
 
 const sendKeyOptions = () => {

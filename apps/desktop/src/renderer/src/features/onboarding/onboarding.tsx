@@ -95,7 +95,7 @@ export function Onboarding({
         }}
       />
 
-      {/* Clean drag region — kept clear of macOS traffic lights, compact on mobile */}
+      {/* Clean drag region: kept clear of macOS traffic lights, compact on mobile */}
       <header className="relative z-10 h-6 shrink-0 pt-[env(safe-area-inset-top)] [-webkit-app-region:drag] sm:h-12" />
 
       {/* Main centered stage */}

@@ -52,7 +52,7 @@ export const SETTINGS_TABS = [
     label: 'Shortcuts',
     icon: KeyboardIcon,
     blurb:
-      'Hover or click a highlighted key — or press a key on your keyboard — to see what it does.',
+      'Hover or click a highlighted key, or press a key on your keyboard, to see what it does.',
     keywords:
       'keyboard shortcuts hotkeys keybindings keys cmd ctrl palette panel terminal tabs find composer',
   },

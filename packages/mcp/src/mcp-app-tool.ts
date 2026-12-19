@@ -133,7 +133,7 @@ const DESCRIPTION = `Manages the MCP servers connected to n8n Loop, the app you 
 - list, and status with a name: what's configured, whether it's connected and its tools. These run right away.
 - search_catalog with a query: known servers and how to set them up. Runs right away.
 - When the user is asking about one server, always pass its name (list, status) or the service (search_catalog query). If that server isn't working, the call shows the user a card instead and you get the outcome only once it's fixed or they cancel: a remote server that needs signing in gets a sign-in card that stays open, through failed attempts, until it connects; one that couldn't connect or is missing a secret gets a card that saves it again and asks for the secret. A list with no name never waits. Adding a server that already exists but isn't working does the same.
-- To set up or fix a server—or whenever a task needs a server whose sign-in expired or isn't connected—don't explain the problem and stop, and don't fall back to the browser: call sign_in or status with its name so the user gets the card right here, and continue with the server's tools once it connects.
+- To set up or fix a server, or whenever a task needs a server whose sign-in expired or isn't connected, don't explain the problem and stop, and don't fall back to the browser: call sign_in or status with its name so the user gets the card right here, and continue with the server's tools once it connects.
 - add, update, remove, enable, disable, sign_in: shown to the user as a card they can adjust, approve or decline. You get the outcome once they answer.
 To set up a known service (GitHub, Linear, Notion, a browser…), search_catalog first and add with from_catalog: the id. Verified entries were checked against the vendor's docs; unverified ones come from the public MCP registry, so say so. Always prefer the vendor's official server: use a verified entry when there is one. When there isn't, don't pick a third-party registry server for a vendor's service; check whether the vendor hosts its own server (their docs, often mcp.<vendor>.com) and add that by hand. Use an unverified entry only when the vendor has no server of its own, and say who published it.
 add takes from_catalog, or a command (with args and env) for a server that runs on this computer, or a url (with headers) for a remote one. update changes only the fields you pass.
@@ -702,7 +702,7 @@ function formatCatalog(
     const added = view.servers.find(s => sameConfig(s.config, e.config));
 
     return [
-      `- ${e.id}: ${e.name} — ${e.description || 'no description'}`,
+      `- ${e.id}: ${e.name} - ${e.description || 'no description'}`,
       `  ${trust}; ${setup}; ${describeConfig(e.config)}${e.homepage ? `; docs: ${e.homepage}` : ''}`,
       ...(added ? [`  Already added as ${added.name}.`] : []),
     ].join('\n');
