@@ -64,6 +64,6 @@ Try it and tell us what you think. Open an issue for bugs, ideas and anything th
 
 ## License
 
-Apache 2.0.
+Apache 2.0. Third-party font licenses are listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 Built by n8n Labs.
