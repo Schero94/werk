@@ -4,9 +4,7 @@
 
 An open-source agent workspace for engineering work.
 
-<p>
-  <a href="https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac" height="40"></a>
-</p>
+[**Download for Mac**](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)
 
 <sub>Apple Silicon · macOS 12 or later · Research preview from n8n Labs</sub>
 
