@@ -13,7 +13,7 @@ import {
 } from './shortcut-catalog';
 import type {ShortcutGroup} from './use-shortcuts-view';
 
-function Keycaps({
+export function Keycaps({
   tokens,
   size,
 }: {

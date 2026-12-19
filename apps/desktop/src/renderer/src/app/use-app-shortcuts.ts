@@ -10,8 +10,10 @@ import {
   captureWindowShortcut,
   isShortcutsCaptureActive,
 } from '@/lib/shortcuts-capture';
+import {getTerminalSettings} from '@/lib/terminal-settings';
 
 import {tabSwitch} from '../../../shared/shortcuts';
+import {matchTerminalKeyBinding} from '../../../shared/terminal-keys';
 import {type PanelShortcut, panelShortcut} from './panel-shortcut';
 
 interface Options {
@@ -47,6 +49,14 @@ function useCaptureKey(onKey: (e: KeyboardEvent) => void, enabled = true) {
 
     const listener = (e: KeyboardEvent) => {
       if (isShortcutsCaptureActive()) return;
+
+      if (
+        (e.target as Element | null)?.closest?.('.xterm') &&
+        matchTerminalKeyBinding(getTerminalSettings().keyBindings, e, IS_MAC)
+      ) {
+        return;
+      }
+
       latest.current(e);
     };
 
@@ -165,6 +175,7 @@ export function useAppShortcuts({
   useEffect(
     () =>
       local?.onTabKey(action => {
+        if (isShortcutsCaptureActive()) return;
         palette.current?.close();
         setQuickOpen(false);
         if (action.kind === 'cycle') cycleTab.current(action.step);

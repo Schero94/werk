@@ -1120,6 +1120,29 @@ export interface InstalledFont {
   monospace: boolean;
 }
 
+/** Modifier keys supported by custom terminal key bindings. */
+export type TerminalKeyModifier = 'ctrl' | 'alt' | 'shift' | 'meta';
+
+/** Action taken when a custom terminal key binding matches inside a focused terminal. */
+export type TerminalKeyAction = 'escape' | 'hex' | 'text' | 'ignore';
+
+/** One custom key-to-sequence mapping for embedded terminal tabs (user-defined or synced from a local terminal). */
+export interface TerminalKeyBinding {
+  id: string;
+  /** KeyboardEvent.key (e.g. 'ArrowLeft', 'Backspace', 'Enter', 'k'). */
+  key: string;
+  /** Optional physical KeyboardEvent.code fallback (e.g. 'KeyB' on macOS Option dead keys). */
+  code?: string;
+  mods: TerminalKeyModifier[];
+  action: TerminalKeyAction;
+  /** Payload interpreted according to `action`: escape suffix, space-separated hex bytes, or text with \x/\u/\r/\n/\t escapes. */
+  value: string;
+  /** Optional human-readable description shown in Settings. */
+  label?: string;
+  /** Terminal app this binding was synced from (e.g. 'iTerm2', 'Ghostty'), or 'Custom'. */
+  origin?: string;
+}
+
 /** Local terminal appearance & behavior. Do not send commands or non-visual profile contents to the renderer. */
 export interface TerminalAppearance {
   source?: string;
@@ -1143,6 +1166,8 @@ export interface TerminalAppearance {
   colors?: Record<string, string>;
   /** Separate light-mode color palette when the source terminal defines both. */
   lightColors?: Record<string, string>;
+  /** Custom key bindings discovered in the source terminal's config. */
+  keyBindings?: TerminalKeyBinding[];
 }
 
 /** All terminal appearances discovered on this machine, ordered from best match to fallback. */

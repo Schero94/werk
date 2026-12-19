@@ -18,11 +18,18 @@ import {
 import {useArtifacts} from '@/features/artifacts/context';
 import {subscribeAccessibility} from '@/lib/accessibility';
 import {host as rokura, terminals} from '@/lib/host';
-import {subscribeTerminalSettings} from '@/lib/terminal-settings';
+import {
+  getTerminalSettings,
+  subscribeTerminalSettings,
+} from '@/lib/terminal-settings';
 import {subscribeTheme} from '@/lib/theme';
 import {cn} from '@/lib/utils';
 
 import {matchesShortcut} from '../../../../shared/shortcuts';
+import {
+  encodeTerminalKeyBinding,
+  matchTerminalKeyBinding,
+} from '../../../../shared/terminal-keys';
 import {installTerminalInteraction} from './terminal-interaction';
 import {createFileLinkProvider, openTerminalUrl} from './terminal-links';
 import {registerTerminalOscHandlers} from './terminal-osc';
@@ -201,6 +208,31 @@ export function TerminalView({
       // matchesShortcut rather than isShortcut: the terminal takes macOS keys or not from the host it runs on
       // (isMacPlatform above), as the shell does, not from the machine showing the page.
       const env = {mac};
+
+      if (!e.isComposing && e.keyCode !== 229) {
+        const customBinding = matchTerminalKeyBinding(
+          getTerminalSettings().keyBindings,
+          e,
+          mac,
+        );
+
+        if (customBinding) {
+          const payload = encodeTerminalKeyBinding(customBinding);
+
+          if (payload !== null) {
+            if (e.type === 'keydown') {
+              e.preventDefault();
+              e.stopPropagation();
+
+              if (payload) {
+                void api.terminalWrite(id, payload).catch(() => undefined);
+              }
+            }
+
+            return false;
+          }
+        }
+      }
 
       if (
         matchesShortcut('terminal-blur', e, env) &&

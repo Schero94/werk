@@ -50,6 +50,10 @@ const NOT_SHORTCUTS: Record<string, string> = {
     "onboarding's keys step aside for modified presses",
   'renderer/src/features/settings/use-shortcuts-view.ts':
     "the shortcuts page's own key capture",
+  'shared/terminal-keys.ts':
+    'matches user-defined and synced terminal key bindings',
+  'renderer/src/features/settings/terminal-key-bindings.tsx':
+    'records user-defined terminal key bindings in Settings',
 };
 
 const MODIFIER_CHECK =
