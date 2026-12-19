@@ -92,7 +92,7 @@ export function useShortcutsView() {
   const voiceControl = useFeatureFlag('voiceControl');
   const isLocal = Boolean(local());
 
-  const [isMac, setIsMacState] = useState(IS_MAC);
+  const isMac = IS_MAC;
   const [filter, setFilter] = useState<ShortcutFilter>('all');
   const [selectedShortcutId, setSelectedShortcutId] = useState<string | null>(
     null,
@@ -202,13 +202,16 @@ export function useShortcutsView() {
     [inspectedShortcuts],
   );
 
-  const hostIsMac = IS_MAC;
   const hostShortcuts = useMemo(
-    () => filterShortcuts(entries, 'all', hostIsMac),
-    [entries, hostIsMac],
+    () => filterShortcuts(entries, 'all', isMac),
+    [entries, isMac],
   );
 
-  const viewStateRef = useLatest({boundKeyIds, hostShortcuts, hostIsMac});
+  const viewStateRef = useLatest({
+    boundKeyIds,
+    hostShortcuts,
+    hostIsMac: isMac,
+  });
 
   useEffect(() => {
     const unregisterCapture = registerShortcutsCapture(keyId => {
@@ -301,14 +304,6 @@ export function useShortcutsView() {
     };
   }, [viewStateRef]);
 
-  const setIsMac = useCallback((next: boolean) => {
-    setIsMacState(next);
-    setSelectedShortcutId(null);
-    setSelectedKeyId(null);
-    setHoveredShortcutId(null);
-    setHoveredKeyId(null);
-  }, []);
-
   const selectFilter = useCallback((next: ShortcutFilter) => {
     setFilter(next);
     setSelectedShortcutId(null);
@@ -332,7 +327,6 @@ export function useShortcutsView() {
   return {
     entries,
     isMac,
-    setIsMac,
     filter,
     rows,
     filterTabs,

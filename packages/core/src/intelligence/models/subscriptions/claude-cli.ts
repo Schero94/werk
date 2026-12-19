@@ -62,7 +62,7 @@ function loginDetail(code: number | null, output: string): string {
 }
 
 const INSTALL_HINT =
-  'n8n Loop could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS or Linux, or `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows. Then run `claude auth login` and connect again.';
+  'n8n Loop could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash`. Then run `claude auth login` and connect again.';
 
 const LOGIN_HINT =
   'Claude Code is not signed in to a Claude plan. Run `claude auth login`, then connect again.';

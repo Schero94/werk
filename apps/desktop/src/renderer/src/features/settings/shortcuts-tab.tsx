@@ -10,40 +10,7 @@ export function ShortcutsTab({blurb}: {blurb: string}) {
 
   return (
     <section data-testid="shortcuts-settings" className="flex flex-col pb-8">
-      <SettingsHeader title="Keyboard shortcuts" description={blurb}>
-        <div
-          role="group"
-          aria-label="Keyboard layout"
-          className="inline-flex rounded-(--radius-sm) border border-hairline bg-surface-soft p-0.5"
-        >
-          <button
-            type="button"
-            aria-pressed={view.isMac}
-            onClick={() => view.setIsMac(true)}
-            className={cn(
-              'cursor-pointer rounded-(--radius-xs) px-2.5 py-1 type-small font-medium transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring',
-              view.isMac
-                ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/8%)]'
-                : 'bg-transparent text-muted-ink hover:text-ink',
-            )}
-          >
-            macOS
-          </button>
-          <button
-            type="button"
-            aria-pressed={!view.isMac}
-            onClick={() => view.setIsMac(false)}
-            className={cn(
-              'cursor-pointer rounded-(--radius-xs) px-2.5 py-1 type-small font-medium transition-colors duration-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus-ring',
-              !view.isMac
-                ? 'bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/8%)]'
-                : 'bg-transparent text-muted-ink hover:text-ink',
-            )}
-          >
-            Windows
-          </button>
-        </div>
-      </SettingsHeader>
+      <SettingsHeader title="Keyboard shortcuts" description={blurb} />
 
       <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
         <div

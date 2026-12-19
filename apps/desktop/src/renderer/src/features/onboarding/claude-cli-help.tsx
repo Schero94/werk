@@ -5,9 +5,6 @@ import {cn} from '@/lib/utils';
 
 import type {ClaudeCliIssue, ClaudeCliProblem} from './claude-cli-problem';
 
-const isWindows = () =>
-  typeof navigator !== 'undefined' && navigator.platform.startsWith('Win');
-
 interface Step {
   label: string;
   command: string;
@@ -32,9 +29,7 @@ function copy(problem: ClaudeCliProblem): {
         steps: [
           {
             label: 'Install Claude Code',
-            command: isWindows()
-              ? 'irm https://claude.ai/install.ps1 | iex'
-              : 'curl -fsSL https://claude.ai/install.sh | bash',
+            command: 'curl -fsSL https://claude.ai/install.sh | bash',
           },
           SIGN_IN,
         ],
