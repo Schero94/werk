@@ -41,6 +41,7 @@ import {
 import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
+import {ModSlotRenderer, type ModsState} from '@/features/mods';
 import {
   OverviewPage,
   ProjectPage,
@@ -81,6 +82,7 @@ export type MainPageKind =
   | 'todos'
   | 'memory'
   | 'scratchpad'
+  | 'mod'
   | 'settings'
   | 'usage'
   | 'hub'
@@ -139,6 +141,15 @@ interface Props {
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
   todoProjects: Project[];
+  mods: ModsState;
+  onAskLoopMod(prompt: string): void;
+  modPage?: {modId: string; pageId: string; title: string} | null;
+  modContext?: {
+    threadId?: string;
+    projectId?: string;
+    workspacePath?: string;
+    branch?: string;
+  };
   memory: ReturnType<typeof useMemory>;
   memoryView: MemoryView;
   onMemoryView(view: MemoryView): void;
@@ -314,6 +325,18 @@ export function MainPage(props: Props): ReactNode {
         />
       );
 
+    case 'mod':
+      return props.modPage ? (
+        <ModSlotRenderer
+          key={`${props.modPage.modId}:${props.modPage.pageId}`}
+          modId={props.modPage.modId}
+          kind="rail"
+          slotId={props.modPage.pageId}
+          title={props.modPage.title}
+          context={props.modContext}
+        />
+      ) : null;
+
     case 'settings':
       return (
         <SettingsPage
@@ -323,6 +346,8 @@ export function MainPage(props: Props): ReactNode {
           onProvider={props.onSettingsProvider}
           onClose={() => nav.uncover('rail')}
           onSave={save}
+          mods={props.mods}
+          onAskLoopMod={props.onAskLoopMod}
           onCredentials={{
             add: async input =>
               void setSettings(await host.addCredential(input)),

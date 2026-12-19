@@ -56,6 +56,7 @@ import {VirtualRows} from '@/components/virtual-rows';
 import {SETTINGS_KEY} from '@/features/command-palette/app-commands';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {MemoryPage} from '@/features/memory';
+import {modIcon, useModUiContext} from '@/features/mods';
 import {ProjectTile} from '@/features/projects';
 import {ScratchpadPage} from '@/features/scratchpad';
 import {SettingsPage} from '@/features/settings';
@@ -84,6 +85,7 @@ export type RailView =
   | {kind: 'memory'}
   | {kind: 'scratchpad'}
   | {kind: 'settings'}
+  | {kind: 'mod'; modId: string; pageId: string}
   | {kind: 'none'};
 
 const moveProject = (id: string, index: number) =>
@@ -123,6 +125,7 @@ interface AppRailProps {
   onScratchpad: () => void;
   onSettings: () => void;
   onAccountSettings: () => void;
+  onOpenModRail?: (modId: string, pageId: string) => void;
 }
 
 /**
@@ -146,6 +149,9 @@ export function AppRail(props: AppRailProps): ReactNode {
   const onScratchpad = useStableCallback(props.onScratchpad);
   const onSettings = useStableCallback(props.onSettings);
   const onAccountSettings = useStableCallback(props.onAccountSettings);
+  const onOpenModRail = useStableCallback((modId: string, pageId: string) =>
+    props.onOpenModRail?.(modId, pageId),
+  );
 
   return (
     <Rail
@@ -163,13 +169,18 @@ export function AppRail(props: AppRailProps): ReactNode {
       onScratchpad={onScratchpad}
       onSettings={onSettings}
       onAccountSettings={onAccountSettings}
+      onOpenModRail={onOpenModRail}
     />
   );
 }
 
 /** What a view marks as current, as text: the app makes the view anew on each render, so it's compared by this. */
 const viewKey = (view: RailView) =>
-  view.kind === 'project' ? `project:${view.projectId}` : view.kind;
+  view.kind === 'project'
+    ? `project:${view.projectId}`
+    : view.kind === 'mod'
+      ? `mod:${view.modId}:${view.pageId}`
+      : view.kind;
 
 function sameRail(a: AppRailProps, b: AppRailProps): boolean {
   const keys = Object.keys(a) as (keyof AppRailProps)[];
@@ -211,8 +222,10 @@ const Rail = memo(function Rail({
   onScratchpad,
   onSettings,
   onAccountSettings,
+  onOpenModRail,
 }: AppRailProps) {
   const share = useBranding() === 'share';
+  const {snapshot: modUi} = useModUiContext();
   const showNames = useRailNames();
   const showBots = useRailBots();
   const showScratchpad = useRailScratchpad();
@@ -570,6 +583,32 @@ const Rail = memo(function Rail({
               <NotebookTextIcon size={iconSize} />
             </RailButton>
           )}
+          {modUi.railPages.map(page => {
+            const Icon = modIcon(page.icon);
+            const isActive =
+              view.kind === 'mod' &&
+              view.modId === page.modId &&
+              view.pageId === page.id;
+
+            return (
+              <RailButton
+                key={`${page.modId}:${page.id}`}
+                label={page.title}
+                showLabel={showNames}
+                active={isActive}
+                dot={
+                  page.badge !== undefined &&
+                  page.badge !== '' &&
+                  page.badge !== 0
+                    ? NEED_DOT.waiting
+                    : null
+                }
+                onClick={() => onOpenModRail?.(page.modId, page.id)}
+              >
+                <Icon size={iconSize} />
+              </RailButton>
+            );
+          })}
           <KeepAwakeButton showLabel={showNames} iconSize={iconSize} />
           <RailButton
             label="Settings"

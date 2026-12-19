@@ -691,6 +691,42 @@ export async function buildSyncManifest(
     : {version: 1, threads, blobs, recordCounts};
 }
 
+/** Transforms every encrypted secret value in `mod-secrets.json` (`{[modId]: {[key]: value}}`). */
+export function transformModSecretsJson(
+  text: string,
+  fn: (value: string) => string,
+): string {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return text;
+    }
+
+    const next: Record<string, Record<string, string>> = {};
+
+    for (const [modId, entries] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+        continue;
+      }
+
+      const mapped: Record<string, string> = {};
+
+      for (const [k, v] of Object.entries(entries as Record<string, unknown>)) {
+        if (typeof v === 'string') mapped[k] = fn(v);
+      }
+
+      next[modId] = mapped;
+    }
+
+    return JSON.stringify(next, null, 2);
+  } catch {
+    return text;
+  }
+}
+
 /** Exports workspace collections, documents, and logs without thread histories or blobs. */
 export async function exportSyncMeta(
   source: Storage,
@@ -718,7 +754,11 @@ export async function exportSyncMeta(
     documents[name] =
       name === 'auth.json' && decrypt
         ? transformAuthJson(text, v => unwrapPlain(decrypt.decrypt(v) ?? v))
-        : text;
+        : name === 'mod-secrets.json' && decrypt
+          ? transformModSecretsJson(text, v =>
+              unwrapPlain(decrypt.decrypt(v) ?? v),
+            )
+          : text;
   }
 
   const logStreams = new Set<string>();
@@ -833,7 +873,11 @@ export async function importSyncMeta(
     const text =
       name === 'auth.json' && encrypt
         ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
-        : rawText;
+        : name === 'mod-secrets.json' && encrypt
+          ? transformModSecretsJson(rawText, v =>
+              encrypt.encrypt(unwrapPlain(v)),
+            )
+          : rawText;
 
     if (mode === 'merge') {
       const existing = await target.documents.read(name);

@@ -11,6 +11,7 @@ import {
 import type {ComponentProps, ReactNode} from 'react';
 
 import {BrainIcon, SettingsIcon} from '@/components/icons';
+import {modIcon} from '@/features/mods';
 import {
   PROJECT_TABS,
   ProjectGlyph,
@@ -40,6 +41,7 @@ export function Titlebar({
   bots,
   memory,
   scratchpad,
+  modPage,
   hub,
   bot,
   onBotsOverview,
@@ -94,6 +96,8 @@ export function Titlebar({
   memory?: string | null;
   /** The Scratchpad page is open, at this pad; the breadcrumb names it. */
   scratchpad?: string | null;
+  /** A mod-contributed rail page is open; the breadcrumb names it. */
+  modPage?: {title: string; icon?: string} | null;
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
@@ -149,6 +153,17 @@ export function Titlebar({
           </span>
           <BreadcrumbSeparator />
           <BreadcrumbCurrent>{scratchpad}</BreadcrumbCurrent>
+        </Breadcrumb>
+      ) : modPage ? (
+        <Breadcrumb>
+          <span className={BREADCRUMB_ITEM}>
+            {(() => {
+              const Icon = modIcon(modPage.icon);
+
+              return <Icon size={14} />;
+            })()}
+            <BreadcrumbCurrent>{modPage.title}</BreadcrumbCurrent>
+          </span>
         </Breadcrumb>
       ) : hub ? (
         <Breadcrumb>

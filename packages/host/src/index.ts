@@ -6,6 +6,14 @@ export {
   type HostOptions,
 } from './create-host.ts';
 export {
+  defineHostMod,
+  type BotModEvent,
+  type BotPromptAddition,
+  type HostModContext,
+  type HostModDefinition,
+  type ModBotInfo,
+} from './mods/types.ts';
+export {
   bootHost,
   HOST_FLAG_DEFAULTS,
   type HostAccount,
@@ -162,6 +170,7 @@ export {
   type SyncThreadBatch,
   type SyncThreadBatchResult,
   transformAuthJson,
+  transformModSecretsJson,
   writeSyncBlob,
 } from './data/sync.ts';
 export {fileStorage} from './data/file-storage.ts';

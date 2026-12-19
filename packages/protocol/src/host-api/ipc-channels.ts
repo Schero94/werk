@@ -313,6 +313,23 @@ export const invokeChannels = {
   voiceRealtimeConnect: 'voice:realtime-connect',
   voiceMicStatus: 'voice:mic-status',
   voiceRequestMicPermission: 'voice:request-mic-permission',
+  modsList: 'mods:list',
+  modsRefresh: 'mods:refresh',
+  modsSetEnabled: 'mods:set-enabled',
+  modsApprove: 'mods:approve',
+  modsSetGroup: 'mods:set-group',
+  modsSetSecrets: 'mods:set-secrets',
+  modsRemove: 'mods:remove',
+  modsSetPaused: 'mods:set-paused',
+  modsCreateGroup: 'mods:create-group',
+  modsRenameGroup: 'mods:rename-group',
+  modsDeleteGroup: 'mods:delete-group',
+  modsSetGroupEnabled: 'mods:set-group-enabled',
+  modsOpenFolder: 'mods:open-folder',
+  modsRpc: 'mods:rpc',
+  modsUiList: 'mods:ui-list',
+  modsUiRender: 'mods:ui-render',
+  modsUiAction: 'mods:ui-action',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -357,6 +374,9 @@ export const pushChannels = {
   accountChanged: 'account:changed',
   scriptsChanged: 'scripts:changed',
   todosChanged: 'todos:changed',
+  modsChanged: 'mods:changed',
+  modsUiChanged: 'mods:ui-changed',
+  modEvent: 'mods:event',
   threadImportRequested: 'thread:import-requested',
   voiceToggle: 'voice:toggle',
 } as const;

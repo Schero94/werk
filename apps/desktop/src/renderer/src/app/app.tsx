@@ -128,6 +128,12 @@ import {
   MentionDirectoryContext,
   useMentionApps,
 } from '@/features/mentions';
+import {
+  ModRightSidebar,
+  ModUiContext,
+  useMods,
+  useModUi,
+} from '@/features/mods';
 import {Onboarding} from '@/features/onboarding';
 import {
   CHAT,
@@ -247,6 +253,7 @@ import {
   BOT_PANEL_TABS,
   type BotPanelTab,
   fitPanelHeight,
+  modPanelTabId,
   PANEL_DOCKS,
   PANEL_TABS,
   type PanelDock,
@@ -379,12 +386,19 @@ export function App() {
 
   const boardOn = useFeatureFlag('board');
   const voiceControlOn = useFeatureFlag('voiceControl');
+  const modsOn = useFeatureFlag('mods');
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
     useSettingsTabs(),
     'flags',
   );
+
+  const showingMods =
+    modsOn && rail?.page === 'settings' && settingsTab === 'mods';
+
+  const mods = useMods(showingMods);
+  const modUi = useModUi(modsOn);
 
   // The provider page open under Models, by credential id.
   const [settingsProvider, setSettingsProvider] = useStoredState<string | null>(
@@ -457,7 +471,10 @@ export function App() {
   const [panelTab, setPanelTab] = useStoredState<PanelTab>(
     'rokura.panel.tab',
     'changes',
-    oneOf(PANEL_TABS),
+    (v): v is PanelTab =>
+      typeof v === 'string' &&
+      ((PANEL_TABS as readonly string[]).includes(v) ||
+        /^mod:[^:]+:[^:]+$/.test(v)),
   );
 
   const panelWidth = usePanelWidth();
@@ -927,6 +944,7 @@ export function App() {
     workspaceHasGit,
     scheduleThread !== undefined,
     issueThread !== null,
+    modUi.snapshot.panels,
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -1834,6 +1852,22 @@ export function App() {
     [openInBrowserTab],
   );
 
+  const activeModCover = front?.kind === 'mod' ? front : null;
+  const activeModRailPage = activeModCover
+    ? (modUi.snapshot.railPages.find(
+        p => p.modId === activeModCover.modId && p.id === activeModCover.pageId,
+      ) ?? null)
+    : null;
+
+  const showingModPage = activeModRailPage !== null;
+
+  // Pop a mod rail cover if the mods flag was turned off or the mod was disabled, paused, or removed while viewing its page.
+  useEffect(() => {
+    if ((!modsOn || modUi.loaded) && activeModCover && !activeModRailPage) {
+      dispatch({type: 'uncover', kind: 'mod'});
+    }
+  }, [modsOn, modUi.loaded, activeModCover, activeModRailPage, dispatch]);
+
   const revealForExplorer =
     tabs.reveal?.key === explorerKey ? tabs.reveal : null;
 
@@ -1902,6 +1936,16 @@ export function App() {
       workspace?.activeThreadId === scheduleThread.id,
     ),
     issueThread,
+    modPanels: modUi.snapshot.panels,
+    modContext: {
+      threadId: threadId ?? undefined,
+      projectId: currentProject?.id,
+      workspacePath:
+        currentProject?.sources[0]?.kind === 'folder'
+          ? currentProject.sources[0].path
+          : undefined,
+      branch: checkoutGit?.git ? (checkoutGit.branch ?? undefined) : undefined,
+    },
   });
 
   const voice = useVoiceControl(voiceControlOn);
@@ -2025,6 +2069,7 @@ export function App() {
     if (showingBots) return 'bots';
     if (showingMemory) return 'memory';
     if (showingScratchpad) return 'scratchpad';
+    if (showingModPage) return 'mod';
     if (showSettings) return 'settings';
     if (editingProject !== undefined) return 'project';
     if (showingUsage) return 'usage';
@@ -2105,10 +2150,27 @@ export function App() {
 
   const todoPanelAllowed = showingTodos && Boolean(selectedTodo);
 
+  const selectedMod =
+    showingMods && mods.selectedId
+      ? (mods.view?.mods.find(m => m.id === mods.selectedId) ?? null)
+      : null;
+
+  const modPanelAllowed = showingMods && Boolean(selectedMod);
+
+  function askLoopAboutMod(prompt: string) {
+    const targetProjectId = project?.id ?? listedWorkspace.projects[0]?.id;
+    if (!targetProjectId) return;
+    dispatch({type: 'uncover', kind: 'rail'});
+    void host.newThread(targetProjectId).then(() => {
+      void host.sendMessage({text: prompt, attachments: []});
+    });
+  }
+
   const rightOpen =
     (panelOpen && panelAllowed) ||
     (requestsOpen && requestsAllowed) ||
-    (todos.inspectorOpen && todoPanelAllowed);
+    (todos.inspectorOpen && todoPanelAllowed) ||
+    (mods.inspectorOpen && modPanelAllowed);
 
   // A thread a bot started works in the bot's place, whose own folder is named by the bot's id on disk: it reads as the
   // bot's name instead. Folders the bot was given to work in keep theirs.
@@ -2148,22 +2210,38 @@ export function App() {
           ? undefined
           : openBotOf;
 
+  const openModRail = (modId: string, pageId: string) => {
+    dispatch({type: 'cover', cover: {kind: 'mod', modId, pageId}});
+  };
+
+  const openModPanel = (modId: string, panelId: string) => {
+    toThread();
+    setPanelTab(modPanelTabId(modId, panelId));
+    setPanelOpen(true);
+  };
+
   // What the rail marks: the page in front, else what the workspace column lists.
-  const railView: RailView = rail
+  const railView: RailView = activeModRailPage
     ? {
-        kind:
-          (rail.page === 'todos' && !todosOn) ||
-          (rail.page === 'bots' && !showBotsInRail)
-            ? 'settings'
-            : rail.page,
+        kind: 'mod',
+        modId: activeModRailPage.modId,
+        pageId: activeModRailPage.id,
       }
-    : showingUsage || editingProject !== undefined
-      ? {kind: 'none'}
-      : showBotsInRail && column.bots
-        ? {kind: 'bots'}
-        : column.section.kind === 'home'
-          ? {kind: 'home'}
-          : {kind: 'project', projectId: column.section.projectId};
+    : rail
+      ? {
+          kind:
+            (rail.page === 'todos' && !todosOn) ||
+            (rail.page === 'bots' && !showBotsInRail)
+              ? 'settings'
+              : rail.page,
+        }
+      : showingUsage || editingProject !== undefined
+        ? {kind: 'none'}
+        : showBotsInRail && column.bots
+          ? {kind: 'bots'}
+          : column.section.kind === 'home'
+            ? {kind: 'home'}
+            : {kind: 'project', projectId: column.section.projectId};
 
   const openHub = (next: HubView) => {
     dispatch({type: 'cover', cover: {kind: 'hub', hub: next}});
@@ -2173,15 +2251,23 @@ export function App() {
   const openFromPage = (id: string) => {
     // Opening another thread leaves the page on its own. Leaving it first would add the old thread to history between
     // the page and the thread, so Back would land there instead of on the page.
-    if (id === session?.threadId) dispatch({type: 'uncover', kind: 'hub'});
+    if (id === session?.threadId) {
+      dispatch({type: 'uncover', kind: 'hub'});
+      dispatch({type: 'uncover', kind: 'mod'});
+    }
+
     void host.openThread(id);
   };
 
   // Opens a bot's conversation in the main pane while keeping the unified sidebar in place.
   const openBot = (bot: Bot) => {
     rememberBot(bot.id);
-    if (bot.threadId === session?.threadId)
+
+    if (bot.threadId === session?.threadId) {
       dispatch({type: 'uncover', kind: 'hub'});
+      dispatch({type: 'uncover', kind: 'mod'});
+    }
+
     void host.openThread(bot.threadId);
   };
 
@@ -3371,6 +3457,24 @@ export function App() {
       openBots,
       toggleTerminal:
         project && shells ? () => keys.current.toggleTerminal() : undefined,
+      modCommands: modUi.snapshot.commands,
+      modPanels: modUi.snapshot.panels.filter(p =>
+        shownPanelTabs.includes(`mod:${p.modId}:${p.id}`),
+      ),
+      modRailPages: modUi.snapshot.railPages,
+      modContext: {
+        threadId: session.threadId ?? undefined,
+        projectId: project?.id,
+        workspacePath:
+          project?.sources[0]?.kind === 'folder'
+            ? project.sources[0].path
+            : undefined,
+        branch: checkoutGit?.git
+          ? (checkoutGit.branch ?? undefined)
+          : undefined,
+      },
+      openModPanel,
+      openModRail,
       cycleTab:
         showingStrip && everyStop.length > 1
           ? step => keys.current.cycleTab(step)
@@ -3985,6 +4089,28 @@ export function App() {
                   onSettingsProvider={setSettingsProvider}
                   todos={todos}
                   todoProjects={listedWorkspace.projects}
+                  mods={mods}
+                  onAskLoopMod={askLoopAboutMod}
+                  modPage={
+                    activeModRailPage
+                      ? {
+                          modId: activeModRailPage.modId,
+                          pageId: activeModRailPage.id,
+                          title: activeModRailPage.title,
+                        }
+                      : null
+                  }
+                  modContext={{
+                    threadId: session.threadId ?? undefined,
+                    projectId: project?.id,
+                    workspacePath:
+                      project?.sources[0]?.kind === 'folder'
+                        ? project.sources[0].path
+                        : undefined,
+                    branch: checkoutGit?.git
+                      ? (checkoutGit.branch ?? undefined)
+                      : undefined,
+                  }}
                   scratchpad={scratchpad}
                   memory={memory}
                   memoryView={memoryView}
@@ -4346,7 +4472,9 @@ export function App() {
                         ? () => setRequestsOpen(open => !open)
                         : todoPanelAllowed
                           ? () => todos.setInspectorOpen(open => !open)
-                          : undefined
+                          : modPanelAllowed
+                            ? () => mods.setInspectorOpen(open => !open)
+                            : undefined
                   }
                 >
                   <Titlebar
@@ -4369,6 +4497,14 @@ export function App() {
                     memory={showingMemory ? memoryLabel : null}
                     scratchpad={
                       showingScratchpad ? scratchpad.selectedPad.title : null
+                    }
+                    modPage={
+                      activeModRailPage
+                        ? {
+                            title: activeModRailPage.title,
+                            icon: activeModRailPage.icon,
+                          }
+                        : null
                     }
                     hub={
                       hubPage &&
@@ -4502,6 +4638,7 @@ export function App() {
                     onScratchpad={openScratchpad}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
+                    onOpenModRail={openModRail}
                   />
                   {/* Stays mounted so state like scroll position is kept; hidden snaps immediately without animating width,
           avoiding per-frame layout reflows across the main pane and its ResizeObservers. */}
@@ -4576,6 +4713,7 @@ export function App() {
                         dispatch({type: 'uncover', kind: 'usage'});
                         dispatch({type: 'uncover', kind: 'project'});
                         dispatch({type: 'uncover', kind: 'hub'});
+                        dispatch({type: 'uncover', kind: 'mod'});
                       }}
                       onOpenConflicts={openConflicts}
                       onOpenTerminal={target => void openArtifactsAt(target)}
@@ -4728,11 +4866,44 @@ export function App() {
                             }}
                             onOpenThread={id => {
                               dispatch({type: 'uncover', kind: 'rail'});
+                              dispatch({type: 'uncover', kind: 'mod'});
                               void host.openThread(id);
                             }}
                           />
                         </PanelAside>
                       )}
+                    {mods.inspectorOpen && modPanelAllowed && selectedMod && (
+                      <PanelAside
+                        dock={panelDock}
+                        size={{
+                          ...panelSize,
+                          width: Math.max(panelSize.width, 340),
+                        }}
+                      >
+                        <ModRightSidebar
+                          mod={selectedMod}
+                          groups={mods.view?.groups ?? []}
+                          paused={mods.view?.paused ?? false}
+                          onToggle={enabled =>
+                            mods.setEnabled(selectedMod.id, enabled)
+                          }
+                          onApprove={() => mods.approve(selectedMod.id, true)}
+                          onChangeGroup={groupId =>
+                            mods.setGroup(selectedMod.id, groupId)
+                          }
+                          onSaveSecrets={secrets =>
+                            mods.setSecrets(selectedMod.id, secrets)
+                          }
+                          onOpenFolder={() => mods.openFolder(selectedMod.id)}
+                          onRemove={async () => {
+                            await mods.remove(selectedMod.id);
+                            mods.selectMod(null, false);
+                          }}
+                          onAskLoop={askLoopAboutMod}
+                          onClose={() => mods.setInspectorOpen(false)}
+                        />
+                      </PanelAside>
+                    )}
                     {panelOpen && panelAllowed && (
                       <RightPanel
                         tab={activePanelTab}
@@ -4830,5 +5001,9 @@ export function App() {
     </ArtifactsContext.Provider>
   );
 
-  return <Navigation params={navigation}>{shell}</Navigation>;
+  return (
+    <ModUiContext.Provider value={modUi}>
+      <Navigation params={navigation}>{shell}</Navigation>
+    </ModUiContext.Provider>
+  );
 }

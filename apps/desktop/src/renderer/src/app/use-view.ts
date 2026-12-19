@@ -27,7 +27,8 @@ export type Cover =
   | {
       kind: 'rail';
       page: 'settings' | 'memory' | 'scratchpad' | 'todos' | 'bots';
-    };
+    }
+  | {kind: 'mod'; modId: string; pageId: string};
 
 /**
  * Where the user is: the thread's page, the pages covering it (bottom to top, at most one of each kind, in the order
@@ -52,6 +53,7 @@ const RANK: Record<Cover['kind'], number> = {
   usage: 1,
   project: 2,
   rail: 3,
+  mod: 3,
 };
 
 const CONVERSATION: ThreadPage = {kind: 'conversation'};
@@ -272,6 +274,8 @@ function isCover(v: unknown): v is Cover {
         v.page === 'todos' ||
         v.page === 'bots'
       );
+    case 'mod':
+      return typeof v.modId === 'string' && typeof v.pageId === 'string';
     default:
       return false;
   }
