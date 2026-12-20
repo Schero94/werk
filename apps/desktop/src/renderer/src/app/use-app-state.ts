@@ -988,6 +988,7 @@ export function useAppState(callbacks: Callbacks) {
       attachments: PendingAttachment[],
       intent?: MessageIntent,
       mode?: MessageWhileRunning,
+      threadId?: string | null,
     ): Promise<boolean> => {
       try {
         await host.queueMessage({
@@ -995,6 +996,7 @@ export function useAppState(callbacks: Callbacks) {
           attachments: await toAttachmentInputs(attachments),
           ...(intent ? {intent} : {}),
           ...(mode ? {mode} : {}),
+          ...(threadId ? {threadId} : {}),
         });
 
         return true;

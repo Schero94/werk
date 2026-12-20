@@ -13,6 +13,8 @@ export interface RealtimeClientCallbacks {
   onLevel: (level: number) => void;
   onTranscript: (text: string, final: boolean) => void;
   onAssistantText: (text: string) => void;
+  onSpeechStart?: () => void;
+  onTurnEnd?: () => void;
   onToolStart?: (name: string, args: Record<string, unknown>) => void;
   onToolCall: (
     name: string,
@@ -282,7 +284,12 @@ export class OpenAIRealtimeClient {
   setSpokenReplies(enabled: boolean, snapshot: VoiceAppSnapshot): void {
     this.spokenReplies = enabled;
     if (this.audioEl) this.audioEl.muted = !enabled;
-    if (!enabled) this.send({type: 'output_audio_buffer.clear'});
+
+    if (!enabled) {
+      this.send({type: 'output_audio_buffer.clear'});
+      this.cb.onStatus(this.responseInFlight ? 'thinking' : 'listening');
+    }
+
     this.sendSessionUpdate(snapshot, true);
   }
 
@@ -395,6 +402,8 @@ export class OpenAIRealtimeClient {
   private handleEvent(ev: RealtimeServerEvent): void {
     switch (ev.type) {
       case 'input_audio_buffer.speech_started':
+        this.cb.onSpeechStart?.();
+
         // Instant barge-in: cut off any in-flight spoken/text reply when the user starts speaking.
         if (this.responseInFlight) {
           this.send({type: 'response.cancel'});
@@ -480,6 +489,7 @@ export class OpenAIRealtimeClient {
               this.sendSessionUpdate(next, false);
             }
 
+            this.cb.onTurnEnd?.();
             this.cb.onStatus('listening');
           }
         }
@@ -491,6 +501,7 @@ export class OpenAIRealtimeClient {
 
         // Ignore benign "buffer too small" on accidental short PTT taps.
         if (msg && /buffer.*small|empty/i.test(msg)) {
+          this.cb.onTurnEnd?.();
           this.cb.onStatus('listening');
           break;
         }
@@ -510,6 +521,8 @@ export class OpenAIRealtimeClient {
     rawArguments: string,
   ): Promise<void> {
     this.pendingToolOutputs++;
+    this.currentAssistantText = '';
+    this.cb.onAssistantText('');
     this.cb.onStatus('thinking');
 
     let parsedArgs: Record<string, unknown> = {};

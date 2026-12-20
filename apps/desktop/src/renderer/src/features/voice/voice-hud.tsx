@@ -193,8 +193,9 @@ export function VoiceHud({
         ? 'Microphone access required'
         : 'Voice control error';
 
+    const article = /^[aeiou]|^xai\b/i.test(providerLabel) ? 'an' : 'a';
     const errorDetail = missingKey
-      ? `Add a ${providerLabel} API key under Settings → Models to use voice control.`
+      ? `Add ${article} ${providerLabel} API key under Settings → Models to use voice control.`
       : (voice.error ?? 'Could not connect to voice control.');
 
     const errorActions: NoticeAction[] = [];

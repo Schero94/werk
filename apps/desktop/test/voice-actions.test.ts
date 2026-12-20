@@ -2,11 +2,21 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  getActiveEditorSelection,
+  setActiveEditorSelection,
+  subscribeActiveEditorSelection,
+} from '../src/renderer/src/features/voice/active-selection.ts';
+import {
   executeVoiceTool,
   findBestByName,
   resolveSettingsTab,
 } from '../src/renderer/src/features/voice/voice-actions.ts';
-import {describeVoiceToolCall} from '../src/renderer/src/features/voice/voice-tools.ts';
+import {
+  buildVoiceContextUpdate,
+  buildVoiceInstructions,
+  describeVoiceToolCall,
+  getVoiceActiveContextKey,
+} from '../src/renderer/src/features/voice/voice-tools.ts';
 import type {
   VoiceAppBridge,
   VoiceAppSnapshot,
@@ -136,8 +146,8 @@ function makeBridge(snapshot: VoiceAppSnapshot) {
     sendMessage: opts => {
       calls.push({fn: 'sendMessage', args: opts});
     },
-    stopTurn: () => {
-      calls.push({fn: 'stopTurn', args: null});
+    stopTurn: threadId => {
+      calls.push({fn: 'stopTurn', args: threadId ?? null});
     },
     readThread: limit => {
       calls.push({fn: 'readThread', args: limit});
@@ -605,4 +615,479 @@ test('describeVoiceToolCall returns friendly in-flight status messages', () => {
     describeVoiceToolCall('read_thread', {}),
     'Reading this thread...',
   );
+});
+
+test('buildVoiceInstructions and buildVoiceContextUpdate surface active view, tab, thread, and bot', () => {
+  const snap = makeSnapshot({
+    activeView: 'conversation',
+    activeViewDetail: 'bot: Research Bot',
+    activeBot: {id: 'b1', name: 'Research Bot'},
+    activeTab: {
+      id: 'tab-1',
+      title: 'voice-hud.tsx',
+      kind: 'file',
+      active: true,
+      detail: 'apps/desktop/src/renderer/src/features/voice/voice-hud.tsx',
+      unsaved: true,
+    },
+    openTabs: [
+      {
+        id: 'tab-1',
+        title: 'voice-hud.tsx',
+        kind: 'file',
+        active: true,
+        detail: 'apps/desktop/src/renderer/src/features/voice/voice-hud.tsx',
+        unsaved: true,
+      },
+      {
+        id: 'tab-2',
+        title: 'Terminal',
+        kind: 'terminal',
+        active: false,
+        detail: '~/Projects/rokura',
+      },
+    ],
+  });
+
+  const instructions = buildVoiceInstructions(snap, false);
+  assert.ok(
+    instructions.includes('Active view/page: conversation (bot: Research Bot)'),
+  );
+
+  assert.ok(
+    instructions.includes(
+      'Active tab: "voice-hud.tsx" (file, apps/desktop/src/renderer/src/features/voice/voice-hud.tsx, unsaved)',
+    ),
+  );
+
+  assert.ok(
+    instructions.includes(
+      'Active thread: Voice memo (t1, running: false) [bot: Research Bot]',
+    ),
+  );
+
+  const update = buildVoiceContextUpdate(snap);
+  assert.ok(update.includes('view=conversation (bot: Research Bot)'));
+  assert.ok(update.includes('tab="voice-hud.tsx"'));
+  assert.ok(update.includes('bot "Research Bot"'));
+});
+
+test('getVoiceActiveContextKey changes on focus shifts and ignores background list churn', () => {
+  const base = makeSnapshot({
+    activeTab: {id: 'tab-2', title: 'Terminal', kind: 'terminal', active: true},
+  });
+
+  const sameFocusDifferentThreads = makeSnapshot({
+    activeTab: {id: 'tab-2', title: 'Terminal', kind: 'terminal', active: true},
+    threads: base.threads.slice(0, 1),
+  });
+
+  assert.equal(
+    getVoiceActiveContextKey(base),
+    getVoiceActiveContextKey(sameFocusDifferentThreads),
+  );
+
+  const differentTab = makeSnapshot({
+    activeTab: {
+      id: 'tab-1',
+      title: 'voice-hud.tsx',
+      kind: 'file',
+      active: true,
+      detail: 'apps/desktop/src/renderer/src/features/voice/voice-hud.tsx',
+    },
+  });
+
+  assert.notEqual(
+    getVoiceActiveContextKey(base),
+    getVoiceActiveContextKey(differentTab),
+  );
+
+  const differentView = makeSnapshot({
+    activeView: 'settings:models',
+    activeTab: null,
+  });
+
+  assert.notEqual(
+    getVoiceActiveContextKey(base),
+    getVoiceActiveContextKey(differentView),
+  );
+});
+
+test('get_app_state and send_message include active context and guard archived threads', async () => {
+  const snap = makeSnapshot({
+    activeView: 'changes',
+    activeViewDetail: '2 files',
+    activeTab: {
+      id: 'page:changes',
+      title: 'Code Review',
+      kind: 'page',
+      active: true,
+    },
+    capabilities: {
+      canNewWorktree: true,
+      canManageWorktrees: true,
+      canOpenChanges: true,
+      canOpenTodos: true,
+      canOpenTerminal: true,
+      canExport: true,
+      canFork: true,
+      hasActiveThread: true,
+      isArchived: true,
+    },
+  });
+
+  const {bridge} = makeBridge(snap);
+  const stateRes = await executeVoiceTool('get_app_state', {}, bridge);
+  assert.equal(stateRes.ok, true);
+  assert.equal(stateRes.data?.activeView, 'changes');
+  assert.equal(stateRes.data?.activeViewDetail, '2 files');
+  assert.deepEqual(stateRes.data?.activeTab, {
+    id: 'page:changes',
+    title: 'Code Review',
+    kind: 'page',
+    detail: undefined,
+    unsaved: undefined,
+  });
+
+  const archivedSend = await executeVoiceTool(
+    'send_message',
+    {text: 'Please fix this'},
+    bridge,
+  );
+
+  assert.equal(archivedSend.ok, false);
+  assert.match(archivedSend.summary, /archived/i);
+});
+
+test('buildVoiceInstructions defaults to silent HUD mode without spoken preambles and keeps spoken mode snappy', () => {
+  const snap = makeSnapshot();
+  const silent = buildVoiceInstructions(snap);
+  assert.match(silent, /Spoken replies are OFF \(silent HUD mode\)/);
+  assert.match(
+    silent,
+    /do not speak aloud or emit conversational\/spoken-style preambles/i,
+  );
+
+  const spoken = buildVoiceInstructions(snap, true);
+  assert.match(
+    spoken,
+    /Spoken replies are ON: speak briskly and keep replies snappy/,
+  );
+});
+
+test('split panes, editor selection, and composer tray surface in instructions, updates, and focus key', () => {
+  const base = makeSnapshot({
+    activeTab: {id: 'chat', title: 'Chat', kind: 'chat', active: true},
+  });
+
+  const rich = makeSnapshot({
+    activeTab: {id: 'chat', title: 'Chat', kind: 'chat', active: true},
+    visibleTabs: [
+      {id: 'chat', title: 'Chat', kind: 'chat', active: true},
+      {
+        id: 'tab-1',
+        title: 'app.tsx',
+        kind: 'file',
+        active: false,
+        detail: 'apps/desktop/src/renderer/src/app/app.tsx',
+      },
+    ],
+    activeSelection: {
+      path: 'apps/desktop/src/renderer/src/app/app.tsx',
+      startLine: 40,
+      endLine: 52,
+      preview: 'const visibleTabs = ...',
+      diff: true,
+    },
+    composerState: {
+      hasDraft: true,
+      draftPreview: 'Please simplify this',
+      attachmentCount: 1,
+      pendingCommentsCount: 2,
+    },
+  });
+
+  assert.notEqual(
+    getVoiceActiveContextKey(base),
+    getVoiceActiveContextKey(rich),
+  );
+
+  const instructions = buildVoiceInstructions(rich);
+  assert.ok(instructions.includes('Split view panes:'));
+  assert.ok(instructions.includes('app.tsx'));
+  assert.ok(
+    instructions.includes(
+      'Active selection: apps/desktop/src/renderer/src/app/app.tsx lines 40-52 (diff)',
+    ),
+  );
+  assert.ok(instructions.includes('2 pending review comment(s)/quote(s)'));
+  assert.ok(instructions.includes('unsent draft ("Please simplify this")'));
+
+  const update = buildVoiceContextUpdate(rich);
+  assert.ok(update.includes('visiblePanes=Chat[chat,focused] + app.tsx[file]'));
+  assert.ok(
+    update.includes(
+      'selection=apps/desktop/src/renderer/src/app/app.tsx:40-52',
+    ),
+  );
+  assert.ok(
+    update.includes('composer=draft, 1 attachments, 2 pending comments'),
+  );
+});
+
+test('read_active_tab, background read_thread, composer flags on send_message, and nav/pane control_ui', async () => {
+  const snap = makeSnapshot();
+  const {bridge, calls} = makeBridge(snap);
+  let readTabArg: {tab?: string} | undefined;
+  let readThreadArg: number | {limit?: number; threadId?: string} | undefined;
+
+  bridge.readActiveTab = opts => {
+    readTabArg = opts;
+
+    return {
+      ok: true,
+      summary: 'Read app.tsx',
+      data: {
+        kind: 'file',
+        path: 'src/app.tsx',
+        excerpt: 'export function App() {}',
+      },
+    };
+  };
+
+  bridge.readThread = opts => {
+    readThreadArg = opts;
+
+    return {
+      threadId: 't2',
+      title: 'Fix login redirect',
+      running: false,
+      status: 'waiting',
+      messages: [{role: 'assistant', text: 'Waiting on approval.'}],
+      pendingApproval: null,
+      changesCount: 1,
+    };
+  };
+
+  const tabRes = await executeVoiceTool(
+    'read_active_tab',
+    {tab: 'app.tsx'},
+    bridge,
+  );
+  assert.equal(tabRes.ok, true);
+  assert.deepEqual(readTabArg, {tab: 'app.tsx'});
+  assert.equal(
+    describeVoiceToolCall('read_active_tab', {tab: 'app.tsx'}),
+    'Reading app.tsx...',
+  );
+
+  const bgRead = await executeVoiceTool(
+    'read_thread',
+    {query: 'auth middleware', limit: 4},
+    bridge,
+  );
+
+  assert.equal(bgRead.ok, true);
+  assert.deepEqual(readThreadArg, {limit: 4, threadId: 't2'});
+  assert.equal(
+    describeVoiceToolCall('read_thread', {query: 'auth middleware'}),
+    'Reading "auth middleware"...',
+  );
+
+  const missingBg = await executeVoiceTool(
+    'read_thread',
+    {query: 'nonexistent xyz thread'},
+    bridge,
+  );
+
+  assert.equal(missingBg.ok, false);
+
+  const sendRes = await executeVoiceTool(
+    'send_message',
+    {
+      text: 'Apply these',
+      include_pending_comments: true,
+      include_draft: true,
+    },
+    bridge,
+  );
+
+  assert.equal(sendRes.ok, true);
+  const sendCall = calls.find(c => c.fn === 'sendMessage');
+  assert.deepEqual(sendCall?.args, {
+    text: 'Apply these',
+    threadId: undefined,
+    mode: undefined,
+    includePendingComments: true,
+    includeDraft: true,
+  });
+
+  const paneRes = await executeVoiceTool(
+    'control_ui',
+    {action: 'focus_other_pane'},
+    bridge,
+  );
+  assert.equal(paneRes.ok, true);
+  assert.equal(paneRes.summary, 'Focused other pane');
+
+  const backRes = await executeVoiceTool(
+    'control_ui',
+    {action: 'go_back'},
+    bridge,
+  );
+  assert.equal(backRes.ok, true);
+  assert.equal(backRes.summary, 'Went back');
+
+  const fwdRes = await executeVoiceTool(
+    'control_ui',
+    {action: 'go_forward'},
+    bridge,
+  );
+  assert.equal(fwdRes.ok, true);
+  assert.equal(fwdRes.summary, 'Went forward');
+});
+
+test('active editor selection store updates, clips, deduplicates, and notifies subscribers', () => {
+  let notifications = 0;
+  const off = subscribeActiveEditorSelection(() => {
+    notifications++;
+  });
+
+  setActiveEditorSelection(null);
+  const startNotifications = notifications;
+
+  setActiveEditorSelection({
+    path: 'src/index.ts',
+    startLine: 10,
+    endLine: 15,
+    text: 'const x = 1;',
+  });
+
+  assert.equal(notifications, startNotifications + 1);
+  assert.equal(getActiveEditorSelection()?.path, 'src/index.ts');
+  assert.equal(getActiveEditorSelection()?.startLine, 10);
+
+  // Deduplicate identical selection
+  setActiveEditorSelection({
+    path: 'src/index.ts',
+    startLine: 10,
+    endLine: 15,
+    text: 'const x = 1;',
+  });
+
+  assert.equal(notifications, startNotifications + 1);
+
+  setActiveEditorSelection(null);
+  assert.equal(getActiveEditorSelection(), null);
+  assert.equal(notifications, startNotifications + 2);
+  off();
+});
+
+test('utterance turn anchor routes implicit voice actions to the thread/project where speech started', async () => {
+  const startedOnA = makeSnapshot({
+    activeProjectId: 'p1',
+    activeProjectName: 'rokura',
+    activeThreadId: 't1',
+    activeThreadTitle: 'Voice memo',
+    activeThreadRunning: true,
+    pendingApproval: {
+      id: 'req-a',
+      kind: 'tool',
+      summary: 'Run tests',
+    },
+  });
+
+  const movedToB = makeSnapshot({
+    activeProjectId: 'p2',
+    activeProjectName: 'n8n-cloud',
+    activeThreadId: 't2',
+    activeThreadTitle: 'Fix auth middleware',
+    activeThreadRunning: false,
+    pendingApproval: null,
+  });
+
+  const {bridge, calls} = makeBridge(movedToB);
+  bridge.getTurnSnapshot = () => startedOnA;
+
+  // send_message without explicit thread goes to t1 (where user started speaking)
+  const sendRes = await executeVoiceTool(
+    'send_message',
+    {text: 'Ship it'},
+    bridge,
+  );
+  assert.equal(sendRes.ok, true);
+  assert.match(sendRes.summary, /to Voice memo/);
+  assert.deepEqual(calls.find(c => c.fn === 'sendMessage')?.args, {
+    text: 'Ship it',
+    threadId: 't1',
+    mode: undefined,
+  });
+
+  // Explicit thread name still overrides the turn anchor
+  const explicitSend = await executeVoiceTool(
+    'send_message',
+    {text: 'Check auth', thread: 'Fix auth middleware'},
+    bridge,
+  );
+
+  assert.equal(explicitSend.ok, true);
+  assert.equal(
+    (calls.filter(c => c.fn === 'sendMessage')[1]?.args as {threadId?: string})
+      ?.threadId,
+    't2',
+  );
+
+  // stop_turn stops t1
+  const stopRes = await executeVoiceTool('stop_turn', {}, bridge);
+  assert.equal(stopRes.ok, true);
+  assert.equal(calls.find(c => c.fn === 'stopTurn')?.args, 't1');
+
+  // respond_to_approval targets t1's approval
+  const approveRes = await executeVoiceTool(
+    'respond_to_approval',
+    {approved: true},
+    bridge,
+  );
+
+  assert.equal(approveRes.ok, true);
+  assert.deepEqual(calls.find(c => c.fn === 'respondToApproval')?.args, {
+    requestId: 'req-a',
+    approved: true,
+    note: undefined,
+    remember: false,
+    threadId: 't1',
+  });
+
+  // manage_thread without explicit thread targets t1
+  const archiveRes = await executeVoiceTool(
+    'manage_thread',
+    {action: 'archive'},
+    bridge,
+  );
+
+  assert.equal(archiveRes.ok, true);
+  assert.deepEqual(calls.find(c => c.fn === 'manageThread')?.args, {
+    action: 'archive',
+    threadId: 't1',
+    title: undefined,
+  });
+
+  // read_thread without explicit thread targets t1
+  const readRes = await executeVoiceTool('read_thread', {}, bridge);
+  assert.equal(readRes.ok, true);
+  assert.deepEqual(calls.find(c => c.fn === 'readThread')?.args, {
+    limit: 6,
+    threadId: 't1',
+  });
+
+  // new_thread and new_worktree default to p1 (where user started speaking)
+  await executeVoiceTool('new_thread', {}, bridge);
+  assert.equal(
+    (calls.find(c => c.fn === 'newThread')?.args as {projectId?: string})
+      ?.projectId,
+    'p1',
+  );
+
+  await executeVoiceTool('new_worktree', {}, bridge);
+  assert.equal(calls.find(c => c.fn === 'newWorktree')?.args, 'p1');
 });

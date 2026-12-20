@@ -654,10 +654,16 @@ export function threadHandlers(
       return true;
     },
 
-    async queueMessage({text, attachments, intent, mode: requestedMode}) {
-      const threadId = store.activeThreadId;
+    async queueMessage({
+      text,
+      attachments,
+      intent,
+      mode: requestedMode,
+      threadId: targetThreadId,
+    }) {
+      const threadId = targetThreadId ?? store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
-      if (!threadId)
+      if (!threadId || !store.thread(threadId))
         throw new Error('There is no thread to queue the message in.');
       ctx.promptSuggestions.clear(threadId);
       const saved = saveAttachments(

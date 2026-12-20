@@ -213,6 +213,8 @@ export const QueueMessageInput = z
     intent: MessageIntent.optional(),
     /** Overrides `messageWhileRunning` (and the bot steer default) for this message. */
     mode: MessageWhileRunning.optional(),
+    /** Target thread to queue into; defaults to the active thread. */
+    threadId: Id.optional(),
   })
   .refine(
     m => m.text.trim() || m.attachments.length,

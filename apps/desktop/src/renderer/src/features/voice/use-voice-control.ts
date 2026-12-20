@@ -14,7 +14,7 @@ import {
   resolveVoiceName,
   type VoiceProviderId,
 } from './voice-models';
-import {describeVoiceToolCall} from './voice-tools';
+import {describeVoiceToolCall, getVoiceActiveContextKey} from './voice-tools';
 import type {
   VoiceActionLog,
   VoiceAppBridge,
@@ -29,6 +29,14 @@ import {
 } from './ws-realtime-clients';
 
 const MAX_ACTION_LOGS = 4;
+
+/** Tools that intentionally move the user's active thread/project focus within a turn. */
+const NAVIGATION_ANCHOR_RESET_TOOLS = new Set([
+  'switch_thread',
+  'switch_project',
+  'new_thread',
+  'open_bot',
+]);
 
 export interface VoiceControlState {
   active: boolean;
@@ -114,7 +122,10 @@ export function useVoiceControl(
   const prefsRef = useRef(prefs);
   const bridgeRef = useRef<VoiceAppBridge | null>(null);
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
+  const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
+  const turnActiveRef = useRef(false);
   const snapshotTimerRef = useRef<number | null>(null);
+  const lastContextKeyRef = useRef<string | null>(null);
   const modeRef = useRef(mode);
   const mutedRef = useRef(muted);
   const spokenRef = useRef(spokenReplies);
@@ -150,6 +161,9 @@ export function useVoiceControl(
       bridgeRef.current = bridge;
       snapshotRef.current = snapshot;
 
+      const contextKey = getVoiceActiveContextKey(snapshot);
+      const contextChanged = contextKey !== lastContextKeyRef.current;
+
       if (
         !clientRef.current ||
         statusRef.current === 'idle' ||
@@ -160,12 +174,32 @@ export function useVoiceControl(
 
       if (snapshotTimerRef.current !== null) {
         window.clearTimeout(snapshotTimerRef.current);
+        snapshotTimerRef.current = null;
+      }
+
+      // While a voice utterance/turn is in flight, keep the model anchored to the
+      // context where the user started speaking; flush live updates once the turn ends.
+      if (turnActiveRef.current) {
+        return;
+      }
+
+      // Push active-context changes (tab, page/view, thread, project, approval) immediately
+      // so the voice agent stays aligned when the user speaks right after switching focus.
+      if (contextChanged) {
+        lastContextKeyRef.current = contextKey;
+        clientRef.current.updateSnapshot(snapshot);
+
+        return;
       }
 
       snapshotTimerRef.current = window.setTimeout(() => {
         snapshotTimerRef.current = null;
 
-        if (snapshotRef.current) {
+        if (!turnActiveRef.current && snapshotRef.current) {
+          lastContextKeyRef.current = getVoiceActiveContextKey(
+            snapshotRef.current,
+          );
+
           clientRef.current?.updateSnapshot(snapshotRef.current);
         }
       }, 350);
@@ -182,6 +216,8 @@ export function useVoiceControl(
       snapshotTimerRef.current = null;
     }
 
+    turnActiveRef.current = false;
+    turnAnchorRef.current = null;
     const c = clientRef.current;
     clientRef.current = null;
     if (c) c.disconnect();
@@ -282,8 +318,24 @@ export function useVoiceControl(
       const callbacks: RealtimeClientCallbacks = {
         onStatus: next => {
           if (!isCurrent()) return;
+          const prev = statusRef.current;
           statusRef.current = next;
           setStatus(next);
+
+          // Flush any active-context changes that happened while the session was connecting.
+          if (
+            prev === 'connecting' &&
+            next === 'listening' &&
+            snapshotRef.current &&
+            clientRef.current === client
+          ) {
+            const latestKey = getVoiceActiveContextKey(snapshotRef.current);
+
+            if (latestKey !== lastContextKeyRef.current) {
+              lastContextKeyRef.current = latestKey;
+              client.updateSnapshot(snapshotRef.current);
+            }
+          }
         },
         onLevel: next => {
           if (!isCurrent()) return;
@@ -312,10 +364,35 @@ export function useVoiceControl(
           statusRef.current = 'error';
           setStatus('error');
         },
+        onSpeechStart: () => {
+          if (!isCurrent()) return;
+          turnActiveRef.current = true;
+
+          if (snapshotRef.current) {
+            turnAnchorRef.current = snapshotRef.current;
+          }
+        },
+        onTurnEnd: () => {
+          if (!isCurrent()) return;
+          turnActiveRef.current = false;
+          turnAnchorRef.current = null;
+
+          if (snapshotRef.current && clientRef.current === client) {
+            const latestKey = getVoiceActiveContextKey(snapshotRef.current);
+
+            if (latestKey !== lastContextKeyRef.current) {
+              lastContextKeyRef.current = latestKey;
+              client.updateSnapshot(snapshotRef.current);
+            }
+          }
+        },
         onClosed: () => {
           if (clientRef.current === client) {
             clientRef.current = null;
           }
+
+          turnActiveRef.current = false;
+          turnAnchorRef.current = null;
 
           if (!isCurrent()) return;
           setPttHeld(false);
@@ -343,6 +420,7 @@ export function useVoiceControl(
 
           const result = await executeVoiceTool(name, args, {
             ...activeBridge,
+            getTurnSnapshot: () => turnAnchorRef.current,
             endVoiceSession: () => {
               if (!isCurrent()) return;
 
@@ -355,6 +433,14 @@ export function useVoiceControl(
               }
             },
           });
+
+          if (
+            isCurrent() &&
+            result.ok &&
+            NAVIGATION_ANCHOR_RESET_TOOLS.has(name)
+          ) {
+            turnAnchorRef.current = null;
+          }
 
           if (isCurrent()) {
             setActions(prev => [
@@ -390,6 +476,10 @@ export function useVoiceControl(
           resolvedModel.providerId === 'openai' && !prefsRef.current?.modelId
             ? undefined
             : resolvedModel.apiModel;
+
+        lastContextKeyRef.current = getVoiceActiveContextKey(
+          snapshotRef.current,
+        );
 
         await client.connect({
           snapshot: snapshotRef.current,
@@ -475,6 +565,19 @@ export function useVoiceControl(
   const pttStart = useCallback(() => {
     if (modeRef.current !== 'ptt' || mutedRef.current || !clientRef.current)
       return;
+
+    if (snapshotTimerRef.current !== null) {
+      window.clearTimeout(snapshotTimerRef.current);
+      snapshotTimerRef.current = null;
+    }
+
+    if (snapshotRef.current) {
+      turnAnchorRef.current = snapshotRef.current;
+      turnActiveRef.current = true;
+      lastContextKeyRef.current = getVoiceActiveContextKey(snapshotRef.current);
+      clientRef.current.updateSnapshot(snapshotRef.current);
+    }
+
     setPttHeld(true);
     clientRef.current.pttStart();
   }, []);

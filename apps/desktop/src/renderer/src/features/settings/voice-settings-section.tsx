@@ -169,7 +169,10 @@ export function VoiceSettingsSection({
               <div className="flex items-center gap-2.5 type-small text-muted-ink">
                 <StatusDot tone="warn" />
                 <span>
-                  Add a{' '}
+                  Add{' '}
+                  {/^[aeiou]|^xai\b/i.test(activeModel.providerName)
+                    ? 'an'
+                    : 'a'}{' '}
                   <span className="font-medium text-ink">
                     {activeModel.providerName}
                   </span>{' '}

@@ -509,7 +509,7 @@ export class Session {
    */
   private replyQuickly(steer: Steer): void {
     const quickReply = this.opts.quickReply;
-    if (!quickReply) return;
+    if (!quickReply || steer.intent) return;
     const asking = new AbortController();
     steer.asking = asking;
     const shown = this.steers.flatMap((s): ModelMessage[] =>

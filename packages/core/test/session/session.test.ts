@@ -672,6 +672,42 @@ test('a message whose quick reply is skipped is shown when the agent reads it', 
   assert.ok(types.indexOf('turn.steered') > types.indexOf('tool.finished'));
 });
 
+test('steered task messages do not trigger a quick reply before the agent reads them', async () => {
+  let quickReplyCalls = 0;
+  const {events, session} = quickSetup(
+    [toolCallStep('run_command', {command: 'sleep 0.2'}), textStep('Done.')],
+    async () => {
+      quickReplyCalls++;
+
+      return 'On it.';
+    },
+  );
+
+  const push = events.push.bind(events);
+  let sent = false;
+
+  events.push = (...e: CoreEvent[]) => {
+    for (const x of e)
+      if (x.type === 'tool.started' && !sent) {
+        sent = true;
+        session.steer('queued task follow-up', [], {
+          kind: 'task',
+          fromId: 'bot-1',
+          fromName: 'Reviewer',
+        });
+      }
+
+    return push(...e);
+  };
+
+  await session.handle({type: 'session.message', text: 'go'});
+
+  assert.equal(quickReplyCalls, 0);
+  const types = events.map(e => e.type);
+  assert.ok(!types.includes('turn.replied'));
+  assert.ok(types.indexOf('turn.steered') > types.indexOf('tool.finished'));
+});
+
 test('steering an idle session does nothing', () => {
   const {session} = setup([], 'approve');
   assert.equal(session.steer('hello'), false);
