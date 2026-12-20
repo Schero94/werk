@@ -34,8 +34,6 @@ We want to build an enjoyable ADE experience with a SoTA harness that encapsulat
 
 Step one of that journey is building n8n Werk and that's where we are.
 
-https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
-
 ## Features
 
 - **SoTA harness.** Higher pass rate, lower costs, and faster than Claude Code, Codex, and Antigravity on Terminal Bench 4.1. Best performing harness on Hugging Face Harness Bench.
