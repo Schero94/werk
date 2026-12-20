@@ -1047,20 +1047,10 @@ export function App() {
     if (dead.length > 0) forgetMarks(dead);
   }, [markedIds, openIds, tabGone, forgetMarks]);
 
-  // The conversation took the focus by a key (Escape or Ctrl+` in a tab, Ctrl+Tab) while the tab the keyboard was in
-  // is still in view in another pane: the keyboard comes along, to the composer when there is one. A tab that went
-  // behind the conversation instead loses the keyboard by itself.
   const chatBox = useRef<HTMLDivElement>(null);
   const chatFocused = activeTabId === null;
+  const chatDirectFocus = useRef(false);
   const paneOfTab = useLatest(panes.paneOf);
-  useEffect(() => {
-    if (!chatFocused) return;
-    const at = document.activeElement;
-    const tab = paneContentOf(at)?.dataset.paneContent;
-    if (!(at instanceof HTMLElement) || !tab || tab === CHAT) return;
-    if (paneOfTab.current(tab)?.front !== tab) return;
-    if (!focusComposerIn(chatBox.current)) at.blur();
-  }, [chatFocused, paneOfTab]);
 
   // The conversation changed pane, from its tab's menu or dropped on another: the press left the keyboard on the
   // strip it was in, or nowhere. It goes to the composer, as a tab that moves takes it into its own panel.
@@ -1119,13 +1109,13 @@ export function App() {
 
   // The strip's stop in front (as `stops` below names them): a tab, a page, or the chat. Closing it goes back to the
   // one it was switched to from, as in a browser.
-  const recentStops = useRecentStops(
-    explorerKey,
+  const activeStop =
     activeTabId ??
-      (view.page.kind !== 'conversation' && !view.behind
-        ? `page:${view.page.kind}`
-        : 'chat'),
-  );
+    (view.page.kind !== 'conversation' && !view.behind
+      ? `page:${view.page.kind}`
+      : CHAT);
+
+  const recentStops = useRecentStops(explorerKey, activeStop);
 
   // What's picked on the new-artefact page goes to the pane whose + opened it. The page left, however that was,
   // that pane is asked for nothing more: what opens next goes where it would have anyway.
@@ -1216,6 +1206,60 @@ export function App() {
 
   const showingThreadArea =
     Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
+
+  // Returning to the conversation from an artefact tab or thread page (by clicking Chat, closing the tab, or a
+  // keyboard shortcut like Ctrl+Tab, Cmd+Shift+[/], Ctrl+`, Escape, Cmd+W) puts the keyboard in the prompt box ready
+  // to type. Clicking directly inside the chat pane in a split layout leaves focus where the user clicked.
+  const prevStop = useRef({key: explorerKey, stop: activeStop});
+  useEffect(() => {
+    const prev = prevStop.current;
+    prevStop.current = {key: explorerKey, stop: activeStop};
+
+    if (activeStop !== CHAT) {
+      chatDirectFocus.current = false;
+
+      return;
+    }
+
+    const direct = chatDirectFocus.current;
+    chatDirectFocus.current = false;
+
+    if (
+      direct ||
+      !showingThreadArea ||
+      prev.key !== explorerKey ||
+      prev.stop === CHAT
+    )
+      return;
+
+    const focus = () => {
+      if (isSteppedSidebarRowFocused()) return;
+      const box = chatBox.current;
+      const at = document.activeElement;
+      if (
+        at instanceof HTMLElement &&
+        box?.contains(at) &&
+        at.matches('[data-composer-input]')
+      )
+        return;
+
+      if (!focusComposerIn(box)) {
+        const tab = paneContentOf(at)?.dataset.paneContent;
+        if (
+          at instanceof HTMLElement &&
+          tab &&
+          tab !== CHAT &&
+          paneOfTab.current(tab)?.front === tab
+        )
+          at.blur();
+      }
+    };
+
+    focus();
+    const frame = window.requestAnimationFrame(focus);
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [explorerKey, activeStop, showingThreadArea, paneOfTab]);
 
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
@@ -4694,7 +4738,12 @@ export function App() {
   };
 
   const stripsShown = showingStrip && Boolean(place);
-  const focusChat = stripsShown ? () => panes.focusOn(CHAT) : undefined;
+  const focusChat = stripsShown
+    ? () => {
+        if (activeTabId !== null) chatDirectFocus.current = true;
+        panes.focusOn(CHAT);
+      }
+    : undefined;
 
   // The chat's box: its pane's, or the whole area while a page covers the thread (Settings, Bots, …).
   const chatBoxStyle = paneBodyStyle(
