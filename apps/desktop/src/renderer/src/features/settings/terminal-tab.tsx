@@ -41,6 +41,7 @@ import {
   TerminalAdvanced,
   TerminalClipboardEssentials,
 } from './terminal-controls';
+import {TerminalKeyBindings} from './terminal-key-bindings';
 import {TerminalThemes} from './terminal-themes';
 
 const DEFAULT_SHELL_CONFIG: TerminalShellConfig = {
@@ -715,6 +716,7 @@ export function TerminalTab({blurb}: {blurb: string}): ReactElement {
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+      <TerminalKeyBindings />
       <TerminalAdvanced />
     </>
   );

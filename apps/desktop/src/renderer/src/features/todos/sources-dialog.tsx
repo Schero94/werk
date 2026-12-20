@@ -128,7 +128,7 @@ function statusPill(src: TodoSourceStatus): {
     case 'connected':
       return {label: 'Connected', tone: 'text-emerald-400 bg-emerald-500/10'};
     case 'needs-auth':
-      return {label: 'Needs sign-in', tone: 'text-amber-400 bg-amber-500/10'};
+      return {label: 'Needs sign-in', tone: 'text-warning-ink bg-warning-soft'};
     case 'error':
       return {label: 'Sync error', tone: 'text-rose-400 bg-rose-500/10'};
     case 'unavailable':

@@ -14,6 +14,7 @@ import {
   StartThreadsIn,
   SubagentAccess,
   ThreadPlacementDefault,
+  VoiceInputMode,
 } from '../index.ts';
 import {
   MAX_PROJECT_IMAGE_CHARS,
@@ -75,6 +76,10 @@ export const SettingsUpdate = z.strictObject({
   subagentMaxConcurrent: z.number().int().min(1).max(64).optional(),
   observerModelId: Id.nullable().optional(),
   decisionModelId: Id.nullable().optional(),
+  voiceModelId: text(120).nullable().optional(),
+  voiceName: text(60).nullable().optional(),
+  voiceSpokenReplies: z.boolean().optional(),
+  voiceInputMode: VoiceInputMode.optional(),
   pushSnapshots: z.boolean().optional(),
   messageWhileRunning: MessageWhileRunning.optional(),
   memoryAskFirst: z.boolean().optional(),
@@ -83,6 +88,7 @@ export const SettingsUpdate = z.strictObject({
   startThreadsIn: StartThreadsIn.optional(),
   autoPullDefaultBranch: z.boolean().optional(),
   promptSuggestions: z.boolean().optional(),
+  commitAttribution: z.boolean().optional(),
   /** Files git ignores that new worktrees get a copy of, in every project; empty copies nothing. */
   worktreeCopy: z.array(text(200)).max(50).optional(),
   /** Days archived threads are kept before permanent deletion; 0 keeps them forever. */

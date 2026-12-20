@@ -73,6 +73,7 @@ import {ProjectGlyph} from '@/features/projects';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {
@@ -632,7 +633,7 @@ function AddEntry({scope, onDone}: {scope: MemoryScope; onDone: () => void}) {
           onChange={e => setText(e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Escape') onDone();
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void add();
+            if (isShortcut('submit-field', e)) void add();
           }}
           placeholder={
             scope.kind === 'user'
@@ -826,7 +827,7 @@ function EntryRow({
                   setEditing(false);
                 }
 
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void save();
+                if (isShortcut('submit-field', e)) void save();
               }}
               rows={2}
             />
@@ -1281,8 +1282,7 @@ function PendingRow({
                 setEditing(false);
               }
 
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey))
-                setEditing(false);
+              if (isShortcut('submit-field', e)) setEditing(false);
             }}
             rows={2}
           />

@@ -302,6 +302,10 @@ export const McpCatalogSecret = z.object({
   name: McpSecretName,
   /** What it is, in plain words, e.g. "GitHub personal access token". */
   label: z.string().min(1).max(200),
+  /** Example value shown when the field is empty, e.g. "https://you.app.n8n.cloud". */
+  placeholder: z.string().min(1).max(200).optional(),
+  /** Input kind: defaults to a masked secret; 'url' renders a visible URL input. */
+  kind: z.enum(['secret', 'url']).optional(),
   /** The page where the user creates or finds it. */
   help: z.url().optional(),
 });

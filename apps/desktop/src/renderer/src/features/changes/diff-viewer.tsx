@@ -10,6 +10,7 @@ import {createRoot, type Root} from 'react-dom/client';
 
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipTrigger, TooltipContent} from '@/components/ui/tooltip';
+import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {codeEditorOptions} from './code-theme';
@@ -738,9 +739,13 @@ export function DiffViewer(props: Props) {
       setLineChanges(null);
       if (revealFrame) cancelAnimationFrame(revealFrame);
       hostEl.style.visibility = '';
+      // Detach models before disposing so Monaco cancels any in-flight worker diff cleanly.
+      diff?.setModel(null);
       (diff ?? side).dispose();
-      originalModel.dispose();
-      modifiedModel.dispose();
+      setTimeout(() => {
+        originalModel.dispose();
+        modifiedModel.dispose();
+      }, 0);
     };
   }, [path, original, modified, lineNumbers, sideBySide]);
 
@@ -1230,13 +1235,13 @@ function DraftCard({
           onChangeText(next);
         }}
         onKeyDown={e => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
+          if (isShortcut('submit-field', e)) submit();
           if (e.key === 'Escape') onCancel();
         }}
       />
       <div className="flex items-center gap-1.5">
         <span className="type-caption text-muted-soft">
-          ⌘↵ to add · Esc to cancel
+          {shortcutHint('submit-field', '↵')} to add · Esc to cancel
         </span>
         <Button
           variant="ghost"

@@ -31,6 +31,8 @@ extraResources:
   - from: node_modules/@fontsource-variable/inter/files
     to: kit
     filter: [inter-latin-wght-normal.woff2]
+  - from: ../../THIRD_PARTY_NOTICES.txt
+    to: THIRD_PARTY_NOTICES.txt
 # node-pty, embedded-postgres and @vscode/ripgrep must live outside app.asar.
 asarUnpack:
   - '**/node_modules/node-pty/**'

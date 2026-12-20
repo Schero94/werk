@@ -53,7 +53,7 @@ export interface SyncManifest {
   tombstones?: Record<string, Record<string, number>>;
 }
 
-/** Portable workspace metadata (records, documents, logs — no thread histories or blobs). */
+/** Portable workspace metadata (records, documents, logs - no thread histories or blobs). */
 export interface SyncMeta {
   version: 1;
   collections: Record<string, unknown[]>;
@@ -123,7 +123,47 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * filling missing or empty keys without overwriting non-empty target secrets.
  * Returns `null` when nothing changed.
  */
-function mergeAuthJson(
+function parseChatGptOAuthBlob(
+  raw: string,
+): {accountId: string; expires: number} | undefined {
+  if (!raw.startsWith('{')) return undefined;
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+
+    if (
+      parsed.type === 'chatgpt_oauth' &&
+      typeof parsed.access === 'string' &&
+      typeof parsed.refresh === 'string' &&
+      typeof parsed.accountId === 'string' &&
+      typeof parsed.expires === 'number' &&
+      Number.isFinite(parsed.expires)
+    ) {
+      return {accountId: parsed.accountId, expires: parsed.expires};
+    }
+  } catch {
+    // Plain API key or encrypted string.
+  }
+
+  return undefined;
+}
+
+function isNewerChatGptOAuth(
+  existingRaw: string,
+  incomingRaw: string,
+): boolean {
+  const existing = parseChatGptOAuthBlob(existingRaw);
+  const incoming = parseChatGptOAuthBlob(incomingRaw);
+
+  return Boolean(
+    existing &&
+    incoming &&
+    existing.accountId === incoming.accountId &&
+    incoming.expires > existing.expires,
+  );
+}
+
+export function mergeAuthJson(
   existingText: string,
   incomingText: string,
 ): string | null {
@@ -162,7 +202,11 @@ function mergeAuthJson(
       if (typeof v !== 'string' || v.length === 0) continue;
       const prev = existingMap[k];
 
-      if (typeof prev !== 'string' || prev.length === 0) {
+      if (
+        typeof prev !== 'string' ||
+        prev.length === 0 ||
+        (field === 'credentials' && isNewerChatGptOAuth(prev, v))
+      ) {
         existingMap[k] = v;
         fieldChanged = true;
       }
@@ -292,6 +336,8 @@ function mergeSettingsJson(
     'subagentModelId',
     'observerModelId',
     'decisionModelId',
+    'voiceModelId',
+    'voiceName',
   ] as const) {
     const prev = merged[field];
     const next = incoming[field];
@@ -340,6 +386,8 @@ function mergeSettingsJson(
       k === 'subagentModelId' ||
       k === 'observerModelId' ||
       k === 'decisionModelId' ||
+      k === 'voiceModelId' ||
+      k === 'voiceName' ||
       k === 'featureFlags'
     ) {
       continue;
@@ -647,6 +695,42 @@ export async function buildSyncManifest(
     : {version: 1, threads, blobs, recordCounts};
 }
 
+/** Transforms every encrypted secret value in `mod-secrets.json` (`{[modId]: {[key]: value}}`). */
+export function transformModSecretsJson(
+  text: string,
+  fn: (value: string) => string,
+): string {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return text;
+    }
+
+    const next: Record<string, Record<string, string>> = {};
+
+    for (const [modId, entries] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+        continue;
+      }
+
+      const mapped: Record<string, string> = {};
+
+      for (const [k, v] of Object.entries(entries as Record<string, unknown>)) {
+        if (typeof v === 'string') mapped[k] = fn(v);
+      }
+
+      next[modId] = mapped;
+    }
+
+    return JSON.stringify(next, null, 2);
+  } catch {
+    return text;
+  }
+}
+
 /** Exports workspace collections, documents, and logs without thread histories or blobs. */
 export async function exportSyncMeta(
   source: Storage,
@@ -674,7 +758,11 @@ export async function exportSyncMeta(
     documents[name] =
       name === 'auth.json' && decrypt
         ? transformAuthJson(text, v => unwrapPlain(decrypt.decrypt(v) ?? v))
-        : text;
+        : name === 'mod-secrets.json' && decrypt
+          ? transformModSecretsJson(text, v =>
+              unwrapPlain(decrypt.decrypt(v) ?? v),
+            )
+          : text;
   }
 
   const logStreams = new Set<string>();
@@ -789,7 +877,11 @@ export async function importSyncMeta(
     const text =
       name === 'auth.json' && encrypt
         ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
-        : rawText;
+        : name === 'mod-secrets.json' && encrypt
+          ? transformModSecretsJson(rawText, v =>
+              encrypt.encrypt(unwrapPlain(v)),
+            )
+          : rawText;
 
     if (mode === 'merge') {
       const existing = await target.documents.read(name);
