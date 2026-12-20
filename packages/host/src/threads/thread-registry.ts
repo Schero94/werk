@@ -37,6 +37,7 @@ import type {
   ThreadData,
   WorkspaceStore,
 } from '../stores/workspace-store';
+import {INITIAL_EVENT_TAIL} from '../views/workspace';
 import {reviewerSession} from './agent-review';
 import {attachmentReader, saveAttachment} from './attachments';
 import {rewindThreadData} from './fork';
@@ -1149,7 +1150,7 @@ export class ThreadRegistry {
       this.tailLoading.size > 0
     )
       return;
-    void this.eventTail(id, 2000).catch(() => {});
+    void this.eventTail(id, INITIAL_EVENT_TAIL).catch(() => {});
   }
 
   /** Bounded LRU of tail-only reads for huge idle threads so opening them avoids loading 100k+ events. */

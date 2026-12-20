@@ -1825,6 +1825,17 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
         where ((body->>'type') = 'turn.finished');
     `,
   },
+  {
+    id: 16,
+    name: 'thread_events_turn_started_idx',
+    sql: `
+      -- Partial index over turn.started events so tail-only opens and earlier-event paging align to the preceding
+      -- turn boundary in O(1) via Index-Only Scan without touching heap/TOAST rows.
+      create index if not exists thread_events_turn_started_idx
+        on thread_events (account_id, thread_id, idx)
+        where ((body->>'type') = 'turn.started');
+    `,
+  },
 ];
 
 /** Brings the schema up to date; gives the ids it ran. */

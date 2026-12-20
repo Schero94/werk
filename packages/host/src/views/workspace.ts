@@ -16,11 +16,14 @@ import type {ThreadMeta} from '../stores/workspace/types';
 /** Max threads returned in `workspaceView()` before truncating older threads from inactive projects. */
 export const WORKSPACE_THREAD_CAP = 2000;
 
-/** Max events returned initially by `sessionView()` for huge threads; older turns are paged on demand. */
-export const INITIAL_EVENT_TAIL = 2000;
+/** Max events returned initially by `sessionView()` for huge threads; older turns are paged on demand.
+ * Saved events are already compacted (deltas merged), so 400 events covers ~20–30 complete turns (matching
+ * `TURNS_SHOWN = 20` so ordinary threads don't show a "Load earlier messages" button) while keeping huge-thread
+ * payloads small; `readEventTail` still extends backward to `turn.started` so a turn is never split. */
+export const INITIAL_EVENT_TAIL = 400;
 
 /** Default number of earlier events returned per `getEarlierThreadEvents` page. */
-export const EARLIER_EVENT_PAGE = 2000;
+export const EARLIER_EVENT_PAGE = 500;
 
 /** Where new threads can run on this host now. */
 export function placements(

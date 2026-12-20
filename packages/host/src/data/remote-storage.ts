@@ -39,6 +39,19 @@ import {
 } from './scratchpad-storage';
 import type {Storage} from './storage';
 
+/**
+ * Storage RPC read ops whose return values are pure JSON (sourced from JSONB/JSON) and never contain `Uint8Array`.
+ * Skipping `encodeWire`/`decodeWire` avoids deep-cloning megabytes of event objects on both server and client.
+ */
+export const JSON_ONLY_STORAGE_RPC_OPS = new Set<string>([
+  'threadLog.readEventTail',
+  'threadLog.readEventsBefore',
+  'threadLog.readEvents',
+  'threadLog.readEventsWithMeta',
+  'threadLog.readHistory',
+  'threadLog.read',
+]);
+
 /** Minimum JSON request size before gzip-compressing outbound storage RPCs. */
 const GZIP_REQUEST_THRESHOLD = 16 * 1024;
 /** Default HTTP timeout for a single storage RPC call. */
@@ -479,7 +492,11 @@ export function createRemoteStorage(
   const compress = options.compress ?? true;
   const timeoutMs = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
 
-  const inflight = new Map<string, Promise<unknown>>();
+  const inflight = new Map<
+    string,
+    {promise: Promise<unknown>; shared: boolean}
+  >();
+
   const cache = new Map<string, {value: unknown; expiresAt: number}>();
   let cacheGen = 0;
 
@@ -670,7 +687,9 @@ export function createRemoteStorage(
       throw new Error(body.error || `Cloud storage RPC ${op} failed.`);
     }
 
-    return decodeWire(body.value) as T;
+    return (
+      JSON_ONLY_STORAGE_RPC_OPS.has(op) ? body.value : decodeWire(body.value)
+    ) as T;
   };
 
   const call = <T>(op: string, ...args: unknown[]): Promise<T> =>
@@ -689,7 +708,12 @@ export function createRemoteStorage(
     }
 
     const existing = inflight.get(key);
-    if (existing) return existing.then(v => cloneValue(v as T));
+
+    if (existing) {
+      existing.shared = true;
+
+      return existing.promise.then(v => cloneValue(v as T));
+    }
 
     const startGen = cacheGen;
     const promise = (async () => {
@@ -718,9 +742,13 @@ export function createRemoteStorage(
       inflight.delete(key);
     });
 
-    inflight.set(key, promise);
+    const entry = {promise, shared: false};
+    inflight.set(key, entry);
 
-    return promise.then(v => cloneValue(v));
+    // When unshared (common case), `val` is freshly parsed and `cacheSet` stores its own clone, so no extra
+    // `structuredClone` is needed. If another caller coalesced onto this request, clone for the first caller too so
+    // synchronous mutations by the first caller cannot leak into the second caller's clone microtask.
+    return promise.then(v => (entry.shared ? cloneValue(v) : v));
   };
 
   const blobs: BlobStore | undefined =

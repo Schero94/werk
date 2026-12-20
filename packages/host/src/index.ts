@@ -187,6 +187,7 @@ export type {Storage} from './data/storage.ts';
 export {
   createRemoteStorage,
   dispatchStorageRpc,
+  JSON_ONLY_STORAGE_RPC_OPS,
   type RemoteStorage,
   type RemoteStorageOptions,
   serializeStorageRpcError,

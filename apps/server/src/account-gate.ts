@@ -1,5 +1,6 @@
 import {
   isSafeSyncBlobKey,
+  JSON_ONLY_STORAGE_RPC_OPS,
   serializeStorageRpcError,
   STORAGE_RPC_PATH,
   SYNC_EVENTS_PATH,
@@ -508,7 +509,11 @@ export function accountGate(
             origin,
           );
 
-          send(res, 200, {ok: true, value: encodeWire(value ?? null)}, req);
+          const wireValue = JSON_ONLY_STORAGE_RPC_OPS.has(body.op)
+            ? (value ?? null)
+            : encodeWire(value ?? null);
+
+          send(res, 200, {ok: true, value: wireValue}, req);
         } catch (err) {
           send(res, 200, serializeStorageRpcError(err), req);
         }

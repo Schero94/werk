@@ -45,7 +45,11 @@ import {
 } from '../threads/sidebar-order';
 import {chooseModel, threadOwnSettings} from '../threads/thread-defaults';
 import {createTopicTracker} from '../threads/thread-topics';
-import {earlierEventsPage, searchThreadsView} from '../views/workspace';
+import {
+  EARLIER_EVENT_PAGE,
+  earlierEventsPage,
+  searchThreadsView,
+} from '../views/workspace';
 import {
   worktreeService,
   type WorktreeService,
@@ -121,6 +125,13 @@ export function threadHandlers(
   /** In-flight `/btw` side questions, at most one per thread. */
   const btwRuns = new Map<string, AbortController>();
   const topicTracker = createTopicTracker(ctx);
+
+  /** Defer topic backfill so opening/reconnecting a thread never races a full-history load against eventTail. */
+  const scheduleTopicBackfill = (id: string) => {
+    setTimeout(() => {
+      if (store.activeThreadId === id) void topicTracker.ensureBackfilled(id);
+    }, 2000).unref();
+  };
 
   /**
    * Takes ownership of a thread before starting or queueing a turn:
@@ -322,7 +333,7 @@ export function threadHandlers(
       if (!meta) throw new Error('Thread not found.');
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
-      void topicTracker.ensureBackfilled(id);
+      scheduleTopicBackfill(id);
     },
 
     openOverview(projectId) {
@@ -487,7 +498,7 @@ export function threadHandlers(
       await ctx.syncFromDisk();
 
       if (store.activeThreadId) {
-        void topicTracker.ensureBackfilled(store.activeThreadId);
+        scheduleTopicBackfill(store.activeThreadId);
       }
 
       return ctx.sessionInfo();
@@ -502,7 +513,11 @@ export function threadHandlers(
     async getEarlierThreadEvents(threadId, beforeSeq, limit) {
       if (!store.thread(threadId)) throw new Error('No such thread.');
       const paged = ctx.threads.eventsBefore
-        ? await ctx.threads.eventsBefore(threadId, beforeSeq, limit ?? 2000)
+        ? await ctx.threads.eventsBefore(
+            threadId,
+            beforeSeq,
+            limit ?? EARLIER_EVENT_PAGE,
+          )
         : null;
 
       if (paged) return paged;
