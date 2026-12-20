@@ -300,3 +300,71 @@ test('getCatalog exposes each provider adapter', async () => {
   assert.equal(anthropic?.adapter, 'anthropic');
   assert.equal(openai?.adapter, 'openai');
 });
+
+test('updateSettings tracks voice_mode_toggled (enable/disable) and voice_model_changed', async () => {
+  const {SettingsStore} = await import('../src/stores/settings-store.ts');
+  const {settingsHandlers} =
+    await import('../src/handlers/settings-handlers.ts');
+
+  const dir = mkdtempSync(join(tmpdir(), 'loop-voice-telemetry-test-'));
+  dirs.push(dir);
+  const settings = await SettingsStore.open(testEnv(dir));
+  const tracked: Array<{event: string; props: Record<string, unknown>}> = [];
+  const ctx = {
+    settings,
+    catalog,
+    threads: {invalidateAll: mock.fn()},
+    cloudChanged: () => false,
+    broadcastSession: mock.fn(),
+    broadcastWorkspace: mock.fn(),
+    broadcastSettings: mock.fn(),
+    telemetry: {
+      track: (event: string, props: Record<string, unknown>) => {
+        tracked.push({event, props});
+      },
+      setSuperProperties: mock.fn(),
+    },
+  } as unknown as AppContext;
+
+  const handler = settingsHandlers(ctx);
+
+  // Enable voiceControl with default model
+  handler.updateSettings({featureFlags: {voiceControl: true}});
+  assert.deepEqual(tracked.find(e => e.event === 'voice_mode_toggled')?.props, {
+    enabled: true,
+    provider: 'openai',
+    model: 'gpt-realtime-2.1',
+    is_default_model: true,
+    input_mode: 'live',
+    spoken_replies: false,
+  });
+
+  // Switch voice model
+  tracked.length = 0;
+  handler.updateSettings({voiceModelId: 'google/gemini-live-1'});
+  assert.deepEqual(tracked, [
+    {
+      event: 'voice_model_changed',
+      props: {
+        provider: 'google',
+        model: 'gemini-live-1',
+        previous_provider: 'openai',
+        previous_model: 'gpt-realtime-2.1',
+      },
+    },
+  ]);
+
+  // Disable voiceControl after changing model
+  tracked.length = 0;
+  handler.updateSettings({featureFlags: {voiceControl: false}});
+  assert.deepEqual(tracked.find(e => e.event === 'voice_mode_toggled')?.props, {
+    enabled: false,
+    provider: 'google',
+    model: 'gemini-live-1',
+    is_default_model: false,
+    input_mode: 'live',
+    spoken_replies: false,
+  });
+
+  await settings.flush();
+});
