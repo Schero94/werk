@@ -103,7 +103,7 @@ function StaleBranchIcon({
 }) {
   if (pulling) {
     return (
-      <LoaderIcon size={12} className="shrink-0 animate-spin text-muted-soft" />
+      <LoaderIcon size={12} className="shrink-0 animate-spin text-muted-ink" />
     );
   }
 
@@ -111,7 +111,7 @@ function StaleBranchIcon({
     return <AlertCircleIcon size={12} className="shrink-0 text-danger" />;
   }
 
-  return <ArrowDownToLineIcon size={12} className="shrink-0 text-muted-soft" />;
+  return <ArrowDownToLineIcon size={12} className="shrink-0 text-muted-ink" />;
 }
 
 function StaleBranchSummary({
