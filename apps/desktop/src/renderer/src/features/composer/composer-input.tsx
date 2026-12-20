@@ -25,6 +25,7 @@ import {
   useMentionDirectory,
   useMentionResults,
 } from '@/features/mentions';
+import {isSteppedSidebarRowFocused} from '@/lib/focus';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
@@ -722,13 +723,9 @@ export const ComposerInput = forwardRef<
       }
     }
 
-    const inSidebarThreadRow =
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement.closest('[data-thread-row]') !== null;
-
     if (
       node &&
-      !inSidebarThreadRow &&
+      !isSteppedSidebarRowFocused() &&
       (autoFocus || performance.now() - focusTakenDownAt < CARRY_FOCUS_MS)
     ) {
       node.focus();

@@ -217,7 +217,13 @@ import type {
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
-import {focusComposerIn, paneContentOf} from '@/lib/focus';
+import {
+  clearSteppedSidebarRow,
+  focusComposerIn,
+  isSteppedSidebarRowFocused,
+  isSteppingSidebarRow,
+  paneContentOf,
+} from '@/lib/focus';
 import {useLatest, useStableCallback} from '@/lib/hooks';
 import {
   host,
@@ -225,6 +231,7 @@ import {
   NEW_THREAD_EVENT,
   OPEN_BOARD_EVENT,
   OPEN_OVERVIEW_EVENT,
+  OPEN_THREAD_EVENT,
   terminals,
 } from '@/lib/host';
 import {showNotice} from '@/lib/notify';
@@ -1654,12 +1661,31 @@ export function App() {
   // A server's name on its sign-in card opens it here.
   const openMcpSettings = () => openSettings('mcp');
 
-  // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings).
+  // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings),
+  // brings the conversation in front of any open tab, and moves focus into the prompt box.
+  const wantNewThreadFocus = useRef(false);
+  const [newThreadFocusTick, setNewThreadFocusTick] = useState(0);
   useEffect(() => {
-    const leave = () => dispatch({type: 'leave'});
-    window.addEventListener(NEW_THREAD_EVENT, leave);
+    const onNewThread = () => {
+      dispatch({type: 'leave'});
+      if (isSteppingSidebarRow()) return;
+      clearSteppedSidebarRow();
+      dispatch({type: 'chat'});
+      wantNewThreadFocus.current = true;
+      setNewThreadFocusTick(n => n + 1);
+    };
 
-    return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
+    const onOpenThread = () => {
+      wantNewThreadFocus.current = false;
+    };
+
+    window.addEventListener(NEW_THREAD_EVENT, onNewThread);
+    window.addEventListener(OPEN_THREAD_EVENT, onOpenThread);
+
+    return () => {
+      window.removeEventListener(NEW_THREAD_EVENT, onNewThread);
+      window.removeEventListener(OPEN_THREAD_EVENT, onOpenThread);
+    };
   }, [dispatch]);
 
   // Opening Overview or Board from anywhere leaves any cover or thread page, even when already open underneath.
@@ -1683,6 +1709,40 @@ export function App() {
   useEffect(() => {
     void host.coverThread(threadCovered);
   }, [threadCovered]);
+
+  const showingNewThread =
+    Boolean(session && !session.threadId && !session.error) &&
+    transcript.items.length === 0 &&
+    !opening &&
+    !threadCovered &&
+    !workspace?.overview &&
+    !workspace?.board &&
+    (view.page.kind === 'conversation' || Boolean(view.behind)) &&
+    chatFocused;
+
+  useEffect(() => {
+    if (!wantNewThreadFocus.current || !showingNewThread) return;
+    wantNewThreadFocus.current = false;
+
+    const focus = () => {
+      if (isSteppedSidebarRowFocused()) return;
+      const box = chatBox.current;
+      const at = document.activeElement;
+      if (
+        at instanceof HTMLElement &&
+        box?.contains(at) &&
+        at.matches('[data-composer-input]')
+      )
+        return;
+      focusComposerIn(box);
+    };
+
+    focus();
+    // Menus (e.g. DropdownMenu) may restore focus to their trigger as they close; re-focus on the next frame.
+    const frame = window.requestAnimationFrame(focus);
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [newThreadFocusTick, showingNewThread, draftKey]);
 
   // A notification the user clicked opens its thread in front of whatever page was showing.
   useEffect(
