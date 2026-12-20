@@ -18,6 +18,7 @@ import {
   BindingBackend,
   type HostBinding,
   mergeProjectRecord,
+  preserveProjectPaths,
 } from '../src/data/host-bindings.ts';
 import {MemoryBackend} from '../src/data/memory-backend.ts';
 import {memoryStorage} from '../src/data/memory-storage.ts';
@@ -220,6 +221,141 @@ test('mergeProjectRecord copies incoming local paths and worktree paths onto unb
   assert.equal(merged.sources[1]?.path, '/mac-a/docs');
   assert.equal(merged.worktrees?.[0]?.repos[0]?.repoRoot, '/mac-b/app');
   assert.equal(merged.worktrees?.[0]?.repos[0]?.path, '/mac-b/wt/feat');
+});
+
+test('mergeProjectRecord deduplicates folder sources with the same name across hosts and cleans existing duplicates', () => {
+  const existing = {
+    id: 'p-bot',
+    sources: [
+      {id: 's1', kind: 'folder' as const, name: 'bot-1', path: ''},
+      {
+        id: 's2',
+        kind: 'folder' as const,
+        name: 'bot-1',
+        path: '/mac-a/bots/bot-1',
+      },
+    ],
+  };
+
+  const incoming = {
+    id: 'p-bot',
+    sources: [
+      {
+        id: 's3',
+        kind: 'folder' as const,
+        name: 'bot-1',
+        path: '/mac-b/bots/bot-1',
+      },
+    ],
+  };
+
+  const merged = mergeProjectRecord(incoming, existing);
+  assert.ok(merged);
+  assert.equal(merged.sources.length, 1);
+  assert.equal(merged.sources[0]?.id, 's1');
+  assert.equal(merged.sources[0]?.name, 'bot-1');
+  assert.equal(merged.sources[0]?.path, '/mac-a/bots/bot-1');
+});
+
+test('preserveProjectPaths deduplicates incoming folder sources and preserves local paths across remapped ids', () => {
+  const incoming = {
+    id: 'p1',
+    sources: [
+      {id: 's1', kind: 'folder' as const, name: 'rokura', path: ''},
+      {id: 's2', kind: 'folder' as const, name: 'rokura', path: ''},
+    ],
+  };
+
+  const existing = {
+    id: 'p1',
+    sources: [
+      {
+        id: 's2',
+        kind: 'folder' as const,
+        name: 'rokura',
+        path: '/mac-b/rokura',
+      },
+    ],
+  };
+
+  const preserved = preserveProjectPaths(incoming, existing);
+  assert.equal(preserved.sources.length, 1);
+  assert.equal(preserved.sources[0]?.id, 's1');
+  assert.equal(preserved.sources[0]?.path, '/mac-b/rokura');
+});
+
+test('BindingBackend heals duplicate folder sources on load and rebinds orphaned host bindings when another host collapsed them', async () => {
+  const seed = {
+    projects: [
+      {
+        id: 'p-bot',
+        sources: [
+          {id: 's1', kind: 'folder', name: 'bot-1'},
+          {id: 's2', kind: 'folder', name: 'bot-1'},
+          {id: 's3', kind: 'folder', name: 'bot-1'},
+        ],
+      },
+    ],
+    [BINDINGS]: [
+      {
+        id: 'host-a:p-bot',
+        hostId: 'host-a',
+        projectId: 'p-bot',
+        sources: {s2: '/mac-a/bots/bot-1'},
+        worktrees: {},
+      },
+      {
+        id: 'host-b:p-bot',
+        hostId: 'host-b',
+        projectId: 'p-bot',
+        sources: {s3: '/mac-b/bots/bot-1'},
+        worktrees: {},
+      },
+    ],
+  };
+
+  const rows = new MemoryBackend(seed);
+
+  const hostA = new BindingBackend(rows, 'host-a');
+  const loadedA = (await hostA.load('projects')) as {
+    id: string;
+    sources: {id: string; name: string; path: string}[];
+  }[];
+
+  // Host A collapses duplicates onto s1 and carries its local path from s2 onto s1.
+  assert.deepEqual(loadedA[0]?.sources, [
+    {id: 's1', kind: 'folder', name: 'bot-1', path: '/mac-a/bots/bot-1'},
+  ]);
+
+  // Underlying account project record is now clean.
+  const rawProjects = (await rows.load('projects')) as {
+    id: string;
+    sources: {id: string; name: string}[];
+  }[];
+
+  assert.equal(rawProjects[0]?.sources.length, 1);
+  assert.equal(rawProjects[0]?.sources[0]?.id, 's1');
+
+  // Host B loads after Host A already cleaned the account record: its orphaned s3 binding rebinds onto s1.
+  const hostB = new BindingBackend(rows, 'host-b');
+  const loadedB = (await hostB.load('projects')) as {
+    id: string;
+    sources: {id: string; name: string; path: string}[];
+  }[];
+
+  assert.deepEqual(loadedB[0]?.sources, [
+    {id: 's1', kind: 'folder', name: 'bot-1', path: '/mac-b/bots/bot-1'},
+  ]);
+
+  // Host B's persisted binding now keys by s1 and drops dead s3.
+  const rawBindings = (await rows.load(BINDINGS)) as {
+    id: string;
+    sources: Record<string, string>;
+  }[];
+
+  assert.deepEqual(rawBindings.find(b => b.id === 'host-b:p-bot')?.sources, {
+    s1: '/mac-b/bots/bot-1',
+  });
 });
 
 test('normalizeLegacyDataPath rewrites n8n Loop and Rokura managed subdirs cross-platform and leaves user folders untouched', () => {

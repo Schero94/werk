@@ -178,9 +178,11 @@ function localSandbox(
       .mounts(project.id, threadId)
       .filter(m => m.path && existsSync(m.path));
 
-    mounts = valid.some(m => m.path === botDir)
+    const botName = basename(botDir) || 'bot';
+
+    mounts = valid.some(m => m.path === botDir || m.name === botName)
       ? valid
-      : [...valid, {name: basename(botDir) || 'bot', path: botDir}];
+      : [...valid, {name: botName, path: botDir}];
   } else {
     const problem = project.sources.map(sourceProblem).find(Boolean);
     if (problem)

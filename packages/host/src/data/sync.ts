@@ -14,7 +14,11 @@ import {
   walkBlobFiles,
 } from './blob-sync';
 import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
-import {mergeProjectRecord, preserveProjectPaths} from './host-bindings';
+import {
+  dedupeProjectSources,
+  mergeProjectRecord,
+  preserveProjectPaths,
+} from './host-bindings';
 import type {Storage} from './storage';
 
 /** Target raw JSON size per chunked thread batch (keeps gzipped payloads well under Cloud Run's 32 MiB cap). */
@@ -849,7 +853,12 @@ export async function importSyncMeta(
             continue;
           }
 
-          toPut.push(rec);
+          toPut.push(
+            kind === 'projects'
+              ? dedupeProjectSources(rec as never).project
+              : rec,
+          );
+
           addedIds.push(rec.id);
         } else if (kind === 'projects') {
           const merged = mergeProjectRecord(rec as never, prev as never);

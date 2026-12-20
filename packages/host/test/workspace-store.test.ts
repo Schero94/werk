@@ -341,3 +341,39 @@ test('migrateWorkspace v6 -> v7 updates unmodified loop_board prompts to werk_bo
 
   assert.equal(migrated.projects[0]!.board!.stages[1]!.prompt, 'custom proof');
 });
+
+test('migrateWorkspace v7 -> v8 deduplicates folder sources on projects and preserves bound paths', () => {
+  const migrated = migrateWorkspace({
+    version: 7,
+    projects: [
+      {
+        id: 'p-bot',
+        name: 'Helper',
+        sources: [
+          {id: 's1', kind: 'folder', name: 'bot-1', path: ''},
+          {
+            id: 's2',
+            kind: 'folder',
+            name: 'bot-1',
+            path: '/Users/me/bots/bot-1',
+          },
+          {
+            id: 's3',
+            kind: 'folder',
+            name: 'bot-1',
+            path: '/Users/me/bots/bot-1',
+          },
+        ],
+        createdAt: 1,
+      },
+    ],
+    threads: [],
+    activeProjectId: 'p-bot',
+    activeThreadId: null,
+  });
+
+  assert.equal(migrated.version, WORKSPACE_VERSION);
+  assert.deepEqual(migrated.projects[0]!.sources, [
+    {id: 's1', kind: 'folder', name: 'bot-1', path: '/Users/me/bots/bot-1'},
+  ]);
+});

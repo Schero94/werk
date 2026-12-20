@@ -1,5 +1,6 @@
 import {DEFAULT_BOARD_STAGES} from '@n8n-werk/protocol/host-api/board';
 
+import {dedupeProjectSources} from '../../data/host-bindings';
 import {migrateLegacySources, type StoredWorktree} from '../../sources';
 import type {
   Selection,
@@ -12,9 +13,10 @@ import type {
  * 1 (absent) stored `folders` on projects; 2 stores `artifacts`; 3 drops the branch each thread was tied to;
  * 4 renames `artifacts` to `sources`; 5 adds the gated Prepare PR stage to existing 3-stage preset boards;
  * 6 upgrades unmodified preset Prepare, Proof, and Prepare PR prompts to require real proof and PR/ticket publishing;
- * 7 updates unmodified preset board stage prompts from `loop_board` / `Loop` to `werk_board` / `n8n Werk`.
+ * 7 updates unmodified preset board stage prompts from `loop_board` / `Loop` to `werk_board` / `n8n Werk`;
+ * 8 deduplicates folder sources on projects that accumulated duplicates across hosts.
  */
-export const WORKSPACE_VERSION = 7;
+export const WORKSPACE_VERSION = 8;
 
 const LEGACY_PREPARE_PROMPT_V5 = [
   'Before writing production code, establish high-confidence baseline evidence and a clear implementation approach for the builder. Do not implement production code in Prepare (including while addressing Prepare bot feedback).',
@@ -199,12 +201,14 @@ export function migrateWorkspace(data: StoredWorkspace): StoredWorkspace {
 
     if (data.version < 7) board = migrateBoardStagePrompts(board);
 
-    return {
+    const migrated: StoredProject = {
       ...rest,
       ...(board && {board}),
       ...(worktrees && {worktrees}),
       sources: migrateLegacySources(legacy) ?? rest.sources,
     };
+
+    return dedupeProjectSources(migrated).project;
   });
 
   // Threads used to be tied to a branch and moved between places after it; now they stay in their place.
