@@ -26,8 +26,6 @@ We want to build an enjoyable ADE experience with SOTA harness that encapsulates
 
 Step one of that journey is building n8n Loop and thats where we are.
 
-## See it in action
-
 https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
 ## Features
@@ -36,7 +34,6 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 - **Any model, any provider.** Anthropic (plan or API), OpenAI (plan or API), Gemini, local models or 1000s of providers or models from our catalog.
 - **Visual way of building.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
 - **Work with the context.** Drop comments straight into prototype, diagram, files and the agent updates it in place.
-
 - **Code review guide.** Package and review changes as a structured walkthrough instead of raw git hunks, or have an agent check a branch before you commit.
 - **Worktree management.** Worktrees are first class citizen in Loop, you can create threads and subthreads under each and keep work organized.
 - **Autonomous bots.** Bots can run on triggers or routines, communicate with other bots or communicate with your threads.
