@@ -478,6 +478,7 @@ export function MainPage(props: Props): ReactNode {
             ((threadContext.context?.usage.length ?? 0) -
               threadContext.turns.length)
           }
+          transcriptItems={props.transcriptStore.get().items}
         />
       );
     }
