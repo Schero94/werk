@@ -1,25 +1,13 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-icon-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-icon-light.svg">
-    <img src="docs/assets/readme-icon-light.svg" alt="n8n Werk logo" width="76">
-  </picture>
-  <br />
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-title-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-title-light.svg">
-    <img src="docs/assets/readme-title-light.svg" alt="n8n Werk" height="40">
-  </picture>
+  <img src="docs/assets/readme-icon.svg" alt="n8n Werk logo" width="76">
+
+  <h1>n8n Werk</h1>
 
   <p>An open-source agent workspace for engineering work.</p>
 
   <p>
     <a href="https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-download-dark.svg">
-        <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-download-light.svg">
-        <img src="docs/assets/readme-download-light.svg" alt="Download for Mac" height="40">
-      </picture>
+      <img src="docs/assets/readme-download.svg" alt="Download for Mac" height="40">
     </a>
   </p>
 
@@ -50,7 +38,7 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
 ## Features
 
-- **SoTA harness.** Higher pass rate, lower costs and faster than Claude Code, Codex and Antigravity on Terminal Bench 4.1. Best performing harness on Hugging face harness bench. 
+- **SoTA harness.** Higher pass rate, lower costs and faster than Claude Code, Codex and Antigravity on Terminal Bench 4.1. Best performing harness on Hugging face harness bench.
 - **Any model, any provider.** Anthropic (plan or API), OpenAI (plan or API), Gemini, local models or 1000s of providers or models from our catalog.
 - **Visual way of building.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
 - **Work with the context.** Drop comments straight into prototype, diagram, files and the agent updates it in place.
@@ -87,7 +75,6 @@ Its very easy to get started with n8n Werk:
 ## Reviews
 
 <img width="2320" height="3358" alt="n8n-werk-reviews" src="https://github.com/user-attachments/assets/d184acce-c68b-4ba6-8e03-a89bdfb1e2f8" />
-
 
 ## Feedback and contributing
 
