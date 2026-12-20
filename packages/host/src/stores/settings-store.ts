@@ -61,6 +61,7 @@ import {
   type ModelSummary,
   type ProviderSummary,
 } from '@n8n-werk/protocol/host-api/types';
+import {isTelemetryDisabledByEnv} from '@n8n-werk/telemetry';
 
 import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
@@ -488,7 +489,7 @@ export class SettingsStore {
       const marker = join(this.dataDir, 'telemetry-disabled');
 
       if (this.telemetryEnabled) {
-        rmSync(marker, {force: true});
+        if (!isTelemetryDisabledByEnv()) rmSync(marker, {force: true});
       } else {
         writeFileSync(marker, '1\n', 'utf8');
       }

@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {hostId} from '@n8n-werk/host/desktop';
 import {
   createTelemetryClient,
+  isTelemetryDisabledByEnv,
   NoopTelemetryAdapter,
   resolveNodeTelemetryConfig,
   type TelemetryClient,
@@ -42,6 +43,8 @@ function isLocallyOptedOut(userDataDir: string): boolean {
 
   return false;
 }
+
+export {isTelemetryDisabledByEnv};
 
 /**
  * Initializes the desktop main-process telemetry client once.
@@ -119,7 +122,7 @@ export function setMainTelemetryEnabled(next: boolean): void {
     const marker = join(userDataDir, 'telemetry-disabled');
 
     if (next) {
-      rmSync(marker, {force: true});
+      if (!isTelemetryDisabledByEnv()) rmSync(marker, {force: true});
     } else {
       writeFileSync(marker, '1\n', 'utf8');
     }

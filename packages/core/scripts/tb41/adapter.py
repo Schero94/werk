@@ -263,7 +263,7 @@ class LoopCliAgent(BaseAgent):
             model = _cli_setting("MODEL", "anthropic/claude-opus-5-5")
             effort = _cli_setting("EFFORT", "max")
             # Older CLI tarballs only provide the loop binary.
-            cli = 'PATH=/opt/loop/node/bin:$PATH "$cli_bin"'
+            cli = 'TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 WERK_TEST=1 PATH=/opt/loop/node/bin:$PATH "$cli_bin"'
             data = "--data-dir /opt/loop/data"
             setup = (
                 f"{cli} settings set featureFlags '{{\"scriptMode\":true}}' {data} >/dev/null && "

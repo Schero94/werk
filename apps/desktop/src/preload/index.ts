@@ -27,6 +27,7 @@ import {
   MOVING_DATA_ARG,
   PACKAGED_ARG,
   SERVER_ARG,
+  TELEMETRY_DISABLED_ARG,
 } from '../shared/main-calls';
 
 const api: Record<string, unknown> = {
@@ -36,6 +37,7 @@ const api: Record<string, unknown> = {
   pathForFile: (file: File) => webUtils.getPathForFile(file),
   movingData: process.argv.includes(MOVING_DATA_ARG),
   isPackaged: process.argv.includes(PACKAGED_ARG),
+  telemetryDisabled: process.argv.includes(TELEMETRY_DISABLED_ARG),
 };
 
 type Listener = (payload: unknown) => void;

@@ -71,6 +71,8 @@ export const SERVER_ARG = '--n8n-werk-server';
 export const MOVING_DATA_ARG = '--n8n-werk-moving-data';
 /** Passed to the window's preload when the app is running as a packaged bundle (`app.isPackaged`). */
 export const PACKAGED_ARG = '--n8n-werk-packaged';
+/** Passed to the window's preload when telemetry is disabled by process environment variables. */
+export const TELEMETRY_DISABLED_ARG = '--n8n-werk-telemetry-disabled';
 
 /** Main hands the window its port to the server on this channel; the preload asks for one on `HOST_PORT_REQUEST`. */
 export const HOST_PORT_CHANNEL = 'n8n-werk:host-port';

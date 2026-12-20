@@ -23,6 +23,8 @@ export interface RemoteHostOptions {
   onOutdated?: (message: string) => void;
   /** The event stream reconnected after a drop, so callers can resync any active state. */
   onReconnect?: () => void;
+  /** Whether the server disabled telemetry via process environment variables. */
+  telemetryDisabled?: boolean;
 }
 
 /**
@@ -35,6 +37,7 @@ export function remoteHost({
   onUnauthorized,
   onOutdated,
   onReconnect,
+  telemetryDisabled,
 }: RemoteHostOptions): N8nWerkApi {
   const listeners = new Map<string, Set<Listener>>();
 
@@ -99,6 +102,7 @@ export function remoteHost({
     // A cloud host isn't on this machine: no dialogs, terminals or file paths.
     capabilities: {local: false},
     pathForFile: () => '',
+    ...(telemetryDisabled ? {telemetryDisabled: true} : {}),
   };
 
   for (const name of Object.keys(invokeChannels)) {

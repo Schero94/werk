@@ -4,7 +4,7 @@
 // update is downloaded and the notification shows, clicks Restart, and checks the app on disk became 0.1.1.
 // Your real data, the installed app and GitHub are never touched.
 import {execFileSync, spawn} from 'node:child_process';
-import {mkdirSync, rmSync} from 'node:fs';
+import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {createReadStream, statSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
@@ -27,7 +27,18 @@ const fail = s => {
 };
 
 const run = (cmd, args) =>
-  execFileSync(cmd, args, {cwd: root, stdio: ['ignore', 'ignore', 'inherit']});
+  execFileSync(cmd, args, {
+    cwd: root,
+    env: {
+      ...process.env,
+      VITE_TELEMETRY_DISABLED: '1',
+      N8N_WERK_RELEASE_BUILD: '0',
+      N8N_LOOP_RELEASE_BUILD: '0',
+      POSTHOG_ENABLE_IN_DEV: '0',
+      VITE_POSTHOG_ENABLE_IN_DEV: '0',
+    },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
 
 step('Building the app');
 run('pnpm', ['exec', 'electron-vite', 'build']);
@@ -61,6 +72,8 @@ for (const v of [OLD, NEW]) {
 const runDir = join(work, 'run');
 rmSync(runDir, {recursive: true, force: true});
 mkdirSync(join(runDir, 'home', '.n8n-loop'), {recursive: true});
+mkdirSync(join(runDir, 'data'), {recursive: true});
+writeFileSync(join(runDir, 'data', 'telemetry-disabled'), '1\n', 'utf8');
 const app = join(runDir, `${oldProductName}.app`);
 execFileSync('ditto', [
   join(work, OLD, 'mac-arm64', `${oldProductName}.app`),
@@ -101,6 +114,9 @@ const child = spawn(
       HOME: join(runDir, 'home'),
       LOOP_UPDATE_FEED: `http://127.0.0.1:${PORT}`,
       LOOP_UPDATE_FIRST_CHECK_MS: '2000',
+      TELEMETRY_DISABLED: '1',
+      DO_NOT_TRACK: '1',
+      WERK_TEST: '1',
     },
     stdio: 'ignore',
   },

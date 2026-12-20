@@ -88,6 +88,7 @@ export async function seedFake(cdp, fakePort) {
       subagentModelId: small.id,
       observerModelId: small.id,
       policy: 'auto',
+      telemetryEnabled: false,
     },
   ]);
 
@@ -203,6 +204,7 @@ export async function seedProfile(cdp, name, fakePort) {
   }
 
   await call(cdp, 'selectModel', [seeded[0].id]);
+  await call(cdp, 'updateSettings', [{telemetryEnabled: false}]);
 
   return {profile: name, credentialId: cred.id, models: seeded};
 }

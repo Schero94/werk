@@ -43,12 +43,13 @@ export function resolveNodeTelemetryConfig(options: {
     envVars.NODE_ENV === 'test' ||
     isTruthy(envVars.VITEST) ||
     isTruthy(envVars.WERK_TEST) ||
-    isTruthy(envVars.LOOP_TEST);
+    isTruthy(envVars.LOOP_TEST) ||
+    isTruthy(envVars.CI);
 
   const disabled =
     isTruthy(envVars.TELEMETRY_DISABLED) ||
     isTruthy(envVars.DO_NOT_TRACK) ||
-    isFalsy(envVars.N8N_WERK_TELEMETRY ?? envVars.N8N_LOOP_TELEMETRY);
+    isFalsy(envVars.N8N_WERK_TELEMETRY || envVars.N8N_LOOP_TELEMETRY);
 
   const enableInDev =
     isTruthy(envVars.POSTHOG_ENABLE_IN_DEV) ||
@@ -73,6 +74,14 @@ export function resolveNodeTelemetryConfig(options: {
     (options.isProduction || enableInDev);
 
   return {enabled, env, posthogKey, posthogHost};
+}
+
+/** True when process environment variables disable telemetry (`TELEMETRY_DISABLED`, `DO_NOT_TRACK`, `CI`, etc.). */
+export function isTelemetryDisabledByEnv(
+  envVars?: Record<string, string | undefined>,
+): boolean {
+  return !resolveNodeTelemetryConfig({isProduction: true, env: envVars})
+    .enabled;
 }
 
 export function resolveBrowserTelemetryConfig(options: {

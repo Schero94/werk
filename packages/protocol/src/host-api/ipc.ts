@@ -1750,6 +1750,8 @@ export type N8nWerkApi = {
   movingData?: boolean;
   /** Whether the desktop app is running as a packaged bundle (`app.isPackaged`). */
   isPackaged?: boolean;
+  /** Whether telemetry is disabled by process environment variables (`TELEMETRY_DISABLED`, `DO_NOT_TRACK`, `CI`, etc.). */
+  telemetryDisabled?: boolean;
 } & {
   [K in InvokeName]: (
     ...args: z.input<Invokes[K]['args']>

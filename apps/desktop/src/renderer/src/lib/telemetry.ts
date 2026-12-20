@@ -33,7 +33,9 @@ const config = resolveBrowserTelemetryConfig({
     ? !import.meta.env.DEV
     : Boolean(host.isPackaged) && isReleaseBuild,
   env: {
-    VITE_TELEMETRY_DISABLED: viteEnv.VITE_TELEMETRY_DISABLED,
+    VITE_TELEMETRY_DISABLED: host.telemetryDisabled
+      ? '1'
+      : viteEnv.VITE_TELEMETRY_DISABLED,
     VITE_POSTHOG_ENABLE_IN_DEV: viteEnv.VITE_POSTHOG_ENABLE_IN_DEV,
     VITE_POSTHOG_KEY: viteEnv.VITE_POSTHOG_KEY,
     VITE_POSTHOG_HOST: viteEnv.VITE_POSTHOG_HOST,

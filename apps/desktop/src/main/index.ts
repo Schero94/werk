@@ -30,6 +30,7 @@ import {
   MOVING_DATA_ARG,
   PACKAGED_ARG,
   SERVER_ARG,
+  TELEMETRY_DISABLED_ARG,
 } from '../shared/main-calls';
 import {AccountManager, type StoredAccountSession} from './account';
 import {AppBrowser} from './browser';
@@ -57,7 +58,11 @@ import {savedFeatureFlags, serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
 import {elapsedMs, finishAfterLoopProbe, mark} from './startup-trace';
 import {Tabs} from './tabs';
-import {getMainTelemetry, shutdownMainTelemetry} from './telemetry';
+import {
+  getMainTelemetry,
+  isTelemetryDisabledByEnv,
+  shutdownMainTelemetry,
+} from './telemetry';
 import {readTerminalAppearanceCatalog} from './terminal-appearance';
 import {TerminalConfigStore} from './terminal-config';
 import {Terminals} from './terminals';
@@ -181,6 +186,7 @@ function movingData(): boolean {
 
 const window = new MainWindow([
   ...(app.isPackaged ? [PACKAGED_ARG] : []),
+  ...(isTelemetryDisabledByEnv() ? [TELEMETRY_DISABLED_ARG] : []),
   ...(useServer
     ? [SERVER_ARG, ...(movingData() ? [MOVING_DATA_ARG] : [])]
     : []),

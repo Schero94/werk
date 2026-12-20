@@ -38,6 +38,7 @@ import {
   HOST_API_VERSION,
   refuseClientVersion,
 } from '@n8n-werk/protocol/host-api/wire';
+import {isTelemetryDisabledByEnv} from '@n8n-werk/telemetry';
 import type {TelemetryClient} from '@n8n-werk/telemetry';
 
 import type {McpOAuthProxy} from './mcp-oauth-proxy';
@@ -255,7 +256,11 @@ export function createHttpServer({
     const method = req.method ?? 'GET';
 
     if (method === 'GET' && path === API_ROUTES.capabilities)
-      return send(res, 200, {local: false, ...gate.capabilities?.()});
+      return send(res, 200, {
+        local: false,
+        ...(isTelemetryDisabledByEnv() ? {telemetryDisabled: true} : {}),
+        ...gate.capabilities?.(),
+      });
 
     if (await gate.routes(req, res, path)) return;
 
