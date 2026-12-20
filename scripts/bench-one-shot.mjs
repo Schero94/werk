@@ -204,6 +204,8 @@ async function trial({
           TMPDIR: root,
           PATH: process.env.PATH,
           DO_NOT_TRACK: '1',
+          TELEMETRY_DISABLED: '1',
+          WERK_TEST: '1',
           MOCK_URL: url,
           BIFROST_API_KEY: 'offline-only',
         },

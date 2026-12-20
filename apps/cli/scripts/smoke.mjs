@@ -39,6 +39,8 @@ const env = {
   WERK_DATA_DIR: dataDir,
   WERK_BROWSER_HEADLESS: '1',
   DO_NOT_TRACK: '1',
+  TELEMETRY_DISABLED: '1',
+  WERK_TEST: '1',
 };
 
 const fake = createFakeModel();

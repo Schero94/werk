@@ -4,6 +4,9 @@
 // tasks for each. BENCH_SCALE=k clones every thread k times, to see how the app grows with thread count.
 // Usage: pnpm build && BENCH_LABEL=x BENCH_SCALE=1 pnpm bench:scale
 // Nothing reaches a real model: every model role is pointed at the fake server before a turn runs.
+process.env.TELEMETRY_DISABLED = '1';
+process.env.DO_NOT_TRACK = '1';
+process.env.WERK_TEST = '1';
 const {app} = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -29,6 +32,7 @@ const coldUsage = process.env.BENCH_COLD_USAGE === '1';
 // --- Data copy -----------------------------------------------------------------------------------------------------
 fs.rmSync(tmp, {recursive: true, force: true});
 fs.mkdirSync(tmp, {recursive: true});
+fs.writeFileSync(path.join(tmp, 'telemetry-disabled'), '1\n', 'utf8');
 
 for (const f of [
   'settings.json',

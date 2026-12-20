@@ -2,6 +2,9 @@
 // most recent threads one by one, and records memory per process at each stage.
 // Usage: pnpm build && pnpm bench:memory [label] [threadCount]
 // Must be launched via `electron --js-flags=--expose-gc scripts/bench-memory.cjs` (see package.json).
+process.env.TELEMETRY_DISABLED = '1';
+process.env.DO_NOT_TRACK = '1';
+process.env.WERK_TEST = '1';
 const {app} = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -30,6 +33,7 @@ for (const f of fs.existsSync(tmp) ? fs.readdirSync(tmp) : []) {
 }
 
 fs.mkdirSync(tmp, {recursive: true});
+fs.writeFileSync(path.join(tmp, 'telemetry-disabled'), '1\n', 'utf8');
 
 for (const f of [
   'settings.json',

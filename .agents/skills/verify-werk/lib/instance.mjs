@@ -1,6 +1,13 @@
 // The test instance: this checkout's dev build on its own data folder, plus the fake model server.
 import {execFileSync, spawn} from 'node:child_process';
-import {existsSync, mkdirSync, openSync, readFileSync, rmSync} from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 
@@ -242,6 +249,7 @@ export async function launch({fresh = false} = {}) {
     paths.fakeDir,
   ])
     mkdirSync(dir, {recursive: true});
+  writeFileSync(join(paths.data, 'telemetry-disabled'), '1\n', 'utf8');
 
   const debugPort = await freePort(9300);
   const fakePort = await freePort(9400, [debugPort]);
@@ -298,6 +306,10 @@ export async function launch({fresh = false} = {}) {
 
   env.N8N_WERK_HOME = paths.home;
   env.ELECTRON_ENABLE_LOGGING = '1';
+  env.TELEMETRY_DISABLED = '1';
+  env.DO_NOT_TRACK = '1';
+  env.WERK_TEST = '1';
+  env.VITE_TELEMETRY_DISABLED = '1';
 
   const log = openSync(paths.appLog, 'w');
   const app = spawn(
