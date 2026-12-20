@@ -6,10 +6,12 @@ import {
   ClockIcon,
   CopyIcon,
   SparklesIcon,
+  TerminalIcon,
   XIcon,
 } from 'lucide-react';
 import {type ReactElement, useState} from 'react';
 
+import {TAB_ICON_ACTION_LAST, TabIconAction} from '@/components/composer-tab';
 import {cn} from '@/lib/utils';
 
 import {fixGitErrorPrompt, summarizeGitError} from './git-error-summary';
@@ -166,55 +168,53 @@ export function GitErrorStrip({
   };
 
   return (
-    <div role="alert" className="border-t border-hairline bg-error-soft/60">
-      <div className="flex items-center gap-1.5 py-1.5 pr-2 pl-4 text-[12px]">
+    <div role="alert" className="border-t border-hairline">
+      <div className="flex items-center gap-1.5 py-1 pr-2 pl-4 text-[12px]">
         <CircleAlertIcon size={12} className="shrink-0 text-error-ink" />
-        <span
-          className="min-w-0 flex-1 truncate"
-          title={`${title}: ${summary}`}
-        >
-          <span className="font-medium text-ink">{title}</span>
-          <span className="text-muted-ink"> · {summary}</span>
-        </span>
-        {onAskAgent && (
-          <button
-            type="button"
-            onClick={askFix}
-            className="inline-flex h-5.5 shrink-0 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] font-medium text-ink transition-colors hover:bg-floor-hover"
-          >
-            {running ? (
-              <ClockIcon size={11} className="text-muted-ink" />
-            ) : (
-              <SparklesIcon size={11} className="text-muted-ink" />
-            )}
-            <span>{running ? 'Queue fix' : 'Fix'}</span>
-          </button>
-        )}
-        {hasDetails && (
-          <button
-            type="button"
-            onClick={() => setOpenFor(open ? null : error)}
-            className="inline-flex h-5.5 shrink-0 cursor-pointer items-center gap-0.5 rounded-(--radius-xs) px-1.5 text-[11px] text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
-          >
-            {open ? (
-              <ChevronDownIcon size={11} />
-            ) : (
-              <ChevronRightIcon size={11} />
-            )}
-            <span>Output</span>
-          </button>
-        )}
         <button
           type="button"
-          aria-label="Dismiss error"
-          onClick={onDismiss}
-          className="inline-flex size-5.5 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-xs) text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink"
+          disabled={!hasDetails}
+          onClick={() => hasDetails && setOpenFor(open ? null : error)}
+          className={cn(
+            'min-w-0 flex-1 truncate py-1 text-left',
+            hasDetails && 'cursor-pointer hover:text-ink',
+          )}
+          title={`${title}: ${summary}`}
         >
-          <XIcon size={12} />
+          <span className="font-medium text-error-ink">{title}</span>
+          <span className="text-muted-ink"> · {summary}</span>
         </button>
+        <TabIconAction
+          label="Dismiss error"
+          className={cn(!hasDetails && !onAskAgent && TAB_ICON_ACTION_LAST)}
+          onClick={onDismiss}
+        >
+          <XIcon size={13} />
+        </TabIconAction>
+        {hasDetails && (
+          <TabIconAction
+            label={open ? 'Hide output' : 'Show output'}
+            className={cn(!onAskAgent && TAB_ICON_ACTION_LAST)}
+            onClick={() => setOpenFor(open ? null : error)}
+          >
+            <TerminalIcon size={13} />
+          </TabIconAction>
+        )}
+        {onAskAgent && (
+          <TabIconAction
+            label={running ? 'Queue fix' : 'Ask agent to fix'}
+            className={cn(
+              'text-error-ink hover:text-error-ink',
+              TAB_ICON_ACTION_LAST,
+            )}
+            onClick={askFix}
+          >
+            {running ? <ClockIcon size={13} /> : <SparklesIcon size={13} />}
+          </TabIconAction>
+        )}
       </div>
       {open && hasDetails && (
-        <div className="relative border-t border-hairline-soft bg-surface/70">
+        <div className="relative border-t border-hairline-soft bg-surface-soft/70">
           <button
             type="button"
             onClick={copy}
