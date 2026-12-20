@@ -88,7 +88,13 @@ export interface ThreadRegistryDeps {
   ephemeral?: boolean;
   reviewProfile?: boolean;
   store: WorkspaceStore;
-  runtime(projectId: string, threadId: string | null): Runtime;
+  runtime(
+    projectId: string,
+    threadId: string | null,
+    skillDirs?: readonly string[],
+    toolOutputFiles?: Set<string>,
+  ): Runtime;
+  globalSkillDirs?(threadId: string): Promise<string[]> | undefined;
   /** Downscales images tools return before they're stored with the thread; none by default. */
   images?: ImageCodec;
   /** Tools beyond the built-in ones: the project's skills, its MCP tools once its servers have started, and those that manage Rokura. */
@@ -161,6 +167,8 @@ export class ThreadRegistry {
   private readonly live = new Map<string, LiveThread>();
   /** Each thread's background commands; kept apart from `live`, since they outlast its sessions and its eviction. */
   private readonly jobs = new Map<string, Jobs>();
+  /** Like jobs, saved output grants survive session rebuilds and live-thread eviction. */
+  private readonly outputFiles = new Map<string, Set<string>>();
   /** How each thread's most recent turn ended in this host run, so the UI knows whether a finish was positive or negative. */
   private readonly lastStatus = new Map<string, TurnStatus>();
   private quitting = false;
@@ -694,10 +702,16 @@ export class ThreadRegistry {
   /** The thread's session, created with current settings if it has none. */
   async session(threadId: string): Promise<Session> {
     const t = await this.get(threadId);
+    if (t.session && !t.updating) return t.session;
+    const discovery = this.deps.globalSkillDirs?.(threadId);
+    const skillDirs = discovery && (await discovery);
+    // Another caller may have created the session while discovery was reading the filesystem.
     while (t.updating) await t.updating;
     if (t.session) return t.session;
     const meta = this.deps.store.thread(threadId);
     if (!meta) throw new Error('Thread not found.');
+    const files = this.outputFiles.get(threadId) ?? new Set<string>();
+    this.outputFiles.set(threadId, files);
     const {
       model,
       modelId,
@@ -709,7 +723,7 @@ export class ThreadRegistry {
       memoryModel,
       placement,
       effort,
-    } = this.deps.runtime(meta.projectId, threadId);
+    } = this.deps.runtime(meta.projectId, threadId, skillDirs, files);
 
     t.sandbox = sandbox;
     // A user can claim a bot's thread while an approval is pending.
@@ -957,6 +971,7 @@ export class ThreadRegistry {
     const busy = (this.live.get(id)?.status ?? 'idle') !== 'idle';
     this.stopJobs(id);
     this.jobs.delete(id);
+    this.outputFiles.delete(id);
     this.live.get(id)?.session?.cancel();
     this.live.delete(id);
     this.edits.delete(id);

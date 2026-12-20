@@ -1,4 +1,6 @@
 // Actions passes presence flags so signing credentials stay in the Mac job.
+if (process.argv.length > 2) throw new Error('Unexpected release arguments.');
+
 const mac = [
   'MAC_CERTIFICATE_P12_BASE64',
   'MAC_CERTIFICATE_PASSWORD',
@@ -9,15 +11,17 @@ const mac = [
 ];
 
 const cloud = ['GCP_WORKLOAD_IDENTITY_PROVIDER', 'GCP_RELEASE_SERVICE_ACCOUNT'];
-const {TARGET} = process.env;
+const TARGET = process.env.TARGET === 'mac' ? 'desktop' : process.env.TARGET;
 
-if (!['all', 'mac', 'cloud'].includes(TARGET)) {
-  throw new Error('Expected a release target of all, mac or cloud.');
+if (!['all', 'desktop', 'cloud'].includes(TARGET)) {
+  throw new Error(
+    'Expected a release target of all, desktop (alias: mac) or cloud.',
+  );
 }
 
 const required = [
   ...(TARGET !== 'cloud' ? mac : []),
-  ...(TARGET !== 'mac' ? cloud : []),
+  ...(TARGET !== 'desktop' ? cloud : []),
 ];
 
 const missing = required.filter(name => process.env[`HAS_${name}`] !== 'true');

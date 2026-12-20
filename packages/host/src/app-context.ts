@@ -357,7 +357,16 @@ export class AppContext {
       join(env.dataDir, 'canvas-themes.json'),
     );
 
-    this.skillSources = new SkillSourcesService(env.dataDir, env.homeDir);
+    const linuxSkills =
+      process.platform === 'linux' &&
+      env.globalSkills !== false &&
+      !env.cloudOnly;
+
+    this.skillSources = new SkillSourcesService(
+      env.dataDir,
+      env.homeDir,
+      linuxSkills ? () => this.threads.invalidateAll() : undefined,
+    );
 
     this.attention = new ThreadAttention(
       store,
@@ -613,7 +622,14 @@ export class AppContext {
       ephemeral: this.env.ephemeral,
       reviewProfile: this.env.reviewProfile,
       store,
-      runtime: (projectId, threadId) => this.runtime(projectId, threadId),
+      runtime: (projectId, threadId, skillDirs, toolOutputFiles) =>
+        this.runtime(projectId, threadId, skillDirs, toolOutputFiles),
+      globalSkillDirs: linuxSkills
+        ? threadId =>
+            this.settings.sandbox && !this.isCloudThread(threadId)
+              ? this.skillSources.globalSkillDirs()
+              : undefined
+        : undefined,
       images: this.env.images,
       longTerm: {
         render: async projectId =>
@@ -1326,18 +1342,27 @@ export class AppContext {
     this.env.desktop?.agentsWorking?.(working);
   }
 
-  runtime(projectId: string, threadId: string | null) {
+  runtime(
+    projectId: string,
+    threadId: string | null,
+    skillDirs: readonly string[] = [],
+    toolOutputFiles?: Set<string>,
+  ) {
     const learned = this.learnedFor(projectId);
     let writable: string[] = [];
+    const readOnly = [...skillDirs];
 
     // Opened when the sandbox is made, not when a skill is loaded: a sandbox made again later must still reach it.
-    if (learned)
+    if (learned) {
+      readOnly.push(learned.dir);
+
       try {
         mkdirSync(learned.stateRoot, {recursive: true});
         writable = [learned.stateRoot];
       } catch {
         // Scripts can't keep state; skills still load.
       }
+    }
 
     const bot = this.bots.ofProject(projectId);
     const botRules = bot?.rules ?? [];
@@ -1352,13 +1377,14 @@ export class AppContext {
       this.settings,
       this.store,
       this.catalog,
-      this.env.sandboxes,
+      request => this.env.sandboxes({...request, toolOutputFiles}),
       projectId,
       threadId,
       this.cloud,
       writable,
       botRules,
       botDir,
+      readOnly,
     );
 
     return {
