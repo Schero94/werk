@@ -252,6 +252,115 @@ export interface TelemetryEventMap {
     enabled: boolean;
   };
 
+  // Voice control
+  voice_mode_toggled: {
+    enabled: boolean;
+    provider: string;
+    model: string;
+    is_default_model: boolean;
+    input_mode: 'live' | 'ptt';
+    spoken_replies: boolean;
+  };
+  voice_model_changed: {
+    provider: string;
+    model: string;
+    previous_provider?: string;
+    previous_model?: string;
+  };
+  voice_session_started: {
+    provider: 'openai' | 'google' | 'xai';
+    model: string;
+    input_mode: 'vad' | 'ptt';
+    spoken_replies: boolean;
+  };
+  voice_session_ended: {
+    provider: 'openai' | 'google' | 'xai';
+    model: string;
+    input_mode: 'vad' | 'ptt';
+    spoken_replies: boolean;
+    duration_ms: number;
+    turn_count: number;
+    tool_call_count: number;
+    outcome: 'completed' | 'error' | 'mic_denied';
+  };
+
+  // Todos, mods, comments, scripts, issues, scratchpad, sessions/bundles, bots, pages
+  todo_action: {
+    action:
+      | 'created'
+      | 'updated'
+      | 'deleted'
+      | 'synced'
+      | 'run_in_loop'
+      | 'replied'
+      | 'comment_posted'
+      | 'moved'
+      | 'unlinked'
+      | 'source_updated';
+    source?: string;
+  };
+  mod_action: {
+    action:
+      | 'enabled'
+      | 'disabled'
+      | 'approved'
+      | 'removed'
+      | 'paused'
+      | 'resumed'
+      | 'group_created'
+      | 'group_toggled'
+      | 'group_deleted'
+      | 'ui_action'
+      | 'rpc';
+  };
+  comment_created: {
+    kind: 'page' | 'quote' | 'diff';
+    action: 'add' | 'reply' | 'resolve' | 'reopen';
+  };
+  workspace_script_used: {
+    kind: 'script' | 'hook';
+    action: 'created' | 'updated' | 'deleted' | 'run' | 'stopped';
+  };
+  linear_issue_used: {
+    action: 'list_project' | 'list_recent' | 'linked' | 'unlinked';
+  };
+  scratchpad_used: {
+    action:
+      | 'list_pads'
+      | 'create_pad'
+      | 'delete_pad'
+      | 'list_keys'
+      | 'read'
+      | 'write'
+      | 'upsert'
+      | 'append'
+      | 'delete';
+    source: 'user' | 'agent';
+  };
+  agent_session_imported: {
+    agent: string;
+  };
+  thread_bundle_used: {
+    action: 'exported' | 'imported';
+    source?: 'file' | 'devhub';
+  };
+  bot_interacted: {
+    action:
+      | 'message_sent'
+      | 'handoff'
+      | 'handoff_reply'
+      | 'trigger_fired'
+      | 'drafted'
+      | 'deleted'
+      | 'muted'
+      | 'unmuted';
+    trigger_kind?: string;
+  };
+  usage_page_viewed: Record<string, never>;
+  context_page_viewed: {
+    turn_count: number;
+  };
+
   // Auto-updater
   update_available: {
     version: string;

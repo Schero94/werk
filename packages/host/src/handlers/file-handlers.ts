@@ -59,7 +59,7 @@ export function fileHandlers(
     AppContext,
     'store' | 'cloud' | 'env' | 'fileWatch' | 'previewStage'
   > &
-    Partial<Pick<AppContext, 'userEdits' | 'bots'>>,
+    Partial<Pick<AppContext, 'userEdits' | 'bots' | 'telemetry'>>,
 ): Pick<
   Handlers,
   | 'findFile'
@@ -430,8 +430,21 @@ export function fileHandlers(
 
     async editComments(threadId, op) {
       if (!store.thread(threadId)) throw new Error('That thread is gone.');
+      const result = await editComments(store.attachmentsDir(threadId), op);
 
-      return editComments(store.attachmentsDir(threadId), op);
+      if (op.op === 'add' || op.op === 'reply') {
+        ctx.telemetry?.track('comment_created', {
+          kind: 'page',
+          action: op.op,
+        });
+      } else if (op.op === 'status') {
+        ctx.telemetry?.track('comment_created', {
+          kind: 'page',
+          action: op.status === 'resolved' ? 'resolve' : 'reopen',
+        });
+      }
+
+      return result;
     },
 
     async savePage(threadId, callId, page, title) {

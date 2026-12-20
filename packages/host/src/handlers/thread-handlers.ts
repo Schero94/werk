@@ -647,6 +647,10 @@ export function threadHandlers(
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
+      if (!intent && ctx.bots?.ofThread(threadId)) {
+        ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
+      }
+
       if (created && text.trim()) void retitle(threadId, text);
       else if (!created && text.trim())
         void topicTracker.onMessageSent(threadId, text, intent);
@@ -831,6 +835,10 @@ export function threadHandlers(
       await claim(threadId);
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
+
+      if (!intent && ctx.bots?.ofThread(threadId)) {
+        ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
+      }
 
       return true;
     },

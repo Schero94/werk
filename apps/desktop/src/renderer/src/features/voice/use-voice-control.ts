@@ -3,6 +3,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {local} from '@/lib/host';
 import {isShortcut} from '@/lib/shortcuts';
+import {telemetry} from '@/lib/telemetry';
 
 import {
   OpenAIRealtimeClient,
@@ -119,6 +120,38 @@ export function useVoiceControl(
   const clientRef = useRef<VoiceRealtimeClient | null>(null);
   const startingRef = useRef(false);
   const sessionGenRef = useRef(0);
+  const sessionTelemetryRef = useRef<{
+    gen: number;
+    provider: VoiceProviderId;
+    model: string;
+    inputMode: VoiceMode;
+    spokenReplies: boolean;
+    startedAt: number | null;
+    turns: number;
+    toolCalls: number;
+    ended: boolean;
+  } | null>(null);
+
+  const finishSessionTelemetry = useCallback(
+    (outcome: 'completed' | 'error' | 'mic_denied') => {
+      const s = sessionTelemetryRef.current;
+      if (!s || s.ended) return;
+      s.ended = true;
+      sessionTelemetryRef.current = null;
+      telemetry.track('voice_session_ended', {
+        provider: s.provider,
+        model: s.model,
+        input_mode: s.inputMode,
+        spoken_replies: s.spokenReplies,
+        duration_ms: s.startedAt ? Math.max(0, Date.now() - s.startedAt) : 0,
+        turn_count: s.turns,
+        tool_call_count: s.toolCalls,
+        outcome,
+      });
+    },
+    [],
+  );
+
   const prefsRef = useRef(prefs);
   const bridgeRef = useRef<VoiceAppBridge | null>(null);
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
@@ -208,6 +241,7 @@ export function useVoiceControl(
   );
 
   const stop = useCallback(() => {
+    finishSessionTelemetry('completed');
     sessionGenRef.current += 1;
     startingRef.current = false;
 
@@ -230,7 +264,7 @@ export function useVoiceControl(
     setActiveTool(null);
     setError(null);
     setMicDenied(false);
-  }, [emitLevel]);
+  }, [emitLevel, finishSessionTelemetry]);
 
   const start = useCallback(async () => {
     if (
@@ -254,6 +288,28 @@ export function useVoiceControl(
     statusRef.current = 'connecting';
     setStatus('connecting');
 
+    const initialMode: VoiceMode =
+      prefsRef.current?.inputMode === 'ptt' ? 'ptt' : 'vad';
+
+    const initialSpoken = prefsRef.current?.spokenReplies ?? false;
+    const resolvedModel = resolveVoiceModel(
+      prefsRef.current?.modelId,
+      prefsRef.current?.credentials ?? [],
+      prefsRef.current?.availableProviders,
+    );
+
+    sessionTelemetryRef.current = {
+      gen,
+      provider: resolvedModel.providerId,
+      model: resolvedModel.apiModel,
+      inputMode: initialMode,
+      spokenReplies: initialSpoken,
+      startedAt: null,
+      turns: 0,
+      toolCalls: 0,
+      ended: false,
+    };
+
     try {
       const desktop = local();
 
@@ -271,6 +327,7 @@ export function useVoiceControl(
               statusRef.current = 'error';
               setStatus('error');
               setError('Microphone permission is required for voice control.');
+              finishSessionTelemetry('mic_denied');
 
               return;
             }
@@ -282,6 +339,8 @@ export function useVoiceControl(
               'Microphone access is blocked in System Settings → Privacy & Security → Microphone.',
             );
 
+            finishSessionTelemetry('mic_denied');
+
             return;
           }
         } catch {
@@ -291,22 +350,12 @@ export function useVoiceControl(
 
       if (sessionGenRef.current !== gen || !snapshotRef.current) return;
 
-      const initialMode: VoiceMode =
-        prefsRef.current?.inputMode === 'ptt' ? 'ptt' : 'vad';
-
-      const initialSpoken = prefsRef.current?.spokenReplies ?? false;
       setModeState(initialMode);
       setSpokenReplies(initialSpoken);
       setMuted(false);
       modeRef.current = initialMode;
       spokenRef.current = initialSpoken;
       mutedRef.current = false;
-
-      const resolvedModel = resolveVoiceModel(
-        prefsRef.current?.modelId,
-        prefsRef.current?.credentials ?? [],
-        prefsRef.current?.availableProviders,
-      );
 
       const resolvedVoice = resolveVoiceName(
         resolvedModel.providerId,
@@ -326,14 +375,27 @@ export function useVoiceControl(
           if (
             prev === 'connecting' &&
             next === 'listening' &&
-            snapshotRef.current &&
             clientRef.current === client
           ) {
-            const latestKey = getVoiceActiveContextKey(snapshotRef.current);
+            const s = sessionTelemetryRef.current;
 
-            if (latestKey !== lastContextKeyRef.current) {
-              lastContextKeyRef.current = latestKey;
-              client.updateSnapshot(snapshotRef.current);
+            if (s && s.gen === gen && s.startedAt === null) {
+              s.startedAt = Date.now();
+              telemetry.track('voice_session_started', {
+                provider: s.provider,
+                model: s.model,
+                input_mode: s.inputMode,
+                spoken_replies: s.spokenReplies,
+              });
+            }
+
+            if (snapshotRef.current) {
+              const latestKey = getVoiceActiveContextKey(snapshotRef.current);
+
+              if (latestKey !== lastContextKeyRef.current) {
+                lastContextKeyRef.current = latestKey;
+                client.updateSnapshot(snapshotRef.current);
+              }
             }
           }
         },
@@ -351,18 +413,25 @@ export function useVoiceControl(
         },
         onModel: m => {
           if (!isCurrent()) return;
+
+          if (sessionTelemetryRef.current?.gen === gen) {
+            sessionTelemetryRef.current.model = m;
+          }
+
           setModel(m);
         },
         onError: msg => {
           if (!isCurrent()) return;
+          const isMicError = /permission|notallowederror|microphone/i.test(msg);
 
-          if (/permission|notallowederror|microphone/i.test(msg)) {
+          if (isMicError) {
             setMicDenied(true);
           }
 
           setError(msg);
           statusRef.current = 'error';
           setStatus('error');
+          finishSessionTelemetry(isMicError ? 'mic_denied' : 'error');
         },
         onSpeechStart: () => {
           if (!isCurrent()) return;
@@ -374,6 +443,11 @@ export function useVoiceControl(
         },
         onTurnEnd: () => {
           if (!isCurrent()) return;
+
+          if (sessionTelemetryRef.current?.gen === gen) {
+            sessionTelemetryRef.current.turns += 1;
+          }
+
           turnActiveRef.current = false;
           turnAnchorRef.current = null;
 
@@ -395,6 +469,7 @@ export function useVoiceControl(
           turnAnchorRef.current = null;
 
           if (!isCurrent()) return;
+          finishSessionTelemetry('completed');
           setPttHeld(false);
           emitLevel(0);
           setActiveTool(null);
@@ -416,6 +491,10 @@ export function useVoiceControl(
 
           if (!activeBridge) {
             return {ok: false, summary: 'n8n Werk is not ready'};
+          }
+
+          if (sessionTelemetryRef.current?.gen === gen) {
+            sessionTelemetryRef.current.toolCalls += 1;
           }
 
           const result = await executeVoiceTool(name, args, {
@@ -490,13 +569,14 @@ export function useVoiceControl(
         });
       } catch {
         if (clientRef.current === client) clientRef.current = null;
+        finishSessionTelemetry('error');
       }
     } finally {
       if (sessionGenRef.current === gen) {
         startingRef.current = false;
       }
     }
-  }, [emitLevel, stop]);
+  }, [emitLevel, finishSessionTelemetry, stop]);
 
   const toggle = useCallback(() => {
     if (!enabledRef.current) return;
@@ -689,6 +769,7 @@ export function useVoiceControl(
   // Clean up on unmount.
   useEffect(() => {
     return () => {
+      finishSessionTelemetry('completed');
       sessionGenRef.current += 1;
 
       if (snapshotTimerRef.current !== null) {
@@ -698,7 +779,7 @@ export function useVoiceControl(
       clientRef.current?.disconnect();
       clientRef.current = null;
     };
-  }, []);
+  }, [finishSessionTelemetry]);
 
   const resolvedModel = resolveVoiceModel(
     prefs?.modelId,

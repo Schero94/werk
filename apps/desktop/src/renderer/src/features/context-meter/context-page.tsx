@@ -8,12 +8,13 @@ import {
   ChevronRightIcon,
   XIcon,
 } from 'lucide-react';
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {SubscriptionCostHint} from '@/components/cost-tag';
 import {UserMessageText} from '@/features/transcript';
 import type {Item as TranscriptItem} from '@/features/transcript/transcript-reducer';
 import {subscriptionCostNote, usdCents} from '@/lib/cost';
+import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
 import {
@@ -340,6 +341,15 @@ export function ContextPage({
   usageIndex: number;
   transcriptItems?: readonly TranscriptItem[];
 }) {
+  const viewedTracked = useRef(false);
+  useEffect(() => {
+    if (!context || viewedTracked.current) return;
+    viewedTracked.current = true;
+    telemetry.track('context_page_viewed', {
+      turn_count: turnsOf(context.messages).length,
+    });
+  }, [context]);
+
   const toolItems = useMemo(() => {
     if (!transcriptItems?.length) return undefined;
     const map: Record<string, ToolTranscriptItem> = {};

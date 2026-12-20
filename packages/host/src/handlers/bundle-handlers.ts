@@ -48,7 +48,7 @@ async function pickBundle(desktop: DesktopShell): Promise<Uint8Array | null> {
 /** Exporting a thread to a `.loopthread` file, and importing one as a new thread. */
 export function bundleHandlers(ctx: AppContext): BundleHandlers {
   const exports = new Held<PreparedExport>();
-  const imports = new Held<ReadBundle>();
+  const imports = new Held<{bundle: ReadBundle; source: 'file' | 'devhub'}>();
 
   return {
     async prepareThreadExport(threadId) {
@@ -106,6 +106,7 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       if (!path) return null;
       await writeFile(path, await finishExport(prepared, note));
       exports.drop(token);
+      ctx.telemetry?.track('thread_bundle_used', {action: 'exported'});
       desktop.showItemInFolder(path);
 
       return path;
@@ -125,17 +126,27 @@ export function bundleHandlers(ctx: AppContext): BundleHandlers {
       if (!bytes) return null;
       const bundle = readThreadBundle(bytes, source);
 
-      return importPreview(ctx.settings, bundle, imports.add(bundle));
+      return importPreview(
+        ctx.settings,
+        bundle,
+        imports.add({bundle, source: source ?? 'file'}),
+      );
     },
 
     async importThread(token, projectId) {
+      const {bundle, source} = imports.get(token);
       const meta = await importThreadBundle(
         {store: ctx.store, settings: ctx.settings, homeDir: ctx.env.homeDir},
-        imports.get(token),
+        bundle,
         projectId,
       );
 
       imports.drop(token);
+      ctx.telemetry?.track('thread_bundle_used', {
+        action: 'imported',
+        source,
+      });
+
       ctx.activate(meta.projectId, meta.id);
     },
 

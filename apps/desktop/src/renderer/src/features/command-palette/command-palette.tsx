@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/command';
 import {Dialog, DialogContent} from '@/components/ui/dialog';
 import {keyHint} from '@/lib/shortcut-labels';
+import {telemetry} from '@/lib/telemetry';
 
 /** One row of the palette. Give `items` instead of `run` to open a nested list (e.g. the model picker). */
 export interface PaletteCommand {
@@ -152,6 +153,10 @@ export function CommandPalette({
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
   useEffect(() => {
+    if (open && !isOpen.current) {
+      telemetry.track('command_palette_used', {mode: 'commands'});
+    }
+
     isOpen.current = open;
   }, [open]);
 

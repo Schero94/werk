@@ -219,6 +219,8 @@ export interface BotsDeps {
   eventsVersion?(threadId: string): string | Promise<string>;
   /** Messages waiting to go into a conversation once its current turn ends. */
   queued?(threadId: string): readonly OutgoingMessage[];
+  /** Called when a bot trigger fires and posts a message. */
+  onTriggerFired?(trigger: BotTrigger): void;
   /** Bot messages currently queued on a specific thread (for trigger awareness of prior/other-bot queued messages). */
   threadBotQueue?(threadId: string): {
     paused: boolean;
@@ -943,6 +945,8 @@ export class Bots {
         bot.threadId,
         triggerMessage(trigger, events, dropped, queueNote),
       );
+
+      this.deps.onTriggerFired?.(trigger);
 
       return true;
     } catch (err) {

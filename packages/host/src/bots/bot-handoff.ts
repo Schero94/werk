@@ -37,6 +37,7 @@ export interface HandoffDeps {
   send(threadId: string, message: OutgoingMessage): void;
   /** Messages waiting to go into a conversation once its current turn ends. */
   queued?(threadId: string): readonly OutgoingMessage[];
+  onHandoff?(kind: 'handoff' | 'handoff_reply'): void;
   now?(): number;
 }
 
@@ -369,6 +370,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
             });
 
             usedInTurn = used + 1;
+            deps.onHandoff?.('handoff_reply');
 
             return ok(
               `Sent to ${target.name} as your answer to what it asked. Tell the user in a few words.`,
@@ -409,6 +411,7 @@ export function botHandoffTools(deps: HandoffDeps): ExtraTools {
           });
 
           usedInTurn = used + 1;
+          deps.onHandoff?.('handoff');
 
           return ok(
             `Sent to ${target.name}. Its answer arrives as a new message in this conversation when it's done; end your turn now.`,

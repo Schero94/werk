@@ -183,9 +183,10 @@ async function read(store: ScratchpadStore, padId: string, input: Input) {
 interface ScratchpadToolDeps {
   store: ScratchpadStore;
   actor: () => string;
+  onUsed?: (action: Input['action']) => void;
 }
 
-async function run({store, actor}: ScratchpadToolDeps, input: Input) {
+async function run({store, actor, onUsed}: ScratchpadToolDeps, input: Input) {
   const {
     action,
     pad,
@@ -197,6 +198,8 @@ async function run({store, actor}: ScratchpadToolDeps, input: Input) {
     padDescription,
     padKind,
   } = input;
+
+  onUsed?.(action);
 
   if (action === 'list_pads') {
     const pads = await store.listPads();

@@ -31,7 +31,9 @@ function requireMods(ctx: Pick<AppContext, 'settings'>): void {
 }
 
 export function modHandlers(
-  ctx: Pick<AppContext, 'mods' | 'env' | 'settings'>,
+  ctx: Pick<AppContext, 'mods' | 'env' | 'settings'> & {
+    telemetry?: AppContext['telemetry'];
+  },
 ): ModHandlers {
   return {
     modsList: () => {
@@ -47,12 +49,22 @@ export function modHandlers(
     modsSetEnabled: ({id, enabled}) => {
       requireMods(ctx);
 
-      return ctx.mods.setEnabled(id, enabled);
+      return Promise.resolve(ctx.mods.setEnabled(id, enabled)).then(result => {
+        ctx.telemetry?.track('mod_action', {
+          action: enabled ? 'enabled' : 'disabled',
+        });
+
+        return result;
+      });
     },
     modsApprove: (id, enable) => {
       requireMods(ctx);
 
-      return ctx.mods.approve(id, enable);
+      return Promise.resolve(ctx.mods.approve(id, enable)).then(result => {
+        ctx.telemetry?.track('mod_action', {action: 'approved'});
+
+        return result;
+      });
     },
     modsSetGroup: ({id, groupId}) => {
       requireMods(ctx);
@@ -67,17 +79,31 @@ export function modHandlers(
     modsRemove: id => {
       requireMods(ctx);
 
-      return ctx.mods.remove(id);
+      return Promise.resolve(ctx.mods.remove(id)).then(result => {
+        ctx.telemetry?.track('mod_action', {action: 'removed'});
+
+        return result;
+      });
     },
     modsSetPaused: paused => {
       requireMods(ctx);
 
-      return ctx.mods.setPaused(paused);
+      return Promise.resolve(ctx.mods.setPaused(paused)).then(result => {
+        ctx.telemetry?.track('mod_action', {
+          action: paused ? 'paused' : 'resumed',
+        });
+
+        return result;
+      });
     },
     modsCreateGroup: ({name}) => {
       requireMods(ctx);
 
-      return ctx.mods.createGroup(name);
+      return Promise.resolve(ctx.mods.createGroup(name)).then(result => {
+        ctx.telemetry?.track('mod_action', {action: 'group_created'});
+
+        return result;
+      });
     },
     modsRenameGroup: ({id, name}) => {
       requireMods(ctx);
@@ -87,12 +113,22 @@ export function modHandlers(
     modsDeleteGroup: id => {
       requireMods(ctx);
 
-      return ctx.mods.deleteGroup(id);
+      return Promise.resolve(ctx.mods.deleteGroup(id)).then(result => {
+        ctx.telemetry?.track('mod_action', {action: 'group_deleted'});
+
+        return result;
+      });
     },
     modsSetGroupEnabled: ({id, enabled}) => {
       requireMods(ctx);
 
-      return ctx.mods.setGroupEnabled(id, enabled);
+      return Promise.resolve(ctx.mods.setGroupEnabled(id, enabled)).then(
+        result => {
+          ctx.telemetry?.track('mod_action', {action: 'group_toggled'});
+
+          return result;
+        },
+      );
     },
     modsOpenFolder: async id => {
       requireMods(ctx);
@@ -102,7 +138,13 @@ export function modHandlers(
     modsRpc: ({id, method, payload}) => {
       requireMods(ctx);
 
-      return ctx.mods.callRpc(id, method, payload);
+      return Promise.resolve(ctx.mods.callRpc(id, method, payload)).then(
+        result => {
+          ctx.telemetry?.track('mod_action', {action: 'rpc'});
+
+          return result;
+        },
+      );
     },
     modsUiList: () => {
       requireMods(ctx);
@@ -117,7 +159,11 @@ export function modHandlers(
     modsUiAction: input => {
       requireMods(ctx);
 
-      return ctx.mods.runUiAction(input);
+      return Promise.resolve(ctx.mods.runUiAction(input)).then(result => {
+        ctx.telemetry?.track('mod_action', {action: 'ui_action'});
+
+        return result;
+      });
     },
   };
 }

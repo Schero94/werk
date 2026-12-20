@@ -12,7 +12,7 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import {type ReactNode, useMemo, useState} from 'react';
+import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {SubscriptionCostHint} from '@/components/cost-tag';
 import {Mascot} from '@/components/mascot';
@@ -24,6 +24,7 @@ import {ProjectGlyph} from '@/features/projects';
 import {isSubscriptionCredential} from '@/features/settings/credential-state';
 import {subscriptionCostNote, usd, usdCents} from '@/lib/cost';
 import {moveTabFocus} from '@/lib/tab-keys';
+import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
 import {
@@ -156,6 +157,10 @@ function splitDelta(sub: string): {delta: string | null; rest: string} {
 }
 
 export function UsagePage({entries, error, onClose, ...props}: UsageProps) {
+  useEffect(() => {
+    telemetry.track('usage_page_viewed', {});
+  }, []);
+
   if (error || !entries || entries.length === 0) {
     return (
       <Page

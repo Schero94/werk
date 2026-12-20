@@ -402,6 +402,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         events: id => ctx.threads.cachedEvents(id),
         queued: id => ctx.queue.list(id).filter(m => !m.steering),
         send: (id, message) => ctx.bots.deliver(id, message),
+        onHandoff: action => ctx.telemetry.track('bot_interacted', {action}),
       }),
       // A bot gets werk_bots (and werk_board when the board flag is on) directly; regular threads get them deferred in the werk namespace via appTools below.
       ...(isBot ? [botSettings, ...(boardTool ? [boardTool] : [])] : []),
@@ -416,6 +417,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
 
           return `thread:${threadId.slice(0, 8)}`;
         },
+        onUsed: action =>
+          ctx.telemetry.track('scratchpad_used', {action, source: 'agent'}),
       }),
       displayTools({
         guide: codeGuideTools({

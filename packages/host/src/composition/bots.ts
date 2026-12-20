@@ -91,6 +91,11 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
 
   const bots = await Bots.open({
     documents: ctx.storage.documents,
+    onTriggerFired: trigger =>
+      ctx.telemetry.track('bot_interacted', {
+        action: 'trigger_fired',
+        trigger_kind: trigger.when.event,
+      }),
     maxDepth: () => settings.botTeamMaxDepth,
     makePlace: ({id, name, input}) => {
       const folder = botFolder(env.dataDir, id);

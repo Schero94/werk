@@ -76,6 +76,7 @@ export function agentSessionsHandlers(ctx: AppContext): AgentSessionsHandlers {
         projectId,
       );
 
+      ctx.telemetry?.track('agent_session_imported', {agent});
       ctx.activate(meta.projectId, meta.id);
 
       return {threadId: meta.id};
