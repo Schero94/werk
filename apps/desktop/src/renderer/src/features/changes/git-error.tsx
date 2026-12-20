@@ -171,19 +171,26 @@ export function GitErrorStrip({
     <div role="alert" className="border-t border-hairline">
       <div className="flex items-center gap-1.5 py-1 pr-2 pl-4 text-[12px]">
         <CircleAlertIcon size={12} className="shrink-0 text-error-ink" />
-        <button
-          type="button"
-          disabled={!hasDetails}
-          onClick={() => hasDetails && setOpenFor(open ? null : error)}
-          className={cn(
-            'min-w-0 flex-1 truncate py-1 text-left',
-            hasDetails && 'cursor-pointer hover:text-ink',
-          )}
-          title={`${title}: ${summary}`}
-        >
-          <span className="font-medium text-error-ink">{title}</span>
-          <span className="text-muted-ink"> · {summary}</span>
-        </button>
+        {hasDetails ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpenFor(open ? null : error)}
+            className="min-w-0 flex-1 cursor-pointer truncate py-1 text-left hover:text-ink"
+            title={`${title}: ${summary}`}
+          >
+            <span className="font-medium text-error-ink">{title}</span>
+            <span className="text-muted-ink"> · {summary}</span>
+          </button>
+        ) : (
+          <span
+            className="min-w-0 flex-1 truncate py-1"
+            title={`${title}: ${summary}`}
+          >
+            <span className="font-medium text-error-ink">{title}</span>
+            <span className="text-muted-ink"> · {summary}</span>
+          </span>
+        )}
         <TabIconAction
           label="Dismiss error"
           className={cn(!hasDetails && !onAskAgent && TAB_ICON_ACTION_LAST)}
@@ -194,7 +201,11 @@ export function GitErrorStrip({
         {hasDetails && (
           <TabIconAction
             label={open ? 'Hide output' : 'Show output'}
-            className={cn(!onAskAgent && TAB_ICON_ACTION_LAST)}
+            aria-expanded={open}
+            className={cn(
+              open && 'border-hairline-strong/40 bg-surface-strong text-ink',
+              !onAskAgent && TAB_ICON_ACTION_LAST,
+            )}
             onClick={() => setOpenFor(open ? null : error)}
           >
             <TerminalIcon size={13} />
