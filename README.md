@@ -6,9 +6,7 @@ An open-source agent workspace for engineering work.
 
 **[Download for Mac](https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg)**
 
-[**Download for Linux (x86_64)**](https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-linux-x86_64.AppImage)
-
-<sub>Apple Silicon · macOS 12 or later | Linux · x86_64 AppImage · Research preview from n8n Labs</sub>
+<sub>Apple Silicon · macOS 12 or later · Research preview from n8n Labs</sub>
 
 <img width="1428" height="872" alt="hero-n8n-werk" src="https://github.com/user-attachments/assets/3e42fd6f-0200-4c3c-b637-ac8b9db866f8" />
 
@@ -55,7 +53,7 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
 Its very easy to get started with n8n Werk:
 
-1. [Install n8n Werk](#install) for macOS or Linux.
+1. [Install n8n Werk](#install) for macOS
 2. Connect a model provider
 3. Import from existing ADEs
 4. You're good to go!
