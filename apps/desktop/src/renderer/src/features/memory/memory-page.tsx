@@ -71,6 +71,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
 import {isShortcut} from '@/lib/shortcuts';
+import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
 import {
@@ -235,6 +236,17 @@ export function MemoryPage({
   const place = view.startsWith('scope:')
     ? data.places.find(p => placeView(p.key) === view)
     : undefined;
+
+  const lastTrackedView = useRef<string | null>(null);
+  const resolvedViewKind =
+    view === 'pending' ? 'pending' : (place?.scope.kind ?? 'user');
+
+  useEffect(() => {
+    const key = `${view}:${resolvedViewKind}`;
+    if (lastTrackedView.current === key) return;
+    lastTrackedView.current = key;
+    telemetry.track('memory_page_viewed', {view: resolvedViewKind});
+  }, [view, resolvedViewKind]);
 
   const lookup = useThreadLookup(threads, data.projects, onOpenThread);
 

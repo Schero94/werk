@@ -5,6 +5,7 @@ import type {
   MemoryDetail,
   MemoryEntry,
   MemoryProposal,
+  MemoryScope,
   MemoryStore,
   PermissionRule,
 } from '@n8n-loop/protocol';
@@ -158,6 +159,13 @@ export interface MemoryWatchDeps {
   projectOf(threadId: string): string | undefined;
   /** The user lets the agent's memory writes save without asking (the memory tool's setting). */
   agentSavesFreely?(): boolean;
+  /** Called after a non-shadow proposal is written (auto-saved or queued in inbox). */
+  onAdmitted?(event: {
+    source: WatchSource;
+    action: 'remember' | 'update' | 'forget';
+    scopeKind: MemoryScope['kind'];
+    autoSaved: boolean;
+  }): void;
   /** Replace the model calls in tests. */
   review?: ReviewFn;
   classify?: ClassifyFn;

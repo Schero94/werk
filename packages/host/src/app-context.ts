@@ -1098,6 +1098,7 @@ export class AppContext {
       skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
       extraSkillRoots: () => ctx.skillSources.extraRoots(),
       learnedFor: projectId => ctx.learnedFor(projectId),
+      telemetry: ctx.telemetry,
     });
 
     (ctx as {memory: MemoryStore}).memory = mem.memory;

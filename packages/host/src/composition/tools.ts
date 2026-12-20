@@ -148,6 +148,24 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
               searchThreads(ctx.storage, store, threadId, query),
+            onUsage: event => {
+              if (event.kind === 'search') {
+                ctx.telemetry.track('memory_searched', {
+                  action: event.action,
+                  scope_kind: event.scopeKind,
+                  result_count: event.resultCount,
+                  ...(event.threadHitCount !== undefined && {
+                    thread_hit_count: event.threadHitCount,
+                  }),
+                });
+              } else {
+                ctx.telemetry.track('memory_updated', {
+                  action: event.action,
+                  source: 'agent',
+                  scope_kind: event.scopeKind,
+                });
+              }
+            },
             ...projectMemoryScopes(store, projectId),
           })
         : undefined,
@@ -264,10 +282,17 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 console.warn(
                   `[memory-sql] error (${Math.round(stats.elapsedMs)}ms): ${stats.error}`,
                 );
-              } else if (stats.elapsedMs > 500) {
-                console.info(
-                  `[memory-sql] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} rows)`,
-                );
+              } else {
+                ctx.telemetry.track('memory_searched', {
+                  action: 'sql',
+                  result_count: stats.rows,
+                });
+
+                if (stats.elapsedMs > 500) {
+                  console.info(
+                    `[memory-sql] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} rows)`,
+                  );
+                }
               }
             },
           }

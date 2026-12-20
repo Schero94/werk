@@ -176,6 +176,22 @@ export interface MemoryToolsOptions {
   strength?: () => Record<string, number> | Promise<Record<string, number>>;
   /** Told which entries were brought up in the thread as its work touched them. */
   onRecalled?: (entryIds: string[]) => void;
+  /** Metadata-only usage callback for telemetry (never passes queries, topics, or entry text). */
+  onUsage?: (
+    event:
+      | {
+          kind: 'search';
+          action: 'search' | 'open';
+          scopeKind: 'all' | 'user' | 'project' | 'system';
+          resultCount: number;
+          threadHitCount?: number;
+        }
+      | {
+          kind: 'update';
+          action: 'remember' | 'update' | 'forget';
+          scopeKind: MemoryScope['kind'];
+        },
+  ) => void;
   /**
    * Words found in so many earlier threads' messages (`turn`) or commands (`step`) that they say nothing about one:
    * as a cue they don't bring an entry up on their own.
@@ -633,6 +649,11 @@ export async function memoryTools(
     if (outcome.action === 'saved') {
       invalidateRecall();
       if (change.kind === 'update') known.delete(change.entryId);
+      opts.onUsage?.({
+        kind: 'update',
+        action: change.kind === 'add' ? 'remember' : 'update',
+        scopeKind: proposal.scope.kind,
+      });
     }
 
     const output =
@@ -698,6 +719,13 @@ export async function memoryTools(
         void Promise.resolve()
           .then(() => store.noteReads(entries.map(e => e.id)))
           .catch(() => undefined);
+
+        opts.onUsage?.({
+          kind: 'search',
+          action: 'open',
+          scopeKind: 'all',
+          resultCount: entries.length,
+        });
 
         return {
           ok: true,
@@ -817,6 +845,14 @@ export async function memoryTools(
         if (threadHits.length)
           summaryParts.push(plural(threadHits.length, 'thread', 'threads'));
 
+        opts.onUsage?.({
+          kind: 'search',
+          action: 'search',
+          scopeKind: input.scope ?? 'all',
+          resultCount: found.length,
+          ...(wantThreads && {threadHitCount: threadHits.length}),
+        });
+
         return {
           ok: true,
           output: sections.length
@@ -841,6 +877,17 @@ export async function memoryTools(
       if (entry) remember([entry]);
       else if (proposal.change.kind === 'remove')
         known.delete(proposal.change.entryId);
+      opts.onUsage?.({
+        kind: 'update',
+        action:
+          proposal.change.kind === 'add'
+            ? 'remember'
+            : proposal.change.kind === 'remove'
+              ? 'forget'
+              : 'update',
+        scopeKind: proposal.scope.kind,
+      });
+
       const done =
         proposal.change.kind === 'remove'
           ? 'Forgotten.'

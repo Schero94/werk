@@ -92,6 +92,8 @@ export interface DreamerDeps {
       }
     | undefined
   >;
+  /** Called after a dreaming/tidy pass completes with metadata-only counts. */
+  onRunComplete?(report: DreamReport): void;
 }
 
 /** What a run changed. */
@@ -264,11 +266,16 @@ export class Dreamer {
       });
     }
 
-    if (proposed || applied || checked)
+    const report = {proposed, applied, checked};
+
+    if (proposed || applied || checked) {
       console.info(
         `[memory] dreaming checked ${checked} entries, made ${applied} changes, proposed ${proposed}`,
       );
 
-    return {proposed, applied, checked};
+      this.deps.onRunComplete?.(report);
+    }
+
+    return report;
   }
 }
