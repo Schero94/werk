@@ -353,16 +353,18 @@ export function FileView({
   const conflict = draft?.theirs !== undefined;
   const richMarkdown = file?.type === 'text' && isRichMarkdown(file.relative);
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
+  const fileFolder = file?.type === 'text' ? file.folder : undefined;
+  const fileRelative = file?.type === 'text' ? file.relative : undefined;
   const markdownBase = useMemo<MarkdownBase | undefined>(
     () =>
-      markdown && file
+      markdown && fileRelative !== undefined
         ? {
-            folder: file.folder || undefined,
-            dir: parentDir(file.relative),
-            cacheKey: `${scope}:${version}:${reloadGen}`,
+            folder: fileFolder || undefined,
+            dir: parentDir(fileRelative),
+            cacheKey: `${scope}:${reloadGen}`,
           }
         : undefined,
-    [markdown, file, scope, version, reloadGen],
+    [markdown, fileFolder, fileRelative, scope, reloadGen],
   );
 
   const edit = useCallback(
