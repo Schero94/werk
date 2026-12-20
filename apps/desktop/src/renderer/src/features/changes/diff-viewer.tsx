@@ -10,6 +10,10 @@ import {createRoot, type Root} from 'react-dom/client';
 
 import {Button} from '@/components/ui/button';
 import {Tooltip, TooltipTrigger, TooltipContent} from '@/components/ui/tooltip';
+import {
+  getActiveEditorSelection,
+  setActiveEditorSelection,
+} from '@/features/voice/active-selection';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
@@ -374,6 +378,28 @@ export function DiffViewer(props: Props) {
 
     side.onDidChangeCursorSelection(e => {
       const sel = e.selection;
+
+      if (sel.isEmpty()) {
+        if (getActiveEditorSelection()?.path === path) {
+          setActiveEditorSelection(null);
+        }
+      } else {
+        const startLine = sel.startLineNumber;
+        const endLine =
+          sel.endLineNumber > startLine && sel.endColumn === 1
+            ? sel.endLineNumber - 1
+            : sel.endLineNumber;
+
+        const text = side.getModel()?.getValueInRange(sel) ?? '';
+        setActiveEditorSelection({
+          path,
+          startLine,
+          endLine,
+          text,
+          diff: true,
+        });
+      }
+
       if (sel.isEmpty() || !host.current) return;
       const scroller = scrollParent(host.current);
       if (!scroller) return;
@@ -734,6 +760,11 @@ export function DiffViewer(props: Props) {
       unwireMain();
       unwireOrig?.();
       setRemovedPlus(null);
+
+      if (getActiveEditorSelection()?.path === path) {
+        setActiveEditorSelection(null);
+      }
+
       setEditor(null);
       setOrigEditor(null);
       setLineChanges(null);

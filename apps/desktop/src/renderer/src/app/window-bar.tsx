@@ -3,6 +3,7 @@ import {
   type ComponentProps,
   createContext,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
 } from 'react';
@@ -34,13 +35,19 @@ const History = createContext<ReturnType<typeof useNavHistory> | null>(null);
 
 export function Navigation({
   params,
+  historyRef,
   children,
 }: {
   params: Parameters<typeof useNavHistory>;
+  historyRef?: RefObject<ReturnType<typeof useNavHistory> | null>;
   children: ReactNode;
 }): ReactNode {
   const history = useNavHistory(...params);
   const latest = useLatest(history);
+  useEffect(() => {
+    if (historyRef) historyRef.current = history;
+  }, [historyRef, history]);
+
   useEffect(
     () => local()?.onNavHistory(direction => latest.current[direction]()),
     [latest],

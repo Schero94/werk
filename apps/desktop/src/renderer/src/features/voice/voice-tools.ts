@@ -23,13 +23,39 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'read_thread',
     description:
-      'Read recent messages, running tool status, errors, pending approvals, and file change count in the currently open thread so you can tell the user what happened or why something failed.',
+      "Read recent messages, running tool status, errors, pending approvals, and file change count in the active thread or in another thread (by thread_id or query) without switching away from the user's current view.",
     parameters: {
       type: 'object',
       properties: {
         limit: {
           type: 'number',
           description: 'How many recent items to read (default 6, max 15).',
+        },
+        thread_id: {
+          type: 'string',
+          description:
+            'Optional exact thread ID to read in the background without switching.',
+        },
+        query: {
+          type: 'string',
+          description:
+            'Optional thread title or keywords to read in the background without switching.',
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'read_active_tab',
+    description:
+      'Inspect what is currently shown in the active tab (or a named visible tab): file content or highlighted code selection, diff hunk, terminal scrollback output, browser URL/title, artifact/code-guide details, or code review/conflicts summary.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tab: {
+          type: 'string',
+          description:
+            'Optional tab title/kind (e.g. a split-pane tab beside Chat). Omit to inspect the currently focused tab.',
         },
       },
     },
@@ -219,6 +245,16 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
           description:
             'When the thread is already running: steer redirects it now, queue waits until the turn finishes.',
         },
+        include_pending_comments: {
+          type: 'boolean',
+          description:
+            'If true, include and send any pending quotes or diff review comments waiting in the composer tray along with this message.',
+        },
+        include_draft: {
+          type: 'boolean',
+          description:
+            'If true, include and clear any unsent text currently typed in the composer draft.',
+        },
       },
       required: ['text'],
     },
@@ -350,6 +386,9 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
             'close_tab',
             'split_right',
             'split_down',
+            'focus_other_pane',
+            'go_back',
+            'go_forward',
             'toggle_panel',
             'open_panel',
             'close_panel',
@@ -479,7 +518,15 @@ export function describeVoiceToolCall(
     case 'get_app_state':
       return 'Checking app state...';
     case 'read_thread':
-      return 'Reading this thread...';
+      return typeof args.query === 'string' && args.query.trim()
+        ? `Reading "${args.query.trim()}"...`
+        : typeof args.thread_id === 'string' && args.thread_id.trim()
+          ? 'Reading thread...'
+          : 'Reading this thread...';
+    case 'read_active_tab':
+      return typeof args.tab === 'string' && args.tab.trim()
+        ? `Reading ${args.tab.trim()}...`
+        : 'Reading active tab...';
 
     case 'switch_thread': {
       if (args.waiting) return 'Finding a waiting thread...';
@@ -573,6 +620,111 @@ export function describeVoiceToolCall(
   }
 }
 
+/** Fingerprint of the user's current active focus (view, tab, split panes, selection, composer, thread, project, approval). */
+export function getVoiceActiveContextKey(snapshot: VoiceAppSnapshot): string {
+  const tab = snapshot.activeTab;
+  const visible = snapshot.visibleTabs?.map(t => [t.id, t.active]) ?? null;
+  const sel = snapshot.activeSelection;
+  const comp = snapshot.composerState;
+
+  return JSON.stringify([
+    snapshot.activeProjectId,
+    snapshot.activeThreadId,
+    snapshot.activeThreadTitle,
+    snapshot.activeThreadRunning,
+    snapshot.activeView,
+    snapshot.activeViewDetail ?? null,
+    tab
+      ? [tab.id, tab.kind, tab.title, tab.detail ?? null, Boolean(tab.unsaved)]
+      : null,
+    visible,
+    sel ? [sel.path, sel.startLine, sel.endLine] : null,
+    comp
+      ? [comp.hasDraft, comp.attachmentCount, comp.pendingCommentsCount]
+      : null,
+    snapshot.activeBot?.id ?? null,
+    snapshot.pendingApproval?.id ?? null,
+    snapshot.sidebarOpen,
+    snapshot.panelOpen,
+    snapshot.panelTab,
+  ]);
+}
+
+function formatTabSummary(
+  tab: NonNullable<VoiceAppSnapshot['activeTab']>,
+): string {
+  const meta = [tab.kind, tab.detail, tab.unsaved ? 'unsaved' : '']
+    .filter(Boolean)
+    .join(', ');
+
+  return meta ? `"${tab.title}" (${meta})` : `"${tab.title}"`;
+}
+
+/** Compact live-context update pushed to providers that take incremental context turns (e.g. Gemini Live). */
+export function buildVoiceContextUpdate(snapshot: VoiceAppSnapshot): string {
+  const viewPart = snapshot.activeViewDetail
+    ? `${snapshot.activeView} (${snapshot.activeViewDetail})`
+    : snapshot.activeView;
+
+  const tabPart = snapshot.activeTab
+    ? formatTabSummary(snapshot.activeTab)
+    : `none (covered by ${snapshot.activeView})`;
+
+  const threadPart = snapshot.activeBot
+    ? `bot "${snapshot.activeBot.name}" (${snapshot.activeThreadId ?? 'draft'}, running=${snapshot.activeThreadRunning})`
+    : `"${snapshot.activeThreadTitle ?? 'new draft'}" (${snapshot.activeThreadId ?? 'draft'}, running=${snapshot.activeThreadRunning})`;
+
+  const openTabsList = (snapshot.openTabs ?? [])
+    .map(t => `${t.title}[${t.kind}${t.active ? ',active' : ''}]`)
+    .join(', ');
+
+  const parts = [
+    `[Active Loop context updated]`,
+    `view=${viewPart}`,
+    `tab=${tabPart}`,
+    `thread=${threadPart}`,
+    `project=${snapshot.activeProjectName ?? 'none'}`,
+    `panel=${snapshot.panelOpen ? snapshot.panelTab : 'closed'}`,
+    `pendingApproval=${snapshot.pendingApproval ? `${snapshot.pendingApproval.kind}: ${snapshot.pendingApproval.summary}` : 'none'}`,
+  ];
+
+  if (snapshot.visibleTabs && snapshot.visibleTabs.length > 1) {
+    parts.push(
+      `visiblePanes=${snapshot.visibleTabs.map(t => `${t.title}[${t.kind}${t.active ? ',focused' : ''}]`).join(' + ')}`,
+    );
+  }
+
+  if (snapshot.activeSelection) {
+    const s = snapshot.activeSelection;
+    parts.push(`selection=${s.path}:${s.startLine}-${s.endLine}`);
+  }
+
+  if (snapshot.composerState) {
+    const c = snapshot.composerState;
+    const cParts = [
+      c.hasDraft ? 'draft' : '',
+      c.attachmentCount > 0 ? `${c.attachmentCount} attachments` : '',
+      c.pendingCommentsCount > 0
+        ? `${c.pendingCommentsCount} pending comments`
+        : '',
+    ].filter(Boolean);
+
+    if (cParts.length) parts.push(`composer=${cParts.join(', ')}`);
+  }
+
+  if (openTabsList) parts.push(`openTabs=${openTabsList}`);
+
+  if (snapshot.activeThreadContext?.runningTool) {
+    parts.push(`runningTool=${snapshot.activeThreadContext.runningTool}`);
+  }
+
+  if (snapshot.activeThreadContext?.lastError) {
+    parts.push(`lastError=${snapshot.activeThreadContext.lastError}`);
+  }
+
+  return parts.join(' | ');
+}
+
 export function buildVoiceInstructions(
   snapshot: VoiceAppSnapshot,
   spokenReplies = false,
@@ -622,10 +774,18 @@ export function buildVoiceInstructions(
   const tabsBlock =
     snapshot.openTabs && snapshot.openTabs.length > 0
       ? snapshot.openTabs
-          .map(
-            t =>
-              `- [${t.id}] "${t.title}" (${t.kind}${t.active ? ', active' : ''})`,
-          )
+          .map(t => {
+            const flags = [
+              t.kind,
+              t.detail ?? '',
+              t.unsaved ? 'unsaved' : '',
+              t.active ? 'active' : '',
+            ]
+              .filter(Boolean)
+              .join(', ');
+
+            return `- [${t.id}] "${t.title}" (${flags})`;
+          })
           .join('\n')
       : '(only Chat open)';
 
@@ -715,6 +875,11 @@ export function buildVoiceInstructions(
       : '- Spoken replies are OFF (silent HUD mode): do not speak aloud or emit conversational/spoken-style preambles ("Sure", "Got it", "On it", "Alright", "Let me check", "I\'ll do that"). Output only an ultra-brief status confirmation of 2 to 5 words for routine actions ("Switched to Billing.", "Approved.", "Sent."), or 1 short sentence max for summaries or errors. No filler, no markdown.',
     '- When switching to a thread that is waiting or failed, state the blocker in a few words. When asked "what needs me?", list waiting/failed threads in one tight sentence.',
     '- When a tool fails, state why in a few plain words and name the closest match if one exists ("No thread named billing. Try Invoice sync?").',
+    '- Stay aligned with the active context (Active view/page, Active tab, and Active thread below): resolve "this", "here", "this tab", "this file", "this page", "this thread", "close it", or "fix this" against what is currently active right now.',
+    '- If the user dictates a task or prompt about what they are looking at (for example, "fix this file", "explain this diff", "check this page", "fix the file on the right"), include the active/visible file path, selected line range, tab, or view context in the send_message prompt so the thread agent knows what they mean.',
+    '- When the user asks about what is currently on screen in a file, diff, terminal, browser, or artifact tab ("explain these lines", "why did that fail?", "summarize this page"), call read_active_tab to inspect it directly.',
+    '- When pending review comments/quotes or a composer draft exist and the user says to send them ("send my comments", "send my draft"), pass include_pending_comments or include_draft to send_message.',
+    '- If the user asks to open or switch to a view, tab, or thread that is already active, say so briefly instead of running a redundant switch.',
     '- If the user dictates a task or prompt, call send_message immediately with a clean prompt. If only one waiting/failed thread exists and they say "open what failed" or "take me to what is waiting", jump straight there without asking.',
     '- Approve/reject pending approvals immediately with respond_to_approval; answer pending question cards with answer_question.',
     '- Chain multi-step requests in one turn when needed (for example, switch_project then navigate_view, or new_thread with prompt).',
@@ -722,10 +887,41 @@ export function buildVoiceInstructions(
       ? '- When the user says stop listening, close voice, or goodbye, call end_voice_session and say only "Bye."'
       : '- When the user says stop listening, close voice, or goodbye, call end_voice_session immediately.',
     '',
-    'Live Loop state:',
+    'Live Loop state (current active context):',
+    `- Active view/page: ${snapshot.activeView}${snapshot.activeViewDetail ? ` (${snapshot.activeViewDetail})` : ''} (sidebar: ${snapshot.sidebarOpen ? 'open' : 'closed'}, panel: ${snapshot.panelOpen ? `${snapshot.panelTab} (${snapshot.panelDock ?? 'right'})` : 'closed'})`,
+    `- Active tab: ${snapshot.activeTab ? formatTabSummary(snapshot.activeTab) : `none (covered by ${snapshot.activeView})`}`,
+    ...(snapshot.visibleTabs && snapshot.visibleTabs.length > 1
+      ? [
+          `- Split view panes: ${snapshot.visibleTabs.map(t => `${formatTabSummary(t)}${t.active ? ' [focused]' : ''}`).join(' | ')}`,
+        ]
+      : []),
+    ...(snapshot.activeSelection
+      ? [
+          `- Active selection: ${snapshot.activeSelection.path} lines ${snapshot.activeSelection.startLine}-${snapshot.activeSelection.endLine}${snapshot.activeSelection.diff ? ' (diff)' : ''} — "${snapshot.activeSelection.preview}"`,
+        ]
+      : []),
+    ...(snapshot.composerState &&
+    (snapshot.composerState.hasDraft ||
+      snapshot.composerState.attachmentCount > 0 ||
+      snapshot.composerState.pendingCommentsCount > 0)
+      ? [
+          `- Composer tray: ${[
+            snapshot.composerState.hasDraft
+              ? `unsent draft${snapshot.composerState.draftPreview ? ` ("${snapshot.composerState.draftPreview}")` : ''}`
+              : '',
+            snapshot.composerState.attachmentCount > 0
+              ? `${snapshot.composerState.attachmentCount} attachment(s)`
+              : '',
+            snapshot.composerState.pendingCommentsCount > 0
+              ? `${snapshot.composerState.pendingCommentsCount} pending review comment(s)/quote(s)`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(', ')}`,
+        ]
+      : []),
+    `- Active thread: ${snapshot.activeThreadTitle ?? 'new draft'} (${snapshot.activeThreadId ?? 'draft'}, running: ${snapshot.activeThreadRunning})${snapshot.activeBot ? ` [bot: ${snapshot.activeBot.name}]` : ''}`,
     `- Active project: ${snapshot.activeProjectName ?? 'none'} (${snapshot.activeProjectId ?? 'none'})`,
-    `- Active thread: ${snapshot.activeThreadTitle ?? 'new draft'} (${snapshot.activeThreadId ?? 'draft'}, running: ${snapshot.activeThreadRunning})`,
-    `- Active view: ${snapshot.activeView} (sidebar: ${snapshot.sidebarOpen ? 'open' : 'closed'}, panel: ${snapshot.panelOpen ? `${snapshot.panelTab} (${snapshot.panelDock ?? 'right'})` : 'closed'})`,
     `- Model: ${snapshot.modelName ?? snapshot.modelId ?? 'default'} (effort: ${snapshot.effort ?? 'default'})`,
     `- Policy: ${snapshot.policy ?? 'default'}, network: ${snapshot.network ?? 'default'}`,
     `- Threads summary: ${waitingThreads.length} waiting, ${runningThreads.length} running, ${failedThreads.length} failed${attentionParts.length ? ` (${attentionParts.join('; ')})` : ''}`,

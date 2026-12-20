@@ -274,6 +274,44 @@ export function VoiceHud({
     return 'Listening';
   })();
 
+  const capLabel = (s: string) =>
+    s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+
+  const contextTarget = (() => {
+    if (snapshot.activeTab) {
+      if (snapshot.activeTab.kind === 'chat') {
+        if (snapshot.activeBot) return snapshot.activeBot.name;
+
+        return snapshot.activeThreadTitle ?? 'New thread';
+      }
+
+      return snapshot.activeTab.title;
+    }
+
+    if (snapshot.activeView.startsWith('settings:')) {
+      return `Settings · ${capLabel(snapshot.activeView.slice('settings:'.length))}`;
+    }
+
+    if (snapshot.activeView.startsWith('hub:')) {
+      return capLabel(snapshot.activeView.slice('hub:'.length));
+    }
+
+    if (snapshot.activeView.startsWith('project:')) {
+      return (
+        snapshot.activeViewDetail ??
+        capLabel(snapshot.activeView.slice('project:'.length))
+      );
+    }
+
+    return snapshot.activeViewDetail
+      ? `${capLabel(snapshot.activeView)} · ${snapshot.activeViewDetail}`
+      : capLabel(snapshot.activeView);
+  })();
+
+  const contextTooltip = snapshot.activeSelection
+    ? `Voice target: ${contextTarget} (lines ${snapshot.activeSelection.startLine}-${snapshot.activeSelection.endLine})`
+    : `Voice target: ${contextTarget}`;
+
   const cardRing = hasFailure
     ? 'border-rose-400/25'
     : isSpeaking
@@ -309,7 +347,7 @@ export function VoiceHud({
               role="status"
               aria-live="polite"
               className={cn(
-                'truncate text-[12.5px] font-medium tracking-[-0.01em] transition-colors duration-200',
+                'shrink-0 text-[12.5px] font-medium tracking-[-0.01em] transition-colors duration-200',
                 isSpeaking
                   ? 'text-teal-600 dark:text-teal-300'
                   : isWorking
@@ -319,6 +357,14 @@ export function VoiceHud({
             >
               {statusLabel}
             </span>
+            {contextTarget ? (
+              <span
+                title={contextTooltip}
+                className="max-w-[135px] truncate rounded-full bg-surface-strong/65 px-2 py-0.5 text-[10.5px] text-muted-ink"
+              >
+                {contextTarget}
+              </span>
+            ) : null}
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">

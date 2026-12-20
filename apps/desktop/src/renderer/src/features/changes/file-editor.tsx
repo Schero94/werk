@@ -2,6 +2,10 @@ import './file-editor.css';
 import {useEffect, useRef, useLayoutEffect} from 'react';
 
 import {offerSelection} from '@/features/comments/offer';
+import {
+  getActiveEditorSelection,
+  setActiveEditorSelection,
+} from '@/features/voice/active-selection';
 import {describeQuote} from '@/lib/comments-message';
 import {IS_MAC} from '@/lib/platform';
 
@@ -110,6 +114,26 @@ export function FileEditor({
     let picking = false;
     const picked = e.onDidChangeCursorSelection(ev => {
       picking = ev.source === 'mouse' && !ev.selection.isEmpty();
+      const sel = ev.selection;
+
+      if (sel.isEmpty()) {
+        if (getActiveEditorSelection()?.path === path) {
+          setActiveEditorSelection(null);
+        }
+      } else {
+        const startLine = sel.startLineNumber;
+        const endLine =
+          sel.endLineNumber > startLine && sel.endColumn === 1
+            ? sel.endLineNumber - 1
+            : sel.endLineNumber;
+
+        setActiveEditorSelection({
+          path,
+          startLine,
+          endLine,
+          text: model.getValueInRange(sel),
+        });
+      }
     });
 
     const onUp = (ev: MouseEvent) => {
@@ -159,6 +183,11 @@ export function FileEditor({
       document.removeEventListener('mouseup', onUp);
       picked.dispose();
       sub.dispose();
+
+      if (getActiveEditorSelection()?.path === path) {
+        setActiveEditorSelection(null);
+      }
+
       e.dispose();
       model.dispose();
       editor.current = null;

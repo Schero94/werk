@@ -575,6 +575,13 @@ export class OpenAIRealtimeClient {
       this.pendingToolOutputs > 0
     )
       return;
+
+    if (this.pendingSnapshot) {
+      const next = this.pendingSnapshot;
+      this.pendingSnapshot = null;
+      this.sendSessionUpdate(next, false);
+    }
+
     this.needsFollowupResponse = false;
     this.responseInFlight = true;
     this.send({type: 'response.create'});
