@@ -3624,25 +3624,31 @@ export function App() {
     }
 
     const activeModel = settings?.models.find(m => m.id === session.modelId);
-    const activeViewName = rail
-      ? railNav
-        ? rail.page
-        : `settings:${settingsTab}`
-      : showUsage
-        ? 'usage'
-        : boardOpen
-          ? 'board'
-          : overviewOpen
-            ? 'overview'
-            : showingChanges
-              ? 'changes'
-              : showingContextPage
-                ? 'context'
-                : showingConflicts
-                  ? 'conflicts'
-                  : showingNewArtifact
-                    ? 'new-artifact'
-                    : 'conversation';
+    const activeViewName =
+      mainKind === 'settings'
+        ? `settings:${settingsTab}`
+        : mainKind === 'project'
+          ? `project:${projectTab}`
+          : mainKind === 'hub' && hubPage
+            ? `hub:${hubPage}`
+            : mainKind === 'transcript'
+              ? 'conversation'
+              : mainKind;
+
+    const activeViewDetail =
+      showingTodos && selectedTodo
+        ? `selected task: "${selectedTodo.title}"`
+        : showingModPage && activeModRailPage
+          ? activeModRailPage.title
+          : editingProject
+            ? editingProject.name
+            : editingProject === null
+              ? 'new workspace'
+              : showingChanges
+                ? `${changes.length + branchChanges.length} files`
+                : openBotOf
+                  ? `bot: ${openBotOf.name}`
+                  : null;
 
     const clip = (s: string, max = 220) => {
       const clean = s.replace(/\s+/g, ' ').trim();
@@ -3682,12 +3688,46 @@ export function App() {
       item => item.kind === 'turn-end',
     ).length;
 
-    const openTabs = openItems.map(item => ({
-      id: item.id,
-      title: item.title,
-      kind: item.kind,
-      active: frontStop === item.id,
-    }));
+    const tabDetailById = new Map<string, string>();
+
+    for (const f of tabs.fileTabs.tabs) {
+      if (!f.pick && f.path) tabDetailById.set(f.id, f.path);
+    }
+
+    for (const b of tabs.browserTabs.tabs) {
+      if (b.url) tabDetailById.set(b.id, b.url);
+    }
+
+    for (const t of tabs.toolTabs) {
+      const cwd = terminalCwds?.get(t.terminalId);
+      if (cwd) tabDetailById.set(t.id, cwd);
+    }
+
+    const openTabs: NonNullable<VoiceAppSnapshot['openTabs']> = [
+      ...openItems.map(item => ({
+        id: item.id,
+        title: item.title,
+        kind: item.kind,
+        active: showingThreadArea && frontStop === item.id,
+        detail: tabDetailById.get(item.id) ?? item.hint,
+        unsaved: item.unsaved,
+      })),
+      ...threadPages.map(page => ({
+        id: page.id,
+        title: page.label,
+        kind: 'page',
+        active: showingThreadArea && frontStop === page.id,
+      })),
+    ];
+
+    const activeTab: VoiceAppSnapshot['activeTab'] = showingThreadArea
+      ? (openTabs.find(t => t.active) ?? {
+          id: CHAT,
+          title: 'Chat',
+          kind: 'chat',
+          active: true,
+        })
+      : null;
 
     return {
       activeProjectId: project?.id ?? null,
@@ -3696,6 +3736,9 @@ export function App() {
       activeThreadTitle: thread?.title ?? null,
       activeThreadRunning: transcript.running || sending,
       activeView: activeViewName,
+      activeViewDetail,
+      activeTab,
+      activeBot: openBotOf ? {id: openBotOf.id, name: openBotOf.name} : null,
       sidebarOpen: columnShown,
       panelOpen: rightOpen,
       panelTab:
@@ -4307,8 +4350,13 @@ export function App() {
             return {ok: true, summary: 'Switched to Chat'};
           }
 
+          const switchableTabs = [
+            ...openItems.map(i => ({id: i.id, title: i.title, kind: i.kind})),
+            ...threadPages.map(p => ({id: p.id, title: p.label, kind: 'page'})),
+          ];
+
           const matched = findBestByName(
-            openItems,
+            switchableTabs,
             tab,
             i => i.id,
             i => `${i.title} ${i.kind}`,
@@ -4318,8 +4366,8 @@ export function App() {
             return {
               ok: false,
               summary: `Tab not found: ${tab}`,
-              detail: openItems.length
-                ? `Open tabs: Chat, ${openItems.map(i => i.title).join(', ')}`
+              detail: switchableTabs.length
+                ? `Open tabs: Chat, ${switchableTabs.map(i => i.title).join(', ')}`
                 : 'Only Chat is open.',
             };
           }
@@ -4339,6 +4387,15 @@ export function App() {
 
           if (tab) {
             const lower = tab.trim().toLowerCase();
+            const matchedPage =
+              threadPages.find(p => p.label.trim().toLowerCase() === lower) ??
+              findBestByName(
+                threadPages,
+                tab,
+                p => p.id,
+                p => `${p.label} page`,
+              );
+
             const matched =
               openItems.find(i => i.title.trim().toLowerCase() === lower) ??
               findBestByName(
@@ -4354,33 +4411,49 @@ export function App() {
                 i => `${i.title} ${i.kind}`,
               );
 
-            if (!matched) {
-              return {
-                ok: false,
-                summary: `Tab not found: ${tab}`,
-                detail: 'That tab is not open.',
-              };
+            if (matched) {
+              const dirty = isDirtyFileTab(matched.id);
+              closeStripTab(matched.id);
+
+              return dirty
+                ? {
+                    ok: true,
+                    summary: `Opened save prompt for ${matched.title}`,
+                    detail:
+                      'That file has unsaved changes. Choose Save or Discard in the prompt.',
+                  }
+                : {ok: true, summary: `Closed ${matched.title}`};
             }
 
-            const dirty = isDirtyFileTab(matched.id);
-            closeStripTab(matched.id);
+            if (matchedPage) {
+              matchedPage.close();
 
-            return dirty
-              ? {
-                  ok: true,
-                  summary: `Opened save prompt for ${matched.title}`,
-                  detail:
-                    'That file has unsaved changes. Choose Save or Discard in the prompt.',
-                }
-              : {ok: true, summary: `Closed ${matched.title}`};
+              return {ok: true, summary: `Closed ${matchedPage.label}`};
+            }
+
+            return {
+              ok: false,
+              summary: `Tab not found: ${tab}`,
+              detail: 'That tab is not open.',
+            };
           }
 
-          if (view.tab) {
-            const dirty = isDirtyFileTab(view.tab);
-            const activeTitle =
-              openItems.find(i => i.id === view.tab)?.title ?? 'tab';
+          if (!showingThreadArea) {
+            return {
+              ok: false,
+              summary: 'No tab to close',
+              detail: `You are currently on ${voiceSnapshot.activeView}, not a thread tab.`,
+            };
+          }
 
-            closeStripTab(view.tab);
+          const focusedTabId = showingTab ? activeTabId : view.tab;
+
+          if (focusedTabId) {
+            const dirty = isDirtyFileTab(focusedTabId);
+            const activeTitle =
+              openItems.find(i => i.id === focusedTabId)?.title ?? 'tab';
+
+            closeStripTab(focusedTabId);
 
             if (dirty) {
               return {
@@ -4391,12 +4464,14 @@ export function App() {
               };
             }
 
-            break;
+            return {ok: true, summary: `Closed ${activeTitle}`};
           }
 
           if (shownPage) {
+            const title = shownPage.label;
             shownPage.close();
-            break;
+
+            return {ok: true, summary: `Closed ${title}`};
           }
 
           return {
