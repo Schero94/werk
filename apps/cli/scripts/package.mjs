@@ -29,6 +29,10 @@ const {version} = readJson(resolve(root, '../desktop/package.json'));
 rmSync(stage, {recursive: true, force: true});
 mkdirSync(stage, {recursive: true});
 cpSync(resolve(root, 'dist'), resolve(stage, 'dist'), {recursive: true});
+cpSync(
+  resolve(root, '../../THIRD_PARTY_NOTICES.txt'),
+  resolve(stage, 'THIRD_PARTY_NOTICES.txt'),
+);
 
 writeFileSync(
   resolve(stage, 'package.json'),

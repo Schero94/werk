@@ -124,12 +124,20 @@ export async function readTerminalAppearanceCatalog(
   readers.push(['Zed', () => readZedTerminal(config)]);
   readers.push([
     'Cursor',
-    () => readVsCodeTerminal(editorConfigDir('Cursor', home, env, platform)),
+    () =>
+      readVsCodeTerminal(
+        editorConfigDir('Cursor', home, env, platform),
+        'Cursor',
+      ),
   ]);
 
   readers.push([
     'VS Code',
-    () => readVsCodeTerminal(editorConfigDir('Code', home, env, platform)),
+    () =>
+      readVsCodeTerminal(
+        editorConfigDir('Code', home, env, platform),
+        'VS Code',
+      ),
   ]);
 
   if (platform === 'darwin') {

@@ -81,8 +81,9 @@ export const CURATED: readonly Curated[] = [
     secrets: [
       {
         name: 'N8N_INSTANCE_URL',
-        label: 'n8n instance URL, e.g. https://you.app.n8n.cloud',
-        help: 'https://docs.n8n.io/advanced-ai/accessing-n8n-mcp-server/',
+        label: 'n8n instance URL',
+        placeholder: 'https://you.app.n8n.cloud',
+        kind: 'url',
       },
       {
         name: 'N8N_MCP_TOKEN',

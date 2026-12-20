@@ -26,6 +26,7 @@ import {
   ScratchpadUpsertEntryInput,
   ScratchpadUpsertPadInput,
   SettingsRequest,
+  SubscriptionProvider,
   AddSkillSourceInput,
   InspectSkillRepoInput,
   type InspectSkillRepoResult,
@@ -120,6 +121,23 @@ import {
 } from './inputs.ts';
 import type {invokeChannels, pushChannels} from './ipc-channels.ts';
 import {type LinkPreviewResult, LinkPreviewUrl} from './link-preview.ts';
+import {
+  ModCreateGroupInput,
+  type ModEventPayload,
+  ModGroupId,
+  ModId,
+  ModRenameGroupInput,
+  ModRpcInput,
+  ModSetEnabledInput,
+  ModSetGroupEnabledInput,
+  ModSetGroupInput,
+  ModSetSecretsInput,
+  ModUiActionInput,
+  ModUiRenderInput,
+  type ModUiRenderResult,
+  type ModUiSnapshot,
+  type ModsView,
+} from './mods.ts';
 import {type ListeningPort, StopPortInput} from './ports.ts';
 import {
   type AgentReviewRun,
@@ -155,6 +173,7 @@ import {
 } from './todos.ts';
 import type {
   AccountStatus,
+  SubscriptionCliStatus,
   AgentStaging,
   AgentTranscript,
   AppSettings,
@@ -168,6 +187,7 @@ import type {
   CloudProgressEvent,
   ConflictState,
   DevDataState,
+  EarlierEventsPage,
   FileDiff,
   GhTokenSyncResult,
   TerminalAppearanceCatalog,
@@ -198,6 +218,7 @@ import type {
   TerminalSnapshot,
   TerminalTab,
   ThreadContext,
+  ThreadSummary,
   ToolTab,
   UnstagedChange,
   UsageHourlyReport,
@@ -295,6 +316,22 @@ const GroupLinks = {
   linearProjectIds: z.array(GroupId).max(20),
 };
 
+export const VoiceRealtimeSessionInput = z.object({
+  provider: z.enum(['google', 'xai']),
+  model: z.string().min(1).max(120).optional(),
+});
+
+export type VoiceRealtimeSessionInput = z.infer<
+  typeof VoiceRealtimeSessionInput
+>;
+
+export interface VoiceRealtimeSessionResult {
+  provider: 'google' | 'xai';
+  model: string;
+  wsUrl: string;
+  protocols?: string[];
+}
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -307,6 +344,16 @@ export const invokes = {
   removeCredential: returns<AppSettings>()(z.tuple([Id])),
   /** Checks a saved credential against its provider; the result arrives as its `status`. */
   testCredential: returns<AppSettings>()(z.tuple([Id])),
+  /** Checks whether a local CLI subscription session (e.g. Claude Code) is already signed in, without enabling or saving anything. */
+  subscriptionCliStatus: returns<SubscriptionCliStatus | null>()(
+    z.tuple([SubscriptionProvider]),
+  ),
+  /** Signs in with a Claude or ChatGPT subscription and saves (or reconnects) the credential. */
+  signInSubscription: returns<AppSettings>()(
+    z.tuple([SubscriptionProvider, Id.optional()]),
+  ),
+  /** Cancels an in-progress Claude or ChatGPT subscription sign-in. */
+  cancelSubscriptionSignIn: returns()(z.tuple([SubscriptionProvider])),
   /** Discovers the models a gateway credential (such as Bifrost) currently allows. */
   discoverCredentialModels: returns<CatalogProviderSummary['models']>()(
     z.tuple([Id]),
@@ -441,6 +488,43 @@ export const invokes = {
    */
   threadEventsSince: returns<ThreadEventsSince>()(
     z.tuple([Id, z.number().int().min(-1)]),
+  ),
+  /** Pages earlier events before `beforeSeq` for a huge thread loaded tail-first. */
+  getEarlierThreadEvents: returns<EarlierEventsPage>()(
+    z.tuple([
+      Id,
+      z.number().int().min(0),
+      z.number().int().min(1).max(20_000).optional(),
+    ]),
+  ),
+  /** Searches threads on the host (across all threads even when `workspace.threads` is truncated). */
+  searchThreads: returns<ThreadSummary[]>()(
+    z.tuple([
+      z.string().max(500),
+      z
+        .object({
+          projectId: Id.optional(),
+          limit: z.number().int().min(1).max(500).optional(),
+          excludeIds: z.array(Id).max(10_000).optional(),
+        })
+        .optional(),
+    ]),
+  ),
+  /** Lists a project's threads sorted by `updatedAt` descending, paged by `offset`/`limit`. */
+  listProjectThreads: returns<{
+    threads: ThreadSummary[];
+    total: number;
+    hasMore: boolean;
+  }>()(
+    z.tuple([
+      Id,
+      z
+        .object({
+          limit: z.number().int().min(1).max(5000).optional(),
+          offset: z.number().int().min(0).optional(),
+        })
+        .optional(),
+    ]),
   ),
   /** Approvals and cancels. Messages go through `sendMessage`, which stores their attachments first. */
   send: returns()(z.tuple([ClientMsg])),
@@ -1054,6 +1138,19 @@ export const invokes = {
     ]),
   ),
   /**
+   * Writes a binary image asset (base64-encoded) into the open project, e.g. pasted or dropped into a Markdown
+   * document. Creates parent folders and avoids overwriting an existing file by adding a numeric suffix when needed.
+   */
+  saveFileAsset: returns<{path: string; relative: string}>()(
+    z.tuple([
+      z.string().min(1).max(4096),
+      z
+        .string()
+        .min(1)
+        .max(16 * 1024 * 1024),
+    ]),
+  ),
+  /**
    * What's in a folder of the open project, for the file explorer: "" lists the project's folders, "folder-name/rest"
    * a folder inside one. Folders first, then files, each by name. `options` defaults to showing dotfiles and
    * git-ignored entries, as a plain listing always has.
@@ -1444,10 +1541,48 @@ export const invokes = {
   voiceRealtimeConnect: returns<VoiceRealtimeConnectResult>()(
     z.tuple([VoiceRealtimeConnectInput]),
   ),
+  /** Returns WebSocket connection details (or an ephemeral client secret) for Google Gemini Live or xAI Grok Voice. */
+  voiceRealtimeSession: returns<VoiceRealtimeSessionResult>()(
+    z.tuple([VoiceRealtimeSessionInput]),
+  ),
   /** Checks macOS microphone permission status without prompting. */
   voiceMicStatus: returns<VoiceMicStatus>()(none),
   /** Requests macOS microphone access (or opens Privacy settings when already denied). */
   voiceRequestMicPermission: returns<VoiceMicStatus>()(none),
+  /** Lists discovered user and workspace mods, their groups, and global pause state. */
+  modsList: returns<ModsView>()(none),
+  /** Rescans mod folders on disk and returns the updated mods view. */
+  modsRefresh: returns<ModsView>()(none),
+  /** Turns a mod on or off. */
+  modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
+  /** Approves a workspace mod (and optionally enables it). */
+  modsApprove: returns<ModsView>()(z.tuple([ModId, z.boolean().optional()])),
+  /** Moves a mod into another group. */
+  modsSetGroup: returns<ModsView>()(z.tuple([ModSetGroupInput])),
+  /** Saves encrypted secret values for a mod (empty string clears a key). */
+  modsSetSecrets: returns<ModsView>()(z.tuple([ModSetSecretsInput])),
+  /** Deletes a mod's folder from disk and unloads it. */
+  modsRemove: returns<ModsView>()(z.tuple([ModId])),
+  /** Pauses or resumes all active mods without changing their individual switches. */
+  modsSetPaused: returns<ModsView>()(z.tuple([z.boolean()])),
+  /** Creates a new mod group. */
+  modsCreateGroup: returns<ModsView>()(z.tuple([ModCreateGroupInput])),
+  /** Renames a mod group. */
+  modsRenameGroup: returns<ModsView>()(z.tuple([ModRenameGroupInput])),
+  /** Deletes a mod group, moving its mods to the default group. */
+  modsDeleteGroup: returns<ModsView>()(z.tuple([ModGroupId])),
+  /** Enables or disables every approved mod in a group. */
+  modsSetGroupEnabled: returns<ModsView>()(z.tuple([ModSetGroupEnabledInput])),
+  /** Opens a mod's folder (or the root user mods folder when omitted) in Finder / Explorer. */
+  modsOpenFolder: returns()(z.tuple([ModId.optional()])),
+  /** Calls a custom RPC method registered by an active host mod. */
+  modsRpc: returns<unknown>()(z.tuple([ModRpcInput])),
+  /** Lists UI contributions registered by active mods (panels, rail pages, commands, badges, menus, pills). */
+  modsUiList: returns<ModUiSnapshot>()(none),
+  /** Renders a mod's panel or rail page (returns a declarative ViewSpec or sandboxed HTML). */
+  modsUiRender: returns<ModUiRenderResult>()(z.tuple([ModUiRenderInput])),
+  /** Executes a mod-registered command palette or thread context-menu action. */
+  modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
@@ -1497,6 +1632,12 @@ export interface Pushes {
   viewStateChanged: {key: string; value: unknown};
   /** A bot was made, changed or deleted, or a routine ran; bot views should fetch again. */
   botsChanged: null;
+  /** Mods, their groups, status or pause state changed; mods views should fetch again. */
+  modsChanged: null;
+  /** Mod UI contributions changed; renderer slots should fetch modsUiList again. */
+  modsUiChanged: null;
+  /** Live event emitted by an active host mod via ctx.emit(event, data). */
+  modEvent: ModEventPayload;
   /** A thread's schedule was added, changed, removed or ran; schedule views should fetch again. */
   threadRoutinesChanged: null;
   /** The user asked to see a thread from outside the window (a notification): show it in front of any page. */

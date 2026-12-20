@@ -1,8 +1,9 @@
 import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
 import {type ReactNode, useMemo, useState} from 'react';
 
+import {SubscriptionCostHint} from '@/components/cost-tag';
 import {UserMessageText} from '@/features/transcript';
-import {usdCents} from '@/lib/cost';
+import {subscriptionCostNote, usdCents} from '@/lib/cost';
 import {cn} from '@/lib/utils';
 
 import {compact, percent} from './context-model';
@@ -63,6 +64,20 @@ const sumOf = (r: Record<string, number>) =>
   Object.values(r).reduce((a, b) => a + b, 0);
 
 const callName = (s: StepInfo) => s.calls.join(', ') || 'reply';
+
+/** Plain-language subscription note for `steps`, or null when none ran on a plan. */
+function stepsPlanNote(steps: readonly StepInfo[]): string | null {
+  let total = 0;
+  let plan = 0;
+
+  for (const s of steps) {
+    if (!s.cost) continue;
+    total += s.cost.total;
+    if (s.plan) plan += s.cost.total;
+  }
+
+  return subscriptionCostNote(total, plan);
+}
 
 /** The turn as one of its calls saw it: that call's parts, cache and prompt. */
 function scopeTo(info: TurnInfo, s: StepInfo): TurnInfo {
@@ -129,12 +144,21 @@ function TurnView({info, context}: {info: TurnInfo; context: ThreadContext}) {
             />
           </Section>
 
-          <p className="border-hairline border-t pt-3 type-caption text-muted-soft tabular-nums">
-            Whole message: {info.steps.length}{' '}
-            {info.steps.length === 1 ? 'call' : 'calls'} · {compact(info.read)}{' '}
-            read from cache · {compact(info.written)} written ·{' '}
-            {compact(info.outTokens)} out
-            {info.steps.some(s => s.cost) ? ` · ${usdCents(info.cost)}` : ''}
+          <p className="flex flex-wrap items-center gap-x-1 border-hairline border-t pt-3 type-caption text-muted-soft tabular-nums">
+            <span>
+              Whole message: {info.steps.length}{' '}
+              {info.steps.length === 1 ? 'call' : 'calls'} ·{' '}
+              {compact(info.read)} read from cache · {compact(info.written)}{' '}
+              written · {compact(info.outTokens)} out
+              {info.steps.some(s => s.cost) ? ` · ${usdCents(info.cost)}` : ''}
+            </span>
+            {(() => {
+              const note = stepsPlanNote(info.steps);
+
+              return note ? (
+                <SubscriptionCostHint note={note} size={12} />
+              ) : null;
+            })()}
           </p>
         </>
       )}
@@ -225,9 +249,16 @@ function CallChart({
             </span>
           </span>
         </div>
-        <span className="shrink-0 type-small text-muted-ink tabular-nums">
-          {percent(shown.cache.read, Math.max(shown.input, 1))} cached
-          {shown.cost ? ` · ${usdCents(shown.cost.total)}` : ''}
+        <span className="inline-flex shrink-0 items-center gap-1 type-small text-muted-ink tabular-nums">
+          <span>
+            {percent(shown.cache.read, Math.max(shown.input, 1))} cached
+            {shown.cost ? ` · ${usdCents(shown.cost.total)}` : ''}
+          </span>
+          {(() => {
+            const note = stepsPlanNote([shown]);
+
+            return note ? <SubscriptionCostHint note={note} size={12} /> : null;
+          })()}
         </span>
       </div>
 

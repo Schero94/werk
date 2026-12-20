@@ -26,8 +26,14 @@ import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
 import {projectBriefTools} from '../issues/project-brief';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
-import {MEMORY_SQL_GUIDANCE, memorySqlTool} from '../memory/memory-sql-tool';
+import {
+  MEMORY_SQL_GUIDANCE,
+  memoryScriptNamespace,
+  memorySqlTool,
+  SCRIPT_MEMORY_GUIDANCE,
+} from '../memory/memory-sql-tool';
 import {searchThreads} from '../memory/thread-search';
+import {modAppTool} from '../mods/mod-tool';
 import {resolveRequestedSubagentModel, resolveSubagentModel} from '../runtime';
 import {scratchpadTools} from '../scratchpad/scratchpad-tool';
 import type {ThreadRegistry} from '../threads/thread-registry';
@@ -35,6 +41,7 @@ import {threadStarterHost} from '../threads/thread-starter';
 import {threadWorktreeHost} from '../worktrees/thread-move';
 import {threadProjectHost} from '../worktrees/thread-project';
 import {usableApps} from './bots';
+import {toModBotInfo} from './mods';
 
 type ExtraTools = ConstructorParameters<typeof ThreadRegistry>[0]['extraTools'];
 
@@ -115,12 +122,17 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? undefined
         : ctx.mcp.skillsForSession(store.thread(threadId)?.mcpServers),
       extraGlobalRoots: () => ctx.skillSources.extraRoots(),
+      excludeAppSkills: settings.featureFlag('mods')
+        ? undefined
+        : ['mod-author'],
     };
 
     const follows =
       !headless && !reviewer && env.appTools !== false
         ? ctx.follows?.forThread(threadId)
         : undefined;
+
+    const scriptMode = settings.featureFlag('scriptMode');
 
     const [mcp, memory] = await Promise.all([
       // A bot's conversation gets only the apps it was given.
@@ -133,6 +145,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? memoryTools({
             store: ctx.memory,
             threadId,
+            scriptMode,
             askFirst: () => settings.memoryAskFirst,
             searchThreads: query =>
               searchThreads(ctx.storage, store, threadId, query),
@@ -145,8 +158,14 @@ export function sessionTools(ctx: AppContext): ExtraTools {
     // thread so they can be resumed.
     const runtime = ctx.runtime(projectId, threadId);
     const custom = resolveSubagentModel(settings, store.thread(threadId));
-    const {model, modelName, providerOptions, modelHarness, contextWindow} =
-      custom ?? runtime;
+    const {
+      model,
+      modelName,
+      effort,
+      providerOptions,
+      modelHarness,
+      contextWindow,
+    } = custom ?? runtime;
 
     // One sandbox per thread: subagents and pages see the folders the session sees, including after it
     // moves to a worktree mid-turn.
@@ -165,9 +184,16 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         custom_model: customModel || Boolean(custom),
       });
 
+    const attribution = !reviewer
+      ? ctx.commitAttributionFor(threadId)
+      : undefined;
+
+    const attributionNotes = attribution ? [attribution.noteSource()] : [];
+
     const subagents = agentTools({
       model,
       modelName,
+      effort,
       providerOptions,
       modelHarness,
       contextWindow,
@@ -180,6 +206,8 @@ export function sessionTools(ctx: AppContext): ExtraTools {
       store: store.agentStore(threadId),
       parentId: threadId,
       onSpawn: onSubagentSpawn,
+      onFinish: ({modelName, effort}) =>
+        attribution?.recordSubagent(modelName, effort),
     });
 
     const review = reviewer && ctx.agentReviews.tools(threadId);
@@ -196,6 +224,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         undefined,
         s.extraSkills,
         s.extraGlobalRoots,
+        s.excludeAppSkills,
       );
 
       return mergeProviders(subagents, skills, review);
@@ -221,11 +250,44 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           .map(({id, name}) => ({id, name})),
     });
 
+    const orgMemorySqlOpts =
+      !headless && memory && isPgStorage(ctx.storage)
+        ? {
+            sql: ctx.storage.sql,
+            accountId: ctx.storage.accountId,
+            onQuery: (stats: {
+              elapsedMs: number;
+              rows: number;
+              ok: boolean;
+              error?: string;
+            }) => {
+              if (!stats.ok) {
+                console.warn(
+                  `[memory-sql] error (${Math.round(stats.elapsedMs)}ms): ${stats.error}`,
+                );
+              } else if (stats.elapsedMs > 500) {
+                console.info(
+                  `[memory-sql] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} rows)`,
+                );
+              }
+            },
+          }
+        : undefined;
+
+    const memNamespace =
+      orgMemorySqlOpts && scriptMode
+        ? memoryScriptNamespace(
+            orgMemorySqlOpts,
+            ctx.threads.threadHistoryReader(),
+          )
+        : undefined;
+
     // The same subagents, skills, services and script mode the CLI gets (see core's harnessTools).
     const harness = await harnessTools({
       subagents: {
         model,
         modelName,
+        effort,
         providerOptions,
         modelHarness,
         contextWindow,
@@ -237,24 +299,41 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         store: store.agentStore(threadId),
         parentId: threadId,
         onSpawn: onSubagentSpawn,
+        onFinish: ({modelName, effort}) =>
+          attribution?.recordSubagent(modelName, effort),
       },
       skills: skillOptions,
       // The MCP servers this thread has (including any that connect mid-turn); read-only subagents get their read-only tools, full ones all of them.
       services: {
         provider: mcp,
-        namespaces: mcp.deferred ?? [],
-        live: () => mcp.liveDeferred?.() ?? mcp.deferred ?? [],
+        namespaces: [
+          ...(mcp.deferred ?? []),
+          ...(memNamespace ? [memNamespace] : []),
+        ],
+        live: () => [
+          ...(mcp.liveDeferred?.() ?? mcp.deferred ?? []),
+          ...(memNamespace ? [memNamespace] : []),
+        ],
       },
-      scriptMode: settings.featureFlag('scriptMode'),
+      scriptMode,
     });
 
     // An ephemeral CLI run has no desktop surfaces or thread-specific Pages folder.
     if (headless) {
-      return mergeProviders(harness, UNATTENDED);
+      return mergeProviders(
+        harness,
+        ...(attribution
+          ? [{tools: {}, notes: attributionNotes} as ToolProvider]
+          : []),
+        UNATTENDED,
+      );
     }
 
     return mergeProviders(
       harness,
+      ...(attribution
+        ? [{tools: {}, notes: attributionNotes} as ToolProvider]
+        : []),
       ...(follows ? [follows.guidance] : []),
       store.thread(threadId)?.unattended ? UNATTENDED : askUserTools(),
       botGuidance(
@@ -284,6 +363,10 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         },
         boardOn,
         () => ctx.bots.all(),
+        bot =>
+          settings.featureFlag('mods')
+            ? ctx.mods.botPromptAdditions(toModBotInfo(bot))
+            : {sections: [], hasExternalChannel: false},
       ),
       // Only a bot's conversation gets it, from the start: the bots it can ask are looked up as it runs.
       botHandoffTools({
@@ -378,6 +461,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             ...(!isBot && {
               bots: botSettings.tools.loop_bots,
               ...(boardTool && {board: boardTool.tools.loop_board}),
+              ...(settings.featureFlag('mods') && {mods: modAppTool(ctx.mods)}),
             }),
             // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
             // run while nobody watches, and the thread asks the user itself before anything risky.
@@ -394,35 +478,35 @@ export function sessionTools(ctx: AppContext): ExtraTools {
         ? [projectBriefTools(ctx, projectId, threadId)]
         : []),
       ...(memory ? [memory] : []),
-      ...(memory && isPgStorage(ctx.storage)
-        ? [
-            {
-              tools: {
-                query_memory: memorySqlTool({
-                  sql: ctx.storage.sql,
-                  accountId: ctx.storage.accountId,
-                  onQuery: stats => {
-                    if (!stats.ok) {
-                      console.warn(
-                        `[memory-sql] error (${Math.round(stats.elapsedMs)}ms): ${stats.error}`,
-                      );
-                    } else if (stats.elapsedMs > 500) {
-                      console.info(
-                        `[memory-sql] slow query (${Math.round(stats.elapsedMs)}ms, ${stats.rows} rows)`,
-                      );
-                    }
+      ...(orgMemorySqlOpts
+        ? memNamespace
+          ? [
+              {
+                tools: {},
+                deferred: [memNamespace],
+                sections: [
+                  {
+                    slot: 'memory' as const,
+                    title: 'Querying org memory',
+                    body: SCRIPT_MEMORY_GUIDANCE,
                   },
-                }),
+                ],
               },
-              sections: [
-                {
-                  slot: 'memory' as const,
-                  title: 'Querying org memory',
-                  body: MEMORY_SQL_GUIDANCE,
+            ]
+          : [
+              {
+                tools: {
+                  query_memory: memorySqlTool(orgMemorySqlOpts),
                 },
-              ],
-            },
-          ]
+                sections: [
+                  {
+                    slot: 'memory' as const,
+                    title: 'Querying org memory',
+                    body: MEMORY_SQL_GUIDANCE,
+                  },
+                ],
+              },
+            ]
         : []),
     );
   };

@@ -14,11 +14,13 @@ import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {forgetLinearGroup} from '../issues/linear-cache';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {pruneThreadDrafts} from '../threads/archive-purge';
+import {listProjectThreadsView} from '../views/workspace';
 
 type ProjectHandlers = Pick<
   Handlers,
   | 'getWorkspace'
   | 'getWorkspaceChanges'
+  | 'listProjectThreads'
   | 'pickFolders'
   | 'createProject'
   | 'createPersonalProject'
@@ -142,6 +144,10 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         .catch(err => console.error('Sync from disk failed:', err));
 
       return ctx.workspaceFeed.since(cursor);
+    },
+
+    listProjectThreads(projectId, opts) {
+      return listProjectThreadsView(ctx, projectId, opts);
     },
 
     async pickFolders() {

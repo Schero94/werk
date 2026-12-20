@@ -1,5 +1,10 @@
 import type {MessageIntent} from '@n8n-loop/protocol';
-import type {Bot, BotsView} from '@n8n-loop/protocol/host-api/bots';
+import type {
+  Bot,
+  BotInput,
+  BotRoutine,
+  BotsView,
+} from '@n8n-loop/protocol/host-api/bots';
 import type {
   AppSettings,
   Project,
@@ -8,12 +13,18 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-loop/protocol/host-api/types';
-import {type ComponentProps, type ReactNode, useLayoutEffect} from 'react';
+import {
+  type ComponentProps,
+  type ReactNode,
+  useLayoutEffect,
+  useState,
+} from 'react';
 
 import {type Artifacts, versionAt} from '@/features/artifacts';
 import {BotHeader, BotHello} from '@/features/bots/bot-hello';
 import {botLook} from '@/features/bots/bot-look';
 import type {BotWaitingSummary} from '@/features/bots/bot-tree';
+import {BotsOverviewPage} from '@/features/bots/bots-overview-page';
 import {routineBusyReason, runRoutineNow} from '@/features/bots/run-routine';
 import {browserTitle} from '@/features/browser/browser-tabs';
 import {ChangesPage, type ReviewMode} from '@/features/changes';
@@ -30,6 +41,7 @@ import {
 import {HubPages, type HubView} from '@/features/hub';
 import {McpIconsContext} from '@/features/mcp';
 import {MemoryPage, type MemoryView, type useMemory} from '@/features/memory';
+import {ModSlotRenderer, type ModsState} from '@/features/mods';
 import {
   OverviewPage,
   ProjectPage,
@@ -52,7 +64,7 @@ import {UsagePage, type useUsage} from '@/features/usage';
 import {GroupPage} from '@/features/workspace-groups/page';
 import {useGroupPage} from '@/features/workspace-groups/state';
 import {deferred} from '@/lib/deferred';
-import {host} from '@/lib/host';
+import {host, local as localApi} from '@/lib/host';
 import {resolveConflictsRequest} from '@/lib/places';
 import {telemetry} from '@/lib/telemetry';
 
@@ -68,9 +80,11 @@ const BoardPage = deferred(() =>
 
 /** What the page under the window bar shows, from the view and what the open thread has. */
 export type MainPageKind =
+  | 'bots'
   | 'todos'
   | 'memory'
   | 'scratchpad'
+  | 'mod'
   | 'settings'
   | 'usage'
   | 'hub'
@@ -129,13 +143,29 @@ interface Props {
   onSettingsProvider(id: string | null): void;
   todos: TodosState;
   todoProjects: Project[];
+  mods: ModsState;
+  onAskLoopMod(prompt: string): void;
+  modPage?: {modId: string; pageId: string; title: string} | null;
+  modContext?: {
+    threadId?: string;
+    projectId?: string;
+    workspacePath?: string;
+    branch?: string;
+  };
   memory: ReturnType<typeof useMemory>;
   memoryView: MemoryView;
   onMemoryView(view: MemoryView): void;
   scratchpad: ScratchpadState;
   usage: ReturnType<typeof useUsage>;
   bots: BotsView | null;
+  botThreads: readonly ThreadSummary[];
   botWaitingMap: ReadonlyMap<string, BotWaitingSummary>;
+  onSelectBot: (bot: Bot) => void;
+  onNewBot: (draft?: BotInput) => void;
+  onEditBot: (bot: Bot) => void;
+  onToggleBotMute: (bot: Bot) => void;
+  onDeleteBot: (bot: Bot) => void;
+  onRunBotRoutine: (bot: Bot, routine: BotRoutine) => void;
   /** Messages the open thread's running turn hasn't taken yet. */
   queued: QueuedMessage[];
   hub: HubView | null;
@@ -157,6 +187,12 @@ interface Props {
   resolvingConflicts?: boolean;
   /** True while an uncached thread's events are still arriving from the host. */
   opening?: boolean;
+  /** True when the host only sent the latest tail of a huge thread. */
+  hasEarlierEvents?: boolean;
+  /** True while an earlier page of events is being fetched. */
+  loadingEarlierEvents?: boolean;
+  /** Loads the next earlier page of events for the open thread. */
+  onLoadEarlierEvents?: () => void;
   /** True for a synced local thread viewed on a cloud-only host (no edits or sends). */
   readOnly?: boolean;
   transcriptStore: TranscriptStore;
@@ -218,6 +254,22 @@ export function MainPage(props: Props): ReactNode {
     setSettings(await host.updateSettings(update));
   };
 
+  // Saving a key adds models before it's checked, which would swap the connect screen for the composer mid-check;
+  // once a connection starts, the screen stays until one works.
+  const [holdConnect, setHoldConnect] = useState(false);
+  const modelConnect = (
+    <InlineModelConnect
+      settings={settings}
+      onSettings={setSettings}
+      onOpenSettings={() => nav.openSettings('models')}
+      onStart={() => setHoldConnect(true)}
+      onConnected={() => setHoldConnect(false)}
+    />
+  );
+
+  if (holdConnect && (kind === 'new-thread' || kind === 'start-error'))
+    return modelConnect;
+
   switch (kind) {
     case 'todos':
       return (
@@ -235,6 +287,22 @@ export function MainPage(props: Props): ReactNode {
             onOpenMcpSettings={() => nav.openSettings('mcp')}
           />
         </McpIconsContext.Provider>
+      );
+
+    case 'bots':
+      return (
+        <BotsOverviewPage
+          botsView={props.bots}
+          threads={props.botThreads}
+          maxDepth={settings.botTeamMaxDepth}
+          waitingMap={props.botWaitingMap}
+          onSelectBot={props.onSelectBot}
+          onNewBot={props.onNewBot}
+          onEditBot={props.onEditBot}
+          onToggleBotMute={props.onToggleBotMute}
+          onDeleteBot={props.onDeleteBot}
+          onRunBotRoutine={props.onRunBotRoutine}
+        />
       );
 
     case 'memory':
@@ -260,6 +328,18 @@ export function MainPage(props: Props): ReactNode {
         />
       );
 
+    case 'mod':
+      return props.modPage ? (
+        <ModSlotRenderer
+          key={`${props.modPage.modId}:${props.modPage.pageId}`}
+          modId={props.modPage.modId}
+          kind="rail"
+          slotId={props.modPage.pageId}
+          title={props.modPage.title}
+          context={props.modContext}
+        />
+      ) : null;
+
     case 'settings':
       return (
         <SettingsPage
@@ -269,6 +349,8 @@ export function MainPage(props: Props): ReactNode {
           onProvider={props.onSettingsProvider}
           onClose={() => nav.uncover('rail')}
           onSave={save}
+          mods={props.mods}
+          onAskLoopMod={props.onAskLoopMod}
           onCredentials={{
             add: async input =>
               void setSettings(await host.addCredential(input)),
@@ -277,6 +359,20 @@ export function MainPage(props: Props): ReactNode {
             remove: async id =>
               void setSettings(await host.removeCredential(id)),
             test: async id => void setSettings(await host.testCredential(id)),
+            signInSubscription: async (provider, credentialId) => {
+              const api = localApi();
+
+              if (!api) {
+                throw new Error(
+                  'Subscription sign-in is only available in the desktop app.',
+                );
+              }
+
+              setSettings(await api.signInSubscription(provider, credentialId));
+            },
+            cancelSignIn: async provider => {
+              await localApi()?.cancelSubscriptionSignIn(provider);
+            },
           }}
           onModels={{
             add: async inputs => void setSettings(await host.addModels(inputs)),
@@ -296,6 +392,7 @@ export function MainPage(props: Props): ReactNode {
           hourlyError={props.usage.hourlyError}
           workspace={workspace}
           bots={props.bots?.bots ?? []}
+          settings={settings}
           onClose={() => nav.uncover('usage')}
           onOpenThread={id => {
             nav.uncover('usage');
@@ -473,13 +570,7 @@ export function MainPage(props: Props): ReactNode {
         !props.worktreeCard &&
         (settings.models.length === 0 || /no models are enabled/i.test(error))
       ) {
-        return (
-          <InlineModelConnect
-            settings={settings}
-            onSettings={setSettings}
-            onOpenSettings={() => nav.openSettings('models')}
-          />
-        );
+        return modelConnect;
       }
 
       return (
@@ -712,10 +803,16 @@ function Transcript({
   place,
   botWaitingMap,
   opening,
+  hasEarlierEvents,
+  loadingEarlierEvents,
+  onLoadEarlierEvents,
   readOnly,
 }: Props) {
   const bot = thread && bots?.bots.find(b => b.threadId === thread.id);
-  const archived = Boolean(thread?.archivedAt);
+  const archived = Boolean(
+    thread?.archivedAt && workspace.activeThreadId === thread.id,
+  );
+
   const frozen = Boolean(readOnly || archived);
   const cantSend = Boolean(frozen || (!bot && place.conflicts.active));
 
@@ -727,6 +824,10 @@ function Transcript({
           threadId={session.threadId}
           topics={thread?.topics}
           loading={opening}
+          hasEarlierEvents={hasEarlierEvents}
+          loadingEarlierEvents={loadingEarlierEvents}
+          omittedFinishedTurns={session?.omittedFinishedTurns ?? 0}
+          onLoadEarlierEvents={onLoadEarlierEvents}
           pricing={session.pricing}
           onShowCost={turnsAfter => {
             threadContext.selectFromEnd(turnsAfter);

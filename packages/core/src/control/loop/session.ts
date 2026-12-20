@@ -6,6 +6,7 @@ import {
   ClientMsg,
   type CoreEvent,
   type CoreEventInput,
+  type ExternalOrigin,
   type MessageIntent,
   type RecalledEntry,
   STEERED,
@@ -70,7 +71,11 @@ import {
 import {wellFormedDeep} from '../../shared/text.ts';
 import {READ_HISTORY} from '../../shared/tool-names.ts';
 import type {ToolResultMeta} from '../../shared/tool-result.ts';
-import {historyTool} from '../capabilities/history-tool.ts';
+import {
+  type HistoryAccess,
+  historyTool,
+  type ThreadHistoryReader,
+} from '../capabilities/history-tool.ts';
 import {
   assembleTools,
   NO_PROVIDER,
@@ -89,6 +94,7 @@ import {
   classifyEmptyReply,
   decideEmptyRetry,
   emptyReplyMessage,
+  incompleteReplyFailure,
   sleepAbortable,
 } from './empty-reply.ts';
 import {
@@ -244,6 +250,7 @@ export class Session {
       approvals: this.approvals,
       tools: () => this.tools,
       jobs: () => this.jobs,
+      history: () => this.historyAccess(),
       steered: () => this.steers.length > 0,
       emit,
       checkpoint: pending => this.checkpoint(pending),
@@ -340,6 +347,7 @@ export class Session {
           msg.intent,
           msg.edited,
           options,
+          msg.external,
         );
 
         return;
@@ -647,6 +655,7 @@ export class Session {
     intent?: MessageIntent,
     edited?: true,
     options?: TurnOptions,
+    external?: ExternalOrigin,
   ): Promise<TurnResult> {
     if (this.running)
       throw new Error('A turn is already running in this session');
@@ -731,6 +740,7 @@ export class Session {
       text,
       ...(attachments.length ? {attachments} : {}),
       ...(intent ? {intent} : {}),
+      ...(external ? {external} : {}),
       ...(edited ? {edited: true} : {}),
       ...(runtime ? {runtime} : {}),
     });
@@ -990,6 +1000,31 @@ export class Session {
           // The user steered while the agent was giving its final reply: it answers that before finishing.
           if (await this.takeSteers()) continue;
 
+          // A stream that emitted partial text and then ended with an abnormal finish reason (e.g. token limit,
+          // upstream gateway error, or safety block) was cut off mid-reply: fail the turn so the user can Continue
+          // instead of silently marking a half-sentence as completed.
+          const incomplete = incompleteReplyFailure(finishReason);
+
+          if (incomplete) {
+            if (incomplete.kind === 'safety') {
+              this.emit({
+                type: 'safety.notice',
+                kind: 'blocked',
+                message: incomplete.message,
+                ...(finishReason ? {reason: finishReason} : {}),
+              });
+
+              return await finish(
+                'failed',
+                incomplete.message,
+                false,
+                'safety',
+              );
+            }
+
+            return await finish('failed', incomplete.message);
+          }
+
           if (safetyMarker) {
             this.emit({
               type: 'safety.notice',
@@ -1028,7 +1063,7 @@ export class Session {
           );
 
           if (pre.notes.length) {
-            stepTold = mergeTold(stepTold, pre.told);
+            stepTold = mergeTold(stepTold, pre.told, baseTold);
 
             for (const entry of pre.recalled) {
               if (!preRecalledIds.has(entry.id)) {
@@ -1093,11 +1128,21 @@ export class Session {
 
         // Things the agent should know before its next call ride on this step's results, which keeps the history's
         // shape (a user message here would read as a new turn).
-        const ranStepCalls = runnableCalls.map(c => ({
-          tool: c.toolName,
-          input: c.input,
-          ...(metas.has(c.toolCallId) ? {meta: metas.get(c.toolCallId)} : {}),
-        }));
+        const partById = new Map(pending.map(p => [p.toolCallId, p]));
+        const ranStepCalls = runnableCalls.map(c => {
+          const outType = partById.get(c.toolCallId)?.output.type;
+          const ok =
+            outType !== OUTPUT.errorText &&
+            outType !== OUTPUT.errorJson &&
+            outType !== OUTPUT.executionDenied;
+
+          return {
+            tool: c.toolName,
+            input: c.input,
+            ok,
+            ...(metas.has(c.toolCallId) ? {meta: metas.get(c.toolCallId)} : {}),
+          };
+        });
 
         const {notes, told, recalled} = await this.collectNotes(
           'step',
@@ -1139,8 +1184,13 @@ export class Session {
       return await finish('step-limit');
     } catch (err) {
       // Stopped before the agent said or did anything: take the turn back, so the user can edit and resend the message.
-      // Messages the app wrote (e.g. continuing an interrupted turn) aren't the user's to edit, so those stay.
-      if (abort.signal.aborted && !intent && this.seq === quietSeq) {
+      // App-written and external channel messages don't belong in the local composer, so those stay.
+      if (
+        abort.signal.aborted &&
+        !intent &&
+        !external &&
+        this.seq === quietSeq
+      ) {
         this.messages.length = turnStart;
         this.memory.tookBack();
         this.changedFrom(turnStart);
@@ -1218,9 +1268,11 @@ export class Session {
     );
 
     // Always offered when memory or cross-thread history reading is on, so the tool list doesn't change (and break the cache) on a resume.
+    // When script mode (`run_script`) is active, thread history is exposed via `history.*` inside `run_script` instead of a redundant top-level tool.
     if (
       !this.memory.compactionOnly &&
-      (this.memory.settings || this.opts.loadThreadHistory)
+      (this.memory.settings || this.opts.loadThreadHistory) &&
+      !this.tools.run_script
     )
       this.tools = {...this.tools, [READ_HISTORY]: this.historyTool};
     this.systemPrompt = buildSystemPrompt(this.extra.sections, this.opts.role, {
@@ -1230,6 +1282,18 @@ export class Session {
     });
 
     return this.systemPrompt;
+  }
+
+  /** History access exposed to `run_script` (`history.*`). Always covers this session's messages (including subagents); adds cross-thread reader when configured. */
+  private historyAccess(): HistoryAccess {
+    const raw = this.opts.loadThreadHistory;
+    const reader: ThreadHistoryReader | undefined =
+      typeof raw === 'function' ? {loadFull: raw} : raw;
+
+    return {
+      messages: () => this.messages,
+      ...(reader ? {reader} : {}),
+    };
   }
 
   /** Deferred namespaces currently reachable via `call_tool`, with live namespaces overriding static ones. */
@@ -1459,7 +1523,10 @@ export class Session {
         : {}),
     };
 
-    const view = modelView(this.messages);
+    const view = modelView(this.messages, {
+      scriptMode: Boolean(this.tools.run_script),
+    });
+
     let messages = [...view];
 
     if (this.opts.readAttachment) {
@@ -1658,14 +1725,31 @@ interface Steer {
 function mergeTold(
   base: Record<string, string>,
   next: Record<string, string>,
+  original: Record<string, string>,
 ): Record<string, string> {
   const out = {...base};
 
   for (const [id, key] of Object.entries(next)) {
     const prev = out[id];
 
-    if (!prev || prev === key) {
+    if (key === original[id] || key === prev) continue;
+
+    if (!prev) {
       out[id] = key;
+    } else if (id === 'memory-recall') {
+      // Every sibling starts from the same snapshot. Apply only its changes, keeping
+      // one digest per rule so a correction followed by an undo cannot loop on retry.
+      const unchanged = new Set(original[id]?.split(','));
+      const latest = new Map(prev.split(',').map(k => [k.split(':')[0], k]));
+
+      for (const k of key.split(',')) {
+        if (unchanged.has(k)) continue;
+        const rule = k.split(':')[0];
+        latest.delete(rule);
+        latest.set(rule, k);
+      }
+
+      out[id] = [...latest.values()].slice(-80).join(',');
     } else {
       out[id] = [...new Set([...prev.split(','), ...key.split(',')])]
         .filter(Boolean)
