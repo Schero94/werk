@@ -28,16 +28,12 @@ Step one of that journey is building n8n Loop and thats where we are.
 
 ## See it in action
 
-
-
 https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
-
-
 
 ## Features
 
 - **SoTA harness.** Higher pass rate, lower costs and faster than Claude Code, Codex and Antigravity on Terminal Bench 4.1.
-- **Any model, any provider. **Anthropic (plan or API), OpenAI (plan or API), Gemini, local models or 1000s of providers or models from our catalog.
+- **Any model, any provider.** Anthropic (plan or API), OpenAI (plan or API), Gemini, local models or 1000s of providers or models from our catalog.
 - **Visual way of building.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
 - **Work with the context.** Drop comments straight into prototype, diagram, files and the agent updates it in place.
 
@@ -46,7 +42,7 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 - **Autonomous bots.** Bots can run on triggers or routines, communicate with other bots or communicate with your threads.
 - **Impeccable memory.** Near SOTA in memory benchmarks. Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions.
 - **Connected to your stack.** Plug in MCP servers (Linear, Slack, Notion, Google Workspace, and more), and turn repeatable multi-step workflows into reusable skills.
-- **First class Tasks. **Integrate your Linear, Notion or Todoist tasks and work on them in threads, build automations.
+- **First class Tasks.** Integrate your Linear, Notion or Todoist tasks and work on them in threads, build automations.
 
 ## Install
 

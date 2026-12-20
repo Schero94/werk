@@ -107,6 +107,34 @@ test('parses inline code containing markdown characters without mis-parsing them
   });
 });
 
+test('keeps spaces outside bold markers when serializing', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          {type: 'text', text: 'Any model. ', marks: [{type: 'bold'}]},
+          {type: 'text', text: 'Anthropic, OpenAI'},
+        ],
+      },
+    ],
+  };
+
+  assert.equal(
+    serializeDocToMarkdown(doc),
+    '**Any model.** Anthropic, OpenAI\n',
+  );
+});
+
+test('does not bold text whose closing marker follows a space, like GitHub', () => {
+  const nodes = parseInlineMarkdown('**Any model. **Anthropic');
+  assert.deepEqual(nodes, [{type: 'text', text: '**Any model. **Anthropic'}]);
+  assert.deepEqual(parseInlineMarkdown('** not bold**'), [
+    {type: 'text', text: '** not bold**'},
+  ]);
+});
+
 test('round-trips inline <sub>, <sup>, and <kbd> marks and ignores them inside code', () => {
   const md = [
     '<sub>Apple Silicon · macOS 12 or later</sub>',
