@@ -12,22 +12,30 @@ An open-source agent workspace for engineering work.
 
 > **Research preview.** Loop is an early release from n8n Labs. Expect rough edges, and tell us what breaks.
 
-## What it is
+## What is it?
 
-n8n Loop is a Mac app where you run coding agents side by side, review every change they make, and hand recurring work to bots. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
+n8n Loop is an ADE with its own harness where you run agents, hand recurring work to bots and work in a visual way. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
+
+It does better than Claude Code, Codex and Antigravity on pass rate, more cost efficient and faster. It also puts it at top position in Harness bench by Hugging face on performance for open weight models (GLM-5.3-Flash , DeepSeek-V4.1-Flash, and Inkling-2-Mini).
 
 ## Why n8n Loop?
 
 Honest answer is, we don't know yet. We are still experimenting with it and finding our way along the way. One thing we know is that this Loop is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load, package our work better and have more visual and collaborative ways of building products.
 
-We want to build an enjoyable ADE experience that encapsulates where we think product development is going - a collaborative surface where you and your team mates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolve with our needs, trusted by us and based on our workflows. Step one of that journey is building n8n Loop and thats where we are.
+We want to build an enjoyable ADE experience with SOTA harness that encapsulates where we think product development is going - a collaborative surface where you and your team mates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolve with our needs, trusted by us and based on our workflows.
 
-Building a product is easy today with AI, building a good one is still hard.
+Step one of that journey is building n8n Loop and thats where we are.
+
+## See it in action
+
+[![Watch the n8n Loop teaser](docs/assets/loop-teaser-poster.jpg)](docs/assets/loop-teaser.mp4)
+
+<sub>▶ Click to watch the 12-second teaser.</sub>
 
 ## Features
 
 - **SoTA harness.** Higher pass rate, lower costs and faster than Claude Code, Codex and Antigravity on Terminal Bench 4.1.
-- **Any model, any provider. **Anthropic _(plan or API)_, OpenAI (plan or API), Gemini, a local model or 1000s of providers or models from our catalog.
+- **Any model, any provider. **Anthropic (plan or API), OpenAI (plan or API), Gemini, local models or 1000s of providers or models from our catalog.
 - **Visual way of building.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
 - **Work with the context.** Drop comments straight into prototype, diagram, files and the agent updates it in place.
 
@@ -36,6 +44,7 @@ Building a product is easy today with AI, building a good one is still hard.
 - **Autonomous bots.** Bots can run on triggers or routines, communicate with other bots or communicate with your threads.
 - **Impeccable memory.** Near SOTA in memory benchmarks. Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions.
 - **Connected to your stack.** Plug in MCP servers (Linear, Slack, Notion, Google Workspace, and more), and turn repeatable multi-step workflows into reusable skills.
+- **First class Tasks. **Integrate your Linear, Notion or Todoist tasks and work on them in threads, build automations.
 
 ## Install
 
@@ -45,12 +54,12 @@ Building a product is easy today with AI, building a good one is still hard.
 
 ## Getting started
 
-1. Open Loop and follow the short setup:
-2. Pick a style
-3. Connect a model provider
-4. Connect apps like Linear or Slack
-5. Import from existing ADEs
-6. You're good to Loop away!
+Its very easy to get started with Loop:
+
+1. Install [Mac installer](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)
+2. Connect a model provider
+3. Import from existing ADEs
+4. You're good to go!
 
 ## Good to know
 
