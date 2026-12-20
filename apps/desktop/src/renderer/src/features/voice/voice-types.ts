@@ -16,6 +16,7 @@ export type VoiceSettingsTab =
   | 'agent'
   | 'mcp'
   | 'skills'
+  | 'mods'
   | 'cloud'
   | 'updates'
   | 'flags';
@@ -151,6 +152,7 @@ interface VoiceCapabilities {
   canManageWorktrees: boolean;
   canOpenChanges: boolean;
   canOpenTodos: boolean;
+  canOpenMods?: boolean;
   canOpenTerminal: boolean;
   canExport: boolean;
   canFork: boolean;
