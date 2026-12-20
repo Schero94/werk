@@ -24,30 +24,30 @@
 
 n8n Werk is an ADE with its own harness where you run agents, hand recurring work to bots and work in a visual way. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
 
-It does better than Claude Code, Codex and Antigravity on pass rate, more cost efficient and faster. It also puts it at top position in Harness bench by Hugging face on performance for open weight models (GLM-5.3-Flash , DeepSeek-V4.1-Flash, and Inkling-2-Mini).
+It beats Claude Code, Codex, and Antigravity on pass rate, cost, and speed. It also holds the top position on Hugging Face Harness Bench for open-weight models (GLM-5.3-Flash, DeepSeek-V4.1-Flash, and Inkling-2-Mini).
 
 ## Why n8n Werk?
 
-Honest answer is, we don't know yet. We are still experimenting with it and finding our way along the way. One thing we know is that n8n Werk is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load, package our work better and have more visual and collaborative ways of building products.
+Honest answer is, we don't know yet. We are still experimenting with it and figuring it out as we go. One thing we know is that n8n Werk is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load, package our work better and have more visual and collaborative ways of building products.
 
-We want to build an enjoyable ADE experience with SOTA harness that encapsulates where we think product development is going - a collaborative surface where you and your team mates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolve with our needs, trusted by us and based on our workflows.
+We want to build an enjoyable ADE experience with a SoTA harness that encapsulates where we think product development is going - a collaborative surface where you and your teammates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolving with our needs, trusted by us, and based on our workflows.
 
-Step one of that journey is building n8n Werk and thats where we are.
+Step one of that journey is building n8n Werk and that's where we are.
 
 https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
 ## Features
 
-- **SoTA harness.** Higher pass rate, lower costs and faster than Claude Code, Codex and Antigravity on Terminal Bench 4.1. Best performing harness on Hugging face harness bench.
+- **SoTA harness.** Higher pass rate, lower costs, and faster than Claude Code, Codex, and Antigravity on Terminal Bench 4.1. Best performing harness on Hugging Face Harness Bench.
 - **Any model, any provider.** Anthropic (plan or API), OpenAI (plan or API), Gemini, local models or 1000s of providers or models from our catalog.
 - **Visual way of building.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
-- **Work with the context.** Drop comments straight into prototype, diagram, files and the agent updates it in place.
+- **Work with the context.** Drop comments straight into prototypes, diagrams, or files and the agent updates them in place.
 - **Code review guide.** Package and review changes as a structured walkthrough instead of raw git hunks, or have an agent check a branch before you commit.
-- **Worktree management.** Worktrees are first class citizen in n8n Werk, you can create threads and subthreads under each and keep work organized.
+- **Worktree management.** Worktrees are first-class citizens in n8n Werk. You can create threads and subthreads under each and keep work organized.
 - **Autonomous bots.** Bots can run on triggers or routines, communicate with other bots or communicate with your threads.
-- **Impeccable memory.** Near SOTA in memory benchmarks. Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions.
+- **Impeccable memory.** Near SoTA in memory benchmarks. Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions.
 - **Connected to your stack.** Plug in MCP servers (Linear, Slack, Notion, Google Workspace, and more), and turn repeatable multi-step workflows into reusable skills.
-- **First class Tasks.** Integrate your Linear, Notion or Todoist tasks and work on them in threads, build automations.
+- **First-class tasks.** Integrate your Linear, Notion, or Todoist tasks, work on them in threads, and build automations.
 
 ## Install
 
@@ -59,7 +59,7 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 
 ## Getting started
 
-Its very easy to get started with n8n Werk:
+It's very easy to get started with n8n Werk:
 
 1. [Install n8n Werk](#install) for macOS
 2. Connect a model provider
@@ -68,7 +68,7 @@ Its very easy to get started with n8n Werk:
 
 ## Good to know
 
-- **Bring your own provider** _(chatgpt and claude subscriptions are available)_
+- **Bring your own provider** _(ChatGPT and Claude subscriptions are available)_
 - **No hosted or team version** yet.
 - **Usage data.** n8n Werk collects usage data to help us improve it. It never includes personal data, prompts, code, file paths or secrets. Turn it off in **Settings → Editor → Privacy**.
 
