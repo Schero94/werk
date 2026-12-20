@@ -10,7 +10,7 @@ An open-source agent workspace for engineering work.
 
 <sub>Apple Silicon · macOS 12 or later | Linux · x86_64 AppImage · Research preview from n8n Labs</sub>
 
-![n8n Werk running agents side by side, with worktrees in the sidebar and design options in the thread](docs/assets/hero.jpg)
+<img width="1428" height="872" alt="hero-n8n-werk" src="https://github.com/user-attachments/assets/3e42fd6f-0200-4c3c-b637-ac8b9db866f8" />
 
 > **Research preview.** n8n Werk is an early release from n8n Labs. Expect rough edges, and tell us what breaks.
 
