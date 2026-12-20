@@ -22,6 +22,27 @@ export function isFollowUrl(value: string): boolean {
   }
 }
 
+/** Keep connection URLs and links into the instance on the same base path. */
+export function n8nInstanceUrl(value: string): string {
+  const base = value
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/mcp-server\/http$/, '');
+
+  if (/^[a-z0-9-]+\.app\.n8n\.cloud(?:\/|$)/i.test(base))
+    return 'https://' + base;
+  const local = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i;
+
+  return local.test(base) ? 'http://' + base : base;
+}
+
+export function n8nMcpSettingsUrl(input: string): string | undefined {
+  const base = n8nInstanceUrl(input);
+  if (!isFollowUrl(base) || /[?#]/.test(base)) return undefined;
+
+  return base + '/settings/mcp';
+}
+
 const webUrl = z
   .string()
   .max(2048)
@@ -193,6 +214,8 @@ export const McpServerStatus = z.object({
   /** The config as written, before `${NAME}` values are filled in. */
   config: McpServerConfig,
   state: McpServerState,
+  /** The saved n8n base URL for Edit, never a resolved arbitrary template or token. */
+  n8nInstanceUrl: z.string().optional(),
   /** The logo of the site behind a URL server, as a data URL, once the host has found it. */
   icon: z.string().optional(),
   /** Signed in to the server with OAuth; the tokens stay on the host. */
@@ -312,7 +335,7 @@ export const McpCatalogSecret = z.object({
 export type McpCatalogSecret = z.infer<typeof McpCatalogSecret>;
 
 /**
- * `oauth`: a remote server the user signs in to, no secrets. `secret`: needs the values in `secrets`.
+ * `oauth`: sign in after supplying any instance URL. `secret`: needs the values in `secrets`.
  * `none`: works as it is.
  */
 export const McpCatalogAuth = z.enum(['oauth', 'secret', 'none']);
@@ -341,6 +364,13 @@ export const McpCatalogEntry = McpCatalogInfo.extend({
   /** The name it's saved under unless the user picks another. */
   server: McpServerName,
   config: McpServerConfig,
+  /** Optional manual alternative to the default OAuth flow. */
+  tokenAuth: z
+    .object({config: McpServerConfig, secrets: z.array(McpCatalogSecret)})
+    .refine(
+      e => mcpSecretRefs(e.config).join() === e.secrets.map(s => s.name).join(),
+    )
+    .optional(),
   /** The vendor's logo as a data URL, once the host has found it. */
   icon: z.string().optional(),
 }).refine(
@@ -354,6 +384,8 @@ export type McpCatalogEntry = z.infer<typeof McpCatalogEntry>;
  * `url` asks for the logo of a server added by hand, returned as `icon`.
  */
 export const McpCatalogQuery = z.object({
+  /** Optional OAuth setup check for a user-entered loopback instance. */
+  discoverN8n: z.string().max(2000).optional(),
   query: z.string().max(200).optional(),
   id: z.string().max(200).optional(),
   url: z.string().max(2000).optional(),
@@ -365,6 +397,8 @@ export type McpCatalogQuery = z.infer<typeof McpCatalogQuery>;
  * `searching` means more results may follow (the host signals a change, as for the view).
  */
 export const McpCatalog = z.object({
+  /** Suggested HTTPS base URL. The user must confirm it before use. */
+  detectedN8nUrl: z.string().optional(),
   entries: z.array(McpCatalogEntry),
   registry: z.enum(['off', 'searching', 'done', 'unavailable']),
   /** The logo for the queried `url`, once the host has found it. */

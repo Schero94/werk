@@ -16,6 +16,7 @@ import {
   McpConfigFile,
   McpServerConfig,
   McpServerName,
+  n8nInstanceUrl,
 } from '@n8n-werk/protocol';
 import {APP_DATA_DIR, LEGACY_APP_DATA_DIR} from '@n8n-werk/protocol/constants';
 
@@ -197,10 +198,14 @@ export function expandConfig(
   lookup: (name: string) => string | undefined,
 ): {config: McpServerConfig; missing: string[]} {
   const missing = new Set<string>();
-  const fill = (s: string) =>
+  const fill = (s: string, isUrl = false) =>
     s.replace(VAR, (_, name: string) => {
       const value = lookup(name);
       if (value === undefined) missing.add(name);
+
+      if (isUrl && name === 'N8N_INSTANCE_URL' && value) {
+        return n8nInstanceUrl(value);
+      }
 
       return value ?? '';
     });
@@ -212,9 +217,9 @@ export function expandConfig(
   const expanded: McpServerConfig = {
     ...config,
     command: config.command && fill(config.command),
-    args: config.args?.map(fill),
+    args: config.args?.map(arg => fill(arg)),
     env: fillAll(config.env),
-    url: config.url && fill(config.url),
+    url: config.url && fill(config.url, true),
     headers: fillAll(config.headers),
   };
 
