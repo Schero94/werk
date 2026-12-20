@@ -51,27 +51,6 @@ https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
 2. Open it and drag **n8n Werk** into Applications.
 3. Open it from Applications. n8n Werk keeps itself up to date from then on.
 
-### Linux (x86_64 preview)
-
-Download the [AppImage](https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-linux-x86_64.AppImage) to a folder you can write to so that n8n Werk can update itself. From that folder, run:
-
-```sh
-chmod +x n8n-Werk-linux-x86_64.AppImage
-./n8n-Werk-linux-x86_64.AppImage
-```
-
-If you see a missing `libfuse.so.2` error, install FUSE 2 compatibility libraries (`libfuse2t64` on Ubuntu 24.04). Run n8n Werk as your normal user, not with sudo.
-
-n8n Werk needs **unprivileged user namespaces** for Chromium. The AppImage includes **Bubblewrap**; no separate installation is normally needed. At launch, n8n Werk tries a sandbox probe with the system copy first (for distribution security profiles), then the bundled copy. Both need user namespaces. On Ubuntu, if neither works, check Bash, libcap and util-linux, or install the distribution copy with `sudo apt install bubblewrap`. If kernel or AppArmor policy blocks namespaces, ask your administrator about a scoped policy for n8n Werk. Don't disable the Chromium sandbox or system-wide protections.
-
-The standalone AppImage doesn't register browser links automatically. Use your desktop's AppImage integration to handle `werk://` links.
-
-With **Sandbox commands** enabled, Linux uses Bubblewrap instead of macOS Seatbelt. If setup fails, n8n Werk does not retry the command unrestricted.
-
-- Commands can write to workspace and approved folders. Each command gets a fresh home and temporary directory. System tools and selected developer tools are mounted read-only. Linked Git worktree metadata is read-only unless approved separately.
-- **Blocked** and **Git and web only** both isolate networking on Linux. Bubblewrap alone cannot filter ports. **Allowed** shares host networking, including local services.
-- This applies to agent shell commands, not interactive terminals, integrations or n8n Werk's own file and Git operations. **Full access**, approved outside-sandbox commands and disabling sandboxing run with your normal permissions. Don't expose your home directory, sensitive files or privileged sockets as workspace folders.
-
 ## Getting started
 
 Its very easy to get started with n8n Werk:
