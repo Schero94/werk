@@ -22,7 +22,14 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import {memo, type ReactNode, useMemo, useRef, useState} from 'react';
+import {
+  memo,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {ComposeIcon, MoreIcon, TerminalIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
@@ -412,6 +419,13 @@ export const ProjectColumn = memo(function ProjectColumn({
   const local = useWorktreeStatus(project.id, true, signature, home);
 
   const plain = isPlainProject(local[0], project);
+  // Recover a saved selection in a plain folder, but not while Git status is loading.
+  const confirmedPlain = plain && local[0]?.git === false;
+  useEffect(() => {
+    if (confirmedPlain && group.id !== 'default')
+      selectGroup(project.id, 'default');
+  }, [confirmedPlain, group.id, project.id]);
+
   // Archiving the open thread opens the row below it, as the list reads: by place in a git project.
   const [side, setSide] = useMachineSide(project.id);
   const cloudOn = useFeatureFlag('cloud');
@@ -651,7 +665,7 @@ export const ProjectColumn = memo(function ProjectColumn({
           </button>
         )}
       </div>
-      <ProjectSelector project={project} group={group} />
+      {!plain && <ProjectSelector project={project} group={group} />}
       <SidebarScroll className="pt-1">
         {showToolbar && (
           <div className="flex h-7 items-center justify-between pr-1">
