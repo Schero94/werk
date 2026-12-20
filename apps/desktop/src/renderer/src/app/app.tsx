@@ -23,6 +23,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {CSSProperties, ReactNode} from 'react';
 import {flushSync} from 'react-dom';
 
+import {AppContextMenu} from '@/components/app-context-menu';
 import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
 import {UnexpectedSignOutDialog} from '@/components/unexpected-sign-out-dialog';
@@ -5089,6 +5090,7 @@ export function App() {
             {/* Quote and Comment on a selection anywhere in the thread; the composer's tray shows what's pending. */}
             <ThreadCommentsContext.Provider value={threadComments}>
               {!isMobile && !isArchived && <QuoteCapture />}
+              <AppContextMenu />
             </ThreadCommentsContext.Provider>
             {isMobile ? (
               <MobileShell

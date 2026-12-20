@@ -60,6 +60,7 @@ export const MAIN_CALLS = [
   'syncGhToken',
   'voiceMicStatus',
   'voiceRequestMicPermission',
+  'contextMenuAction',
 ] as const;
 
 export type MainCall = (typeof MAIN_CALLS)[number];

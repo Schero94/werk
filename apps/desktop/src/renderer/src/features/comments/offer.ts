@@ -35,3 +35,28 @@ export function onOfferedSelection(
 
 /** Marks an element whose selection is offered rather than read from the DOM, so a mouseup in it is left to it. */
 export const OFFERS_SELECTION = 'data-quote-offer';
+
+export interface SelectionQuoteActions {
+  quote: () => void;
+  comment: () => void;
+}
+
+let contextActionsProvider: (() => SelectionQuoteActions | null) | null = null;
+
+export function registerSelectionQuoteActions(
+  provider: (() => SelectionQuoteActions | null) | null,
+): () => void {
+  contextActionsProvider = provider;
+
+  return () => {
+    if (contextActionsProvider === provider) contextActionsProvider = null;
+  };
+}
+
+/**
+ * Returns Quote and Comment actions for the current thread-view selection so the right-click context menu can
+ * offer the same actions as the selection pill.
+ */
+export function selectionQuoteActions(): SelectionQuoteActions | null {
+  return contextActionsProvider?.() ?? null;
+}

@@ -32,6 +32,7 @@ import {
   type OfferedSelection,
   onOfferedSelection,
   type QuoteSource,
+  registerSelectionQuoteActions,
 } from './offer';
 import {
   type Box,
@@ -129,6 +130,7 @@ export function QuoteCapture() {
 
   const stateRef = useRef(active);
   const reviewRef = useRef(review);
+  const lastContextPickedRef = useRef<Picked | null>(null);
   useLayoutEffect(() => {
     stateRef.current = active;
     reviewRef.current = review;
@@ -136,6 +138,7 @@ export function QuoteCapture() {
 
   useEffect(() => {
     setDraftRange(null);
+    lastContextPickedRef.current = null;
   }, [threadId]);
 
   // The highlights follow the thread's quotes, and the transcript: a row re-rendering or scrolling into what's loaded
@@ -213,6 +216,43 @@ export function QuoteCapture() {
   }, []);
 
   useEffect(() => {
+    return registerSelectionQuoteActions(() => {
+      const r = reviewRef.current;
+      if (!r) return null;
+      const domPicked = fromDom();
+      const fallback = lastContextPickedRef.current;
+      const picked =
+        domPicked ?? (fallback && visibleSelection(fallback) ? fallback : null);
+
+      if (!picked) return null;
+
+      return {
+        quote: () => {
+          add(picked, '');
+          picked.clear();
+          lastContextPickedRef.current = null;
+          setState(null);
+        },
+        comment: () => {
+          if (picked.range) setDraftRange(picked.range);
+          const fallbackRect = visibleSelection(picked)?.rect;
+          const next: State = {
+            ...picked,
+            mode: 'comment',
+            threadId: r.threadId,
+            fallbackRect,
+          };
+
+          lastContextPickedRef.current = null;
+          stateRef.current = next;
+          setState(next);
+          picked.clear();
+        },
+      };
+    });
+  }, [add]);
+
+  useEffect(() => {
     const show = (picked: Picked | null) => {
       if (stateRef.current?.mode === 'comment') return;
       setCopied(false);
@@ -232,7 +272,11 @@ export function QuoteCapture() {
 
     const onContext = () => {
       sawContext = true;
-      if (stateRef.current?.mode === 'pill') setState(null);
+
+      if (stateRef.current?.mode === 'pill') {
+        lastContextPickedRef.current = stateRef.current;
+        setState(null);
+      }
     };
 
     const onUp = (e: MouseEvent) => {
@@ -254,6 +298,7 @@ export function QuoteCapture() {
 
     const onDown = (e: MouseEvent) => {
       sawContext = false;
+      if (e.button === 0) lastContextPickedRef.current = null;
       if (isOurs(e.target)) return;
       if (stateRef.current?.mode === 'pill') setState(null);
     };

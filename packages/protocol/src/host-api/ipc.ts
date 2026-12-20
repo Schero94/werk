@@ -306,6 +306,47 @@ export interface VoiceRealtimeSessionResult {
   protocols?: string[];
 }
 
+export interface ContextMenuRequest {
+  x: number;
+  y: number;
+  isEditable: boolean;
+  selectionText: string;
+  linkURL: string;
+  misspelledWord: string;
+  dictionarySuggestions: string[];
+  editFlags: {
+    canUndo: boolean;
+    canRedo: boolean;
+    canCut: boolean;
+    canCopy: boolean;
+    canPaste: boolean;
+    canSelectAll: boolean;
+  };
+  isDev: boolean;
+}
+
+export const ContextMenuActionInput = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.enum([
+      'undo',
+      'redo',
+      'cut',
+      'copy',
+      'paste',
+      'pasteAndMatchStyle',
+      'selectAll',
+    ]),
+  }),
+  z.object({kind: z.literal('replaceMisspelling'), word: z.string()}),
+  z.object({kind: z.literal('copyLink'), url: z.string()}),
+  z.object({
+    kind: z.literal('inspectElement'),
+    x: z.number(),
+    y: z.number(),
+  }),
+]);
+export type ContextMenuAction = z.infer<typeof ContextMenuActionInput>;
+
 export const invokes = {
   getSettings: returns<AppSettings>()(none),
   updateSettings: returns<AppSettings>()(z.tuple([SettingsUpdate])),
@@ -1484,6 +1525,8 @@ export const invokes = {
   modsUiRender: returns<ModUiRenderResult>()(z.tuple([ModUiRenderInput])),
   /** Executes a mod-registered command palette or thread context-menu action. */
   modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
+  /** Runs an action chosen from the renderer's fallback right-click context menu. */
+  contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
@@ -1604,6 +1647,8 @@ export interface Pushes {
   threadImportRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
+  /** Electron's fallback context-menu event, rendered in the app's own menu style. */
+  contextMenu: ContextMenuRequest;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */

@@ -338,6 +338,9 @@ function bootApp(): void {
     ...fullDiskAccessHandlers(),
     ...keepAwake.handlers(),
     ...voiceHandlers(),
+    contextMenuAction: action => {
+      window.runContextMenuAction(action);
+    },
     ...accountHandlers(account, {
       beforeExportLocal: async () => {
         // Flush and stop the local host before opening local storage directly to export a consistent snapshot.
