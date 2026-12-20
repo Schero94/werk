@@ -4,7 +4,7 @@
 
 An open-source agent workspace for engineering work.
 
-[**Download for Mac**](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)
+**[Download for Mac](https://github.com/n8n-io/loop-releases/releases/latest/download/Loop-mac.dmg)**
 
 <sub>Apple Silicon · macOS 12 or later · Research preview from n8n Labs</sub>
 
@@ -20,21 +20,22 @@ n8n Loop is a Mac app where you run coding agents side by side, review every cha
 
 Honest answer is, we don't know yet. We are still experimenting with it and finding our way along the way. One thing we know is that this Loop is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load, package our work better and have more visual and collaborative ways of building products.
 
-As we were building Loop in n8n, it became clear that we want to build an enjoyable ADE experience that encapsulates where we think product development is going - a collaborative surface where you and your team mates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolve with our needs, trusted by us and based on our workflows. Step one of that journey is building n8n Loop and thats where we are.
+We want to build an enjoyable ADE experience that encapsulates where we think product development is going - a collaborative surface where you and your team mates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolve with our needs, trusted by us and based on our workflows. Step one of that journey is building n8n Loop and thats where we are.
 
 Building a product is easy today with AI, building a good one is still hard.
 
 ## Features
 
-- **See it before you ship it.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
-- **Pin feedback directly on the work.** Drop comments straight onto a prototype or diagram, like a design review, and the agent updates it in place.
-- **Scannable views, built-in browser.** Options, comparisons, and statuses render as structured cards instead of walls of bullets, and a built-in browser lets you inspect running apps without leaving the thread.
-- **Read diffs as a guide.** Package and review changes as a structured walkthrough instead of raw git hunks, or have an agent check a branch before you commit.
-- **Run agents side by side.** Every task can run in its own git worktree, so parallel work never collides in your checkout.
-- **Bots that fit your workflow.** Give a bot a job, a schedule, or a trigger. They triage issues, run recurring checks, hand off coding work to threads, and coordinate with other bots.
-- **Memory that carries over.** Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions, all inspectable and yours to edit.
+- **SoTA harness.** Higher pass rate, lower costs and faster than Claude Code, Codex and Antigravity on Terminal Bench 4.1.
+- **Any model, any provider. **Anthropic _(plan or API)_, OpenAI (plan or API), Gemini, a local model or 1000s of providers or models from our catalog.
+- **Visual way of building.** Agents render interactive diagrams, architecture maps, and clickable prototypes from your real components right in the thread, so you make product decisions by looking at the work, not reading walls of text.
+- **Work with the context.** Drop comments straight into prototype, diagram, files and the agent updates it in place.
+
+- **Code review guide.** Package and review changes as a structured walkthrough instead of raw git hunks, or have an agent check a branch before you commit.
+- **Worktree management.** Worktrees are first class citizen in Loop, you can create threads and subthreads under each and keep work organized.
+- **Autonomous bots.** Bots can run on triggers or routines, communicate with other bots or communicate with your threads.
+- **Impeccable memory.** Near SOTA in memory benchmarks. Long threads are observed and compressed so agents don't lose the plot, while long-term memory keeps your preferences, project conventions, and searchable past threads across sessions.
 - **Connected to your stack.** Plug in MCP servers (Linear, Slack, Notion, Google Workspace, and more), and turn repeatable multi-step workflows into reusable skills.
-- **Open, sandboxed, and yours.** Inspect or change the open-source agent loop, bring your own keys (Anthropic, OpenAI, Google, or local models), see the cost of every message, and control what runs with a macOS sandbox and approval policies.
 
 ## Install
 
@@ -45,11 +46,11 @@ Building a product is easy today with AI, building a good one is still hard.
 ## Getting started
 
 1. Open Loop and follow the short setup:
-1. Pick a style
-1. Connect a model provider
-1. Connect apps like Linear or Slack
-1. Import from existing ADEs
-1. You're good to Loop away!
+2. Pick a style
+3. Connect a model provider
+4. Connect apps like Linear or Slack
+5. Import from existing ADEs
+6. You're good to Loop away!
 
 ## Good to know
 
@@ -64,6 +65,6 @@ Try it and tell us what you think. Open an issue for bugs, ideas and anything th
 
 ## License
 
-Apache 2.0. Third-party font licenses are listed in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+Apache 2.0.
 
 Built by n8n Labs.
