@@ -552,7 +552,7 @@ export function PlaceTree({
               shortName={issue?.title}
               alias={alias}
               // The branch's own PR, whenever `gh` can read it; kept on a closed worktree, where it links the merged PR.
-              trailing={pr && <PrMark pr={pr} className="-mr-0.5" />}
+              trailing={pr && <PrMark pr={pr} />}
               tooltip={[
                 `${w.name} · ${isBoardWorktree ? 'board worktree' : 'worktree'}`,
                 finishedLine ??
