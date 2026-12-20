@@ -469,31 +469,45 @@ export async function sessionView(
 
   if (threadId && withEvents) {
     try {
-      const allEvents = await ctx.threads.events(threadId);
+      if (typeof ctx.threads.eventTail === 'function') {
+        const tail = await ctx.threads.eventTail(threadId, INITIAL_EVENT_TAIL);
 
-      if (allEvents.length > INITIAL_EVENT_TAIL) {
-        const start = findTurnBoundaryStart(
-          allEvents,
-          allEvents.length - INITIAL_EVENT_TAIL,
-        );
-
-        if (start > 0) {
-          events = allEvents.slice(start);
+        if (tail.total > tail.events.length && tail.events.length > 0) {
+          events = tail.events;
           hasEarlierEvents = true;
           earliestSeq = events[0]!.seq;
-          totalEventCount = allEvents.length;
-          let finished = 0;
+          totalEventCount = tail.total;
+          omittedFinishedTurns = tail.omittedFinishedTurns;
+        } else {
+          events = tail.events;
+        }
+      } else {
+        const allEvents = await ctx.threads.events(threadId);
 
-          for (let i = 0; i < start; i++) {
-            if (allEvents[i]!.type === 'turn.finished') finished++;
+        if (allEvents.length > INITIAL_EVENT_TAIL) {
+          const start = findTurnBoundaryStart(
+            allEvents,
+            allEvents.length - INITIAL_EVENT_TAIL,
+          );
+
+          if (start > 0) {
+            events = allEvents.slice(start);
+            hasEarlierEvents = true;
+            earliestSeq = events[0]!.seq;
+            totalEventCount = allEvents.length;
+            let finished = 0;
+
+            for (let i = 0; i < start; i++) {
+              if (allEvents[i]!.type === 'turn.finished') finished++;
+            }
+
+            omittedFinishedTurns = finished;
+          } else {
+            events = allEvents;
           }
-
-          omittedFinishedTurns = finished;
         } else {
           events = allEvents;
         }
-      } else {
-        events = allEvents;
       }
     } catch (err) {
       console.error(`Couldn't load thread ${threadId}:`, err);

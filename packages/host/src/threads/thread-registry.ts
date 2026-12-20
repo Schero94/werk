@@ -201,6 +201,193 @@ export class ThreadRegistry {
   }
 
   /**
+   * Returns the last `limit` events (plus total count and omittedFinishedTurns) without loading the entire thread
+   * history into memory when backed by Postgres/remote storage. Falls back to `events(id)` when the thread is
+   * already in `live`, is currently loading, has a crash-recovery journal, or uses file storage.
+   */
+  async eventTail(
+    id: string,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns: number;
+  }> {
+    // Fast path 1: already in live — return immediately (stale-while-revalidate in background for idle hits).
+    const existing = this.live.get(id);
+
+    if (existing) {
+      this.live.delete(id);
+      this.live.set(id, existing);
+
+      if (!existing.fresh && !existing.session?.running && !existing.writing) {
+        this.revalidateInBackground(id, existing.version);
+      }
+
+      return this.sliceEventTail(existing.events, limit);
+    }
+
+    // If a full load is already in flight, reuse it.
+    if (this.loading.has(id)) {
+      return this.sliceEventTail((await this.get(id)).events, limit);
+    }
+
+    // Fast path 2: bounded tailCache hit — return immediately and revalidate version in background.
+    const cachedTail = this.tailCache.get(id);
+
+    if (cachedTail && cachedTail.limit >= limit) {
+      this.tailCache.delete(id);
+      this.tailCache.set(id, cachedTail);
+      this.revalidateInBackground(id, cachedTail.version);
+
+      return {
+        events: cachedTail.events,
+        total: cachedTail.total,
+        omittedFinishedTurns: cachedTail.omittedFinishedTurns,
+      };
+    }
+
+    const inflight = this.tailLoading.get(id);
+    if (inflight) return inflight;
+
+    const load = (async () => {
+      const tail = this.deps.store.loadThreadEventTail
+        ? await this.deps.store.loadThreadEventTail(id, limit)
+        : null;
+
+      if (tail) {
+        // Re-check live/loading after the storage await so a late prefetch never overwrites a running session or repopulates tailCache after get().
+        const nowLive = this.live.get(id);
+
+        if (nowLive) {
+          return this.sliceEventTail(nowLive.events, limit);
+        }
+
+        if (!this.loading.has(id)) {
+          // Small thread: we got every event, so populate `live` directly for instant warm hits & sends.
+          if (tail.total <= limit && tail.version !== undefined) {
+            const t: LiveThread = {
+              session: null,
+              history: null,
+              events: tail.events,
+              status: 'idle',
+              asking: new Set(),
+              stale: false,
+              version: tail.version,
+              saved: tail.events.length,
+              bytes: tail.size ?? 0,
+              writeQueue: Promise.resolve(),
+              writing: false,
+            };
+
+            this.live.set(id, t);
+            if (this.endLostJobs(id, t.events)) this.persist(id);
+            void this.backfillContextBreakdown(id, t);
+            this.evict(id);
+          } else if (tail.version !== undefined) {
+            // Reconcile any background jobs still marked running after a restart by promoting through get() so the fix persists.
+            if (this.endLostJobs(id, tail.events)) {
+              return this.sliceEventTail((await this.get(id)).events, limit);
+            }
+
+            this.tailCache.delete(id);
+            this.tailCache.set(id, {
+              events: tail.events,
+              total: tail.total,
+              omittedFinishedTurns: tail.omittedFinishedTurns,
+              version: tail.version,
+              limit,
+            });
+
+            while (this.tailCache.size > 32) {
+              const oldest = this.tailCache.keys().next().value;
+              if (oldest === undefined) break;
+              this.tailCache.delete(oldest);
+            }
+          }
+        }
+
+        return {
+          events: tail.events,
+          total: tail.total,
+          omittedFinishedTurns: tail.omittedFinishedTurns,
+        };
+      }
+
+      return this.sliceEventTail((await this.get(id)).events, limit);
+    })().finally(() => {
+      this.tailLoading.delete(id);
+    });
+
+    this.tailLoading.set(id, load);
+
+    return load;
+  }
+
+  private sliceEventTail(
+    all: CoreEvent[],
+    limit: number,
+  ): {events: CoreEvent[]; total: number; omittedFinishedTurns: number} {
+    if (all.length <= limit) {
+      return {events: all, total: all.length, omittedFinishedTurns: 0};
+    }
+
+    let start = all.length - limit;
+
+    while (start > 0 && all[start]!.type !== 'turn.started') {
+      start--;
+    }
+
+    let omittedFinishedTurns = 0;
+
+    for (let i = 0; i < start; i++) {
+      if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+    }
+
+    return {
+      events: start > 0 ? all.slice(start) : all,
+      total: all.length,
+      omittedFinishedTurns,
+    };
+  }
+
+  /**
+   * Returns a page of events strictly before `beforeSeq`. Uses Postgres/remote indexed paging when the thread is not
+   * already in `live` so paging earlier turns never forces a full 200k-event load.
+   */
+  async eventsBefore(
+    id: string,
+    beforeSeq: number,
+    limit: number,
+  ): Promise<{
+    events: CoreEvent[];
+    hasMore: boolean;
+    earliestSeq: number | null;
+    totalCount: number;
+    omittedFinishedTurns: number;
+  } | null> {
+    if (this.live.has(id) || !this.deps.store.loadThreadEventsBefore)
+      return null;
+    const page = await this.deps.store.loadThreadEventsBefore(
+      id,
+      beforeSeq,
+      limit,
+    );
+
+    if (!page) return null;
+
+    const events = page.events;
+
+    return {
+      events,
+      hasMore: page.hasMore,
+      earliestSeq: events.length > 0 ? events[0]!.seq : null,
+      totalCount: page.total,
+      omittedFinishedTurns: page.omittedFinishedTurns,
+    };
+  }
+
+  /**
    * The events after `seq`, for a client catching up. Held events are as streamed; saved ones had runs of deltas merged,
    * so a seq inside a merged run can't be resumed from, and the whole log is given instead.
    */
@@ -915,15 +1102,80 @@ export class ThreadRegistry {
       });
 
     t.writeQueue = next;
+    this.tailCache.delete(id);
     this.live.set(id, t);
     this.evict(id);
   }
 
-  /** Warms a thread's events into memory ahead of a click; a no-op if already loaded or any load is in flight. */
-  prefetch(id: string): void {
-    if (this.live.has(id) || this.loading.size > 0) return;
-    void this.get(id).catch(() => {});
+  /**
+   * Checks in the background whether another host saved a newer version of `id`. If so, evicts our cached copy and
+   * notifies the UI via `onThreadChanged` so the open view refreshes without blocking the initial switch.
+   */
+  private revalidateInBackground(id: string, cachedVersion: number): void {
+    if (this.revalidating.has(id)) return;
+    this.revalidating.add(id);
+
+    void this.deps.store
+      .threadVersion(id)
+      .then(latest => {
+        if (latest === cachedVersion) return;
+        const tail = this.tailCache.get(id);
+        if (tail && tail.version === cachedVersion) this.tailCache.delete(id);
+        const live = this.live.get(id);
+
+        if (
+          live &&
+          live.version === cachedVersion &&
+          !live.session?.running &&
+          !live.writing
+        ) {
+          this.live.delete(id);
+        }
+
+        this.deps.onThreadChanged(id);
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.revalidating.delete(id);
+      });
   }
+
+  /** Warms a thread's event tail into memory ahead of a click; a no-op if already loaded or any load is in flight. */
+  prefetch(id: string): void {
+    if (
+      this.live.has(id) ||
+      this.tailCache.has(id) ||
+      this.loading.size > 0 ||
+      this.tailLoading.size > 0
+    )
+      return;
+    void this.eventTail(id, 2000).catch(() => {});
+  }
+
+  /** Bounded LRU of tail-only reads for huge idle threads so opening them avoids loading 100k+ events. */
+  private readonly tailCache = new Map<
+    string,
+    {
+      events: CoreEvent[];
+      total: number;
+      omittedFinishedTurns: number;
+      version: number;
+      limit: number;
+    }
+  >();
+
+  /** Coalesces background version checks for stale-while-revalidate hits. */
+  private readonly revalidating = new Set<string>();
+
+  /** Concurrent tail loads of the same thread share one read. */
+  private readonly tailLoading = new Map<
+    string,
+    Promise<{
+      events: CoreEvent[];
+      total: number;
+      omittedFinishedTurns: number;
+    }>
+  >();
 
   /** Concurrent loads of the same thread share one read so two callers never race on recovery. */
   private readonly loading = new Map<string, Promise<LiveThread>>();
@@ -976,6 +1228,7 @@ export class ThreadRegistry {
         writing: false,
       };
 
+      this.tailCache.delete(id);
       this.live.set(id, t);
       if (this.endLostJobs(id, t.events)) this.persist(id);
       void this.backfillContextBreakdown(id, t);
