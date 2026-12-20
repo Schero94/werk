@@ -437,6 +437,42 @@ test('a new worktree can be cut from a remote branch', async () => {
   assert.ok(existsSync(path.join(r!.path, 'r.txt')));
 });
 
+test('creating a worktree from its own remote ref tracks it and uses the default branch as baseBranch', async () => {
+  const {base, root, dir} = repo();
+  sh(root, 'checkout', '-q', '-b', 'feat/appimage');
+  commit(root, 'a.txt', 'v1\n');
+  sh(root, 'checkout', '-q', 'main');
+
+  const clone = path.join(base, 'clone');
+  execFileSync('git', ['clone', '-q', root, clone]);
+  const [r] = await createWorktrees(
+    [clone],
+    dir('same-remote'),
+    'feat/appimage',
+    'origin/feat/appimage',
+  );
+
+  assert.equal(await currentBranch(r!.path), 'feat/appimage');
+  assert.equal(r!.baseBranch, 'main');
+  assert.equal(
+    sh(r!.path, 'rev-parse', '--abbrev-ref', '@{u}'),
+    'origin/feat/appimage',
+  );
+
+  // Committing and pushing keeps the branch ahead of main instead of looking merged into origin/feat/appimage.
+  commit(r!.path, 'b.txt', 'v2\n');
+  const st = await branchStatus([r!]);
+  assert.equal(st.ahead, 2);
+  assert.equal(st.movedFromBase, true);
+
+  // Legacy worktrees already stored with baseBranch = origin/<branch> also compare against main.
+  const legacyStatus = await branchStatus([
+    {...r!, baseBranch: 'origin/feat/appimage'},
+  ]);
+
+  assert.equal(legacyStatus.ahead, 2);
+});
+
 test('removing a worktree that holds the default branch keeps the branch', async () => {
   const {root, dir} = repo();
   sh(root, 'checkout', '-q', '-b', 'feat');

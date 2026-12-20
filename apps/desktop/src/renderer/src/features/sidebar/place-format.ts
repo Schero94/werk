@@ -50,10 +50,19 @@ export function worktreeFinished(
   hasThreads: boolean,
 ): 'merged' | 'deleted' | null {
   if (ws?.missing) return 'deleted';
-  const base = worktree.repos[0]?.baseBranch ?? null;
+  const repo = worktree.repos[0];
+  const base = repo?.baseBranch ?? null;
+  const branch = repo?.branch ?? null;
+  // A branch's own remote ref (e.g. origin/<branch>) is not a merge base: ahead === 0 only means pushed.
+  const selfRemoteBase =
+    !!base && !!branch && (base === branch || base === `origin/${branch}`);
+
+  const prOpen = pr?.state === 'open' || pr?.state === 'draft';
   const clean = !ws || (ws.dirty === 0 && !hasConflicts(ws));
   const localMerged =
     !!base &&
+    !selfRemoteBase &&
+    !prOpen &&
     !!ws &&
     !ws.missing &&
     !!ws.movedFromBase &&

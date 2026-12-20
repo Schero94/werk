@@ -125,40 +125,55 @@ export async function createWorktrees(
     if (from && !localFrom && !remoteFrom)
       throw new Error(`${name(root)} has no branch called ${from}.`);
 
-    let base: string | null = localFrom || remoteFrom ? from! : null;
+    let start: string | null = localFrom || remoteFrom ? from! : null;
     let isRemote = Boolean(remoteFrom);
 
-    if (!base && options?.preferRemoteDefault) {
+    if (!start && options?.preferRemoteDefault) {
       const def = await g.defaultBranch(root);
       const remoteDef = def ? `origin/${def}` : null;
 
       if (remoteDef && (await g.remoteBranchExists(root, remoteDef))) {
-        base = remoteDef;
+        start = remoteDef;
         isRemote = true;
       } else {
-        base = def ?? (await g.currentBranch(root));
+        start = def ?? (await g.currentBranch(root));
       }
     }
 
-    if (!base) {
-      base = (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
+    if (!start) {
+      start = (await g.currentBranch(root)) ?? (await g.defaultBranch(root));
     }
 
-    if (!base) throw new Error(`${name(root)} has no commits to branch from.`);
+    if (!start) throw new Error(`${name(root)} has no commits to branch from.`);
     if (await g.branchExists(root, branch))
       throw new Error(`${name(root)} already has a branch called ${branch}.`);
 
+    // Cutting `branch` from its own remote ref (e.g. `origin/<branch>`) is really checking out that
+    // existing remote branch: track it and use the default branch as baseBranch, not `origin/<branch>`.
+    const remoteStart =
+      isRemote && start.endsWith(`/${branch}`)
+        ? await g.splitRemoteBranch(root, start)
+        : null;
+
+    const isSameRemoteBranch = remoteStart?.branch === branch;
+    let base: string | null = start;
+
+    if (isSameRemoteBranch) {
+      const main = await g.defaultBranch(root);
+      base = main && main !== branch ? main : null;
+    }
+
     return {
       branch,
-      // --no-track keeps a new branch cut from a remote ref (e.g. origin/main) from tracking origin/main.
+      // --no-track keeps a new branch cut from another remote ref (e.g. origin/main) from tracking origin/main.
       args: path => [
         'worktree',
         'add',
-        ...(isRemote ? ['--no-track'] : []),
+        ...(isRemote ? [isSameRemoteBranch ? '--track' : '--no-track'] : []),
         '-b',
         branch,
         path,
-        base,
+        start,
       ],
       created: true,
       base,
@@ -888,10 +903,23 @@ export async function branchStatus(
   // The repositories side by side: one after another they add up to seconds in large repositories.
   const read = await Promise.all(
     repos.map(async r => {
+      // Legacy worktrees created with `from: origin/<branch>` stored their own remote ref as baseBranch.
+      // Compare against the default branch instead so ahead/behind and merged detection don't compare a branch to itself.
+      let effectiveBase = r.baseBranch;
+
+      if (effectiveBase && effectiveBase.endsWith(`/${r.branch}`)) {
+        const remote = await g.splitRemoteBranch(r.repoRoot, effectiveBase);
+
+        if (remote?.branch === r.branch) {
+          const main = await g.defaultBranch(r.repoRoot);
+          effectiveBase = main && main !== r.branch ? main : null;
+        }
+      }
+
       const [one, head] = await Promise.all([
         checkoutStatus(
           r.path,
-          r.baseBranch ? {base: r.baseBranch, branch: r.branch} : null,
+          effectiveBase ? {base: effectiveBase, branch: r.branch} : null,
           g,
         ),
         r.baseCommit
@@ -901,7 +929,10 @@ export async function branchStatus(
 
       return (
         one && {
-          r,
+          r:
+            effectiveBase === r.baseBranch
+              ? r
+              : {...r, baseBranch: effectiveBase},
           ...one,
           moved: !!r.baseCommit && !!head && head !== r.baseCommit,
         }
