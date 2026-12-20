@@ -2151,7 +2151,7 @@ export class SettingsStore {
       decisionModelId: this.decisionModel?.id ?? null,
       voiceModelId: this.data.voiceModelId ?? null,
       voiceName: this.data.voiceName ?? null,
-      voiceSpokenReplies: this.data.voiceSpokenReplies ?? true,
+      voiceSpokenReplies: this.data.voiceSpokenReplies ?? false,
       voiceInputMode: this.data.voiceInputMode ?? 'live',
       voiceAvailableProviders: (
         [

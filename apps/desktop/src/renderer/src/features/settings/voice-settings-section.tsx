@@ -72,7 +72,7 @@ export function VoiceSettingsSection({
   );
 
   const inputMode = settings.voiceInputMode ?? 'live';
-  const spokenReplies = settings.voiceSpokenReplies ?? true;
+  const spokenReplies = settings.voiceSpokenReplies ?? false;
   const isMac =
     typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
 
@@ -187,24 +187,9 @@ export function VoiceSettingsSection({
           )}
         </div>
 
-        <SettingsRow title="Voice" description={activeVoice.description}>
-          <SettingsSelect
-            title="Voice"
-            aria-label="Voice"
-            label={activeVoice.label}
-            value={activeVoice.value}
-            onValueChange={next => void onSave({voiceName: next})}
-            options={voices.map(v => ({
-              value: v.value,
-              label: v.label,
-              description: v.description,
-            }))}
-          />
-        </SettingsRow>
-
         <SettingsRow
           title="Spoken replies"
-          description="Read short confirmations and answers aloud. Turn off to see replies in the HUD silently."
+          description="Speak confirmations and answers aloud. Off by default — voice mode acts silently and shows status in the HUD."
         >
           <Switch
             checked={spokenReplies}
@@ -214,6 +199,23 @@ export function VoiceSettingsSection({
             aria-label="Spoken replies"
           />
         </SettingsRow>
+
+        {spokenReplies ? (
+          <SettingsRow title="Voice" description={activeVoice.description}>
+            <SettingsSelect
+              title="Voice"
+              aria-label="Voice"
+              label={activeVoice.label}
+              value={activeVoice.value}
+              onValueChange={next => void onSave({voiceName: next})}
+              options={voices.map(v => ({
+                value: v.value,
+                label: v.label,
+                description: v.description,
+              }))}
+            />
+          </SettingsRow>
+        ) : null}
 
         <SettingsRow
           title="Input mode"

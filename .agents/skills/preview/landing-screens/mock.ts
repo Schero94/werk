@@ -228,7 +228,7 @@ const settings: AppSettings = {
   decisionModelId: null,
   voiceModelId: null,
   voiceName: null,
-  voiceSpokenReplies: true,
+  voiceSpokenReplies: false,
   voiceInputMode: 'live',
 };
 

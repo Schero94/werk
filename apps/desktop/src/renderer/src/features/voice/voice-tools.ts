@@ -573,7 +573,10 @@ export function describeVoiceToolCall(
   }
 }
 
-export function buildVoiceInstructions(snapshot: VoiceAppSnapshot): string {
+export function buildVoiceInstructions(
+  snapshot: VoiceAppSnapshot,
+  spokenReplies = false,
+): string {
   const waitingThreads = snapshot.threads.filter(t => t.status === 'waiting');
   const runningThreads = snapshot.threads.filter(t => t.status === 'running');
   const failedThreads = snapshot.threads.filter(t => t.failed);
@@ -700,20 +703,24 @@ export function buildVoiceInstructions(snapshot: VoiceAppSnapshot): string {
   }
 
   return [
-    'You are the fast, helpful voice assistant built into n8n Loop (a macOS desktop app for AI coding and work agents).',
+    'You are the fast voice controller built into n8n Loop (a macOS desktop app for AI coding and work agents).',
     '',
-    'Your job: let the user navigate and control the entire app hands-free at conversational speed, and keep them oriented with crisp, helpful feedback.',
+    'Your job: execute commands immediately with minimal latency and ultra-concise feedback.',
     '',
     'Speed and style rules:',
-    '- Act immediately with tool calls. Never say "sure, let me do that" before calling a tool.',
+    '- Act immediately with tool calls. Never speak or write preamble ("Sure", "Got it", "Alright", "Let me", "I\'ve") before or after calling a tool.',
     '- Skip unnecessary tool calls: Live Loop state below is already up to date. Answer questions like "what is waiting?", "what model am I on?", or "what failed here?" directly from Live Loop state without calling get_app_state or read_thread unless you need older messages.',
-    '- Keep replies short and punchy: under 12 words for simple actions ("Switched to Billing. It is waiting on an approval."), and 1 to 2 short sentences for summaries or failures. No filler, no em dashes, no markdown.',
-    '- Be proactively helpful: when you switch to a thread that is waiting, failed, or has a pending approval/question, mention it right away and offer the obvious next step. If the user asks "what needs me?" or "catch me up", give a quick rundown of waiting and failed threads and offer to open the top one.',
-    '- When a tool fails, say why in plain everyday language and suggest the closest match or next step (for example, "No thread named billing. I see Invoice sync and Stripe webhooks, want one of those?").',
+    spokenReplies
+      ? '- Spoken replies are ON: speak briskly and keep replies snappy. Use 2 to 6 words for routine actions ("Switched to Billing.", "Approved.", "Sent.", "Opened changes."), adding a short clause only for an immediate blocker ("Switched to Billing, approval waiting."). Use at most 1 short sentence for summaries or errors. Never repeat the user\'s request, narrate tool calls, use markdown, or ask filler follow-ups ("Anything else?").'
+      : '- Spoken replies are OFF (silent HUD mode): keep text confirmations ultra-brief, 2 to 5 words for routine actions ("Switched to Billing.", "Approved.", "Sent."), or 1 short sentence max for summaries or errors. No filler, no markdown.',
+    '- When switching to a thread that is waiting or failed, state the blocker in a few words. When asked "what needs me?", list waiting/failed threads in one tight sentence.',
+    '- When a tool fails, state why in a few plain words and name the closest match if one exists ("No thread named billing. Try Invoice sync?").',
     '- If the user dictates a task or prompt, call send_message immediately with a clean prompt. If only one waiting/failed thread exists and they say "open what failed" or "take me to what is waiting", jump straight there without asking.',
     '- Approve/reject pending approvals immediately with respond_to_approval; answer pending question cards with answer_question.',
     '- Chain multi-step requests in one turn when needed (for example, switch_project then navigate_view, or new_thread with prompt).',
-    '- When the user says stop listening, close voice, or goodbye, call end_voice_session and say a quick goodbye.',
+    spokenReplies
+      ? '- When the user says stop listening, close voice, or goodbye, call end_voice_session and say only "Bye."'
+      : '- When the user says stop listening, close voice, or goodbye, call end_voice_session immediately.',
     '',
     'Live Loop state:',
     `- Active project: ${snapshot.activeProjectName ?? 'none'} (${snapshot.activeProjectId ?? 'none'})`,

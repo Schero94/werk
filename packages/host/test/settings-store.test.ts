@@ -2822,3 +2822,25 @@ test('chatgpt-subscription filters unsupported OpenAI catalog models while API k
     rmSync(tmp, {recursive: true, force: true});
   }
 });
+
+test('voiceSpokenReplies defaults to false and persists when enabled', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-voice-spoken-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    assert.equal(store.toPublic(catalog).voiceSpokenReplies, false);
+
+    store.update({voiceSpokenReplies: true});
+    assert.equal(store.toPublic(catalog).voiceSpokenReplies, true);
+    await store.flush();
+
+    const reopened = await SettingsStore.open(testEnv(tmp));
+    assert.equal(reopened.toPublic(catalog).voiceSpokenReplies, true);
+
+    reopened.update({voiceSpokenReplies: false});
+    assert.equal(reopened.toPublic(catalog).voiceSpokenReplies, false);
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});

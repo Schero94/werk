@@ -97,7 +97,7 @@ export function useVoiceControl(
   const [pttHeld, setPttHeld] = useState(false);
   const [muted, setMuted] = useState(false);
   const [spokenReplies, setSpokenReplies] = useState(
-    prefs?.spokenReplies ?? true,
+    prefs?.spokenReplies ?? false,
   );
 
   const [model, setModel] = useState<string | null>(null);
@@ -258,7 +258,7 @@ export function useVoiceControl(
       const initialMode: VoiceMode =
         prefsRef.current?.inputMode === 'ptt' ? 'ptt' : 'vad';
 
-      const initialSpoken = prefsRef.current?.spokenReplies ?? true;
+      const initialSpoken = prefsRef.current?.spokenReplies ?? false;
       setModeState(initialMode);
       setSpokenReplies(initialSpoken);
       setMuted(false);
@@ -484,6 +484,21 @@ export function useVoiceControl(
     setPttHeld(false);
     clientRef.current.pttEnd();
   }, []);
+
+  // Keep active voice sessions in sync when Spoken replies is toggled in Settings.
+  useEffect(() => {
+    if (prefs?.spokenReplies === undefined) return;
+    if (spokenRef.current === prefs.spokenReplies) return;
+    spokenRef.current = prefs.spokenReplies;
+    setSpokenReplies(prefs.spokenReplies);
+
+    if (snapshotRef.current) {
+      clientRef.current?.setSpokenReplies(
+        prefs.spokenReplies,
+        snapshotRef.current,
+      );
+    }
+  }, [prefs?.spokenReplies]);
 
   // Stop any active session immediately when the feature flag is turned off.
   useEffect(() => {

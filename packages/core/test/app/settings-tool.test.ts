@@ -170,7 +170,7 @@ function memoryHost() {
     decisionModelId: null,
     voiceModelId: null,
     voiceName: null,
-    voiceSpokenReplies: true,
+    voiceSpokenReplies: false,
     voiceInputMode: 'live',
     pushSnapshots: false,
     messageWhileRunning: 'steer',

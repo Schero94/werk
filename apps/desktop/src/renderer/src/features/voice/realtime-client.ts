@@ -282,6 +282,7 @@ export class OpenAIRealtimeClient {
   setSpokenReplies(enabled: boolean, snapshot: VoiceAppSnapshot): void {
     this.spokenReplies = enabled;
     if (this.audioEl) this.audioEl.muted = !enabled;
+    if (!enabled) this.send({type: 'output_audio_buffer.clear'});
     this.sendSessionUpdate(snapshot, true);
   }
 
@@ -344,7 +345,7 @@ export class OpenAIRealtimeClient {
 
   private sendSessionUpdate(snapshot: VoiceAppSnapshot, force: boolean): void {
     if (!this.dc || this.dc.readyState !== 'open') return;
-    const instructions = buildVoiceInstructions(snapshot);
+    const instructions = buildVoiceInstructions(snapshot, this.spokenReplies);
     if (!force && instructions === this.lastInstructions) return;
     this.lastInstructions = instructions;
 
@@ -440,7 +441,7 @@ export class OpenAIRealtimeClient {
         if (ev.delta) {
           this.currentAssistantText += ev.delta;
           this.cb.onAssistantText(this.currentAssistantText);
-          this.cb.onStatus('speaking');
+          if (this.spokenReplies) this.cb.onStatus('speaking');
         }
 
         break;

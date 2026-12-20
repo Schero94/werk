@@ -88,7 +88,7 @@ class PcmAudioBridge {
   private activeSources = new Set<AudioBufferSourceNode>();
   private stopMeter: (() => void) | null = null;
   private enabled = true;
-  private playbackEnabled = true;
+  private playbackEnabled = false;
   private stopped = false;
   private startGen = 0;
 
@@ -293,7 +293,7 @@ abstract class BaseWsRealtimeClient implements VoiceRealtimeClient {
   protected mode: VoiceMode = 'vad';
   protected muted = false;
   protected pttHeld = false;
-  protected spokenReplies = true;
+  protected spokenReplies = false;
   protected closed = false;
   protected closeAfterResponse = false;
   protected closeTimer: number | null = null;
@@ -520,7 +520,11 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
 
       ws.onopen = () => {
         if (this.closed || this.connectGen !== gen || this.ws !== ws) return;
-        const instructions = buildVoiceInstructions(opts.snapshot);
+        const instructions = buildVoiceInstructions(
+          opts.snapshot,
+          this.spokenReplies,
+        );
+
         this.lastSnapshotSummary = instructions;
         const functionDeclarations = VOICE_TOOLS.map(t => {
           const rawParams = t.parameters as Record<string, unknown>;
@@ -918,7 +922,11 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
 
       ws.onopen = () => {
         if (this.closed) return;
-        const instructions = buildVoiceInstructions(opts.snapshot);
+        const instructions = buildVoiceInstructions(
+          opts.snapshot,
+          this.spokenReplies,
+        );
+
         this.lastInstructions = instructions;
         this.sendJson({
           type: 'session.update',
@@ -971,7 +979,7 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
   }
 
   updateSnapshot(snapshot: VoiceAppSnapshot): void {
-    const instructions = buildVoiceInstructions(snapshot);
+    const instructions = buildVoiceInstructions(snapshot, this.spokenReplies);
     if (instructions === this.lastInstructions) return;
     this.lastInstructions = instructions;
     this.sendJson({
