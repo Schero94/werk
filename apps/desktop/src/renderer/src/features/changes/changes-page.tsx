@@ -87,17 +87,13 @@ const TOOLBAR_HEIGHT_VAR = '--changes-toolbar-h';
 const BELOW_TOOLBAR = 'top-[var(--changes-toolbar-h,4rem)]';
 const SCROLL_BELOW_TOOLBAR = 'scroll-mt-[var(--changes-toolbar-h,4rem)]';
 
-// The toolbar's actions sit in one bordered group, split by hairline separators (not divide-x: a button's own
-// border-0 would cancel it): each button drops its own border and fill, and the ends round to the group's corners
-// (less the border) so a hover fill stays inside them.
+// The toolbar's actions sit in the same recessed track as the segmented controls, with soft inner separators
+// and rounded inner hover pills.
 const ACTIONS =
-  'flex shrink-0 items-stretch rounded-(--radius-control) border border-hairline';
+  'flex h-[30px] shrink-0 items-center gap-0.5 rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]';
 
 const IN_GROUP =
-  'h-7 rounded-none border-0 bg-transparent text-ink hover:bg-floor-hover';
-
-const GROUP_START = 'rounded-l-[calc(var(--radius-control)-1px)]';
-const GROUP_END = 'rounded-r-[calc(var(--radius-control)-1px)]';
+  'h-full rounded-[calc(var(--radius-control)-2px)] border-0 bg-transparent px-2 text-[12px] text-ink hover:bg-floor-hover hover:text-ink aria-expanded:bg-surface aria-expanded:shadow-(--shadow-card-edge) dark:aria-expanded:bg-surface-strong';
 
 // Shared by the commit and review popovers.
 const POPOVER =
@@ -158,6 +154,10 @@ export function ChangesPage({
   const [diffLayout, setDiffLayout] = useDiffLayout();
   const onToggleViewed = review.toggleViewed;
   const isBranchScope = scope?.mode === 'branch';
+  const showScope = Boolean(
+    scope && (scope.branchCount > 0 || scope.mode === 'branch'),
+  );
+
   // In branch scope every changed file on the branch belongs to the guide/review (including committed work or PRs).
   // In uncommitted scope the guide covers the agent's edits; "View all" adds the checkout's other files, which have none.
   const own = useMemo(
@@ -233,15 +233,15 @@ export function ChangesPage({
     >
       <div
         ref={toolbarRef}
-        className="sticky top-0 z-30 @container/toolbar flex min-h-16 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 bg-surface px-4 pt-2 pb-4"
+        className="sticky top-0 z-30 @container/toolbar flex min-h-16 min-w-0 flex-wrap items-center gap-x-2 gap-y-2 bg-surface px-4 pt-2 pb-4"
       >
         <ModeTabs mode={mode} onMode={openMode} />
-        {scope && (scope.branchCount > 0 || scope.mode === 'branch') && (
+        {showScope && scope && (
           <div className="flex min-w-0 shrink-0 items-center gap-1.5">
             <div
               role="tablist"
               aria-label="Diff scope"
-              className="flex items-center rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]"
+              className="flex h-[30px] items-center rounded-(--radius-control) border border-hairline bg-floor p-0.5 text-[12px]"
             >
               <button
                 type="button"
@@ -257,12 +257,12 @@ export function ChangesPage({
                 }
                 onClick={() => scope.onMode('uncommitted')}
                 className={cn(
-                  'flex items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
+                  'flex h-full items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 transition-colors',
                   scope.mode === 'uncommitted'
-                    ? 'cursor-pointer bg-surface font-medium text-ink shadow-xs'
+                    ? 'cursor-pointer bg-surface font-medium text-ink shadow-(--shadow-card-edge) dark:bg-surface-strong'
                     : scope.uncommittedCount === 0
                       ? 'cursor-not-allowed text-muted-soft opacity-50'
-                      : 'cursor-pointer text-muted-ink hover:text-ink',
+                      : 'cursor-pointer text-muted-ink hover:bg-floor-hover hover:text-ink',
                 )}
               >
                 <span>Uncommitted</span>
@@ -284,12 +284,12 @@ export function ChangesPage({
                 }
                 onClick={() => scope.onMode('branch')}
                 className={cn(
-                  'flex items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 py-0.5 transition-colors',
+                  'flex h-full items-center gap-1 rounded-[calc(var(--radius-control)-2px)] px-2 transition-colors',
                   scope.mode === 'branch'
-                    ? 'cursor-pointer bg-surface font-medium text-ink shadow-xs'
+                    ? 'cursor-pointer bg-surface font-medium text-ink shadow-(--shadow-card-edge) dark:bg-surface-strong'
                     : scope.branchCount === 0
                       ? 'cursor-not-allowed text-muted-soft opacity-50'
-                      : 'cursor-pointer text-muted-ink hover:text-ink',
+                      : 'cursor-pointer text-muted-ink hover:bg-floor-hover hover:text-ink',
                 )}
               >
                 {scope.pr ? (
@@ -311,16 +311,25 @@ export function ChangesPage({
                   {scope.basePicker}
                 </div>
               ) : scope.baseLabel ? (
-                <span className="hidden truncate font-mono text-[11px] text-muted-soft @3xl/toolbar:inline">
+                <span className="hidden truncate font-mono text-[11px] text-muted-soft @6xl/toolbar:inline">
                   vs {scope.baseLabel}
                 </span>
               ) : null)}
           </div>
         )}
-        {/* As the panel narrows, labels give way first, then the line counts, then the whole chip. */}
-        <span className="hidden shrink-0 items-center gap-2 rounded-(--radius-pill) border border-hairline px-2.5 py-1 text-[12px] whitespace-nowrap @2xl/toolbar:flex">
-          {changes.length} {changes.length === 1 ? 'file' : 'files'}
-          <span className="hidden @3xl/toolbar:contents">
+        {/* Borderless summary: when the scope switcher is shown it already carries the file count. */}
+        <span
+          className={cn(
+            'hidden h-[30px] shrink-0 items-center gap-2 px-1 text-[12px] whitespace-nowrap text-muted-ink',
+            showScope ? '@4xl/toolbar:flex' : '@2xl/toolbar:flex',
+          )}
+        >
+          {!showScope && (
+            <span>
+              {changes.length} {changes.length === 1 ? 'file' : 'files'}
+            </span>
+          )}
+          <span className="hidden @4xl/toolbar:contents">
             <DiffStat
               additions={additions}
               deletions={deletions}
@@ -328,71 +337,95 @@ export function ChangesPage({
             />
           </span>
         </span>
-        {changes.length > 0 && (
-          <span
-            className="ml-auto flex shrink-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-ink tabular-nums"
-            title={`${viewedCount} of ${changes.length} files viewed`}
-          >
-            <ViewedRing done={viewedCount} total={changes.length} />
-            {viewedCount}/{changes.length}
-            <span className="hidden @4xl/toolbar:inline">viewed</span>
-          </span>
-        )}
-        <DiffLayoutToggle
-          layout={diffLayout}
-          onChange={setDiffLayout}
-          className={cn(changes.length === 0 && 'ml-auto')}
-        />
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="text-muted-ink"
-          disabled={changes.length === 0 || (allCollapsed && allViewed)}
-          title={allCollapsed ? 'Expand all files' : 'Collapse all files'}
-          aria-label={allCollapsed ? 'Expand all files' : 'Collapse all files'}
-          onClick={() =>
-            setFolds(
-              allCollapsed
-                ? new Map()
-                : new Map(changes.map(c => [c.path, true])),
-            )
-          }
+        <div
+          className={cn(
+            'flex w-full shrink-0 items-center justify-between gap-2',
+            showScope
+              ? '@3xl/toolbar:ml-auto @3xl/toolbar:w-auto @3xl/toolbar:justify-end'
+              : '@lg/toolbar:ml-auto @lg/toolbar:w-auto @lg/toolbar:justify-end',
+          )}
         >
-          {allCollapsed ? (
-            <ChevronsUpDownIcon size={14} />
-          ) : (
-            <ChevronsDownUpIcon size={14} />
-          )}
-        </Button>
-        <div className={cn(ACTIONS, 'ml-auto')}>
-          <AgentReview
-            review={review}
-            disabled={changes.length === 0}
-            className={cn(IN_GROUP, GROUP_START)}
-          />
-          {(!isBranchScope || (scope?.uncommittedCount ?? 0) > 0) && (
-            <>
-              <GroupSeparator />
-              <CommitMenu
-                git={git}
-                running={running}
-                onAskAgent={onAskAgent}
-                onCommitted={onCommitted}
-              />
-            </>
-          )}
-          <GroupSeparator />
-          <ReviewMenu
-            key={review.threadId}
-            review={review}
-            onSelect={onSelect}
-            grouped
-            running={running}
-            onSend={onSend}
-            pr={scope?.pr}
-            defaultDestination={isBranchScope && scope?.pr ? 'github' : 'agent'}
-            onPostPrReview={scope?.onPostPrReview}
-          />
+          <div className="flex shrink-0 items-center gap-2">
+            {changes.length > 0 && (
+              <>
+                <span
+                  className="flex shrink-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-muted-ink tabular-nums"
+                  title={`${viewedCount} of ${changes.length} files viewed`}
+                >
+                  <ViewedRing done={viewedCount} total={changes.length} />
+                  {viewedCount}/{changes.length}
+                  <span className="hidden @6xl/toolbar:inline">viewed</span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-px shrink-0 bg-hairline-soft"
+                />
+              </>
+            )}
+            <DiffLayoutToggle layout={diffLayout} onChange={setDiffLayout} />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-[30px] text-muted-ink"
+              disabled={changes.length === 0 || (allCollapsed && allViewed)}
+              title={allCollapsed ? 'Expand all files' : 'Collapse all files'}
+              aria-label={
+                allCollapsed ? 'Expand all files' : 'Collapse all files'
+              }
+              onClick={() =>
+                setFolds(
+                  allCollapsed
+                    ? new Map()
+                    : new Map(changes.map(c => [c.path, true])),
+                )
+              }
+            >
+              {allCollapsed ? (
+                <ChevronsUpDownIcon size={14} />
+              ) : (
+                <ChevronsDownUpIcon size={14} />
+              )}
+            </Button>
+          </div>
+          <div className={ACTIONS}>
+            <AgentReview
+              review={review}
+              disabled={changes.length === 0}
+              target={
+                isBranchScope
+                  ? scope?.pr
+                    ? `PR #${scope.pr.number}`
+                    : 'branch'
+                  : undefined
+              }
+              className={IN_GROUP}
+            />
+            {(!isBranchScope || (scope?.uncommittedCount ?? 0) > 0) && (
+              <>
+                <GroupSeparator />
+                <CommitMenu
+                  git={git}
+                  running={running}
+                  onAskAgent={onAskAgent}
+                  onCommitted={onCommitted}
+                />
+              </>
+            )}
+            <GroupSeparator />
+            <ReviewMenu
+              key={review.threadId}
+              review={review}
+              onSelect={onSelect}
+              grouped
+              running={running}
+              onSend={onSend}
+              pr={scope?.pr}
+              defaultDestination={
+                isBranchScope && scope?.pr ? 'github' : 'agent'
+              }
+              onPostPrReview={scope?.onPostPrReview}
+            />
+          </div>
         </div>
       </div>
       {git.error && (
@@ -832,7 +865,9 @@ function AllReviewed({
 
 /** The hairline between two actions in the toolbar's group. */
 function GroupSeparator() {
-  return <span aria-hidden className="w-px shrink-0 bg-hairline" />;
+  return (
+    <span aria-hidden className="mx-0.5 h-3.5 w-px shrink-0 bg-hairline-soft" />
+  );
 }
 
 /** How many files are marked viewed, as a ring that fills green like their Viewed ticks. */
@@ -990,7 +1025,7 @@ function CommitMenu({
           Push
         </Button>
       ) : (
-        <div className="relative">
+        <div className="relative h-full">
           <Button
             variant="ghost"
             size="sm"
@@ -1008,7 +1043,7 @@ function CommitMenu({
             ) : (
               <GitCommitHorizontalIcon size={14} />
             )}
-            <span className="hidden @3xl/toolbar:inline">Commit</span>
+            <span className="hidden @4xl/toolbar:inline">Commit</span>
             <ChevronDownIcon size={14} />
           </Button>
           {open && (canCommit || canPush) && (
@@ -1213,15 +1248,15 @@ export function ReviewMenu({
   };
 
   return (
-    <div className="relative">
+    <div className={cn('relative', grouped && 'h-full')}>
       {/* Filled only once there are comments to send; until then it weighs the same as the other actions. */}
       <Button
         variant={count > 0 ? 'default' : 'ghost'}
         size="sm"
         className={cn(
-          grouped && 'h-7 rounded-none border-0',
+          grouped &&
+            'h-full rounded-[calc(var(--radius-control)-2px)] border-0 px-2 text-[12px]',
           grouped && count === 0 && IN_GROUP,
-          grouped && GROUP_END,
         )}
         aria-expanded={open}
         onClick={() => {
@@ -1229,8 +1264,8 @@ export function ReviewMenu({
           setOpen(!open);
         }}
       >
-        <span className="@3xl/toolbar:hidden">Review</span>
-        <span className="hidden @3xl/toolbar:inline">Review changes</span>
+        <span className="@4xl/toolbar:hidden">Review</span>
+        <span className="hidden @4xl/toolbar:inline">Review changes</span>
         {count > 0 && (
           <span className="rounded-full bg-primary-foreground/20 px-1.5 text-[11px]">
             {count}
