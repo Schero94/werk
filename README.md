@@ -3,7 +3,7 @@
 
   <h1>n8n Werk</h1>
 
-  <p>An open-source agent workspace for engineering work.</p>
+  <p>An open-source agent workspace for work.</p>
 
   <p>
     <a href="https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg">
