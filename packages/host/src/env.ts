@@ -72,11 +72,19 @@ export interface BrowserPage {
   title: string;
 }
 
+/** A frame (main document or iframe) inside a browser tab. */
+export interface BrowserFrame {
+  /** Frame index within the tab (`0` is the main frame; `1..N` are subframes). */
+  index: number;
+  url: string;
+  name: string;
+}
+
 /** Drives the app's built-in browser. Targets are refs from `read` (e.g. "12") or CSS selectors. */
 export interface BrowserControl {
   /** Loads a URL and brings the thread's browser tab to the front; resolves once the page is ready. */
   open(url: string): Promise<BrowserPage>;
-  /** The page's text, with its links, buttons and fields numbered as refs for `click` and `type`. */
+  /** The page's text (including cross-origin iframes when available), with links, buttons and fields numbered as refs. */
   read(selector?: string): Promise<{page: BrowserPage; text: string}>;
   click(target: string): Promise<BrowserPage>;
   /** Replaces a field's value with `text`; `submit` presses Enter after. */
@@ -84,8 +92,10 @@ export interface BrowserControl {
   go(where: 'back' | 'forward' | 'reload'): Promise<BrowserPage>;
   /** Waits for a CSS selector to match an element in the page, up to `timeoutMs`. */
   waitFor(selector: string, timeoutMs?: number): Promise<BrowserPage>;
-  /** Runs a script in the page and returns its result as JSON text. */
-  evaluate(script: string): Promise<string>;
+  /** Runs a script in the page (or a target iframe by index or URL/name match) and returns its result as JSON text. */
+  evaluate(script: string, frame?: number | string): Promise<string>;
+  /** Lists the tab's frames (main frame at index 0, followed by subframes). */
+  frames?(): Promise<BrowserFrame[]>;
   /** The visible part of the page as PNG; null when nothing is showing. */
   screenshot(): Promise<Buffer | null>;
 }

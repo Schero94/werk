@@ -66,6 +66,7 @@ export {
 } from '@n8n-loop/mcp';
 export {
   type BrowserControl,
+  type BrowserFrame,
   type BrowserPage,
   type DesktopShell,
   type HostEnv,

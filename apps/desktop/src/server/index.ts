@@ -90,7 +90,11 @@ function browserFor(threadId: string): BrowserControl {
     type: (target, text, submit) => call('type', target, text, submit),
     go: where => call('go', where),
     waitFor: (selector, timeoutMs) => call('waitFor', selector, timeoutMs),
-    evaluate: script => call('evaluate', script),
+    evaluate: (script, frame) =>
+      frame === undefined
+        ? call('evaluate', script)
+        : call('evaluate', script, frame),
+    frames: () => call('frames'),
     screenshot: async () => {
       const png = await call<Uint8Array | null>('screenshot');
 
