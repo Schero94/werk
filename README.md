@@ -28,9 +28,11 @@ Step one of that journey is building n8n Loop and thats where we are.
 
 ## See it in action
 
-[![Watch the n8n Loop teaser](docs/assets/loop-teaser-poster.jpg)](docs/assets/loop-teaser.mp4)
 
-<sub>▶ Click to watch the 12-second teaser.</sub>
+
+https://github.com/user-attachments/assets/96ee6a5f-9452-49bc-a547-3a72ee81942b
+
+
 
 ## Features
 
