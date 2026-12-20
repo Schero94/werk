@@ -1,12 +1,32 @@
-<img src="apps/desktop/resources/icon.png" alt="n8n Werk logo" width="96">
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-icon-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-icon-light.svg">
+    <img src="docs/assets/readme-icon-light.svg" alt="n8n Werk logo" width="76">
+  </picture>
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-title-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-title-light.svg">
+    <img src="docs/assets/readme-title-light.svg" alt="n8n Werk" height="40">
+  </picture>
 
-# n8n Werk
+  <p>An open-source agent workspace for engineering work.</p>
 
-An open-source agent workspace for engineering work.
+  <p>
+    <a href="https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-download-dark.svg">
+        <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-download-light.svg">
+        <img src="docs/assets/readme-download-light.svg" alt="Download for Mac" height="40">
+      </picture>
+    </a>
+  </p>
 
-**[Download for Mac](https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg)**
-
-<sub>Apple Silicon · macOS 12 or later · Research preview from n8n Labs</sub>
+  <p>
+    <sub>Apple Silicon · macOS 12 or later · Apache 2.0 · Research preview from n8n Labs</sub>
+  </p>
+</div>
 
 <img width="1428" height="872" alt="hero-n8n-werk" src="https://github.com/user-attachments/assets/3e42fd6f-0200-4c3c-b637-ac8b9db866f8" />
 
