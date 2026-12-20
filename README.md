@@ -64,6 +64,11 @@ Its very easy to get started with n8n Werk:
 - **No hosted or team version** yet.
 - **Usage data.** n8n Werk collects usage data to help us improve it. It never includes personal data, prompts, code, file paths or secrets. Turn it off in **Settings → Editor → Privacy**.
 
+## Reviews
+
+<img width="2320" height="3358" alt="n8n-werk-reviews" src="https://github.com/user-attachments/assets/d184acce-c68b-4ba6-8e03-a89bdfb1e2f8" />
+
+
 ## Feedback and contributing
 
 Try it and tell us what you think. Open an issue for bugs, ideas and anything that gets in your way.
