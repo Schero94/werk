@@ -127,7 +127,7 @@ function GuideReference({
         aria-label={`Guidance for lines ${reference.startLine} to ${reference.endLine}`}
       >
         <div className="code-guide-comment-label">
-          Rokura{' '}
+          n8n Loop{' '}
           <span>
             · Lines {reference.startLine}–{reference.endLine}
           </span>

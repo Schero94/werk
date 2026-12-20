@@ -14,7 +14,7 @@ import {offerSelection} from '@/features/comments/offer';
 import {type Edge, WithSplitMenu} from '@/features/panes';
 import {subscribeAccessibility} from '@/lib/accessibility';
 import {describeQuote} from '@/lib/comments-message';
-import {host as rokura} from '@/lib/host';
+import {host as appHost} from '@/lib/host';
 import {
   getTerminalSettings,
   subscribeTerminalSettings,
@@ -249,8 +249,8 @@ export function CommandTerminal({
     t.unicode.activeVersion = '11';
 
     const mac =
-      rokura.platform === 'darwin' ||
-      (rokura.platform === 'web' &&
+      appHost.platform === 'darwin' ||
+      (appHost.platform === 'web' &&
         /Mac|iPhone|iPad|iPod/i.test(navigator.platform));
 
     const webLinks = new WebLinksAddon((event, uri) => {

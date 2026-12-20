@@ -984,7 +984,7 @@ export function worktreeService(ctx: AppContext) {
         const m = machineFor(projectId, placement);
         const roots = await requireRoots(m);
         const id = randomUUID();
-        const branch = input.branch ?? `rokura/${id.slice(0, 8)}`;
+        const branch = input.branch ?? `loop/${id.slice(0, 8)}`;
         let repos: WorktreeRepo[] | undefined;
 
         try {
@@ -1246,14 +1246,14 @@ export function worktreeService(ctx: AppContext) {
           ).catch(() => {});
 
           const slug = branchFromMessage(text);
-          let branch = slug ? `rokura/${slug}` : `rokura/${id.slice(0, 8)}`;
+          let branch = slug ? `loop/${slug}` : `loop/${id.slice(0, 8)}`;
 
           if (slug) {
             const taken = (
               await Promise.all(roots.map(r => m.g.branchExists(r, branch)))
             ).some(Boolean);
 
-            if (taken) branch = `rokura/${id.slice(0, 8)}`;
+            if (taken) branch = `loop/${id.slice(0, 8)}`;
           }
 
           let repos: WorktreeRepo[];

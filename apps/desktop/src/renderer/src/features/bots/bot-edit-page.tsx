@@ -392,7 +392,7 @@ const ANY = '';
 
 /**
  * One of an event's fields as a picker: anything, or one value. A trigger the bot set up itself may hold several
- * values; they read joined with "or" until one is picked here. Projects read as a place: "in rokura".
+ * values; they read joined with "or" until one is picked here. Projects read as a place: "in loop".
  */
 function FieldPicker({
   field,

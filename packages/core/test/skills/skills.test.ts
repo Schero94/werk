@@ -120,7 +120,7 @@ test('a skill needs a description; its name defaults to its folder', () => {
 });
 
 test('skills are listed per root, by name, once each, with broken ones as problems', async () => {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-skills-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-skills-'));
   const home = path.join(base, 'home');
   const project = path.join(base, 'project');
   process.env.N8N_LOOP_HOME = path.join(home, '.n8n-loop');

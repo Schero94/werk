@@ -32,7 +32,7 @@ const input = {
 };
 
 async function setup(t: TestContext) {
-  const base = await mkdtemp(join(tmpdir(), 'rokura-guide-'));
+  const base = await mkdtemp(join(tmpdir(), 'loop-guide-'));
   t.after(() => rm(base, {recursive: true, force: true}));
   const root = join(base, 'project');
   const threadDir = join(base, 'thread');

@@ -13,7 +13,7 @@ const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
 const user: MemoryScope = {kind: 'user'};
 
 function fresh(known: string[] = []) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-memory-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-memory-'));
 
   return {dir, store: new JsonMemoryStore(testEnv(dir), () => known)};
 }

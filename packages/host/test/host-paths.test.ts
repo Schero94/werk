@@ -34,7 +34,7 @@ function pathsIn(value: unknown, root: string, at = ''): string[] {
 }
 
 test('portable calls send and return no host paths beyond the declared project bindings', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-paths-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-paths-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
   writeFileSync(join(work, 'notes.md'), '# notes\n');

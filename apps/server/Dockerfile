@@ -15,7 +15,6 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
 
 COPY apps/desktop/package.json apps/desktop/
 COPY apps/server/package.json apps/server/
-COPY apps/web/package.json apps/web/
 COPY packages/config/package.json packages/config/
 COPY packages/core/package.json packages/core/
 COPY packages/host/package.json packages/host/
@@ -45,7 +44,6 @@ RUN --mount=type=cache,id=pnpm-store-target,target=/root/.local/share/pnpm/store
 
 COPY apps/desktop/package.json apps/desktop/
 COPY apps/server/package.json apps/server/
-COPY apps/web/package.json apps/web/
 COPY packages/config/package.json packages/config/
 COPY packages/core/package.json packages/core/
 COPY packages/host/package.json packages/host/

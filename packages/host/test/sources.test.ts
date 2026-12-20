@@ -13,7 +13,7 @@ import {
 } from '../src/sources.ts';
 
 function dirs(...names: string[]) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-sources-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-sources-'));
 
   return names.map(n => {
     const dir = path.join(base, n);

@@ -477,7 +477,7 @@ export function triggerMatches(
 }
 
 /**
- * A trigger in a line, e.g. "When a thread fails · rokura"; `project` names a project by id.
+ * A trigger in a line, e.g. "When a thread fails · loop"; `project` names a project by id.
  */
 export function describeTrigger(
   when: TriggerWhen,

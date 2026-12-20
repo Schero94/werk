@@ -8,7 +8,7 @@ import type {CoreEvent} from '@n8n-loop/protocol';
 
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'rokura-evict-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-evict-'));
 
 const env = testEnv(dir);
 

@@ -97,7 +97,7 @@ function setup(
   registry?: McpServiceOptions['registry'],
   follows?: McpAppToolOptions['follows'],
 ) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-app-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-app-'));
   const dir = path.join(base, 'api');
   mkdirSync(dir);
   const saved = new Map<string, string>();
@@ -206,7 +206,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
     name: 'fx',
     command: process.execPath,
     args: [fixture],
-    env: {FIXTURE_PREFIX: '${ROKURA_APP_TEST_PREFIX}'},
+    env: {FIXTURE_PREFIX: '${LOOP_APP_TEST_PREFIX}'},
   };
 
   const {session, events, changes, globalFile} = setup(
@@ -218,7 +218,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
       // The card saves secrets straight to the host, never through the session.
       void service.handle({
         type: 'mcp.setSecret',
-        name: 'ROKURA_APP_TEST_PREFIX',
+        name: 'LOOP_APP_TEST_PREFIX',
         value: '> ',
       });
 
@@ -239,7 +239,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
         name: 'fx',
         config: {command: add.command, args: add.args, env: add.env},
       },
-      missingSecrets: ['ROKURA_APP_TEST_PREFIX'],
+      missingSecrets: ['LOOP_APP_TEST_PREFIX'],
     },
   } satisfies PendingAction);
 
@@ -254,7 +254,7 @@ test('adding a server is a proposal; the user saves its secret and it connects',
   assert.match(result?.output ?? '', /Added fx/);
   assert.match(
     result?.output ?? '',
-    /saved ROKURA_APP_TEST_PREFIX on this computer.*\$\{ROKURA_APP_TEST_PREFIX\}/,
+    /saved LOOP_APP_TEST_PREFIX on this computer.*\$\{LOOP_APP_TEST_PREFIX\}/,
   );
 
   assert.match(
@@ -370,10 +370,10 @@ test('a registry entry found by a search can be added, its secrets asked for on 
     description: 'Forecasts.',
     source: 'registry',
     auth: 'secret',
-    secrets: [{name: 'ROKURA_CATALOG_TEST_TOKEN', label: 'Acme API key'}],
+    secrets: [{name: 'LOOP_CATALOG_TEST_TOKEN', label: 'Acme API key'}],
     config: {
       url: 'https://acme.test/mcp',
-      headers: {Authorization: 'Bearer ${ROKURA_CATALOG_TEST_TOKEN}'},
+      headers: {Authorization: 'Bearer ${LOOP_CATALOG_TEST_TOKEN}'},
     },
   };
 
@@ -403,7 +403,7 @@ test('a registry entry found by a search can be added, its secrets asked for on 
 
   assert.match(
     search?.output ?? '',
-    /unverified, from the MCP registry; needs \$\{ROKURA_CATALOG_TEST_TOKEN\} \(Acme API key\)/,
+    /unverified, from the MCP registry; needs \$\{LOOP_CATALOG_TEST_TOKEN\} \(Acme API key\)/,
   );
 
   const [request] = approvals(events);
@@ -419,7 +419,7 @@ test('a registry entry found by a search can be added, its secrets asked for on 
     config: entry.config,
   });
 
-  assert.deepEqual(proposal.missingSecrets, ['ROKURA_CATALOG_TEST_TOKEN']);
+  assert.deepEqual(proposal.missingSecrets, ['LOOP_CATALOG_TEST_TOKEN']);
   assert.equal(proposal.catalog?.source, 'registry');
 });
 
@@ -448,7 +448,7 @@ async function brokenSlack(
   await t.service.handle({
     type: 'mcp.save',
     name: 'slack',
-    config: {command: 'rokura-no-such-command-xyz'},
+    config: {command: 'loop-no-such-command-xyz'},
   });
 
   const status = await t.service.settle('slack', 10_000);
@@ -619,7 +619,7 @@ test('a server that connects via sign_in mid-turn is immediately usable in the s
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
 
   try {
-    const base = mkdtempSync(path.join(tmpdir(), 'rokura-reauth-'));
+    const base = mkdtempSync(path.join(tmpdir(), 'loop-reauth-'));
     const dir = path.join(base, 'api');
     mkdirSync(dir);
     const service = new McpService({

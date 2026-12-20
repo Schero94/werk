@@ -16,7 +16,7 @@ function write(file: string, text: string) {
 
 function setup() {
   const base = realpathSync(
-    mkdtempSync(path.join(tmpdir(), 'rokura-skill-tools-')),
+    mkdtempSync(path.join(tmpdir(), 'loop-skill-tools-')),
   );
 
   const home = path.join(base, 'home');

@@ -22,7 +22,7 @@ const add = (text: string) =>
   ({kind: 'add', fields: {text, confidence: 'observed'}}) as const;
 
 test('memory kept by repository moves to the project, even after its remote changed', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-rescope-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-rescope-'));
   const memory = new JsonMemoryStore(testEnv(dir));
   const skills = new SkillStores(dir);
 

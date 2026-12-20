@@ -32,7 +32,7 @@ function makeTools(count: number): Record<string, Tool> {
 
 test('find_tools returns full schemas for up to 8 tools in a namespace or query, and summaries above 8', async () => {
   const sandbox = new LocalSandbox({
-    root: mkdtempSync(path.join(tmpdir(), 'rokura-catalog-')),
+    root: mkdtempSync(path.join(tmpdir(), 'loop-catalog-')),
     isolation: 'none',
   });
 

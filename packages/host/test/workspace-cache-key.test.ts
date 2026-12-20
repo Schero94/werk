@@ -66,7 +66,7 @@ function recordingModel() {
 }
 
 function folder(file: string): string {
-  const root = mkdtempSync(path.join(tmpdir(), 'rokura-cache-key-work-'));
+  const root = mkdtempSync(path.join(tmpdir(), 'loop-cache-key-work-'));
   writeFileSync(path.join(root, 'AGENTS.md'), 'Use the project tools.');
   writeFileSync(path.join(root, file), '');
 
@@ -74,7 +74,7 @@ function folder(file: string): string {
 }
 
 test("a project's threads and forks send one cache key and the same tools, system prompt and first part; another project sends its own key", async () => {
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-cache-key-'));
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loop-cache-key-'));
   const host = await createHost({
     env: {...testEnv(dataDir), mcp: 'disabled'},
     loadCatalog: false,

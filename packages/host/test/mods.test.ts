@@ -1026,7 +1026,7 @@ test('modHandlers rejects calls when the mods feature flag is off', async () => 
 });
 
 test('enforces declared permissions, re-reviews edited workspace mods, and supports multiple thread badges', async () => {
-  const wsDir = mkdtempSync(join(tmpdir(), 'rokura-mods-sec-ws-'));
+  const wsDir = mkdtempSync(join(tmpdir(), 'loop-mods-sec-ws-'));
   const h = await createHarness([
     {workspaceId: 'ws-sec', workspaceName: 'sec-repo', dir: wsDir},
   ]);

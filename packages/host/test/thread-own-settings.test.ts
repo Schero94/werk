@@ -20,7 +20,7 @@ async function miasApp() {
 
   const {bundleRuntime} = await import('../src/thread-bundle/runtime.ts');
 
-  const home = mkdtempSync(path.join(tmpdir(), 'rokura-mia-'));
+  const home = mkdtempSync(path.join(tmpdir(), 'loop-mia-'));
   const repo = path.join(home, 'repo');
   mkdirSync(repo, {recursive: true});
   const store = await WorkspaceStore.open(null, path.join(home, 'data'));

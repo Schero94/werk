@@ -35,7 +35,7 @@ function checkout(dir: string) {
 }
 
 test('Cloud mirrors Local end to end: setup, branches, worktrees, secrets, moving work', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-cloud-place-'));
+  const dir = mkdtempSync(join(tmpdir(), 'loop-cloud-place-'));
   const {work} = checkout(dir);
   const boxes = localBoxes(join(dir, 'boxes'));
   const host = await createHost({

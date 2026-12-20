@@ -36,7 +36,7 @@ async function stepsFor(plan: boolean) {
     model,
     policy: 'ask',
     sandbox: new LocalSandbox({
-      root: mkdtempSync(path.join(tmpdir(), 'rokura-plan-')),
+      root: mkdtempSync(path.join(tmpdir(), 'loop-plan-')),
       isolation: 'none',
     }),
     onEvent: e => events.push(e),

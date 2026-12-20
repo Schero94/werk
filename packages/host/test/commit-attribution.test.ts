@@ -18,7 +18,7 @@ const sh = (cwd: string, ...args: string[]) =>
 
 /** A host with one custom model (so no network/catalog model is needed) and one thread on it, in a git repo. */
 async function setup() {
-  const base = mkdtempSync(join(tmpdir(), 'rokura-commit-attribution-'));
+  const base = mkdtempSync(join(tmpdir(), 'loop-commit-attribution-'));
   const app = join(base, 'app');
   mkdirSync(app);
   sh(app, 'init', '-q', '-b', 'main');

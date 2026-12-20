@@ -24,7 +24,7 @@ after(() => {
 });
 
 async function setup() {
-  const home = mkdtempSync(join(tmpdir(), 'rokura-bot-policy-'));
+  const home = mkdtempSync(join(tmpdir(), 'loop-bot-policy-'));
   tempDirs.push(home);
   const dataDir = join(home, 'data');
   const repoDir = join(home, 'repo');

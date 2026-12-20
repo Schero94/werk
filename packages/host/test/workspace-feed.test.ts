@@ -109,7 +109,7 @@ test("the feed doesn't miss a change made in place to an object the view shares"
 });
 
 test('a window over the wire keeps its copy from the pushes as a real host changes', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-feed-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-feed-')));
   const host = await createHost({env: testEnv(dataDir), loadCatalog: false});
   const work = join(dataDir, 'project');
   mkdirSync(work);

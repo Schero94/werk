@@ -70,7 +70,7 @@ test("a hand-edited price that doesn't parse counts as none", () => {
 });
 
 async function storeWithNeon(price?: {input: number; output: number}) {
-  const env = testEnv(mkdtempSync(path.join(tmpdir(), 'rokura-price-')));
+  const env = testEnv(mkdtempSync(path.join(tmpdir(), 'loop-price-')));
   const store = await SettingsStore.open(env);
   const credentialId = store.addCredential(
     {

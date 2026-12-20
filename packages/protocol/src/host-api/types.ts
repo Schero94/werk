@@ -34,14 +34,14 @@ export interface SubscriptionCliStatus {
   plan?: string;
 }
 
-/** A provider Rokura can connect to, for creating credentials. */
+/** A provider n8n Loop can connect to, for creating credentials. */
 export interface ProviderSummary {
   id: string;
   name: string;
   adapter: AdapterId;
   baseURL?: string;
   envKey?: string;
-  /** How many of its models Rokura can use, from the models.dev catalog. */
+  /** How many of its models n8n Loop can use, from the models.dev catalog. */
   modelCount: number;
   docUrl?: string;
 }
@@ -835,9 +835,9 @@ export interface ContextTool {
 
 export interface ThreadContext {
   system: string;
-  /** Sent with every request: Rokura's own tools, the built-in ones, and the two that reach the catalog. */
-  tools: (ContextTool & {group: 'built-in' | 'rokura' | 'catalog'})[];
-  /** Deferred tools by namespace (each MCP server, and Rokura's own), loaded only when the model looks them up. */
+  /** Sent with every request: n8n Loop's own tools, the built-in ones, and the two that reach the catalog. */
+  tools: (ContextTool & {group: 'built-in' | 'loop' | 'catalog'})[];
+  /** Deferred tools by namespace (each MCP server, and n8n Loop's own), loaded only when the model looks them up. */
   catalog: {
     name: string;
     summary?: string;

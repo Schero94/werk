@@ -43,7 +43,7 @@ test('PREVIEW_CHARS is 36_000 and large spills preserve ~36k chars in both start
 });
 
 test("a command's long output is saved whole, beyond what the sandbox keeps, and the model sees its start and end", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-ws-'));
   const sandbox = new LocalSandbox({
     root: dir,
     isolation: 'none',
@@ -247,7 +247,7 @@ test('a large output is saved pretty-printed, and the model gets its start and w
 
   // read_file pages through it even though it's outside the workspace; other outside files stay off limits.
   const sandbox = new LocalSandbox({
-    root: mkdtempSync(path.join(tmpdir(), 'rokura-ws-')),
+    root: mkdtempSync(path.join(tmpdir(), 'loop-ws-')),
     isolation: 'none',
   });
 
@@ -266,7 +266,7 @@ test('a large output is saved pretty-printed, and the model gets its start and w
   assert.match(read.output, /^3\|\s+"id": 0,/);
 
   const other = path.join(
-    mkdtempSync(path.join(tmpdir(), 'rokura-other-')),
+    mkdtempSync(path.join(tmpdir(), 'loop-other-')),
     'secret.txt',
   );
 

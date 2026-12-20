@@ -16,8 +16,8 @@ import {
 } from '../src/bots/unattended.ts';
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'rokura-unattended-'));
-const work = mkdtempSync(path.join(tmpdir(), 'rokura-unattended-work-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-unattended-'));
+const work = mkdtempSync(path.join(tmpdir(), 'loop-unattended-work-'));
 writeFileSync(path.join(work, 'a.txt'), 'alpha\n');
 const env = testEnv(dir);
 

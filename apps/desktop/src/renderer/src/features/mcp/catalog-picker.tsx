@@ -10,7 +10,7 @@ import {cn} from '@/lib/utils';
 import {ServerTile} from './server-row';
 import {useMcpCatalog} from './use-mcp-catalog';
 
-/** A searchable list of known servers; Rokura's checked ones first, then the public MCP registry's. */
+/** A searchable list of known servers; n8n Loop's checked ones first, then the public MCP registry's. */
 export function CatalogPicker({
   onPick,
   onCustom,

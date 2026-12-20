@@ -171,7 +171,7 @@ export class Session {
   private readonly historyTool: Tool;
   /** Scoped image limits cache (shared per host when provided via `opts.learnedLimits`, never process-global). */
   private readonly learnedLimits: Map<string, Partial<ImageLimits>>;
-  /** Rokura's tool names by the names the model sees, for tools the model harness renamed. */
+  /** n8n Loop's tool names by the names the model sees, for tools the model harness renamed. */
   private modelNames: Record<string, string> = {};
   private readonly budget: ContextBudget;
   private readonly memory: MemoryScheduler;
@@ -1522,6 +1522,7 @@ export class Session {
     const view = modelView(this.messages, {
       scriptMode: Boolean(this.tools.run_script),
     });
+
     let messages = [...view];
 
     if (this.opts.readAttachment) {

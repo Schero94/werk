@@ -519,7 +519,7 @@ test("previews only come from the thread's own folder", async () => {
 
 test('snapshots skip symlinks and refuse folders over the limits', async () => {
   const {snapshotFolder} = await load();
-  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-snap-')));
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-snap-')));
   const src = path.join(base, 'src');
   mkdirSync(src);
   writeFileSync(path.join(src, 'index.html'), 'x'.repeat(10));

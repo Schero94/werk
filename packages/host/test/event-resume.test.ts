@@ -52,7 +52,7 @@ function fakeModel(words: string[]) {
 }
 
 test('a client that drops mid-turn catches up from its last seq to the same events', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'rokura-resume-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'loop-resume-'));
   const work = join(dataDir, 'project');
   mkdirSync(work);
 

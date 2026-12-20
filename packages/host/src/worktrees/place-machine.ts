@@ -102,7 +102,7 @@ function localPlace(
 /** A branch as one folder name: `feat/x` becomes `feat-x`; n8n Loop's own `rokura/` prefix is left off. */
 function branchFolder(branch: string): string {
   const name = branch
-    .replace(/^rokura\//, '')
+    .replace(/^(?:loop|rokura)\//, '')
     .replace(/[^\w.-]+/g, '-')
     .replace(/^[-.]+|-+$/g, '');
 

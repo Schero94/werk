@@ -17,7 +17,7 @@ import type {AppContext} from '../src/app-context.ts';
 import {fileHandlers} from '../src/handlers/file-handlers.ts';
 import {UserEdits} from '../src/threads/user-edits.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'rokura-file-handlers-'));
+const dir = mkdtempSync(join(tmpdir(), 'loop-file-handlers-'));
 const root = join(dir, 'app');
 const threadsDir = join(dir, 'threads');
 
@@ -184,6 +184,7 @@ test('saveFileAsset writes image bytes, deduplicates collisions, and rejects non
     path: 'assets/shot.png',
     relative: 'assets/shot.png',
   });
+
   assert.equal(existsSync(join(root, 'assets/shot.png')), true);
 
   const second = await handlers.saveFileAsset('app/assets/shot.png', png);
@@ -191,6 +192,7 @@ test('saveFileAsset writes image bytes, deduplicates collisions, and rejects non
     path: 'assets/shot-2.png',
     relative: 'assets/shot-2.png',
   });
+
   assert.equal(existsSync(join(root, 'assets/shot-2.png')), true);
 
   assert.deepEqual(userEdits.list('t1'), [

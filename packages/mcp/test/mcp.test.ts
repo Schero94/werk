@@ -53,7 +53,7 @@ function writeJson(file: string, data: unknown) {
 function setup(
   opts: {secrets?: SecretStore; oauthBrokerUrl?: string | null} = {},
 ) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-'));
   const dir = path.join(base, 'api');
   mkdirSync(dir);
   const globalFile = path.join(base, 'home', 'mcp.json');
@@ -191,16 +191,16 @@ test('saved secrets fill ${NAME} values, and a missing one is an error rather th
 
   const {globalFile, service} = setup({secrets});
   writeJson(globalFile, {
-    mcpServers: {s: server({env: {FIXTURE_PREFIX: '${ROKURA_TEST_PREFIX}'}})},
+    mcpServers: {s: server({env: {FIXTURE_PREFIX: '${LOOP_TEST_PREFIX}'}})},
   });
 
-  assert.match(service.view().servers[0]?.error ?? '', /ROKURA_TEST_PREFIX/);
+  assert.match(service.view().servers[0]?.error ?? '', /LOOP_TEST_PREFIX/);
 
   assert.deepEqual(await service.connections(), []);
 
   await service.handle({
     type: 'mcp.setSecret',
-    name: 'ROKURA_TEST_PREFIX',
+    name: 'LOOP_TEST_PREFIX',
     value: '> ',
   });
 
@@ -213,13 +213,13 @@ test('saved secrets fill ${NAME} values, and a missing one is an error rather th
   );
 
   assert.equal(result.output, '> hi');
-  assert.deepEqual(service.view().secrets, ['ROKURA_TEST_PREFIX']);
+  assert.deepEqual(service.view().secrets, ['LOOP_TEST_PREFIX']);
 });
 
 test("a server that can't start reports why", async () => {
   const {globalFile, service} = setup();
   writeJson(globalFile, {
-    mcpServers: {broken: {command: 'rokura-no-such-command'}},
+    mcpServers: {broken: {command: 'loop-no-such-command'}},
   });
 
   assert.deepEqual(await service.connections(), []);
@@ -611,7 +611,7 @@ test("call_tool answers a wrong call with the tool's schema, so the model can fi
 test("the agent is told about servers that couldn't start, so it can explain instead of searching", async () => {
   const {globalFile, service} = setup();
   writeJson(globalFile, {
-    mcpServers: {broken: {command: 'rokura-no-such-command'}},
+    mcpServers: {broken: {command: 'loop-no-such-command'}},
   });
 
   const {tools, deferred, sections} = await service.forSession();
@@ -1490,7 +1490,7 @@ async function until(check: () => boolean) {
 async function oauthSetup(onOpen?: () => void) {
   const oauth = await startOAuthServer({issuerParameter: true});
   after(() => oauth.close());
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-oauth-'));
   after(() => rmSync(base, {recursive: true, force: true}));
   const globalFile = path.join(base, 'home', 'mcp.json');
   const auth = new FileAuthStore(path.join(base, 'home', 'auth.json'));
@@ -1696,7 +1696,7 @@ test("cancelling one server's sign-in leaves another server's sign-in able to fi
   const first = await startOAuthServer({issuerParameter: true});
   const second = await startOAuthServer();
   after(() => Promise.all([first.close(), second.close()]));
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-oauth-'));
   after(() => rmSync(base, {recursive: true, force: true}));
   const globalFile = path.join(base, 'home', 'mcp.json');
   const opened: string[] = [];
@@ -1766,7 +1766,7 @@ test("abortableFetch aborts on its own signal or the caller's, and passes the re
 test('OAuth sign-in rejects missing or mismatched RFC 9207 issuer', async () => {
   const oauth = await startOAuthServer({issuerParameter: true});
   after(() => oauth.close());
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-oauth-iss-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-oauth-iss-'));
   after(() => rmSync(base, {recursive: true, force: true}));
   const globalFile = path.join(base, 'home', 'mcp.json');
   const opened: string[] = [];

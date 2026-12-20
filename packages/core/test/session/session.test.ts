@@ -52,7 +52,7 @@ function setup(
   answer: 'approve' | 'reject',
   policy: 'ask' | 'read-only' = 'ask',
 ) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
   const model = new MockLanguageModelV4({doStream: steps});
   const events: CoreEvent[] = [];
   const session: Session = new Session({
@@ -204,7 +204,7 @@ test('read-only policy blocks writes without asking', async () => {
 });
 
 test('reading outside the workspace asks first, then reaches that folder', async () => {
-  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-out-')));
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-out-')));
   const file = path.join(outside, 'notes.txt');
   writeFileSync(file, 'outside notes');
   const {model, events, session} = setup(
@@ -228,7 +228,7 @@ test('reading outside the workspace asks first, then reaches that folder', async
 });
 
 test('a rejected outside folder stays out of reach', async () => {
-  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-out-')));
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-out-')));
   const file = path.join(outside, 'notes.txt');
   writeFileSync(file, 'outside notes');
   const {model, session} = setup(
@@ -522,7 +522,7 @@ test('thinking-only empty replies get a targeted steering hint and retry up to t
 });
 
 test('discarded MALFORMED_FUNCTION_CALL output tokens do not falsely trigger context-full on retry', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
   const bigDiscardUsage = {
     inputTokens: {total: 15_000, noCache: 15_000, cacheRead: 0, cacheWrite: 0},
     outputTokens: {total: 6_000, text: 5_000, reasoning: 1_000},
@@ -590,7 +590,7 @@ function quickSetup(
   steps: ReturnType<typeof textStep>[],
   quickReply: (message: string) => Promise<string | null>,
 ) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
   const model = new MockLanguageModelV4({doStream: steps});
   const events: CoreEvent[] = [];
   const session: Session = new Session({
@@ -679,7 +679,7 @@ test('steering an idle session does nothing', () => {
 });
 
 function twoFolders() {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
 
   for (const name of ['api', 'web']) {
     mkdirSync(path.join(base, name, 'src'), {recursive: true});
@@ -768,7 +768,7 @@ test('list_files and search prefix results with the folder name in a multi-folde
 });
 
 test('a session resumes from saved history and tells the model a cut-off call was interrupted', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
   const model = new MockLanguageModelV4({
     doStream: [textStep('Welcome back.')],
   });
@@ -838,19 +838,19 @@ test('command policy', () => {
 });
 
 test("commands the agent runs don't see model API keys", async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-env-'));
-  process.env.ROKURA_TEST_API_KEY = 'sk-secret';
-  process.env.ROKURA_TEST_OTHER = 'visible';
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-env-'));
+  process.env.LOOP_TEST_API_KEY = 'sk-secret';
+  process.env.LOOP_TEST_OTHER = 'visible';
 
   try {
     const sandbox = new LocalSandbox({root: dir, isolation: 'none'});
     const result = await sandbox.exec(
-      'echo "[$ROKURA_TEST_API_KEY][$ROKURA_TEST_OTHER]"',
+      'echo "[$LOOP_TEST_API_KEY][$LOOP_TEST_OTHER]"',
     );
 
     assert.equal(result.output.trim(), '[][visible]');
   } finally {
-    delete process.env.ROKURA_TEST_API_KEY;
-    delete process.env.ROKURA_TEST_OTHER;
+    delete process.env.LOOP_TEST_API_KEY;
+    delete process.env.LOOP_TEST_OTHER;
   }
 });

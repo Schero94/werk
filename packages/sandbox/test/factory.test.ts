@@ -8,7 +8,7 @@ import {localSandboxes} from '../src/index.ts';
 import {isSandboxDenied} from '../src/local-sandbox.ts';
 
 test('an unisolated factory gives sandboxes on the requested folders, on any OS', async () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-fac-')));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-fac-')));
   writeFileSync(path.join(root, 'a.txt'), 'hi');
   const sandbox = localSandboxes('none')({
     mounts: [{name: 'p', path: root}],
@@ -24,7 +24,7 @@ test('an unisolated factory gives sandboxes on the requested folders, on any OS'
 });
 
 test('per-request isolation: none disables OS isolation even on an auto factory', () => {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-fac-')));
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-fac-')));
   const sandbox = localSandboxes('auto')({
     mounts: [{name: 'p', path: root}],
     allowNetwork: 'full',

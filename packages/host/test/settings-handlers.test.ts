@@ -9,7 +9,7 @@ import {listProviders, snapshotCatalog} from '@n8n-loop/core';
 import type {AppContext} from '../src/app-context.ts';
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(join(tmpdir(), 'rokura-key-test-'));
+const dir = mkdtempSync(join(tmpdir(), 'loop-key-test-'));
 const env = testEnv(dir);
 
 after(() => rmSync(dir, {recursive: true, force: true}));

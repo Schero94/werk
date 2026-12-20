@@ -330,7 +330,7 @@ export type PostPrReviewInput = z.infer<typeof PostPrReviewInput>;
 
 export const CreateWorktreeInput = z
   .strictObject({
-    /** A new branch to cut. Omitted lets Rokura pick one. */
+    /** A new branch to cut. Omitted lets n8n Loop pick one. */
     branch: BranchName.optional(),
     /** The branch, local or remote, to cut it from; omitted starts from the one Local is on. */
     from: ExistingBranch.optional(),

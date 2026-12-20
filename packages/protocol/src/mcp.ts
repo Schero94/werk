@@ -155,7 +155,7 @@ export const McpServerConfig = z
   .refine(c => c.command || c.url, 'A server needs a command or a url.');
 export type McpServerConfig = z.infer<typeof McpServerConfig>;
 
-/** The contents of an `mcp.json` file. Unknown top-level keys are kept when Rokura rewrites it. */
+/** The contents of an `mcp.json` file. Unknown top-level keys are kept when n8n Loop rewrites it. */
 export const McpConfigFile = z.looseObject({
   mcpServers: z.record(z.string(), z.unknown()).default({}),
 });
@@ -327,7 +327,7 @@ export const McpCatalogInfo = z.object({
   description: z.string().max(300),
   /** The vendor's docs for the server. */
   homepage: z.url().optional(),
-  /** `curated`: checked by Rokura against the vendor's docs. `registry`: as published to the MCP registry, unverified. */
+  /** `curated`: checked by n8n Loop against the vendor's docs. `registry`: as published to the MCP registry, unverified. */
   source: z.enum(['curated', 'registry']),
   auth: McpCatalogAuth,
   secrets: z.array(McpCatalogSecret),
@@ -406,7 +406,7 @@ export function mcpSecretRefs(config: McpServerConfig): string[] {
 }
 
 /**
- * The tools through which the agent reaches deferred tools (every MCP server's, and some of Rokura's own): one looks
+ * The tools through which the agent reaches deferred tools (every MCP server's, and some of n8n Loop's own): one looks
  * tools up (descriptions and input schemas), the other calls one. Deferred tools aren't offered to the model one by
  * one, so they cost a line of the tool catalog rather than their full schemas, and the tool list never changes.
  */

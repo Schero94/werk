@@ -64,7 +64,7 @@ async function fresh(
     agentSavesFreely?: boolean;
   } = {},
 ) {
-  const dir = opts.dir ?? mkdtempSync(path.join(tmpdir(), 'rokura-watch-'));
+  const dir = opts.dir ?? mkdtempSync(path.join(tmpdir(), 'loop-watch-'));
   const memory = new JsonMemoryStore(testEnv(dir), () => ['hunter2-saved-key']);
   const watch = await MemoryWatch.open({
     dataDir: dir,
@@ -876,7 +876,7 @@ async function freshOn(
   savesFreely = false,
 ): Promise<MemoryWatch> {
   return MemoryWatch.open({
-    dataDir: dir ?? mkdtempSync(path.join(tmpdir(), 'rokura-watch-')),
+    dataDir: dir ?? mkdtempSync(path.join(tmpdir(), 'loop-watch-')),
     memory,
     mode: () => 'on',
     memoryOn: () => true,

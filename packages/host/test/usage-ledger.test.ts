@@ -14,7 +14,7 @@ import {
   UsageLedger,
 } from '../src/usage-ledger.ts';
 
-const dataDir = () => mkdtempSync(path.join(tmpdir(), 'rokura-ledger-'));
+const dataDir = () => mkdtempSync(path.join(tmpdir(), 'loop-ledger-'));
 const at = new Date(2026, 10, 21, 10).getTime();
 
 const call = (more: Partial<UsageRecord> = {}): UsageRecord => {

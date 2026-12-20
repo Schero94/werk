@@ -35,8 +35,7 @@ export class CloudOffError extends Error {
 export class CloudSetupError extends Error {}
 
 /** The branch a cloud thread from before project machines worked on, in its own box. */
-export const cloudBranch = (threadId: string) =>
-  `rokura/${threadId.slice(0, 8)}`;
+export const cloudBranch = (threadId: string) => `loop/${threadId.slice(0, 8)}`;
 
 /**
  * Each project's Cloud: one machine per project, holding Cloud's checkout (the repositories, on whatever branch Cloud

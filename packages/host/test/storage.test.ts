@@ -65,7 +65,7 @@ function fakeRuntime(host: Host, work: string): void {
 
 // The seam Postgres plugs into: a host given other storage keeps everything there, and none of it in the old files.
 test('a host on other storage keeps everything there and nothing in the data folder files', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-storage-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-storage-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
   const storage = memoryStorage();
@@ -196,7 +196,7 @@ test('a host on other storage keeps everything there and nothing in the data fol
 
 // What follows the account can't hold this computer's paths: those live in host bindings, and nowhere else.
 test('saved records hold no paths of this computer outside its host bindings', async () => {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-paths-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-paths-')));
   const work = join(dataDir, 'project');
   mkdirSync(work);
   const rows = new MemoryBackend();

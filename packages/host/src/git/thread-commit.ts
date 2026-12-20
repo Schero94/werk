@@ -273,8 +273,8 @@ export async function textNumstat(
   modified: string,
 ): Promise<{additions: number; deletions: number; binary?: true}> {
   const dir = tmpdir();
-  const a = join(dir, `rokura-${randomUUID()}-a`);
-  const b = join(dir, `rokura-${randomUUID()}-b`);
+  const a = join(dir, `n8n-loop-${randomUUID()}-a`);
+  const b = join(dir, `n8n-loop-${randomUUID()}-b`);
   writeFileSync(a, original);
   writeFileSync(b, modified);
 
@@ -502,7 +502,7 @@ export async function stage(
 
   for (const f of files) {
     if (f.content === null) continue;
-    const blob = join(tmpdir(), `rokura-blob-${randomUUID()}`);
+    const blob = join(tmpdir(), `n8n-loop-blob-${randomUUID()}`);
     writeFileSync(blob, f.content);
 
     try {
@@ -560,7 +560,7 @@ export async function commitFiles(
   files: Planned[],
   message: string,
 ): Promise<boolean> {
-  const index = join(tmpdir(), `rokura-index-${randomUUID()}`);
+  const index = join(tmpdir(), `n8n-loop-index-${randomUUID()}`);
   const env = {GIT_INDEX_FILE: index};
 
   try {
@@ -688,7 +688,7 @@ export async function commitStagedIn(
     ])
   ).trim();
 
-  const index = join(tmpdir(), `rokura-index-${randomUUID()}`);
+  const index = join(tmpdir(), `n8n-loop-index-${randomUUID()}`);
   const env = {GIT_INDEX_FILE: index};
   const outside = [':(top)', ':(exclude).'];
   copyFileSync(real, index);

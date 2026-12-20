@@ -10,7 +10,7 @@ import {getColorMode, subscribeTheme} from '@/lib/theme';
 
 import {monaco} from './monaco';
 
-const CODE_THEME = 'rokura-code';
+const CODE_THEME = 'n8n-loop-code';
 let defined = false;
 
 function defineCodeTheme(): void {

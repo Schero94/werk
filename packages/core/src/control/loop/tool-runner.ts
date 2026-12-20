@@ -51,7 +51,7 @@ function overlapKey(resolved: string): string {
 /** A call the model made, waiting to run. */
 export interface PendingCall {
   toolCallId: string;
-  /** Rokura's name for the tool. */
+  /** n8n Loop's name for the tool. */
   toolName: string;
   /** The name the model called it by, when the model harness renamed it. */
   modelToolName?: string;

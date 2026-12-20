@@ -13,7 +13,7 @@ import {
 } from '../src/stores/workspace/migrations.ts';
 
 const fresh = () => {
-  const dataDir = mkdtempSync(path.join(tmpdir(), 'rokura-ws-'));
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'loop-ws-'));
   const folder = path.join(dataDir, 'repo');
   mkdirSync(folder);
 
@@ -294,6 +294,7 @@ test('migrating v5 -> v6 upgrades unmodified preset stage prompts and preserves 
     stages[0]!.prompt,
     /Judge whether an issue is user-facing by its symptom/,
   );
+
   assert.equal(stages[1]!.prompt, 'custom build');
   assert.match(stages[2]!.prompt, /Never fabricate synthetic UI mockups/);
   assert.match(stages[3]!.prompt, /Publish evidence:/);

@@ -518,7 +518,7 @@ export async function syncWorktrees(
       dirty && !options.commit
         ? await g.stash(
             r.path,
-            `rokura: updating ${r.branch} from ${r.baseBranch}`,
+            `n8n-loop: updating ${r.branch} from ${r.baseBranch}`,
           )
         : null;
 
@@ -681,7 +681,10 @@ export async function mergeWorktrees(
     const moving = here !== target;
     const mainDirty = moving && (await g.changedFiles(r.repoRoot)).length > 0;
     const sha = mainDirty
-      ? await g.stash(r.repoRoot, `rokura: merging ${r.branch} into ${target}`)
+      ? await g.stash(
+          r.repoRoot,
+          `n8n-loop: merging ${r.branch} into ${target}`,
+        )
       : null;
 
     try {
@@ -1184,11 +1187,11 @@ async function swapRepo(
 ): Promise<void> {
   const none: Report = {warnings: [], conflicts: []};
   const mainStash = (await g.changedFiles(r.repoRoot)).length
-    ? await g.stash(r.repoRoot, `rokura: swapping ${outgoing}`)
+    ? await g.stash(r.repoRoot, `n8n-loop: swapping ${outgoing}`)
     : null;
 
   const wtStash = (await g.changedFiles(r.path)).length
-    ? await g.stash(r.path, `rokura: swapping ${incoming}`)
+    ? await g.stash(r.path, `n8n-loop: swapping ${incoming}`)
     : null;
 
   try {

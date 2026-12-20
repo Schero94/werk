@@ -33,7 +33,7 @@ const services: McpService[] = [];
 after(() => Promise.all(services.map(s => s.close())));
 
 function setup(opts: {oauthBrokerUrl?: string | null} = {}) {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-clients-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-clients-'));
   const globalFile = path.join(base, 'home', 'mcp.json');
   mkdirSync(path.dirname(globalFile), {recursive: true});
   writeFileSync(
@@ -151,7 +151,7 @@ test("Google, Slack and GitHub servers don't connect before the sign-in, since G
 });
 
 test('a GitHub server with an explicit Authorization header keeps using its token instead of requiring the sign-in file', () => {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-clients-pat-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-clients-pat-'));
   const globalFile = path.join(base, 'home', 'mcp.json');
   mkdirSync(path.dirname(globalFile), {recursive: true});
   writeFileSync(

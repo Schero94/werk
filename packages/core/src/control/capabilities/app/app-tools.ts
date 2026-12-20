@@ -14,7 +14,7 @@ import {type ThreadStarterHost, threadAppTool} from './thread-tool.ts';
 import {type WorktreeHost, worktreeAppTool} from './worktree-tool.ts';
 
 /** The namespace of the tool catalog holding n8n Loop's own deferred tools. */
-const ROKURA_NAMESPACE = 'loop';
+const LOOP_NAMESPACE = 'loop';
 
 /** The domains of n8n Loop's setup a host lets the agent manage, each with what its tool needs. */
 export interface AppToolsOptions {
@@ -79,17 +79,17 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   ];
 
   const where = setupTools.length
-    ? `${setupTools.join(' and ')} (in the tool catalog's ${ROKURA_NAMESPACE} namespace)`
+    ? `${setupTools.join(' and ')} (in the tool catalog's ${LOOP_NAMESPACE} namespace)`
     : '';
 
   const worktree = opts.worktree
-    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${ROKURA_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking.`
+    ? `\n\nWhen work needs its own branch, e.g. a ticket, use a worktree by default unless the user asks for a different Git workflow or has a saved preference. Follow the user's current request first, then their saved preference: if either calls for working directly in the existing checkout, use git switch or git checkout there instead of creating a worktree. Check the checkout's status first and preserve uncommitted work; don't force a switch or discard changes. When using a worktree, move this thread with ${APP_TOOLS.worktree} (in the ${LOOP_NAMESPACE} namespace) instead of running git worktree add yourself. Name the branch from what you know about the task. The user approves the worktree move on a card, unless they chose to allow moves without asking.`
     : '';
 
   const threads = opts.threadsReportBack
-    ? `\n\nTo hand off work that would take more than a minute or so, or any change to code, start a thread for it with ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). It starts at once and its answer comes back here as a new message.`
+    ? `\n\nTo hand off work that would take more than a minute or so, or any change to code, start a thread for it with ${APP_TOOLS.thread} (in the ${LOOP_NAMESPACE} namespace). It starts at once and its answer comes back here as a new message.`
     : opts.threads
-      ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, or to message an existing thread, use ${APP_TOOLS.thread} (in the ${ROKURA_NAMESPACE} namespace). When new work needs its own branch, pass branch (and existing: true if the branch already exists) so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card (unless they chose to start threads without asking), and always approves messaging an existing thread. A message starting "[From the thread "<title>" (id <id>)]" was sent by that thread, with the user's approval, not typed by the user: do what it asks, and when it wants an answer, message that thread back by its id. When the user asks to be reminded, to come back to this later, or for something to happen here on a schedule, put it on this thread with ${APP_TOOLS.thread} action schedule (e.g. {kind:"once", inMinutes:60}); don't make a bot for it.`
+      ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, or to message an existing thread, use ${APP_TOOLS.thread} (in the ${LOOP_NAMESPACE} namespace). When new work needs its own branch, pass branch (and existing: true if the branch already exists) so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card (unless they chose to start threads without asking), and always approves messaging an existing thread. A message starting "[From the thread "<title>" (id <id>)]" was sent by that thread, with the user's approval, not typed by the user: do what it asks, and when it wants an answer, message that thread back by its id. When the user asks to be reminded, to come back to this later, or for something to happen here on a schedule, put it on this thread with ${APP_TOOLS.thread} action schedule (e.g. {kind:"once", inMinutes:60}); don't make a bot for it.`
       : '';
 
   // The renderer opens these in place (components/markdown.tsx), hidden threads included.
@@ -98,11 +98,11 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   const bots = opts.bots
-    ? `\n\nTo inspect, create, or update n8n Loop bots (including their job, schedules, and triggers), use ${APP_TOOLS.bot} (in the ${ROKURA_NAMESPACE} namespace): changes are shown to the user on a card they approve. Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or schedule for this thread's work goes on the thread${opts.threads ? ` with ${APP_TOOLS.thread}` : ''}.`
+    ? `\n\nTo inspect, create, or update n8n Loop bots (including their job, schedules, and triggers), use ${APP_TOOLS.bot} (in the ${LOOP_NAMESPACE} namespace): changes are shown to the user on a card they approve. Make a bot only when the user wants an ongoing assistant with a job of its own; a reminder or schedule for this thread's work goes on the thread${opts.threads ? ` with ${APP_TOOLS.thread}` : ''}.`
     : '';
 
   const board = opts.board
-    ? `\n\nTo send this thread (or a new worktree thread) to the workspace's board, move a board thread to another stage, or send it back with a reason, use ${APP_TOOLS.board} (in the ${ROKURA_NAMESPACE} namespace). Gated stages pause for the user's approval before advancing.`
+    ? `\n\nTo send this thread (or a new worktree thread) to the workspace's board, move a board thread to another stage, or send it back with a reason, use ${APP_TOOLS.board} (in the ${LOOP_NAMESPACE} namespace). Gated stages pause for the user's approval before advancing.`
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
@@ -134,7 +134,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   ];
 
   const namespace: ToolNamespace = {
-    name: ROKURA_NAMESPACE,
+    name: LOOP_NAMESPACE,
     summary: summaryParts.join('; '),
     tools: deferred,
   };

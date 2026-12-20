@@ -28,7 +28,7 @@ let server: CloudServer;
 let base: string;
 
 before(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'rokura-server-'));
+  dir = mkdtempSync(join(tmpdir(), 'loop-server-'));
   server = await createCloudServer(
     {
       dataDir: join(dir, 'data'),
@@ -325,7 +325,7 @@ test('serves saved previews, staged files and canvas kit over /_preview/ with co
   const html = await pageRes.text();
   assert.ok(html.includes(`${base}${kitPath}`));
   assert.ok(html.includes(`href="${cssPath}"`));
-  assert.ok(html.includes('window.__rokuraReport'));
+  assert.ok(html.includes('window.__loopReport'));
 
   const cssRes = await fetch(base + cssPath, {headers: {cookie}});
   assert.equal(cssRes.status, 200);

@@ -195,7 +195,7 @@ test('run now sends at once and finishes a one-off; it refuses while the thread 
 });
 
 test('deleting a thread deletes its schedules, and only its own', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'rokura-thread-routines-'));
+  const home = mkdtempSync(join(tmpdir(), 'loop-thread-routines-'));
   tempDirs.push(home);
   const dataDir = join(home, 'data');
   const folder = join(home, 'repo');

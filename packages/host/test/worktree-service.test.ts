@@ -28,7 +28,7 @@ const commit = (cwd: string, file: string, text: string, msg = file) => {
 
 /** A host with one project on a git checkout that tracks a bare origin. */
 async function setup() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-wts-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-wts-')));
   const origin = join(dir, 'origin.git');
   const work = join(dir, 'app');
   mkdirSync(work);

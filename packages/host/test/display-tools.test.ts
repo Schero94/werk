@@ -17,7 +17,7 @@ import {viewTools} from '../src/canvas/view-tools.ts';
 import {displayTools} from '../src/composition/tools.ts';
 
 function makeDisplay(directView: boolean) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-display-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-display-'));
 
   return displayTools({
     guide: codeGuideTools({threadDir: dir, deferred: true}),
@@ -77,7 +77,7 @@ test('bot threads keep show_view direct while deferring show_code_guide and show
 });
 
 test('show_page attaches inspector screenshots to ToolResult.images for dir previews', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-page-shot-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-page-shot-'));
   const pageDir = path.join(dir, '.n8n-loop', 'pages', 't1', 'demo');
   const fs = await import('node:fs');
   fs.mkdirSync(pageDir, {recursive: true});
@@ -126,7 +126,7 @@ test('show_page attaches inspector screenshots to ToolResult.images for dir prev
 });
 
 test('Session end-to-end routes a direct show_page call through real displayTools and writes the canvas', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-e2e-show-page-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-e2e-show-page-'));
   const threadDir = path.join(dir, 'thread');
   const sandbox = new LocalSandbox({root: dir, isolation: 'none'});
   const events: CoreEvent[] = [];

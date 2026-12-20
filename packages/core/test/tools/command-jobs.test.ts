@@ -21,7 +21,7 @@ import {jobNotes} from '../../src/intelligence/context/job-notes.ts';
 import {textStep} from '../helpers.ts';
 
 function setup() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-jobs-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-jobs-'));
   const sandbox = new LocalSandbox({root: dir, isolation: 'none'});
   const jobs = new Jobs();
   const events: CoreEventInput[] = [];

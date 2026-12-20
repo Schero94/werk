@@ -48,11 +48,11 @@ known calls return fixtures, `on*` calls store the listener and return an unsubs
 `.n8n-loop/pages/71f025d9-62b1-44c2-96cf-57bf45e8de31/structure/src/main.tsx`. For variants, give each page its own
 html with a `data-variant` attribute and list them in `build.rollupOptions.input`.
 
-Screenshots (e.g. for the landing page in `apps/web`): `landing-screens/` holds a whole-app mock with one page per
+Screenshots: `landing-screens/` holds a whole-app mock with one page per
 shot (chat, approval, settings, usage, context). Copy it into a preview's `src/`, list the pages in the config's
 `build.rollupOptions.input`, build, then from apps/desktop run
 `pnpm exec electron --no-sandbox --force-device-scale-factor=2 --user-data-dir=$TMPDIR/shoot ../../.agents/skills/preview/shoot.cjs <abs out dir> <abs png dir> chat approval settings usage context`.
-It saves 2880×1800 PNGs and prints each page's text, so you can check what rendered. Copy them to `apps/web/public/screens/`.
+It saves 2880×1800 PNGs and prints each page's text, so you can check what rendered.
 
 If `pnpm exec` fails with "create the temporary package manager install directory" (the agent's sandbox), run the
 same tools without pnpm from `apps/desktop`: `node --import tsx <script>`, `npx vite build --config …`,

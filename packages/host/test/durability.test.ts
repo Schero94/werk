@@ -17,8 +17,8 @@ import {z} from 'zod';
 
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'rokura-durable-'));
-const work = mkdtempSync(path.join(tmpdir(), 'rokura-work-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-durable-'));
+const work = mkdtempSync(path.join(tmpdir(), 'loop-work-'));
 writeFileSync(path.join(work, 'a.txt'), 'alpha\n');
 
 const env = testEnv(dir);
@@ -661,7 +661,7 @@ test('writeFileAtomicAsync and appendLinesDurableAsync serialize concurrent writ
   const {appendLinesDurableAsync, readLines, writeFileAtomicAsync} =
     await import('../src/stores/durable-file.ts');
 
-  const tmpDir = mkdtempSync(path.join(tmpdir(), 'rokura-async-durable-'));
+  const tmpDir = mkdtempSync(path.join(tmpdir(), 'loop-async-durable-'));
   const file = path.join(tmpDir, 'nested', 'doc.json');
 
   await Promise.all(

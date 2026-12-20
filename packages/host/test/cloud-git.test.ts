@@ -32,7 +32,7 @@ function box(root: string): CloudSandbox {
 
 function repo(): string {
   const root = realpathSync(
-    mkdtempSync(path.join(tmpdir(), 'rokura-cloud-git-')),
+    mkdtempSync(path.join(tmpdir(), 'loop-cloud-git-')),
   );
 
   sh(root, 'init', '-q');

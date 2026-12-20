@@ -37,7 +37,7 @@ const sh = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
 
 function repo() {
-  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'rokura-wt-')));
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'loop-wt-')));
   const root = path.join(base, 'app');
   execFileSync('git', ['init', '-q', '-b', 'main', root]);
   sh(root, 'config', 'user.email', 't@t');

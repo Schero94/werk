@@ -62,7 +62,7 @@ function classifier(
 async function fresh(
   opts: {classify?: ClassifyFn; savesFreely?: boolean; now?: () => number} = {},
 ) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-learning-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-learning-'));
   const memory = new JsonMemoryStore(testEnv(dir));
   const watch = await MemoryWatch.open({
     dataDir: dir,
@@ -213,7 +213,7 @@ test('code an entry names is found by how it is written, and looked up in the pr
     {symbols: [], paths: []},
   );
 
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-gone-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-gone-'));
   mkdirSync(path.join(dir, 'src'));
   writeFileSync(
     path.join(dir, 'src', 'memory.ts'),
@@ -500,7 +500,7 @@ const entry = (id: string, scope: MemoryScope, text: string): MemoryEntry => ({
 });
 
 test('memory an earlier data folder left behind is taken in once, following a renamed repository', async () => {
-  const legacyDir = mkdtempSync(path.join(tmpdir(), 'rokura-legacy-'));
+  const legacyDir = mkdtempSync(path.join(tmpdir(), 'loop-legacy-'));
   const oldRepo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/old'};
   mkdirSync(path.join(legacyDir, 'memory'));
   writeFileSync(

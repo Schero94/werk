@@ -65,7 +65,7 @@ function setup(modelInputs: ModelInputs, turns = 1) {
   const session = new Session({
     model,
     sandbox: new LocalSandbox({
-      root: mkdtempSync(path.join(tmpdir(), 'rokura-test-')),
+      root: mkdtempSync(path.join(tmpdir(), 'loop-test-')),
       isolation: 'none',
     }),
     readAttachment: async id => {
@@ -243,6 +243,7 @@ test('a model prefix survives spilling a large result alongside an image', async
       }),
     }),
   );
+
   const {session, toolOutput} = toolImageSession(
     {image: true, pdf: false},
     largeSnap,
@@ -282,7 +283,7 @@ test('a session without a reader refuses attachments', async () => {
   const session = new Session({
     model,
     sandbox: new LocalSandbox({
-      root: mkdtempSync(path.join(tmpdir(), 'rokura-test-')),
+      root: mkdtempSync(path.join(tmpdir(), 'loop-test-')),
       isolation: 'none',
     }),
     onEvent: () => {},

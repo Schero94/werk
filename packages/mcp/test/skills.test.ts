@@ -44,7 +44,7 @@ function setupService(servers: Record<string, object>): {
   projectDir: string;
   homeDir: string;
 } {
-  const base = mkdtempSync(path.join(tmpdir(), 'rokura-mcp-skills-'));
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-skills-'));
   dirs.push(base);
   const projectDir = path.join(base, 'project');
   const homeDir = path.join(base, 'home');

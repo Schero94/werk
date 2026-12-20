@@ -21,7 +21,7 @@ import {testEnv} from './host-env.ts';
 
 /** A checkout of `remote` in a fresh folder. */
 function clone(remote: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-clone-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-clone-')));
   execFileSync('git', ['init', '-q'], {cwd: dir});
   execFileSync('git', ['remote', 'add', 'origin', remote], {cwd: dir});
 
@@ -30,7 +30,7 @@ function clone(remote: string): string {
 
 /** A host on its own data folder (so its own host id) whose workspace is the shared account records. */
 async function computer(rows: MemoryBackend): Promise<Host> {
-  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'rokura-host-')));
+  const dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-host-')));
   mkdirSync(dataDir, {recursive: true});
 
   return createHost({
@@ -120,7 +120,7 @@ test('only the host that owns a thread writes its conversation', async () => {
     sources: [
       {
         kind: 'folder',
-        path: realpathSync(mkdtempSync(join(tmpdir(), 'rokura-notes-'))),
+        path: realpathSync(mkdtempSync(join(tmpdir(), 'loop-notes-'))),
       },
     ],
   });

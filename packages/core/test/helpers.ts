@@ -74,7 +74,7 @@ export function thinkingStep(
 }
 
 export function tempSandbox() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-test-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-test-'));
 
   return {dir, sandbox: new LocalSandbox({root: dir, isolation: 'none'})};
 }
