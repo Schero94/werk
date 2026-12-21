@@ -225,9 +225,13 @@ import type {
   VoicePendingApproval,
 } from '@/features/voice/voice-types';
 import {newGroupThread} from '@/features/workspace-groups/new-thread';
+import {SHOW_PROJECT_PRS} from '@/features/workspace-groups/project-prs';
 import {
+  restoreGroupPage,
   selectedGroup,
   useGroupNavigation,
+  useGroupPage,
+  useWorkspaceGroup,
 } from '@/features/workspace-groups/state';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
@@ -486,13 +490,9 @@ export function App() {
   );
 
   // The editor-style panel on the page's right: the project's files, agent sessions, source control, checks and ports.
-  const [panelOpen, setPanelOpen] = useStoredState(
-    'rokura.panel',
-    false,
-    isBoolean,
-  );
+  const threadVisibility = useStoredState('rokura.panel', false, isBoolean);
 
-  const [panelTab, setPanelTab] = useStoredState<PanelTab>(
+  const threadSelection = useStoredState<PanelTab>(
     'rokura.panel.tab',
     'changes',
     (v): v is PanelTab =>
@@ -539,21 +539,23 @@ export function App() {
 
   // Code review lists its files in the right panel, so opening it opens the panel on them. Leaving it puts the panel
   // back the way the user had it.
+  const [threadPanelOpen, setThreadPanelOpen] = threadVisibility;
+  const [threadPanelTab, setThreadPanelTab] = threadSelection;
   const panelBeforeReview = useRef<{open: boolean; tab: PanelTab} | null>(null);
 
   const showPanelForReview = () => {
-    panelBeforeReview.current ??= {open: panelOpen, tab: panelTab};
-    setPanelOpen(true);
-    setPanelTab('changes');
+    panelBeforeReview.current ??= {open: threadPanelOpen, tab: threadPanelTab};
+    setThreadPanelOpen(true);
+    setThreadPanelTab('changes');
   };
 
   useEffect(() => {
     const before = panelBeforeReview.current;
     if (showChanges || !before) return;
     panelBeforeReview.current = null;
-    setPanelOpen(before.open);
-    setPanelTab(before.tab);
-  }, [showChanges, setPanelOpen, setPanelTab]);
+    setThreadPanelOpen(before.open);
+    setThreadPanelTab(before.tab);
+  }, [showChanges, setThreadPanelOpen, setThreadPanelTab]);
 
   const [savedChangesScope, setSavedChangesScope] =
     useStoredState<ChangesScopeMode>(
@@ -822,6 +824,30 @@ export function App() {
   const projectId = session?.projectId ?? null;
   useGroupNavigation(workspace);
   const currentProject = workspace?.projects.find(p => p.id === projectId);
+  const groupPage = useGroupPage(currentProject?.id);
+  const overviewGroup = useWorkspaceGroup(
+    groupPage ? currentProject : undefined,
+  );
+
+  const details =
+    workspace?.overview && !session?.threadId && !groupPage?.create
+      ? groupPage
+      : null;
+
+  // Project details have their own panel so visiting them never changes the thread's saved tab or visibility.
+  const detailsVisibility = useState(true);
+  const detailsSelection = useState<PanelTab>('pulls');
+  const [panelOpen, setPanelOpen] = details
+    ? detailsVisibility
+    : threadVisibility;
+
+  const [panelTab, setPanelTab] = details ? detailsSelection : threadSelection;
+
+  useEffect(() => {
+    if (!details) return;
+    setPanelTab('pulls');
+    setPanelOpen(true);
+  }, [details, setPanelTab, setPanelOpen]);
 
   // The skills the open thread's agent sees: in a worktree, the project's skills folders are the worktree's copies.
   const {view: skillsView} = useSkills(
@@ -971,6 +997,7 @@ export function App() {
     scheduleThread !== undefined,
     issueThread !== null,
     modUi.snapshot.panels,
+    Boolean(currentProject),
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -1222,6 +1249,20 @@ export function App() {
 
   const showingThreadArea =
     Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
+
+  useEffect(() => {
+    if (!details && !showingThreadArea) return;
+
+    const showPulls = () => {
+      setPanelTab('pulls');
+      if (isMobile) setMobileToolsOpen(true);
+      else setPanelOpen(true);
+    };
+
+    window.addEventListener(SHOW_PROJECT_PRS, showPulls);
+
+    return () => window.removeEventListener(SHOW_PROJECT_PRS, showPulls);
+  }, [details, showingThreadArea, isMobile, setPanelTab, setPanelOpen]);
 
   // Returning to the conversation from an artefact tab or thread page (by clicking Chat, closing the tab, or a
   // keyboard shortcut like Ctrl+Tab, Cmd+Shift+[/], Ctrl+`, Escape, Cmd+W) puts the keyboard in the prompt box ready
@@ -1589,6 +1630,7 @@ export function App() {
         workspace?.overview && !session?.threadId
           ? (workspace.activeProjectId ?? null)
           : null,
+      groupId: overviewOpen && groupPage ? overviewGroup.id : null,
       board:
         boardOn && workspace?.board && !session?.threadId
           ? (workspace.activeProjectId ?? null)
@@ -1612,7 +1654,13 @@ export function App() {
       return (
         (isHubPage(l) ||
           (l.overview
-            ? (workspace?.projects.some(p => p.id === l.overview) ?? false)
+            ? (workspace?.projects.some(
+                p =>
+                  p.id === l.overview &&
+                  (!l.groupId ||
+                    l.groupId === 'default' ||
+                    p.groups?.some(g => g.id === l.groupId)),
+              ) ?? false)
             : l.board
               ? boardOn &&
                 (workspace?.projects.some(p => p.id === l.board) ?? false)
@@ -1629,6 +1677,7 @@ export function App() {
       );
     },
     (l: NavLocation) => {
+      if (l.overview && !isHubPage(l)) restoreGroupPage(l.overview, l.groupId);
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
       setMemoryView(l.memoryView as MemoryView);
@@ -2013,6 +2062,7 @@ export function App() {
   );
 
   const {panelContents, rightPanelHeader, rightPanelTabs} = useRightPanel({
+    workspace,
     explorerKey,
     isMobile,
     mobileToolsOpen,
@@ -2276,7 +2326,10 @@ export function App() {
       : undefined;
 
   // A bot's conversation is a chat, not a project: no file tree of its hidden folder, no changes, no panel to open.
-  const panelAllowed = showingThreadArea && !openBotOf;
+  const panelAllowed =
+    (showingThreadArea || (mainKind === 'overview' && Boolean(details))) &&
+    !openBotOf;
+
   // Its panel lists the requests it handed other bots instead.
   const requestsAllowed = showingThreadArea && Boolean(openBotOf);
   const botRequests = openBotOf
