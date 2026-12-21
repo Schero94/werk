@@ -15,3 +15,7 @@ The best way to contribute right now is by [opening an issue](https://github.com
 - **Model or provider issues:** Mention which provider and model you were using when you hit the problem.
 
 Before opening a new issue, do a quick search in [open issues](https://github.com/n8n-io/werk/issues) and add a comment or thumbs-up if someone already reported it.
+
+## Security vulnerabilities
+
+Please do not open public issues for security vulnerabilities. Follow the private reporting instructions in [SECURITY.md](SECURITY.md).

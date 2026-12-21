@@ -20,6 +20,11 @@ on:
         type: string
         required: false
         default: patch
+      prerelease:
+        description: Publish as a GitHub pre-release (does not trigger auto-updates)
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -32,6 +37,9 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       previous_version: ${{ steps.version.outputs.previous_version }}
       version: ${{ steps.version.outputs.version }}
@@ -52,6 +60,10 @@ jobs:
             echo "::error::main has changed. Dispatch a new release from main."
             exit 1
           fi
+      - name: Require green CI on the commit being released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-ci-gate.mjs
       - name: Check configuration for all selected targets
         env:
           TARGET: ${{ inputs.target || 'all' }}
@@ -179,10 +191,15 @@ jobs:
       - name: Publish both desktop builds and the CLI together
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ inputs.prerelease }}
           GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
           cp "n8n-Werk-$VERSION-linux-x86_64.AppImage" n8n-Werk-linux-x86_64.AppImage
-          gh release create "v$VERSION" --repo n8n-io/werk-releases --latest \
+          release_flag="--latest"
+          if [[ "$PRERELEASE" == "true" ]]; then
+            release_flag="--prerelease"
+          fi
+          gh release create "v$VERSION" --repo n8n-io/werk-releases "$release_flag" \
             --title "n8n Werk $VERSION" --notes-file notes.md \
             "n8n-Werk-$VERSION-mac.dmg" n8n-Werk-mac.dmg Loop-mac.dmg "n8n-Werk-$VERSION-mac.zip" \
             "n8n-Werk-$VERSION-mac.zip.blockmap" latest-mac.yml "werk-cli-$VERSION.tgz" "loop-cli-$VERSION.tgz" \
