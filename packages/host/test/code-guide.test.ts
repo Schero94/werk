@@ -8,8 +8,8 @@ import {
   CodeGuideInput,
   MAX_GUIDE_FILE_BYTES,
   SHOW_CODE_GUIDE,
-} from '@n8n-loop/protocol/host-api/code-guide';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol/host-api/code-guide';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
 import {codeGuideTools, readCodeGuide} from '../src/canvas/code-guide.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
@@ -32,7 +32,7 @@ const input = {
 };
 
 async function setup(t: TestContext) {
-  const base = await mkdtemp(join(tmpdir(), 'rokura-guide-'));
+  const base = await mkdtemp(join(tmpdir(), 'loop-guide-'));
   t.after(() => rm(base, {recursive: true, force: true}));
   const root = join(base, 'project');
   const threadDir = join(base, 'thread');

@@ -1,7 +1,7 @@
 import type {
   LinearIssue,
   WorkspaceGroup,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {Box, Check, Link2, Search, X} from 'lucide-react';
 import {useState, type ReactNode} from 'react';
 

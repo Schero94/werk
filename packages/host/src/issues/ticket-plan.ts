@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import type {
   LinearIssue,
   ProjectTicket,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {asRecord, asString} from '../mcp-results';
 import {parseIssueRef} from './issue-link';

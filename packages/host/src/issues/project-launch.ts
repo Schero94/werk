@@ -3,7 +3,7 @@ import {isDeepStrictEqual} from 'node:util';
 import type {
   ProjectBrief,
   ProjectLaunchResult,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

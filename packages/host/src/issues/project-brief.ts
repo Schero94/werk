@@ -1,5 +1,5 @@
-import {fail, ok, toolFromDef, type ToolProvider} from '@n8n-loop/core';
-import type {ProjectBrief} from '@n8n-loop/protocol/host-api/types';
+import {fail, ok, toolFromDef, type ToolProvider} from '@n8n-werk/core';
+import type {ProjectBrief} from '@n8n-werk/protocol/host-api/types';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';

@@ -1,10 +1,10 @@
-import type {MemoryLearned, RecalledEntry} from '@n8n-loop/protocol';
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+import type {MemoryLearned, RecalledEntry} from '@n8n-werk/protocol';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 import type {
   ModelPricing,
   ThreadTopic,
-} from '@n8n-loop/protocol/host-api/types';
-import {SHOW_VIEW} from '@n8n-loop/protocol/host-api/view-tool';
+} from '@n8n-werk/protocol/host-api/types';
+import {SHOW_VIEW} from '@n8n-werk/protocol/host-api/view-tool';
 import {
   ArrowDownIcon,
   BotIcon,
@@ -664,6 +664,20 @@ export function TranscriptView({
   );
 
   const [shownFor, setShownFor] = useState(threadId);
+  const loadingKey =
+    loading && segments.length === 0 ? (threadId ?? '__loading__') : null;
+
+  const [shownLoadingKey, setShownLoadingKey] = useState<string | null>(null);
+  const showLoading = loadingKey !== null && shownLoadingKey === loadingKey;
+
+  // Delay the "Loading thread…" spinner slightly so fast opens (<150ms) never flash an empty loading state.
+  useEffect(() => {
+    if (loadingKey === null) return;
+
+    const timer = setTimeout(() => setShownLoadingKey(loadingKey), 150);
+
+    return () => clearTimeout(timer);
+  }, [loadingKey]);
 
   // Another thread starts from its latest few turns (or its saved place), set before rendering so the old count is never drawn for it.
   if (shownFor !== threadId) {
@@ -1018,8 +1032,46 @@ export function TranscriptView({
     liveAnchor.current = firstVisibleTurn(end.current, scroller);
   }, [follow]);
 
+  // Track the last scroll-triggered load so a failed fetch (neither segments nor omittedFinishedTurns changed)
+  // stops auto-retrying and falls back to the manual "Load earlier messages" button.
+  const autoLoadAttempt = useRef<{
+    threadId: string | null;
+    omitted: number;
+    segCount: number;
+    sawLoading: boolean;
+    failed: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const attempt = autoLoadAttempt.current;
+    if (!attempt) return;
+
+    if (
+      attempt.threadId !== threadId ||
+      attempt.omitted !== omittedFinishedTurns ||
+      attempt.segCount !== segments.length
+    ) {
+      autoLoadAttempt.current = null;
+
+      return;
+    }
+
+    if (loadingEarlierEvents) {
+      attempt.sawLoading = true;
+    } else if (attempt.sawLoading && hasEarlierEvents) {
+      attempt.failed = true;
+    }
+  }, [
+    threadId,
+    loadingEarlierEvents,
+    omittedFinishedTurns,
+    segments.length,
+    hasEarlierEvents,
+  ]);
+
   const handleLoadEarlier = useCallback(() => {
     if (!onLoadEarlierEvents || loadingEarlierEvents) return;
+    autoLoadAttempt.current = null;
     captureAnchor();
     const scroller = follow.scroller();
     prepending.current = {
@@ -1176,17 +1228,76 @@ export function TranscriptView({
 
   useEffect(() => {
     const el = top.current;
-    if (!el || hidden === 0) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting) return;
-      captureAnchor();
-      startTransition(() => setShown(n => n + TURNS_SHOWN));
-    });
+    const canAutoLoadEarlier =
+      hidden === 0 &&
+      hasEarlierEvents &&
+      Boolean(onLoadEarlierEvents) &&
+      !loadingEarlierEvents;
+
+    if (!el || (hidden === 0 && !canAutoLoadEarlier)) return;
+
+    const scroller = follow.scroller();
+    const root =
+      scroller && scroller !== document.scrollingElement ? scroller : null;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        if (scroller && scroller.clientHeight === 0) return;
+
+        if (hidden > 0) {
+          captureAnchor();
+          startTransition(() => setShown(n => n + TURNS_SHOWN));
+
+          return;
+        }
+
+        // Wait until the reader scrolls up so short tails don't eagerly fetch older pages on open.
+        if (follow.following()) return;
+
+        const attempt = autoLoadAttempt.current;
+
+        if (
+          attempt?.failed &&
+          attempt.threadId === threadId &&
+          attempt.omitted === omittedFinishedTurns &&
+          attempt.segCount === segments.length
+        ) {
+          return;
+        }
+
+        handleLoadEarlier();
+
+        autoLoadAttempt.current = {
+          threadId,
+          omitted: omittedFinishedTurns,
+          segCount: segments.length,
+          sawLoading: false,
+          failed: false,
+        };
+      },
+      {
+        root,
+        rootMargin: '240px 0px 0px 0px',
+      },
+    );
 
     observer.observe(el);
 
     return () => observer.disconnect();
-  }, [hidden, captureAnchor]);
+  }, [
+    hidden,
+    hasEarlierEvents,
+    onLoadEarlierEvents,
+    loadingEarlierEvents,
+    away,
+    follow,
+    threadId,
+    omittedFinishedTurns,
+    segments.length,
+    captureAnchor,
+    handleLoadEarlier,
+  ]);
 
   const outerPeers = useContext(BotPeersContext);
   const peers = bot?.peers ?? outerPeers;
@@ -1264,7 +1375,10 @@ export function TranscriptView({
                                             <div ref={top} className="h-px" />
                                           ) : hasEarlierEvents &&
                                             onLoadEarlierEvents ? (
-                                            <div className="flex justify-center py-2">
+                                            <div
+                                              ref={top}
+                                              className="flex justify-center py-2"
+                                            >
                                               <button
                                                 type="button"
                                                 disabled={loadingEarlierEvents}
@@ -1282,12 +1396,13 @@ export function TranscriptView({
                                           ) : (
                                             header
                                           )}
-                                          {loading && segments.length === 0 && (
-                                            <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
-                                              <SpinnerIcon size={14} />
-                                              Loading thread…
-                                            </output>
-                                          )}
+                                          {showLoading &&
+                                            segments.length === 0 && (
+                                              <output className="flex items-center justify-center gap-2 py-4 type-small text-muted-ink">
+                                                <SpinnerIcon size={14} />
+                                                Loading thread…
+                                              </output>
+                                            )}
                                           {segments
                                             .slice(hidden)
                                             .map((seg, i, visible) => {
@@ -2959,8 +3074,8 @@ function ResumeNotice({resumed}: {resumed: boolean}) {
       action={onResume && {label: 'Continue', onClick: onResume}}
     >
       {resumed
-        ? 'n8n Loop closed mid-turn. The agent continued from the last finished step.'
-        : `n8n Loop closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
+        ? 'n8n Werk closed mid-turn. The agent continued from the last finished step.'
+        : `n8n Werk closed mid-turn. Work up to the last finished step is saved${onResume ? ', and Continue picks up from there.' : '.'}`}
     </TranscriptNotice>
   );
 }

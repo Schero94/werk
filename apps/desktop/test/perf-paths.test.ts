@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {SessionInfo} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {SessionInfo} from '@n8n-werk/protocol/host-api/types';
 
 import {SessionCache} from '../src/renderer/src/app/session-cache.ts';
 import {shareStructure} from '../src/renderer/src/app/share-structure.ts';
@@ -300,7 +300,7 @@ test('switching between a long streamed reply and a short thread keeps both tran
 test('streaming evicts older transcripts while keeping the current thread available', () => {
   const events = turn('first', ['one']);
   const snapshot = reduce(emptyTranscript, {type: 'load', events});
-  const tools = Array.from({length: 12_000}, (_, i) =>
+  const tools = Array.from({length: 36_000}, (_, i) =>
     ev({type: 'tool.started', callId: `call-${i}`, tool: 'read_file'}),
   );
 

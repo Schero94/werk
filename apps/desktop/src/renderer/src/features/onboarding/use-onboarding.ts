@@ -1,9 +1,9 @@
-import type {McpCatalogEntry} from '@n8n-loop/protocol';
-import type {ImportScan} from '@n8n-loop/protocol/host-api/imports';
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {McpCatalogEntry} from '@n8n-werk/protocol';
+import type {ImportScan} from '@n8n-werk/protocol/host-api/imports';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 
-import {useMcpCatalog} from '@/features/mcp/use-mcp-catalog';
+import {useMcpCatalogWithStatus} from '@/features/mcp/use-mcp-catalog';
 import {useMcpView} from '@/features/mcp/use-mcp-view';
 import {host, local} from '@/lib/host';
 import {telemetry} from '@/lib/telemetry';
@@ -36,6 +36,7 @@ export function useOnboarding({
 
   /** What other coding agents here have to bring over; looked up at once, so it's known by the time a model is set. */
   const [scan, setScan] = useState<ImportScan | null>(null);
+  const [scanLoaded, setScanLoaded] = useState(() => !local());
   const [current, setCurrent] = useState<StepId>(initialStep);
 
   const [mode, setMode] = useState<ColorMode>(getColorMode);
@@ -43,13 +44,17 @@ export function useOnboarding({
     useState<ThemePreference>(getThemePreference);
 
   const mcp = useMcpView();
-  const mcpCatalog = useMcpCatalog({});
+  const {catalog: mcpCatalog, loaded: mcpCatalogLoaded} =
+    useMcpCatalogWithStatus({});
+
   const mcpEntries = useMemo(
     () => mcpCatalog?.entries ?? [],
     [mcpCatalog?.entries],
   );
 
   const mountedRef = useRef(true);
+  const startedTrackedRef = useRef(false);
+  const lastViewedStepRef = useRef<StepId | null>(null);
   const completedTrackedRef = useRef(false);
 
   useEffect(() => {
@@ -72,14 +77,19 @@ export function useOnboarding({
 
   // Look up the local import scan on mount.
   useEffect(() => {
+    const api = local();
+    if (!api) return;
     let active = true;
 
-    void local()
-      ?.scanImports()
+    void api
+      .scanImports()
       .then(result => {
         if (active) setScan(result);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setScanLoaded(true);
+      });
 
     return () => {
       active = false;
@@ -112,51 +122,124 @@ export function useOnboarding({
 
   const stepIndex = steps.indexOf(current);
 
+  const readyForStart = scanLoaded && mcpCatalogLoaded;
+
+  const trackStarted = useCallback(() => {
+    if (startedTrackedRef.current) return;
+    startedTrackedRef.current = true;
+    telemetry.track('onboarding_started', {
+      initial_step: initialStep,
+      step_count: steps.length,
+    });
+  }, [initialStep, steps.length]);
+
+  const trackCurrentStepViewed = useCallback(() => {
+    if (lastViewedStepRef.current === current) return;
+    lastViewedStepRef.current = current;
+    telemetry.track('onboarding_step_viewed', {
+      step: current,
+      step_index: stepIndex,
+    });
+  }, [current, stepIndex]);
+
+  useEffect(() => {
+    if (!readyForStart) return;
+    trackStarted();
+  }, [readyForStart, trackStarted]);
+
+  useEffect(() => {
+    if (!startedTrackedRef.current || completedTrackedRef.current) return;
+    trackCurrentStepViewed();
+  }, [readyForStart, trackCurrentStepViewed]);
+
   /**
    * Opens the Personal workspace (making it when missing) and hands over to Home. A remote host has no folder of its own
    * for one (its projects are git repositories), so there Home starts with no project.
    */
   const finish = useCallback(
-    async (importedFrom?: string) => {
+    async (importedFrom?: string, options?: {skipped?: boolean}) => {
       if (!completedTrackedRef.current) {
+        trackStarted();
+        trackCurrentStepViewed();
         completedTrackedRef.current = true;
-        telemetry.track('onboarding_completed', {
-          imported_from: importedFrom || 'none',
-          providers_configured_count: settings.credentials.length,
-          mcp_servers_count: mcp.view?.servers.length ?? 0,
-        });
+
+        if (options?.skipped) {
+          telemetry.track('onboarding_skipped', {
+            at_step: current,
+            step_index: stepIndex,
+            providers_configured_count: settings.credentials.length,
+            mcp_servers_count: mcp.view?.servers.length ?? 0,
+          });
+        } else {
+          telemetry.track('onboarding_completed', {
+            imported_from: importedFrom || 'none',
+            providers_configured_count: settings.credentials.length,
+            mcp_servers_count: mcp.view?.servers.length ?? 0,
+          });
+        }
       }
 
       if (local()) await host.createPersonalProject();
       if (mountedRef.current) onDone();
     },
-    [onDone, settings.credentials.length, mcp.view?.servers.length],
+    [
+      trackStarted,
+      trackCurrentStepViewed,
+      current,
+      stepIndex,
+      onDone,
+      settings.credentials.length,
+      mcp.view?.servers.length,
+    ],
   );
 
   const skip = useCallback(async () => {
     mc.abandon();
     await run(() =>
-      finish().catch(() => {
+      finish(undefined, {skipped: true}).catch(() => {
         if (mountedRef.current) onDone();
       }),
     );
   }, [mc, run, finish, onDone]);
 
   const advanceFrom = useCallback(
-    async (from: StepId, importedFrom?: string) => {
-      telemetry.track('onboarding_step_completed', {step: from});
+    async (
+      from: StepId,
+      importedFrom?: string,
+      options?: {skipped?: boolean; provider?: string; authMode?: string},
+    ) => {
+      trackStarted();
+      trackCurrentStepViewed();
+      telemetry.track('onboarding_step_completed', {
+        step: from,
+        ...(options?.skipped ? {skipped: true} : {}),
+        ...(options?.provider ? {provider: options.provider} : {}),
+        ...(options?.authMode ? {auth_mode: options.authMode} : {}),
+      });
+
       const next = nextStep(steps, from);
       if (next) setCurrent(next);
       else await finish(importedFrom);
     },
-    [steps, finish],
+    [trackStarted, trackCurrentStepViewed, steps, finish],
   );
 
   const connect = useCallback(async () => {
     const outcome = await mc.connect();
     if (!mountedRef.current) return;
-    if (outcome === 'pick-model') setCurrent('model');
-    else if (outcome === 'done') await run(() => advanceFrom('connect'));
+    const stepMeta = {provider: mc.provider, authMode: mc.effectiveAuthMode};
+
+    if (outcome === 'pick-model') {
+      telemetry.track('onboarding_step_completed', {
+        step: 'connect',
+        provider: stepMeta.provider,
+        auth_mode: stepMeta.authMode,
+      });
+
+      setCurrent('model');
+    } else if (outcome === 'done') {
+      await run(() => advanceFrom('connect', undefined, stepMeta));
+    }
   }, [mc, run, advanceFrom]);
 
   const chooseModel = useCallback(async () => {

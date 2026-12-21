@@ -632,7 +632,7 @@ async function gradeCase2(
 
 export async function setupCase2(): Promise<EvalCaseSetup> {
   const workspaceDir = await mkdtemp(
-    path.join(os.tmpdir(), 'rokura-eval-case2-'),
+    path.join(os.tmpdir(), 'loop-eval-case2-'),
   );
 
   const files = buildRepoFiles();

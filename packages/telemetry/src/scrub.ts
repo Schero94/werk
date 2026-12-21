@@ -66,10 +66,14 @@ const HOME_PATH_PATTERNS: Array<[RegExp, string]> = [
 ];
 
 const PII_PATTERNS: Array<[RegExp, string]> = [
-  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<email>'],
+  [/\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '<email>'],
 ];
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
+  [
+    /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:[ \t]*\r?\n(?:[A-Za-z0-9+/=]{16,}|(?:Proc-Type|DEK-Info):[^\r\n]*)[ \t]*)+)?/g,
+    '<redacted>',
+  ],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, 'Bearer <redacted>'],
   [/\bsk-ant-[A-Za-z0-9_-]{12,}/g, '<redacted>'],
   [/\bsk-[A-Za-z0-9_-]{16,}/g, '<redacted>'],
@@ -78,6 +82,17 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/\bgithub_pat_[A-Za-z0-9_]{16,}/g, '<redacted>'],
   [/\bxox[baprs]-[A-Za-z0-9-]{12,}/g, '<redacted>'],
   [/\bAIza[0-9A-Za-z_-]{20,}/g, '<redacted>'],
+  [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, '<redacted>'],
+  [/\b[rs]k_(?:live|test)_[A-Za-z0-9]{20,}/g, '<redacted>'],
+  [/\beyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}/g, '<redacted>'],
+  [
+    /(?<![A-Za-z0-9])([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/:@]*:[^\s/@]{3,}@/gi,
+    '$1<redacted>@',
+  ],
+  [
+    /(?<![A-Za-z0-9])((?:[A-Za-z0-9]{1,32}[_-]){0,4}[A-Za-z0-9]{0,32}(?:(?:api|access|auth|client|refresh|session|secret|private|signing)[_-]?key|secret|token|password|passwd|passphrase)\b["']?[ \t]*[:=][ \t]*)(?:(")[^"\r\n]{12,}"|(')[^'\r\n]{12,}'|[^\s"',}]{12,})/gi,
+    '$1$2$3<redacted>$2$3',
+  ],
 ];
 
 export function scrubString(value: string): string {

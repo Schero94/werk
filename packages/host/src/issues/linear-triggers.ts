@@ -1,4 +1,4 @@
-import type {BranchPr} from '@n8n-loop/protocol/host-api/types';
+import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {ThreadMeta} from '../stores/workspace/types';

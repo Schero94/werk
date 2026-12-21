@@ -1,14 +1,15 @@
 import {existsSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {hostId} from '@n8n-loop/host/desktop';
+import {hostId} from '@n8n-werk/host/desktop';
 import {
   createTelemetryClient,
+  isTelemetryDisabledByEnv,
   NoopTelemetryAdapter,
   resolveNodeTelemetryConfig,
   type TelemetryClient,
-} from '@n8n-loop/telemetry';
-import {createPostHogNodeAdapter} from '@n8n-loop/telemetry/posthog-node';
+} from '@n8n-werk/telemetry';
+import {createPostHogNodeAdapter} from '@n8n-werk/telemetry/posthog-node';
 import {app} from 'electron';
 
 declare const __RELEASE_BUILD__: boolean | undefined;
@@ -42,6 +43,8 @@ function isLocallyOptedOut(userDataDir: string): boolean {
 
   return false;
 }
+
+export {isTelemetryDisabledByEnv};
 
 /**
  * Initializes the desktop main-process telemetry client once.
@@ -119,7 +122,7 @@ export function setMainTelemetryEnabled(next: boolean): void {
     const marker = join(userDataDir, 'telemetry-disabled');
 
     if (next) {
-      rmSync(marker, {force: true});
+      if (!isTelemetryDisabledByEnv()) rmSync(marker, {force: true});
     } else {
       writeFileSync(marker, '1\n', 'utf8');
     }

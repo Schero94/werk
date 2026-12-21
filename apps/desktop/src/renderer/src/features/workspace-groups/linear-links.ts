@@ -1,4 +1,4 @@
-import type {GroupLinearIssues} from '@n8n-loop/protocol/host-api/types';
+import type {GroupLinearIssues} from '@n8n-werk/protocol/host-api/types';
 
 /** The ID Linear now gives a stored direct link: a ticket moved to another team stays linked under its old ID. */
 export function currentIssueId(

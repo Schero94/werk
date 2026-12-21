@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 
-import type {ProjectTicket} from '@n8n-loop/protocol/host-api/types';
+import type {ProjectTicket} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context';
 import {projectLauncher} from '../src/issues/project-launch';

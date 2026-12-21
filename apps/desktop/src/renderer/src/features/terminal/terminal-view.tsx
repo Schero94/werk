@@ -1,5 +1,5 @@
-import {HOST_TERMINAL_PREFIX} from '@n8n-loop/protocol/host-api/capabilities';
-import type {TerminalSnapshot} from '@n8n-loop/protocol/host-api/types';
+import {HOST_TERMINAL_PREFIX} from '@n8n-werk/protocol/host-api/capabilities';
+import type {TerminalSnapshot} from '@n8n-werk/protocol/host-api/types';
 import {FitAddon} from '@xterm/addon-fit';
 import {SearchAddon} from '@xterm/addon-search';
 import {Unicode11Addon} from '@xterm/addon-unicode11';
@@ -17,7 +17,7 @@ import {
 
 import {useArtifacts} from '@/features/artifacts/context';
 import {subscribeAccessibility} from '@/lib/accessibility';
-import {host as rokura, terminals} from '@/lib/host';
+import {host, terminals} from '@/lib/host';
 import {
   getTerminalSettings,
   subscribeTerminalSettings,
@@ -39,8 +39,8 @@ import {terminalOptions} from './xterm-style';
 
 function isMacPlatform(): boolean {
   return (
-    rokura.platform === 'darwin' ||
-    (rokura.platform === 'web' &&
+    host.platform === 'darwin' ||
+    (host.platform === 'web' &&
       /Mac|iPhone|iPad|iPod/i.test(navigator.platform))
   );
 }

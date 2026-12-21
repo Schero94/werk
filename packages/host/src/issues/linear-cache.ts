@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-import type {ProjectLinearView} from '@n8n-loop/protocol/host-api/types';
+import type {ProjectLinearView} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {

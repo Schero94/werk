@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {priceCall} from '@n8n-loop/core';
-import type {UsageRecord} from '@n8n-loop/protocol';
+import {priceCall} from '@n8n-werk/core';
+import type {UsageRecord} from '@n8n-werk/protocol';
 
 import {botOwner} from '../src/composition/usage.ts';
 import {
@@ -14,7 +14,7 @@ import {
   UsageLedger,
 } from '../src/usage-ledger.ts';
 
-const dataDir = () => mkdtempSync(path.join(tmpdir(), 'rokura-ledger-'));
+const dataDir = () => mkdtempSync(path.join(tmpdir(), 'loop-ledger-'));
 const at = new Date(2026, 10, 21, 10).getTime();
 
 const call = (more: Partial<UsageRecord> = {}): UsageRecord => {

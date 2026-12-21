@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {appTools} from '@n8n-loop/core';
-import {AppProposal} from '@n8n-loop/protocol';
+import {appTools} from '@n8n-werk/core';
+import {AppProposal} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../src/app-context';
 import {threadWorktreeHost} from '../src/worktrees/thread-move';
@@ -39,7 +39,7 @@ function fixture() {
 
   const tool = (auto = false) =>
     appTools({worktree: host, autoApprove: {worktree: () => auto}})
-      .deferred![0]!.tools.loop_worktree!;
+      .deferred![0]!.tools.werk_worktree!;
 
   return {project, thread, writes, host, tool};
 }
@@ -50,7 +50,7 @@ const move = {
   worktree: 'feat/api',
 } as const;
 
-test('loop_worktree lists memberships and moves only the approved tree, without switching this thread', async () => {
+test('werk_worktree lists memberships and moves only the approved tree, without switching this thread', async () => {
   const {host, writes, tool} = fixture();
   const shown = await host.show();
   assert.match(shown, /Search .*current.* in Launch/);

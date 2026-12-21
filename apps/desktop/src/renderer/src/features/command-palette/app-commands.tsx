@@ -3,16 +3,17 @@ import type {
   ModPanelContribution,
   ModRailContribution,
   ModRenderContext,
-} from '@n8n-loop/protocol/host-api/mods';
+} from '@n8n-werk/protocol/host-api/mods';
 import type {
   AppSettings,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   BotIcon,
   BrainIcon,
+  BugIcon,
   CpuIcon,
   FileDiffIcon,
   FileInputIcon,
@@ -20,6 +21,7 @@ import {
   FolderIcon,
   GitBranchPlusIcon,
   LifeBuoyIcon,
+  LightbulbIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
   MicIcon,
@@ -156,6 +158,10 @@ export interface AppCommandsInput {
   setSubagentModel?: (modelId: string | null) => void;
   /** Set when a thread is open: null goes back to the subagent model's own effort. */
   setSubagentEffort?: (effort: string | null) => void;
+  /** Opens the in-app bug report dialog. */
+  reportBug?: () => void;
+  /** Opens the in-app feature idea dialog. */
+  suggestIdea?: () => void;
   /** Set when the open thread can be saved to a file as a problem report. */
   reportProblem?: () => void;
   /** Set when threads can be imported from a file here. */
@@ -471,6 +477,26 @@ export function appCommands(a: AppCommandsInput): PaletteCommand[] {
       icon: <TerminalIcon />,
       meta: shortcutHint('toggle-terminal'),
       run: a.toggleTerminal,
+    });
+
+  if (a.reportBug)
+    actions.push({
+      id: 'report-bug',
+      group: 'Actions',
+      label: 'Report a bug…',
+      keywords: 'feedback issue broken crash problem',
+      icon: <BugIcon />,
+      run: a.reportBug,
+    });
+
+  if (a.suggestIdea)
+    actions.push({
+      id: 'suggest-idea',
+      group: 'Actions',
+      label: 'Suggest an idea…',
+      keywords: 'feedback feature request enhancement improvement',
+      icon: <LightbulbIcon />,
+      run: a.suggestIdea,
     });
 
   if (a.reportProblem)

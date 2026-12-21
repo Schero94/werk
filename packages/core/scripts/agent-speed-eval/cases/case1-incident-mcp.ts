@@ -731,7 +731,7 @@ function gradeCase1(replies: readonly string[]): GradeResult {
 
 export async function setupCase1(): Promise<EvalCaseSetup> {
   const workspaceDir = await mkdtemp(
-    path.join(os.tmpdir(), 'rokura-eval-case1-'),
+    path.join(os.tmpdir(), 'loop-eval-case1-'),
   );
 
   return {

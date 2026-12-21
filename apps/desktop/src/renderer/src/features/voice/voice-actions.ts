@@ -107,6 +107,10 @@ const SETTINGS_TAB_ALIASES: Record<string, VoiceSettingsTab> = {
   models: 'models',
   model: 'models',
   providers: 'models',
+  voice: 'models',
+  microphone: 'models',
+  mic: 'models',
+  speech: 'models',
   agent: 'agent',
   permissions: 'agent',
   approvals: 'agent',
@@ -117,6 +121,10 @@ const SETTINGS_TAB_ALIASES: Record<string, VoiceSettingsTab> = {
   servers: 'mcp',
   skills: 'skills',
   plugins: 'skills',
+  mods: 'mods',
+  mod: 'mods',
+  addons: 'mods',
+  extensions: 'mods',
   cloud: 'cloud',
   account: 'cloud',
   sync: 'cloud',
@@ -240,17 +248,37 @@ export async function executeVoiceTool(
   bridge: VoiceAppBridge,
 ): Promise<VoiceToolResult> {
   const snap = bridge.getSnapshot();
+  // Context captured when the user started speaking; implicit-target actions
+  // (send_message, stop_turn, approvals, manage_thread, etc.) stay anchored to it
+  // even if the user navigates to another thread mid-utterance.
+  const anchor = bridge.getTurnSnapshot?.() ?? snap;
 
   switch (name) {
     case 'get_app_state': {
       return {
         ok: true,
-        summary: 'Checked Loop state',
+        summary: 'Checked n8n Werk state',
         data: {
+          activeProjectId: snap.activeProjectId,
           activeProject: snap.activeProjectName,
+          activeThreadId: snap.activeThreadId,
           activeThread: snap.activeThreadTitle,
           activeThreadRunning: snap.activeThreadRunning,
+          activeBot: snap.activeBot ?? null,
           activeView: snap.activeView,
+          activeViewDetail: snap.activeViewDetail ?? null,
+          activeTab: snap.activeTab
+            ? {
+                id: snap.activeTab.id,
+                title: snap.activeTab.title,
+                kind: snap.activeTab.kind,
+                detail: snap.activeTab.detail,
+                unsaved: snap.activeTab.unsaved,
+              }
+            : null,
+          visibleTabs: snap.visibleTabs ?? null,
+          activeSelection: snap.activeSelection ?? null,
+          composerState: snap.composerState ?? null,
           sidebarOpen: snap.sidebarOpen,
           panelOpen: snap.panelOpen,
           panelTab: snap.panelTab,
@@ -264,6 +292,8 @@ export async function executeVoiceTool(
             title: t.title,
             kind: t.kind,
             active: t.active,
+            detail: t.detail,
+            unsaved: t.unsaved,
           })),
           activeThreadContext: snap.activeThreadContext ?? null,
           capabilities: snap.capabilities ?? null,
@@ -295,13 +325,76 @@ export async function executeVoiceTool(
           ? Math.max(1, Math.min(15, Math.round(rawArgs.limit)))
           : 6;
 
-      const info = bridge.readThread(rawLimit);
+      const threadIdArg =
+        typeof rawArgs.thread_id === 'string' && rawArgs.thread_id.trim()
+          ? rawArgs.thread_id.trim()
+          : undefined;
+
+      const queryArg =
+        typeof rawArgs.query === 'string' && rawArgs.query.trim()
+          ? rawArgs.query.trim()
+          : undefined;
+
+      let targetThreadId: string | undefined;
+
+      if (threadIdArg || queryArg) {
+        const matched = findThread(snap.threads, threadIdArg, queryArg);
+
+        if (!matched) {
+          const suggestions = suggestNames(
+            snap.threads,
+            queryArg ?? threadIdArg ?? '',
+            t => t.title,
+          );
+
+          return {
+            ok: false,
+            summary: `Thread not found: ${queryArg ?? threadIdArg}`,
+            detail: suggestions.length
+              ? `Try: ${suggestions.join(', ')}`
+              : undefined,
+            data: {suggestions},
+          };
+        }
+
+        targetThreadId = matched.id;
+      } else if (
+        anchor.activeThreadId &&
+        anchor.activeThreadId !== snap.activeThreadId
+      ) {
+        targetThreadId = anchor.activeThreadId;
+      }
+
+      const info = await bridge.readThread(
+        targetThreadId ? {limit: rawLimit, threadId: targetThreadId} : rawLimit,
+      );
 
       return {
         ok: true,
         summary: info.title ? `Read "${info.title}"` : 'Read current thread',
-        data: info as unknown as Record<string, unknown>,
+        data: {
+          ...(info as unknown as Record<string, unknown>),
+          activeView: snap.activeView,
+          activeTab: snap.activeTab ?? null,
+        },
       };
+    }
+
+    case 'read_active_tab': {
+      if (!bridge.readActiveTab) {
+        return {
+          ok: false,
+          summary: 'Cannot inspect active tab',
+          detail: 'Active tab inspection is not available in this view.',
+        };
+      }
+
+      const tab =
+        typeof rawArgs.tab === 'string' && rawArgs.tab.trim()
+          ? rawArgs.tab.trim()
+          : undefined;
+
+      return await bridge.readActiveTab(tab ? {tab} : undefined);
     }
 
     case 'switch_thread': {
@@ -515,7 +608,7 @@ export async function executeVoiceTool(
       }
 
       await bridge.newThread({
-        projectId: project?.id,
+        projectId: project?.id ?? anchor.activeProjectId ?? undefined,
         freshWorktree,
         prompt,
       });
@@ -545,8 +638,8 @@ export async function executeVoiceTool(
       const title =
         typeof rawArgs.title === 'string' ? rawArgs.title.trim() : undefined;
 
-      let targetThreadId = snap.activeThreadId ?? undefined;
-      let targetTitle = snap.activeThreadTitle ?? 'current thread';
+      let targetThreadId = anchor.activeThreadId ?? undefined;
+      let targetTitle = anchor.activeThreadTitle ?? 'current thread';
 
       if (action === 'unarchive' && threadRef) {
         // Always resolve unarchive against archived threads in the host bridge,
@@ -679,7 +772,7 @@ export async function executeVoiceTool(
         };
       }
 
-      if (!project && !snap.activeProjectId) {
+      if (!project && !anchor.activeProjectId) {
         return {
           ok: false,
           summary: 'No project selected',
@@ -687,15 +780,21 @@ export async function executeVoiceTool(
         };
       }
 
-      if (!project && snap.capabilities && !snap.capabilities.canNewWorktree) {
+      if (
+        !project &&
+        anchor.capabilities &&
+        !anchor.capabilities.canNewWorktree
+      ) {
         return {
           ok: false,
           summary: 'Worktrees unavailable here',
-          detail: `${snap.activeProjectName ?? 'This project'} is not a git repository.`,
+          detail: `${anchor.activeProjectName ?? 'This project'} is not a git repository.`,
         };
       }
 
-      await bridge.newWorktree(project?.id);
+      await bridge.newWorktree(
+        project?.id ?? anchor.activeProjectId ?? undefined,
+      );
 
       return {
         ok: true,
@@ -736,17 +835,19 @@ export async function executeVoiceTool(
 
       if (
         !project &&
-        snap.capabilities &&
-        !snap.capabilities.canManageWorktrees
+        anchor.capabilities &&
+        !anchor.capabilities.canManageWorktrees
       ) {
         return {
           ok: false,
           summary: 'Worktrees unavailable here',
-          detail: `${snap.activeProjectName ?? 'This project'} has no git worktrees to manage.`,
+          detail: `${anchor.activeProjectName ?? 'This project'} has no git worktrees to manage.`,
         };
       }
 
-      await bridge.manageWorktrees(project?.id);
+      await bridge.manageWorktrees(
+        project?.id ?? anchor.activeProjectId ?? undefined,
+      );
 
       return {
         ok: true,
@@ -803,8 +904,19 @@ export async function executeVoiceTool(
           ? rawArgs.mode
           : undefined;
 
+      const includePendingComments =
+        rawArgs.include_pending_comments !== undefined
+          ? parseBoolArg(rawArgs.include_pending_comments)
+          : undefined;
+
+      const includeDraft =
+        rawArgs.include_draft !== undefined
+          ? parseBoolArg(rawArgs.include_draft)
+          : undefined;
+
       let targetThreadId: string | undefined;
       let targetLabel = '';
+      let anchoredFromSpeech = false;
 
       if (threadRef) {
         const target = findThread(snap.threads, threadRef, threadRef);
@@ -828,19 +940,69 @@ export async function executeVoiceTool(
 
         targetThreadId = target.id;
         targetLabel = ` to ${target.title}`;
+      } else if (
+        anchor.activeThreadId &&
+        anchor.activeThreadId !== snap.activeThreadId
+      ) {
+        anchoredFromSpeech = true;
+        targetThreadId = anchor.activeThreadId;
+        const liveAnchored = snap.threads.find(
+          t => t.id === anchor.activeThreadId,
+        );
+
+        const title = liveAnchored?.title ?? anchor.activeThreadTitle;
+        if (title) targetLabel = ` to ${title}`;
       }
 
-      await bridge.sendMessage({text, threadId: targetThreadId, mode});
+      if (
+        (!targetThreadId || anchoredFromSpeech) &&
+        anchor.capabilities?.isArchived
+      ) {
+        return {
+          ok: false,
+          summary: 'Active thread is archived',
+          detail:
+            'Unarchive this thread or start a new thread before sending a message.',
+        };
+      }
+
+      await bridge.sendMessage({
+        text,
+        threadId: targetThreadId,
+        mode,
+        ...(includePendingComments !== undefined && {includePendingComments}),
+        ...(includeDraft !== undefined && {includeDraft}),
+      });
+
       const preview = text.length > 42 ? `${text.slice(0, 42)}...` : text;
 
       return {
         ok: true,
         summary: `Sent${targetLabel}: "${preview}"`,
+        data: {
+          threadId: targetThreadId ?? anchor.activeThreadId,
+          threadTitle:
+            targetLabel.replace(/^ to /, '') ||
+            anchor.activeThreadTitle ||
+            'active thread',
+          activeView: snap.activeView,
+          activeTab: snap.activeTab?.title ?? null,
+        },
       };
     }
 
     case 'stop_turn': {
-      if (!snap.activeThreadRunning) {
+      const targetThreadId =
+        anchor.activeThreadId && anchor.activeThreadId !== snap.activeThreadId
+          ? anchor.activeThreadId
+          : undefined;
+
+      const targetRunning = targetThreadId
+        ? snap.threads.find(t => t.id === targetThreadId)?.status ===
+            'running' || anchor.activeThreadRunning
+        : anchor.activeThreadRunning;
+
+      if (!targetRunning) {
         return {
           ok: true,
           summary: 'Nothing running',
@@ -848,13 +1010,23 @@ export async function executeVoiceTool(
         };
       }
 
-      bridge.stopTurn();
+      bridge.stopTurn(targetThreadId);
 
-      return {ok: true, summary: 'Stopped running turn'};
+      const stoppedTitle = targetThreadId
+        ? (snap.threads.find(t => t.id === targetThreadId)?.title ??
+          anchor.activeThreadTitle)
+        : undefined;
+
+      return {
+        ok: true,
+        summary: stoppedTitle
+          ? `Stopped ${stoppedTitle}`
+          : 'Stopped running turn',
+      };
     }
 
     case 'respond_to_approval': {
-      const pending = snap.pendingApproval;
+      const pending = anchor.pendingApproval;
 
       if (!pending || pending.kind === 'question') {
         const waiting = snap.threads
@@ -874,12 +1046,17 @@ export async function executeVoiceTool(
       const approved = parseBoolArg(rawArgs.approved);
       const note = typeof rawArgs.note === 'string' ? rawArgs.note : undefined;
       const remember = parseBoolArg(rawArgs.remember);
+      const targetThreadId =
+        anchor.activeThreadId && anchor.activeThreadId !== snap.activeThreadId
+          ? anchor.activeThreadId
+          : undefined;
 
       bridge.respondToApproval({
         requestId: pending.id,
         approved,
         note,
         remember,
+        ...(targetThreadId ? {threadId: targetThreadId} : {}),
       });
 
       return {
@@ -889,7 +1066,7 @@ export async function executeVoiceTool(
     }
 
     case 'answer_question': {
-      const pending = snap.pendingApproval;
+      const pending = anchor.pendingApproval;
 
       if (!pending || pending.kind !== 'question') {
         return {
@@ -912,10 +1089,16 @@ export async function executeVoiceTool(
         };
       }
 
+      const targetThreadId =
+        anchor.activeThreadId && anchor.activeThreadId !== snap.activeThreadId
+          ? anchor.activeThreadId
+          : undefined;
+
       bridge.answerQuestion({
         requestId: pending.id,
         answers,
         skipped,
+        ...(targetThreadId ? {threadId: targetThreadId} : {}),
       });
 
       return {
@@ -938,7 +1121,7 @@ export async function executeVoiceTool(
           ok: false,
           summary: `Unknown settings tab: ${rawSettingsTab}`,
           detail:
-            'Available tabs: editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, cloud, updates, flags.',
+            'Available tabs: editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, mods, cloud, updates, flags.',
         };
       }
 
@@ -995,6 +1178,18 @@ export async function executeVoiceTool(
           ok: false,
           summary: 'Tasks is disabled',
           detail: 'Enable Tasks under Settings → Feature flags to use it.',
+        };
+      }
+
+      if (
+        view === 'settings' &&
+        settingsTab === 'mods' &&
+        snap.capabilities?.canOpenMods === false
+      ) {
+        return {
+          ok: false,
+          summary: 'Mods is disabled',
+          detail: 'Enable Mods under Settings → Feature flags to use it.',
         };
       }
 
@@ -1085,6 +1280,9 @@ export async function executeVoiceTool(
         close_tab: tab ? `Closed ${tab}` : 'Closed tab',
         split_right: 'Split pane right',
         split_down: 'Split pane down',
+        focus_other_pane: 'Focused other pane',
+        go_back: 'Went back',
+        go_forward: 'Went forward',
         toggle_panel: snap.panelOpen
           ? 'Closed side panel'
           : 'Opened side panel',

@@ -1,4 +1,4 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 import type {
   EarlierEventsPage,
   ModelPricing,
@@ -6,7 +6,7 @@ import type {
   SessionInfo,
   ThreadSummary,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {modelPrice} from '../model-price';
@@ -16,11 +16,14 @@ import type {ThreadMeta} from '../stores/workspace/types';
 /** Max threads returned in `workspaceView()` before truncating older threads from inactive projects. */
 export const WORKSPACE_THREAD_CAP = 2000;
 
-/** Max events returned initially by `sessionView()` for huge threads; older turns are paged on demand. */
-export const INITIAL_EVENT_TAIL = 2000;
+/** Max events returned initially by `sessionView()` for huge threads; older turns are paged on demand.
+ * Saved events are already compacted (deltas merged), so 400 events covers ~20–30 complete turns (matching
+ * `TURNS_SHOWN = 20` so ordinary threads don't show a "Load earlier messages" button) while keeping huge-thread
+ * payloads small; `readEventTail` still extends backward to `turn.started` so a turn is never split. */
+export const INITIAL_EVENT_TAIL = 400;
 
 /** Default number of earlier events returned per `getEarlierThreadEvents` page. */
-export const EARLIER_EVENT_PAGE = 2000;
+export const EARLIER_EVENT_PAGE = 500;
 
 /** Where new threads can run on this host now. */
 export function placements(
@@ -469,31 +472,45 @@ export async function sessionView(
 
   if (threadId && withEvents) {
     try {
-      const allEvents = await ctx.threads.events(threadId);
+      if (typeof ctx.threads.eventTail === 'function') {
+        const tail = await ctx.threads.eventTail(threadId, INITIAL_EVENT_TAIL);
 
-      if (allEvents.length > INITIAL_EVENT_TAIL) {
-        const start = findTurnBoundaryStart(
-          allEvents,
-          allEvents.length - INITIAL_EVENT_TAIL,
-        );
-
-        if (start > 0) {
-          events = allEvents.slice(start);
+        if (tail.total > tail.events.length && tail.events.length > 0) {
+          events = tail.events;
           hasEarlierEvents = true;
           earliestSeq = events[0]!.seq;
-          totalEventCount = allEvents.length;
-          let finished = 0;
+          totalEventCount = tail.total;
+          omittedFinishedTurns = tail.omittedFinishedTurns;
+        } else {
+          events = tail.events;
+        }
+      } else {
+        const allEvents = await ctx.threads.events(threadId);
 
-          for (let i = 0; i < start; i++) {
-            if (allEvents[i]!.type === 'turn.finished') finished++;
+        if (allEvents.length > INITIAL_EVENT_TAIL) {
+          const start = findTurnBoundaryStart(
+            allEvents,
+            allEvents.length - INITIAL_EVENT_TAIL,
+          );
+
+          if (start > 0) {
+            events = allEvents.slice(start);
+            hasEarlierEvents = true;
+            earliestSeq = events[0]!.seq;
+            totalEventCount = allEvents.length;
+            let finished = 0;
+
+            for (let i = 0; i < start; i++) {
+              if (allEvents[i]!.type === 'turn.finished') finished++;
+            }
+
+            omittedFinishedTurns = finished;
+          } else {
+            events = allEvents;
           }
-
-          omittedFinishedTurns = finished;
         } else {
           events = allEvents;
         }
-      } else {
-        events = allEvents;
       }
     } catch (err) {
       console.error(`Couldn't load thread ${threadId}:`, err);

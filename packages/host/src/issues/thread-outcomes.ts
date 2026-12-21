@@ -1,6 +1,6 @@
-import {generateThreadOutcome} from '@n8n-loop/core';
-import type {CoreEvent, TurnStatus} from '@n8n-loop/protocol';
-import type {ProjectActivity} from '@n8n-loop/protocol/host-api/types';
+import {generateThreadOutcome} from '@n8n-werk/core';
+import type {CoreEvent, TurnStatus} from '@n8n-werk/protocol';
+import type {ProjectActivity} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {findSecrets} from '../secret-scan';

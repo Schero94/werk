@@ -341,6 +341,8 @@ export const invokeChannels = {
   modsUiList: 'mods:ui-list',
   modsUiRender: 'mods:ui-render',
   modsUiAction: 'mods:ui-action',
+  contextMenuAction: 'window:context-menu-action',
+  submitFeedback: 'feedback:submit',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */
@@ -392,4 +394,5 @@ export const pushChannels = {
   modEvent: 'mods:event',
   threadImportRequested: 'thread:import-requested',
   voiceToggle: 'voice:toggle',
+  contextMenu: 'window:context-menu',
 } as const;

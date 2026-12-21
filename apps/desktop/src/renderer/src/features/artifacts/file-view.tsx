@@ -1,6 +1,6 @@
-import type {FileArtifact} from '@n8n-loop/protocol/host-api/artifacts';
-import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
-import type {FileDiff} from '@n8n-loop/protocol/host-api/types';
+import type {FileArtifact} from '@n8n-werk/protocol/host-api/artifacts';
+import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
+import type {FileDiff} from '@n8n-werk/protocol/host-api/types';
 import {cn} from 'cn';
 import {
   Code2Icon,
@@ -353,16 +353,18 @@ export function FileView({
   const conflict = draft?.theirs !== undefined;
   const richMarkdown = file?.type === 'text' && isRichMarkdown(file.relative);
   const markdown = file?.type === 'text' && isMarkdown(file.relative);
+  const fileFolder = file?.type === 'text' ? file.folder : undefined;
+  const fileRelative = file?.type === 'text' ? file.relative : undefined;
   const markdownBase = useMemo<MarkdownBase | undefined>(
     () =>
-      markdown && file
+      markdown && fileRelative !== undefined
         ? {
-            folder: file.folder || undefined,
-            dir: parentDir(file.relative),
-            cacheKey: `${scope}:${version}:${reloadGen}`,
+            folder: fileFolder || undefined,
+            dir: parentDir(fileRelative),
+            cacheKey: `${scope}:${reloadGen}`,
           }
         : undefined,
-    [markdown, file, scope, version, reloadGen],
+    [markdown, fileFolder, fileRelative, scope, reloadGen],
   );
 
   const edit = useCallback(

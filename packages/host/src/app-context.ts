@@ -10,7 +10,7 @@ import {
   snapshotCatalog,
   suggestNextPrompt,
   withUsage,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   DocumentMcpConfig,
   emptyMcpRuntime,
@@ -22,16 +22,16 @@ import {
   type McpRuntime,
   McpService,
   parseMcpFile,
-} from '@n8n-loop/mcp';
-import type {MemoryStore} from '@n8n-loop/protocol';
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
+} from '@n8n-werk/mcp';
+import type {MemoryStore} from '@n8n-werk/protocol';
+import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {
   ModelPricing,
   Placement,
   SessionInfo,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
-import {noopTelemetry, type TelemetryClient} from '@n8n-loop/telemetry';
+} from '@n8n-werk/protocol/host-api/types';
+import {noopTelemetry, type TelemetryClient} from '@n8n-werk/telemetry';
 
 import {autoGate} from './auto-gate';
 import {boardService} from './board/board-service';
@@ -218,7 +218,7 @@ export class AppContext {
     this.bots.onTrigger(event),
   );
 
-  /** n8n Loop's own happenings, fed as they happen, for bots' triggers. */
+  /** n8n Werk's own happenings, fed as they happen, for bots' triggers. */
   readonly loopEvents: LoopTriggerSource;
   /** Watches local project git repositories for new commits when any bot has a `git.committed` trigger. */
   readonly commitWatch: GitCommitWatcher;
@@ -365,7 +365,16 @@ export class AppContext {
       join(env.dataDir, 'canvas-themes.json'),
     );
 
-    this.skillSources = new SkillSourcesService(env.dataDir, env.homeDir);
+    const linuxSkills =
+      process.platform === 'linux' &&
+      env.globalSkills !== false &&
+      !env.cloudOnly;
+
+    this.skillSources = new SkillSourcesService(
+      env.dataDir,
+      env.homeDir,
+      linuxSkills ? () => this.threads.invalidateAll() : undefined,
+    );
 
     this.attention = new ThreadAttention(
       store,
@@ -471,7 +480,7 @@ export class AppContext {
           void this.scripts.runHooksForTrigger(
             effectivePlace,
             'thread:archive',
-            {LOOP_THREAD_ID: id},
+            {WERK_THREAD_ID: id, LOOP_THREAD_ID: id},
           );
         }
       }
@@ -545,10 +554,16 @@ export class AppContext {
             },
             'git:commit',
             {
+              WERK_COMMIT_HASH: info.hash,
+              WERK_COMMIT_BRANCH: info.branch,
+              WERK_COMMIT_SUBJECT: info.subject,
               LOOP_COMMIT_HASH: info.hash,
               LOOP_COMMIT_BRANCH: info.branch,
               LOOP_COMMIT_SUBJECT: info.subject,
-              ...(threadId && {LOOP_THREAD_ID: threadId}),
+              ...(threadId && {
+                WERK_THREAD_ID: threadId,
+                LOOP_THREAD_ID: threadId,
+              }),
             },
           );
         }
@@ -615,7 +630,14 @@ export class AppContext {
       ephemeral: this.env.ephemeral,
       reviewProfile: this.env.reviewProfile,
       store,
-      runtime: (projectId, threadId) => this.runtime(projectId, threadId),
+      runtime: (projectId, threadId, skillDirs, toolOutputFiles) =>
+        this.runtime(projectId, threadId, skillDirs, toolOutputFiles),
+      globalSkillDirs: linuxSkills
+        ? threadId =>
+            this.settings.sandbox && !this.isCloudThread(threadId)
+              ? this.skillSources.globalSkillDirs()
+              : undefined
+        : undefined,
       images: this.env.images,
       longTerm: {
         render: async (projectId, threadId) =>
@@ -900,11 +922,13 @@ export class AppContext {
 
             if (turns <= 1) {
               void this.scripts.runHooksForTrigger(place, 'thread:create', {
+                WERK_THREAD_ID: threadId,
                 LOOP_THREAD_ID: threadId,
               });
             }
 
             void this.scripts.runHooksForTrigger(place, 'agent:start', {
+              WERK_THREAD_ID: threadId,
               LOOP_THREAD_ID: threadId,
             });
           }
@@ -956,7 +980,7 @@ export class AppContext {
               placement: 'local',
             },
             'agent:finished',
-            {LOOP_THREAD_ID: threadId},
+            {WERK_THREAD_ID: threadId, LOOP_THREAD_ID: threadId},
           );
         }
       },
@@ -1113,6 +1137,7 @@ export class AppContext {
       skillDirs: projectId => ctx.mcpProject(projectId)?.dirs ?? [],
       extraSkillRoots: () => ctx.skillSources.extraRoots(),
       learnedFor: projectId => ctx.learnedFor(projectId),
+      telemetry: ctx.telemetry,
     });
 
     (ctx as {memory: MemoryStore}).memory = mem.memory;
@@ -1332,18 +1357,27 @@ export class AppContext {
     this.env.desktop?.agentsWorking?.(working);
   }
 
-  runtime(projectId: string, threadId: string | null) {
+  runtime(
+    projectId: string,
+    threadId: string | null,
+    skillDirs: readonly string[] = [],
+    toolOutputFiles?: Set<string>,
+  ) {
     const learned = this.learnedFor(projectId);
     let writable: string[] = [];
+    const readOnly = [...skillDirs];
 
     // Opened when the sandbox is made, not when a skill is loaded: a sandbox made again later must still reach it.
-    if (learned)
+    if (learned) {
+      readOnly.push(learned.dir);
+
       try {
         mkdirSync(learned.stateRoot, {recursive: true});
         writable = [learned.stateRoot];
       } catch {
         // Scripts can't keep state; skills still load.
       }
+    }
 
     const bot = this.bots.ofProject(projectId);
     const botRules = bot?.rules ?? [];
@@ -1358,13 +1392,14 @@ export class AppContext {
       this.settings,
       this.store,
       this.catalog,
-      this.env.sandboxes,
+      request => this.env.sandboxes({...request, toolOutputFiles}),
       projectId,
       threadId,
       this.cloud,
       writable,
       botRules,
       botDir,
+      readOnly,
     );
 
     return {

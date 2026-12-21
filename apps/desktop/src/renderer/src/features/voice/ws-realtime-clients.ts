@@ -1,10 +1,13 @@
-import {host} from '@/lib/host';
-
+import {host} from '../../lib/host';
 import {
   startAnalyserLevelMeter,
   type RealtimeClientCallbacks,
 } from './realtime-client';
-import {buildVoiceInstructions, VOICE_TOOLS} from './voice-tools';
+import {
+  buildVoiceContextUpdate,
+  buildVoiceInstructions,
+  VOICE_TOOLS,
+} from './voice-tools';
 import type {VoiceAppSnapshot, VoiceMode} from './voice-types';
 
 export interface VoiceRealtimeConnectOpts {
@@ -88,7 +91,7 @@ class PcmAudioBridge {
   private activeSources = new Set<AudioBufferSourceNode>();
   private stopMeter: (() => void) | null = null;
   private enabled = true;
-  private playbackEnabled = true;
+  private playbackEnabled = false;
   private stopped = false;
   private startGen = 0;
 
@@ -293,7 +296,7 @@ abstract class BaseWsRealtimeClient implements VoiceRealtimeClient {
   protected mode: VoiceMode = 'vad';
   protected muted = false;
   protected pttHeld = false;
-  protected spokenReplies = true;
+  protected spokenReplies = false;
   protected closed = false;
   protected closeAfterResponse = false;
   protected closeTimer: number | null = null;
@@ -443,6 +446,7 @@ function toGeminiSchema(
 /** Google Gemini Live API client (BidiGenerateContent over WebSocket). */
 export class GeminiLiveClient extends BaseWsRealtimeClient {
   private setupComplete = false;
+  private userSpeaking = false;
   private cancelledToolIds = new Set<string>();
   private lastSnapshotSummary = '';
   private lastConnectOpts: VoiceRealtimeConnectOpts | null = null;
@@ -450,6 +454,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
 
   override disconnect(keepError = false): void {
     this.connectGen += 1;
+    this.userSpeaking = false;
     super.disconnect(keepError);
   }
 
@@ -486,7 +491,20 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
 
       await this.audio.start({
         targetSampleRate: 16000,
-        onLevel: level => this.cb.onLevel(level),
+        onLevel: level => {
+          this.cb.onLevel(level);
+
+          if (
+            this.mode === 'vad' &&
+            !this.muted &&
+            !this.userSpeaking &&
+            this.setupComplete &&
+            level > 0.08
+          ) {
+            this.userSpeaking = true;
+            this.cb.onSpeechStart?.();
+          }
+        },
         onChunk: pcm => {
           if (
             this.connectGen !== gen ||
@@ -520,8 +538,12 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
 
       ws.onopen = () => {
         if (this.closed || this.connectGen !== gen || this.ws !== ws) return;
-        const instructions = buildVoiceInstructions(opts.snapshot);
-        this.lastSnapshotSummary = instructions;
+        const instructions = buildVoiceInstructions(
+          opts.snapshot,
+          this.spokenReplies,
+        );
+
+        this.lastSnapshotSummary = buildVoiceContextUpdate(opts.snapshot);
         const functionDeclarations = VOICE_TOOLS.map(t => {
           const rawParams = t.parameters as Record<string, unknown>;
           const rawProps = rawParams.properties as
@@ -626,7 +648,7 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
     }
 
     if (!this.setupComplete || this.closed) return;
-    const summary = `[App state updated] view=${snapshot.activeView}, thread=${snapshot.activeThreadTitle ?? 'none'}, threads=${snapshot.threads.length}, pendingApproval=${snapshot.pendingApproval?.kind ?? 'none'}`;
+    const summary = buildVoiceContextUpdate(snapshot);
     if (summary === this.lastSnapshotSummary) return;
     this.lastSnapshotSummary = summary;
     this.sendJson({
@@ -682,9 +704,42 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
     void this.connectInternal(nextOpts, true);
   }
 
-  setSpokenReplies(enabled: boolean): void {
+  setSpokenReplies(enabled: boolean, snapshot: VoiceAppSnapshot): void {
     this.spokenReplies = enabled;
     this.audio.setPlaybackEnabled(enabled);
+
+    if (this.lastConnectOpts) {
+      this.lastConnectOpts = {
+        ...this.lastConnectOpts,
+        spokenReplies: enabled,
+        snapshot,
+      };
+    }
+
+    if (!enabled) {
+      this.clearDrainTimer();
+      this.cb.onStatus('listening');
+    }
+
+    if (this.setupComplete && !this.closed) {
+      this.sendJson({
+        clientContent: {
+          turns: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: enabled
+                    ? '[Voice mode updated] Spoken replies are now ON: speak briskly and keep replies snappy (2 to 6 words for routine actions, no preamble).'
+                    : '[Voice mode updated] Spoken replies are now OFF (silent HUD mode): do not speak or write conversational preambles. Output only 2 to 5 word status confirmations.',
+                },
+              ],
+            },
+          ],
+          turnComplete: false,
+        },
+      });
+    }
   }
 
   pttStart(): void {
@@ -763,6 +818,11 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
     }
 
     if (sc.inputTranscription?.text) {
+      if (!this.userSpeaking) {
+        this.userSpeaking = true;
+        this.cb.onSpeechStart?.();
+      }
+
       this.currentTranscript += sc.inputTranscription.text;
       this.cb.onTranscript(this.currentTranscript.trim(), false);
     }
@@ -791,12 +851,15 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
     }
 
     if (sc.turnComplete) {
+      this.userSpeaking = false;
+
       if (this.currentTranscript.trim()) {
         this.cb.onTranscript(this.currentTranscript.trim(), true);
         this.currentTranscript = '';
       }
 
       this.currentAssistantText = '';
+      this.cb.onTurnEnd?.();
       this.finishTurn();
     }
   }
@@ -804,6 +867,8 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
   private async handleToolCalls(
     calls: Array<{id?: string; name?: string; args?: Record<string, unknown>}>,
   ): Promise<void> {
+    this.currentAssistantText = '';
+    this.cb.onAssistantText('');
     this.cb.onStatus('thinking');
     const responses: Array<{
       id?: string;
@@ -863,12 +928,14 @@ export class GeminiLiveClient extends BaseWsRealtimeClient {
 
 /** xAI Grok Voice client (OpenAI-Realtime-compatible WebSocket with ephemeral client secret). */
 export class XaiRealtimeClient extends BaseWsRealtimeClient {
+  private pendingSnapshot: VoiceAppSnapshot | null = null;
   private lastInstructions = '';
   private responseInFlight = false;
   private pendingToolOutputs = 0;
   private needsFollowupResponse = false;
 
   async connect(opts: VoiceRealtimeConnectOpts): Promise<void> {
+    this.pendingSnapshot = null;
     this.closed = false;
     this.responseInFlight = false;
     this.pendingToolOutputs = 0;
@@ -918,7 +985,11 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
 
       ws.onopen = () => {
         if (this.closed) return;
-        const instructions = buildVoiceInstructions(opts.snapshot);
+        const instructions = buildVoiceInstructions(
+          opts.snapshot,
+          this.spokenReplies,
+        );
+
         this.lastInstructions = instructions;
         this.sendJson({
           type: 'session.update',
@@ -971,7 +1042,18 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
   }
 
   updateSnapshot(snapshot: VoiceAppSnapshot): void {
-    const instructions = buildVoiceInstructions(snapshot);
+    if (this.responseInFlight || this.pendingToolOutputs > 0) {
+      this.pendingSnapshot = snapshot;
+
+      return;
+    }
+
+    this.pendingSnapshot = null;
+    this.sendInstructionsUpdate(snapshot);
+  }
+
+  private sendInstructionsUpdate(snapshot: VoiceAppSnapshot): void {
+    const instructions = buildVoiceInstructions(snapshot, this.spokenReplies);
     if (instructions === this.lastInstructions) return;
     this.lastInstructions = instructions;
     this.sendJson({
@@ -992,13 +1074,23 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
     });
   }
 
-  setSpokenReplies(enabled: boolean): void {
+  setSpokenReplies(enabled: boolean, snapshot: VoiceAppSnapshot): void {
     this.spokenReplies = enabled;
     this.audio.setPlaybackEnabled(enabled);
+
+    if (!enabled) {
+      this.clearDrainTimer();
+      this.sendJson({type: 'output_audio_buffer.clear'});
+      this.cb.onStatus(this.responseInFlight ? 'thinking' : 'listening');
+    }
+
+    const instructions = buildVoiceInstructions(snapshot, enabled);
+    this.lastInstructions = instructions;
     this.sendJson({
       type: 'session.update',
       session: {
         modalities: enabled ? ['audio', 'text'] : ['text'],
+        instructions,
       },
     });
   }
@@ -1032,6 +1124,7 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
 
     switch (type) {
       case 'input_audio_buffer.speech_started':
+        this.cb.onSpeechStart?.();
         this.clearDrainTimer();
         this.audio.clearPlayback();
 
@@ -1103,8 +1196,21 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
         this.currentAssistantText = '';
 
         if (this.pendingToolOutputs > 0 || this.needsFollowupResponse) {
+          if (this.pendingSnapshot) {
+            const next = this.pendingSnapshot;
+            this.pendingSnapshot = null;
+            this.sendInstructionsUpdate(next);
+          }
+
           this.flushFollowupIfReady();
         } else {
+          this.cb.onTurnEnd?.();
+
+          if (this.pendingSnapshot && !this.closed) {
+            const next = this.pendingSnapshot;
+            this.pendingSnapshot = null;
+            this.sendInstructionsUpdate(next);
+          }
           this.finishTurn();
         }
 
@@ -1115,6 +1221,7 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
         const msg = err?.message;
 
         if (msg && /buffer.*small|empty/i.test(msg)) {
+          this.cb.onTurnEnd?.();
           this.cb.onStatus('listening');
           break;
         }
@@ -1143,6 +1250,8 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
     }
 
     this.pendingToolOutputs += 1;
+    this.currentAssistantText = '';
+    this.cb.onAssistantText('');
     this.cb.onStatus('thinking');
     this.cb.onToolStart?.(name, args);
     let output: Record<string, unknown>;
@@ -1185,6 +1294,12 @@ export class XaiRealtimeClient extends BaseWsRealtimeClient {
       this.pendingToolOutputs > 0
     ) {
       return;
+    }
+
+    if (this.pendingSnapshot) {
+      const next = this.pendingSnapshot;
+      this.pendingSnapshot = null;
+      this.sendInstructionsUpdate(next);
     }
 
     this.needsFollowupResponse = false;

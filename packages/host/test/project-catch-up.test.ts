@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {it} from 'node:test';
 import {setImmediate} from 'node:timers/promises';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
-import type {ProjectActivity} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import type {ProjectActivity} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../src/app-context';
 import {projectCatchUpHandlers} from '../src/issues/project-catch-up';

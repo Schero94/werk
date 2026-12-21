@@ -2,11 +2,11 @@ import {execFile} from 'node:child_process';
 import {dirname, isAbsolute} from 'node:path';
 import {promisify} from 'node:util';
 
-import {workspaceGroupMemoryScope} from '@n8n-loop/protocol';
+import {workspaceGroupMemoryScope} from '@n8n-werk/protocol';
 import type {
   ProjectBrief,
   WorkspaceGroup,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {withGitSlot} from '../git/git-host';

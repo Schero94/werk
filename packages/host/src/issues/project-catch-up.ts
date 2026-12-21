@@ -1,6 +1,6 @@
-import type {CoreEvent} from '@n8n-loop/protocol';
-import {runDigest} from '@n8n-loop/protocol/host-api/run-digest';
-import type {ProjectActivity} from '@n8n-loop/protocol/host-api/types';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {runDigest} from '@n8n-werk/protocol/host-api/run-digest';
+import type {ProjectActivity} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

@@ -1,10 +1,10 @@
-import {MAX_ANSWER_CHARS} from '@n8n-loop/protocol';
+import {MAX_ANSWER_CHARS} from '@n8n-werk/protocol';
 import type {
   ProjectActivity,
   WorkspaceGroup,
   ThreadSummary,
   Worktree,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ArrowRight,
   ArrowUpRight,

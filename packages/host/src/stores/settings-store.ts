@@ -29,8 +29,8 @@ import {
   parseChatGptOAuth,
   snapshotCatalog,
   validEffort,
-} from '@n8n-loop/core';
-import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
+} from '@n8n-werk/core';
+import type {AuthStore, SecretStore} from '@n8n-werk/mcp';
 import {
   type AdapterId,
   type VoiceInputMode,
@@ -45,14 +45,14 @@ import {
   PermissionRule,
   sameRule,
   type SubagentAccess,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   AddModelInput,
   CredentialInput,
   CredentialUpdate,
   ModelUpdate,
   SettingsUpdate,
-} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol/host-api/inputs';
 import {
   type AppSettings,
   type CredentialSummary,
@@ -60,7 +60,8 @@ import {
   type FavoriteModel,
   type ModelSummary,
   type ProviderSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
+import {isTelemetryDisabledByEnv} from '@n8n-werk/telemetry';
 
 import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
@@ -155,7 +156,7 @@ interface StoredSettings {
   policy: ApprovalPolicy;
   /** Saved "always allow" and "always deny" answers to approvals, for every project. */
   rules?: PermissionRule[];
-  /** Run local shell commands inside the OS sandbox (macOS Seatbelt); on when absent. */
+  /** Run local shell commands inside the OS sandbox (macOS Seatbelt or Linux Bubblewrap); on when absent. */
   sandbox?: boolean;
   network?: NetworkAccess;
   credentials: StoredCredential[];
@@ -488,7 +489,7 @@ export class SettingsStore {
       const marker = join(this.dataDir, 'telemetry-disabled');
 
       if (this.telemetryEnabled) {
-        rmSync(marker, {force: true});
+        if (!isTelemetryDisabledByEnv()) rmSync(marker, {force: true});
       } else {
         writeFileSync(marker, '1\n', 'utf8');
       }
@@ -1166,7 +1167,7 @@ export class SettingsStore {
 
     if (input.providerId === 'anthropic' && apiKey?.startsWith('sk-ant-oat')) {
       throw new Error(
-        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+        'n8n Werk does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
       );
     }
 
@@ -1637,7 +1638,7 @@ export class SettingsStore {
       trimmedApiKey.startsWith('sk-ant-oat')
     ) {
       throw new Error(
-        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+        'n8n Werk does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
       );
     }
 
@@ -2151,7 +2152,7 @@ export class SettingsStore {
       decisionModelId: this.decisionModel?.id ?? null,
       voiceModelId: this.data.voiceModelId ?? null,
       voiceName: this.data.voiceName ?? null,
-      voiceSpokenReplies: this.data.voiceSpokenReplies ?? true,
+      voiceSpokenReplies: this.data.voiceSpokenReplies ?? false,
       voiceInputMode: this.data.voiceInputMode ?? 'live',
       voiceAvailableProviders: (
         [

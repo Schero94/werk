@@ -1,4 +1,4 @@
-import type {AppProposal} from '@n8n-loop/protocol';
+import type {AppProposal} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import {errorMessage} from '../../../shared/errors.ts';
@@ -75,7 +75,7 @@ const Input = z.object({
 
 const DESCRIPTION = `Organizes worktrees into projects or moves this thread into a git worktree, so its work happens on its own branch in its own folder and the user's checkout stays as it is. Never run git worktree add yourself: the app doesn't know about worktrees made that way, and the sandbox blocks them.
 - show: where this thread works now, its branch, and all workspace projects and worktrees with ids and memberships. Runs right away.
-- move_to_project: move a whole worktree between projects in this workspace. Use show first; ask the user if ambiguous. Pass worktree and to. Only membership changes: no Git, file, or thread moves. Never use switch or loop_workspace for this.
+- move_to_project: move a whole worktree between projects in this workspace. Use show first; ask the user if ambiguous. Pass worktree and to. Only membership changes: no Git, file, or thread moves. Never use switch or werk_workspace for this.
 - create: makes a worktree on a new branch (or an existing one with existing) and moves this thread into it.
 - switch: moves this thread to another worktree, or back to the main checkout with to: 'main'.
 All changes are shown to the user as a card, unless they chose to allow moves without asking; you get the outcome once they answer. For create and switch, if there are uncommitted changes, the card always asks the user whether to bring them; don't decide that for them.

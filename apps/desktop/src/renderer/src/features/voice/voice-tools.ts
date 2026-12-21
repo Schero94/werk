@@ -16,20 +16,46 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'get_app_state',
     description:
-      'Get the latest live state of n8n Loop: active project, active thread, open tabs, running/waiting/failed threads, pending approvals or questions, bots, open view, model, policy, and capabilities.',
+      'Get the latest live state of n8n Werk: active project, active thread, open tabs, running/waiting/failed threads, pending approvals or questions, bots, open view, model, policy, and capabilities.',
     parameters: {type: 'object', properties: {}},
   },
   {
     type: 'function',
     name: 'read_thread',
     description:
-      'Read recent messages, running tool status, errors, pending approvals, and file change count in the currently open thread so you can tell the user what happened or why something failed.',
+      "Read recent messages, running tool status, errors, pending approvals, and file change count in the active thread or in another thread (by thread_id or query) without switching away from the user's current view.",
     parameters: {
       type: 'object',
       properties: {
         limit: {
           type: 'number',
           description: 'How many recent items to read (default 6, max 15).',
+        },
+        thread_id: {
+          type: 'string',
+          description:
+            'Optional exact thread ID to read in the background without switching.',
+        },
+        query: {
+          type: 'string',
+          description:
+            'Optional thread title or keywords to read in the background without switching.',
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    name: 'read_active_tab',
+    description:
+      'Inspect what is currently shown in the active tab (or a named visible tab): file content or highlighted code selection, diff hunk, terminal scrollback output, browser URL/title, artifact/code-guide details, or code review/conflicts summary.',
+    parameters: {
+      type: 'object',
+      properties: {
+        tab: {
+          type: 'string',
+          description:
+            'Optional tab title/kind (e.g. a split-pane tab beside Chat). Omit to inspect the currently focused tab.',
         },
       },
     },
@@ -219,6 +245,16 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
           description:
             'When the thread is already running: steer redirects it now, queue waits until the turn finishes.',
         },
+        include_pending_comments: {
+          type: 'boolean',
+          description:
+            'If true, include and send any pending quotes or diff review comments waiting in the composer tray along with this message.',
+        },
+        include_draft: {
+          type: 'boolean',
+          description:
+            'If true, include and clear any unsent text currently typed in the composer draft.',
+        },
       },
       required: ['text'],
     },
@@ -279,7 +315,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'navigate_view',
     description:
-      'Navigate to any Loop view or page: conversation (chat), changes (code review/diff), context, board, overview, bots, todos (tasks), memory, scratchpad, settings (with optional tab), usage, or new_artifact (new tab picker).',
+      'Navigate to any n8n Werk view or page: conversation (chat), changes (code review/diff), context, board, overview, bots, todos (tasks), memory, scratchpad, settings (with optional tab), usage, or new_artifact (new tab picker).',
     parameters: {
       type: 'object',
       properties: {
@@ -311,12 +347,13 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
             'agent',
             'mcp',
             'skills',
+            'mods',
             'cloud',
             'updates',
             'flags',
           ],
           description:
-            'Settings tab when view is settings (editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, cloud, updates, flags).',
+            'Settings tab when view is settings (editor, accessibility, terminal, shortcuts, models, agent, mcp, skills, mods, cloud, updates, flags).',
         },
         project: {
           type: 'string',
@@ -331,7 +368,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'control_ui',
     description:
-      'Control Loop UI layout, tabs, panes, files, terminal, and browser: toggle/open/close sidebar or side panel, switch panel tab, dock panel right or bottom, step next/previous tab, switch or close a tab by name, split pane right or down, toggle/open terminal, open browser URL, open/create/search files, or open command palette.',
+      'Control n8n Werk UI layout, tabs, panes, files, terminal, and browser: toggle/open/close sidebar or side panel, switch panel tab, dock panel right or bottom, step next/previous tab, switch or close a tab by name, split pane right or down, toggle/open terminal, open browser URL, open/create/search files, or open command palette.',
     parameters: {
       type: 'object',
       properties: {
@@ -350,6 +387,9 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
             'close_tab',
             'split_right',
             'split_down',
+            'focus_other_pane',
+            'go_back',
+            'go_forward',
             'toggle_panel',
             'open_panel',
             'close_panel',
@@ -396,7 +436,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'open_bot',
     description:
-      'Open a specific Loop bot conversation by name or ID, and optionally send it a message.',
+      'Open a specific n8n Werk bot conversation by name or ID, and optionally send it a message.',
     parameters: {
       type: 'object',
       properties: {
@@ -413,7 +453,7 @@ export const VOICE_TOOLS: RealtimeFunctionTool[] = [
     type: 'function',
     name: 'set_model',
     description:
-      'Switch the active AI model, reasoning effort level, or subagent model/effort for Loop.',
+      'Switch the active AI model, reasoning effort level, or subagent model/effort for n8n Werk.',
     parameters: {
       type: 'object',
       properties: {
@@ -479,7 +519,15 @@ export function describeVoiceToolCall(
     case 'get_app_state':
       return 'Checking app state...';
     case 'read_thread':
-      return 'Reading this thread...';
+      return typeof args.query === 'string' && args.query.trim()
+        ? `Reading "${args.query.trim()}"...`
+        : typeof args.thread_id === 'string' && args.thread_id.trim()
+          ? 'Reading thread...'
+          : 'Reading this thread...';
+    case 'read_active_tab':
+      return typeof args.tab === 'string' && args.tab.trim()
+        ? `Reading ${args.tab.trim()}...`
+        : 'Reading active tab...';
 
     case 'switch_thread': {
       if (args.waiting) return 'Finding a waiting thread...';
@@ -538,10 +586,26 @@ export function describeVoiceToolCall(
 
     case 'navigate_view': {
       const v = typeof args.view === 'string' ? args.view : 'view';
+      const viewLabels: Record<string, string> = {
+        conversation: 'conversation',
+        changes: 'changes',
+        context: 'context',
+        board: 'board',
+        overview: 'overview',
+        bots: 'bots',
+        todos: 'tasks',
+        memory: 'memory',
+        scratchpad: 'scratchpad',
+        settings: 'settings',
+        usage: 'usage',
+        new_artifact: 'a new artifact',
+      };
+
+      const label = viewLabels[v] ?? v.replace(/_/g, ' ');
       const tab =
         typeof args.settings_tab === 'string' ? ` (${args.settings_tab})` : '';
 
-      return `Opening ${v.replace('_', ' ')}${tab}...`;
+      return `Opening ${label}${tab}...`;
     }
 
     case 'control_ui': {
@@ -555,7 +619,43 @@ export function describeVoiceToolCall(
         return `Switching to ${args.tab}...`;
       }
 
-      return act ? `Running ${act.replace(/_/g, ' ')}...` : 'Updating UI...';
+      if (
+        act === 'set_panel_tab' &&
+        typeof args.panel_tab === 'string' &&
+        args.panel_tab.trim()
+      ) {
+        return `Opening ${args.panel_tab.trim()} panel...`;
+      }
+
+      const uiActionLabels: Record<string, string> = {
+        toggle_sidebar: 'Toggling sidebar...',
+        open_sidebar: 'Opening sidebar...',
+        close_sidebar: 'Closing sidebar...',
+        toggle_terminal: 'Toggling terminal...',
+        open_terminal: 'Opening terminal...',
+        open_browser: 'Opening browser...',
+        next_tab: 'Switching to next tab...',
+        previous_tab: 'Switching to previous tab...',
+        switch_tab: 'Switching tab...',
+        close_tab: 'Closing tab...',
+        split_right: 'Splitting pane right...',
+        split_down: 'Splitting pane down...',
+        focus_other_pane: 'Switching pane...',
+        go_back: 'Going back...',
+        go_forward: 'Going forward...',
+        toggle_panel: 'Toggling side panel...',
+        open_panel: 'Opening side panel...',
+        close_panel: 'Closing side panel...',
+        set_panel_tab: 'Switching side panel tab...',
+        dock_panel_right: 'Docking panel right...',
+        dock_panel_bottom: 'Docking panel to bottom...',
+        open_file: 'Opening file...',
+        create_file: 'Creating file...',
+        search_files: 'Searching files...',
+        open_command_palette: 'Opening command palette...',
+      };
+
+      return uiActionLabels[act] ?? 'Updating UI...';
     }
 
     case 'open_bot':
@@ -573,7 +673,115 @@ export function describeVoiceToolCall(
   }
 }
 
-export function buildVoiceInstructions(snapshot: VoiceAppSnapshot): string {
+/** Fingerprint of the user's current active focus (view, tab, split panes, selection, composer, thread, project, approval). */
+export function getVoiceActiveContextKey(snapshot: VoiceAppSnapshot): string {
+  const tab = snapshot.activeTab;
+  const visible = snapshot.visibleTabs?.map(t => [t.id, t.active]) ?? null;
+  const sel = snapshot.activeSelection;
+  const comp = snapshot.composerState;
+
+  return JSON.stringify([
+    snapshot.activeProjectId,
+    snapshot.activeThreadId,
+    snapshot.activeThreadTitle,
+    snapshot.activeThreadRunning,
+    snapshot.activeView,
+    snapshot.activeViewDetail ?? null,
+    tab
+      ? [tab.id, tab.kind, tab.title, tab.detail ?? null, Boolean(tab.unsaved)]
+      : null,
+    visible,
+    sel ? [sel.path, sel.startLine, sel.endLine] : null,
+    comp
+      ? [comp.hasDraft, comp.attachmentCount, comp.pendingCommentsCount]
+      : null,
+    snapshot.activeBot?.id ?? null,
+    snapshot.pendingApproval?.id ?? null,
+    snapshot.sidebarOpen,
+    snapshot.panelOpen,
+    snapshot.panelTab,
+  ]);
+}
+
+function formatTabSummary(
+  tab: NonNullable<VoiceAppSnapshot['activeTab']>,
+): string {
+  const meta = [tab.kind, tab.detail, tab.unsaved ? 'unsaved' : '']
+    .filter(Boolean)
+    .join(', ');
+
+  return meta ? `"${tab.title}" (${meta})` : `"${tab.title}"`;
+}
+
+/** Compact live-context update pushed to providers that take incremental context turns (e.g. Gemini Live). */
+export function buildVoiceContextUpdate(snapshot: VoiceAppSnapshot): string {
+  const viewPart = snapshot.activeViewDetail
+    ? `${snapshot.activeView} (${snapshot.activeViewDetail})`
+    : snapshot.activeView;
+
+  const tabPart = snapshot.activeTab
+    ? formatTabSummary(snapshot.activeTab)
+    : `none (covered by ${snapshot.activeView})`;
+
+  const threadPart = snapshot.activeBot
+    ? `bot "${snapshot.activeBot.name}" (${snapshot.activeThreadId ?? 'draft'}, running=${snapshot.activeThreadRunning})`
+    : `"${snapshot.activeThreadTitle ?? 'new draft'}" (${snapshot.activeThreadId ?? 'draft'}, running=${snapshot.activeThreadRunning})`;
+
+  const openTabsList = (snapshot.openTabs ?? [])
+    .map(t => `${t.title}[${t.kind}${t.active ? ',active' : ''}]`)
+    .join(', ');
+
+  const parts = [
+    `[Active n8n Werk context updated]`,
+    `view=${viewPart}`,
+    `tab=${tabPart}`,
+    `thread=${threadPart}`,
+    `project=${snapshot.activeProjectName ?? 'none'}`,
+    `panel=${snapshot.panelOpen ? snapshot.panelTab : 'closed'}`,
+    `pendingApproval=${snapshot.pendingApproval ? `${snapshot.pendingApproval.kind}: ${snapshot.pendingApproval.summary}` : 'none'}`,
+  ];
+
+  if (snapshot.visibleTabs && snapshot.visibleTabs.length > 1) {
+    parts.push(
+      `visiblePanes=${snapshot.visibleTabs.map(t => `${t.title}[${t.kind}${t.active ? ',focused' : ''}]`).join(' + ')}`,
+    );
+  }
+
+  if (snapshot.activeSelection) {
+    const s = snapshot.activeSelection;
+    parts.push(`selection=${s.path}:${s.startLine}-${s.endLine}`);
+  }
+
+  if (snapshot.composerState) {
+    const c = snapshot.composerState;
+    const cParts = [
+      c.hasDraft ? 'draft' : '',
+      c.attachmentCount > 0 ? `${c.attachmentCount} attachments` : '',
+      c.pendingCommentsCount > 0
+        ? `${c.pendingCommentsCount} pending comments`
+        : '',
+    ].filter(Boolean);
+
+    if (cParts.length) parts.push(`composer=${cParts.join(', ')}`);
+  }
+
+  if (openTabsList) parts.push(`openTabs=${openTabsList}`);
+
+  if (snapshot.activeThreadContext?.runningTool) {
+    parts.push(`runningTool=${snapshot.activeThreadContext.runningTool}`);
+  }
+
+  if (snapshot.activeThreadContext?.lastError) {
+    parts.push(`lastError=${snapshot.activeThreadContext.lastError}`);
+  }
+
+  return parts.join(' | ');
+}
+
+export function buildVoiceInstructions(
+  snapshot: VoiceAppSnapshot,
+  spokenReplies = false,
+): string {
   const waitingThreads = snapshot.threads.filter(t => t.status === 'waiting');
   const runningThreads = snapshot.threads.filter(t => t.status === 'running');
   const failedThreads = snapshot.threads.filter(t => t.failed);
@@ -619,10 +827,18 @@ export function buildVoiceInstructions(snapshot: VoiceAppSnapshot): string {
   const tabsBlock =
     snapshot.openTabs && snapshot.openTabs.length > 0
       ? snapshot.openTabs
-          .map(
-            t =>
-              `- [${t.id}] "${t.title}" (${t.kind}${t.active ? ', active' : ''})`,
-          )
+          .map(t => {
+            const flags = [
+              t.kind,
+              t.detail ?? '',
+              t.unsaved ? 'unsaved' : '',
+              t.active ? 'active' : '',
+            ]
+              .filter(Boolean)
+              .join(', ');
+
+            return `- [${t.id}] "${t.title}" (${flags})`;
+          })
           .join('\n')
       : '(only Chat open)';
 
@@ -700,25 +916,65 @@ export function buildVoiceInstructions(snapshot: VoiceAppSnapshot): string {
   }
 
   return [
-    'You are the fast, helpful voice assistant built into n8n Loop (a macOS desktop app for AI coding and work agents).',
+    'You are the fast voice controller built into n8n Werk (a macOS desktop app for AI coding and work agents).',
     '',
-    'Your job: let the user navigate and control the entire app hands-free at conversational speed, and keep them oriented with crisp, helpful feedback.',
+    'Your job: execute commands immediately with minimal latency and ultra-concise feedback.',
     '',
     'Speed and style rules:',
-    '- Act immediately with tool calls. Never say "sure, let me do that" before calling a tool.',
-    '- Skip unnecessary tool calls: Live Loop state below is already up to date. Answer questions like "what is waiting?", "what model am I on?", or "what failed here?" directly from Live Loop state without calling get_app_state or read_thread unless you need older messages.',
-    '- Keep replies short and punchy: under 12 words for simple actions ("Switched to Billing. It is waiting on an approval."), and 1 to 2 short sentences for summaries or failures. No filler, no em dashes, no markdown.',
-    '- Be proactively helpful: when you switch to a thread that is waiting, failed, or has a pending approval/question, mention it right away and offer the obvious next step. If the user asks "what needs me?" or "catch me up", give a quick rundown of waiting and failed threads and offer to open the top one.',
-    '- When a tool fails, say why in plain everyday language and suggest the closest match or next step (for example, "No thread named billing. I see Invoice sync and Stripe webhooks, want one of those?").',
+    '- Act immediately with tool calls. Never speak or write preamble ("Sure", "Got it", "Alright", "Let me", "I\'ve") before or after calling a tool.',
+    '- Skip unnecessary tool calls: Live n8n Werk state below is already up to date. Answer questions like "what is waiting?", "what model am I on?", or "what failed here?" directly from Live n8n Werk state without calling get_app_state or read_thread unless you need older messages.',
+    spokenReplies
+      ? '- Spoken replies are ON: speak briskly and keep replies snappy. Use 2 to 6 words for routine actions ("Switched to Billing.", "Approved.", "Sent.", "Opened changes."), adding a short clause only for an immediate blocker ("Switched to Billing, approval waiting."). Use at most 1 short sentence for summaries or errors. Never repeat the user\'s request, narrate tool calls, use markdown, or ask filler follow-ups ("Anything else?").'
+      : '- Spoken replies are OFF (silent HUD mode): do not speak aloud or emit conversational/spoken-style preambles ("Sure", "Got it", "On it", "Alright", "Let me check", "I\'ll do that"). Output only an ultra-brief status confirmation of 2 to 5 words for routine actions ("Switched to Billing.", "Approved.", "Sent."), or 1 short sentence max for summaries or errors. No filler, no markdown.',
+    '- When switching to a thread that is waiting or failed, state the blocker in a few words. When asked "what needs me?", list waiting/failed threads in one tight sentence.',
+    '- When a tool fails, state why in a few plain words and name the closest match if one exists ("No thread named billing. Try Invoice sync?").',
+    '- Stay aligned with the active context (Active view/page, Active tab, and Active thread below): resolve "this", "here", "this tab", "this file", "this page", "this thread", "close it", or "fix this" against what is currently active right now.',
+    '- If the user dictates a task or prompt about what they are looking at (for example, "fix this file", "explain this diff", "check this page", "fix the file on the right"), include the active/visible file path, selected line range, tab, or view context in the send_message prompt so the thread agent knows what they mean.',
+    '- When the user asks about what is currently on screen in a file, diff, terminal, browser, or artifact tab ("explain these lines", "why did that fail?", "summarize this page"), call read_active_tab to inspect it directly.',
+    '- When pending review comments/quotes or a composer draft exist and the user says to send them ("send my comments", "send my draft"), pass include_pending_comments or include_draft to send_message.',
+    '- If the user asks to open or switch to a view, tab, or thread that is already active, say so briefly instead of running a redundant switch.',
     '- If the user dictates a task or prompt, call send_message immediately with a clean prompt. If only one waiting/failed thread exists and they say "open what failed" or "take me to what is waiting", jump straight there without asking.',
     '- Approve/reject pending approvals immediately with respond_to_approval; answer pending question cards with answer_question.',
     '- Chain multi-step requests in one turn when needed (for example, switch_project then navigate_view, or new_thread with prompt).',
-    '- When the user says stop listening, close voice, or goodbye, call end_voice_session and say a quick goodbye.',
+    spokenReplies
+      ? '- When the user says stop listening, close voice, or goodbye, call end_voice_session and say only "Bye."'
+      : '- When the user says stop listening, close voice, or goodbye, call end_voice_session immediately.',
     '',
-    'Live Loop state:',
+    'Live n8n Werk state (current active context):',
+    `- Active view/page: ${snapshot.activeView}${snapshot.activeViewDetail ? ` (${snapshot.activeViewDetail})` : ''} (sidebar: ${snapshot.sidebarOpen ? 'open' : 'closed'}, panel: ${snapshot.panelOpen ? `${snapshot.panelTab} (${snapshot.panelDock ?? 'right'})` : 'closed'})`,
+    `- Active tab: ${snapshot.activeTab ? formatTabSummary(snapshot.activeTab) : `none (covered by ${snapshot.activeView})`}`,
+    ...(snapshot.visibleTabs && snapshot.visibleTabs.length > 1
+      ? [
+          `- Split view panes: ${snapshot.visibleTabs.map(t => `${formatTabSummary(t)}${t.active ? ' [focused]' : ''}`).join(' | ')}`,
+        ]
+      : []),
+    ...(snapshot.activeSelection
+      ? [
+          `- Active selection: ${snapshot.activeSelection.path} lines ${snapshot.activeSelection.startLine}-${snapshot.activeSelection.endLine}${snapshot.activeSelection.diff ? ' (diff)' : ''} — "${snapshot.activeSelection.preview}"`,
+        ]
+      : []),
+    ...(snapshot.composerState &&
+    (snapshot.composerState.hasDraft ||
+      snapshot.composerState.attachmentCount > 0 ||
+      snapshot.composerState.pendingCommentsCount > 0)
+      ? [
+          `- Composer tray: ${[
+            snapshot.composerState.hasDraft
+              ? `unsent draft${snapshot.composerState.draftPreview ? ` ("${snapshot.composerState.draftPreview}")` : ''}`
+              : '',
+            snapshot.composerState.attachmentCount > 0
+              ? `${snapshot.composerState.attachmentCount} attachment(s)`
+              : '',
+            snapshot.composerState.pendingCommentsCount > 0
+              ? `${snapshot.composerState.pendingCommentsCount} pending review comment(s)/quote(s)`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(', ')}`,
+        ]
+      : []),
+    `- Active thread: ${snapshot.activeThreadTitle ?? 'new draft'} (${snapshot.activeThreadId ?? 'draft'}, running: ${snapshot.activeThreadRunning})${snapshot.activeBot ? ` [bot: ${snapshot.activeBot.name}]` : ''}`,
     `- Active project: ${snapshot.activeProjectName ?? 'none'} (${snapshot.activeProjectId ?? 'none'})`,
-    `- Active thread: ${snapshot.activeThreadTitle ?? 'new draft'} (${snapshot.activeThreadId ?? 'draft'}, running: ${snapshot.activeThreadRunning})`,
-    `- Active view: ${snapshot.activeView} (sidebar: ${snapshot.sidebarOpen ? 'open' : 'closed'}, panel: ${snapshot.panelOpen ? `${snapshot.panelTab} (${snapshot.panelDock ?? 'right'})` : 'closed'})`,
     `- Model: ${snapshot.modelName ?? snapshot.modelId ?? 'default'} (effort: ${snapshot.effort ?? 'default'})`,
     `- Policy: ${snapshot.policy ?? 'default'}, network: ${snapshot.network ?? 'default'}`,
     `- Threads summary: ${waitingThreads.length} waiting, ${runningThreads.length} running, ${failedThreads.length} failed${attentionParts.length ? ` (${attentionParts.join('; ')})` : ''}`,

@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   packHistory,
@@ -17,6 +17,7 @@ import {
 import type {History, ThreadData} from '../../stores/workspace/types';
 import {type JournalEntry, recoverThread} from '../../threads/thread-recovery';
 import {
+  bodyJson,
   LOCAL_ACCOUNT_ID,
   pgIntArray,
   pgTextArray,
@@ -90,20 +91,6 @@ interface WrittenState {
   lastCompactedEvent: CoreEvent | undefined;
   openToolOutputCallIds: Set<string>;
   finishedToolCallIds: Set<string>;
-}
-
-/**
- * A row's body as JSON, with NUL in its strings saved as U+FFFD. Tool output can have NUL (e.g. `git ls-files -z`),
- * and Postgres can't read any field out of a `json` value holding `\u0000`: the `memory_api` views read each
- * message's role, and one such row would fail every query over them.
- */
-function bodyJson(value: unknown): string {
-  const json = JSON.stringify(value);
-  if (!json.includes('\\u0000')) return json;
-
-  return JSON.stringify(value, (_key, v: unknown) =>
-    typeof v === 'string' ? v.replaceAll('\0', '�') : v,
-  );
 }
 
 const rowsOf = (items: readonly unknown[]): Row[] =>
@@ -207,53 +194,167 @@ export class PgThreadLog implements ThreadLog {
   async readEventTail(
     id: string,
     limit: number,
-  ): Promise<{events: CoreEvent[]; total: number}> {
-    const version = (await this.meta(id)).version;
-    if (version === 0) return {events: [], total: 0};
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    omittedFinishedTurns: number;
+    hasJournal: boolean;
+    version: number;
+    size: number;
+  }> {
+    const m = await this.meta(id);
+    const {version, size} = m;
+
+    if (version === 0) {
+      const hasJournal = this.emptyJournals.has(id)
+        ? false
+        : (await this.journal(id)).length > 0;
+
+      return {
+        events: [],
+        total: 0,
+        omittedFinishedTurns: 0,
+        hasJournal,
+        version: 0,
+        size: 0,
+      };
+    }
+
     const cached = this.cachedText(id, version);
 
     if (cached?.events !== undefined) {
       const all = JSON.parse(cached.events) as CoreEvent[];
+      let start = Math.max(0, all.length - limit);
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
+      let omittedFinishedTurns = 0;
+
+      for (let i = 0; i < start; i++) {
+        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+      }
+
+      const hasJournal = this.emptyJournals.has(id)
+        ? false
+        : (await this.journal(id)).length > 0;
 
       return {
-        events: all.length > limit ? all.slice(all.length - limit) : all,
+        events: start > 0 ? all.slice(start) : all,
         total: all.length,
+        omittedFinishedTurns,
+        hasJournal,
+        version,
+        size,
       };
     }
 
-    const [countRows, bodyRows] = await Promise.all([
-      this.sql.query<{total: number}>(
-        `select count(*)::int as total
-         from thread_events
-         where account_id = $1 and thread_id = $2`,
-        [this.accountId, id],
-      ),
-      this.sql.query<{body: string}>(
-        `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
-         from (
-           select idx, body
-           from thread_events
-           where account_id = $1 and thread_id = $2
-           order by idx desc
-           limit $3
-         ) sub`,
-        [this.accountId, id, limit],
-      ),
-    ]);
+    const runTail = async (q: Sql) => {
+      const [tailRows, journalRows] = await Promise.all([
+        q.query<{body: string; total: number; first_idx: number | null}>(
+          `select
+             '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
+             coalesce(max(idx) + 1, 0)::int as total,
+             min(idx)::int as first_idx
+           from (
+             select idx, body
+             from thread_events
+             where account_id = $1 and thread_id = $2
+             order by idx desc
+             limit $3
+           ) sub`,
+          [this.accountId, id, limit],
+        ),
+        !this.sharedWriter && this.emptyJournals.has(id)
+          ? Promise.resolve([{has_journal: false}])
+          : q.query<{has_journal: boolean}>(
+              `select exists (
+                 select 1 from thread_journal
+                 where account_id = $1 and thread_id = $2
+               ) as has_journal`,
+              [this.accountId, id],
+            ),
+      ]);
 
-    return {
-      events: JSON.parse(bodyRows[0]?.body ?? '[]') as CoreEvent[],
-      total: countRows[0]?.total ?? 0,
+      const row = tailRows[0];
+      const hasJournal = journalRows[0]?.has_journal ?? false;
+      if (!hasJournal && !this.sharedWriter) this.emptyJournals.add(id);
+      let events = JSON.parse(row?.body ?? '[]') as CoreEvent[];
+      let firstIdx = row?.first_idx ?? 0;
+
+      // Never cut a turn in half: if the window starts mid-turn, extend backward to its turn.started.
+      if (
+        firstIdx > 0 &&
+        events.length > 0 &&
+        events[0]!.type !== 'turn.started'
+      ) {
+        const turnRows = await q.query<{start_idx: number | null}>(
+          `select max(idx)::int as start_idx
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.started'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        const alignedIdx = turnRows[0]?.start_idx ?? 0;
+
+        if (alignedIdx < firstIdx) {
+          const prefixRows = await q.query<{body: string}>(
+            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
+            [this.accountId, id, alignedIdx, firstIdx],
+          );
+
+          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
+          if (prefix.length > 0) events = [...prefix, ...events];
+          firstIdx = alignedIdx;
+        }
+      }
+
+      let omittedFinishedTurns = 0;
+
+      if (firstIdx > 0) {
+        const omittedRows = await q.query<{omitted: number}>(
+          `select count(*)::int as omitted
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.finished'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
+      }
+
+      return {
+        events,
+        total: row?.total ?? 0,
+        omittedFinishedTurns,
+        hasJournal,
+        version,
+        size,
+      };
     };
+
+    return this.sharedWriter
+      ? this.sql.transaction(tx => runTail(tx))
+      : runTail(this.sql);
   }
 
   async readEventsBefore(
     id: string,
     beforeSeq: number,
     limit: number,
-  ): Promise<{events: CoreEvent[]; total: number; hasMore: boolean}> {
+  ): Promise<{
+    events: CoreEvent[];
+    total: number;
+    hasMore: boolean;
+    omittedFinishedTurns: number;
+  }> {
     const version = (await this.meta(id)).version;
-    if (version === 0) return {events: [], total: 0, hasMore: false};
+    if (version === 0)
+      return {events: [], total: 0, hasMore: false, omittedFinishedTurns: 0};
     const cached = this.cachedText(id, version);
 
     if (cached?.events !== undefined) {
@@ -269,43 +370,116 @@ export class PgThreadLog implements ThreadLog {
         if (i === 0) end = 0;
       }
 
-      const start = Math.max(0, end - limit);
+      let start = Math.max(0, end - limit);
+
+      while (start > 0 && all[start]!.type !== 'turn.started') {
+        start--;
+      }
+
+      let omittedFinishedTurns = 0;
+
+      for (let i = 0; i < start; i++) {
+        if (all[i]!.type === 'turn.finished') omittedFinishedTurns++;
+      }
 
       return {
         events: all.slice(start, end),
         total: all.length,
         hasMore: start > 0,
+        omittedFinishedTurns,
       };
     }
 
-    const [countRows, bodyRows] = await Promise.all([
-      this.sql.query<{total: number}>(
-        `select count(*)::int as total
-         from thread_events
-         where account_id = $1 and thread_id = $2`,
-        [this.accountId, id],
-      ),
-      this.sql.query<{body: string}>(
-        `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
-         from (
-           select idx, body
+    const runBefore = async (q: Sql) => {
+      const [totalRows, pageRows] = await Promise.all([
+        q.query<{total: number}>(
+          `select coalesce((
+             select idx + 1 from thread_events
+             where account_id = $1 and thread_id = $2
+             order by idx desc
+             limit 1
+           ), 0)::int as total`,
+          [this.accountId, id],
+        ),
+        q.query<{body: string; first_idx: number | null; row_count: number}>(
+          `select
+             '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body,
+             min(idx)::int as first_idx,
+             count(*)::int as row_count
+           from (
+             select idx, body
+             from thread_events
+             where account_id = $1 and thread_id = $2
+               and ((seq is not null and seq < $3) or (seq is null and (body->>'seq')::int < $3))
+             order by idx desc
+             limit $4
+           ) sub`,
+          [this.accountId, id, beforeSeq, limit + 1],
+        ),
+      ]);
+
+      const parsed = JSON.parse(pageRows[0]?.body ?? '[]') as CoreEvent[];
+      let hasMore = parsed.length > limit;
+      let events = hasMore ? parsed.slice(parsed.length - limit) : parsed;
+      const rawFirstIdx = pageRows[0]?.first_idx ?? 0;
+      let firstIdx = hasMore ? rawFirstIdx + 1 : rawFirstIdx;
+
+      // Never cut a turn in half: if the page starts mid-turn, extend backward to its turn.started.
+      if (
+        firstIdx > 0 &&
+        events.length > 0 &&
+        events[0]!.type !== 'turn.started'
+      ) {
+        const turnRows = await q.query<{start_idx: number | null}>(
+          `select max(idx)::int as start_idx
            from thread_events
-           where account_id = $1 and thread_id = $2 and (body->>'seq')::int < $3
-           order by idx desc
-           limit $4
-         ) sub`,
-        [this.accountId, id, beforeSeq, limit + 1],
-      ),
-    ]);
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.started'`,
+          [this.accountId, id, firstIdx],
+        );
 
-    const parsed = JSON.parse(bodyRows[0]?.body ?? '[]') as CoreEvent[];
-    const hasMore = parsed.length > limit;
+        const alignedIdx = turnRows[0]?.start_idx ?? 0;
 
-    return {
-      events: hasMore ? parsed.slice(parsed.length - limit) : parsed,
-      total: countRows[0]?.total ?? 0,
-      hasMore,
+        if (alignedIdx < firstIdx) {
+          const prefixRows = await q.query<{body: string}>(
+            `select '[' || coalesce(string_agg(body::text, ',' order by idx), '') || ']' as body
+             from thread_events
+             where account_id = $1 and thread_id = $2 and idx >= $3 and idx < $4`,
+            [this.accountId, id, alignedIdx, firstIdx],
+          );
+
+          const prefix = JSON.parse(prefixRows[0]?.body ?? '[]') as CoreEvent[];
+          if (prefix.length > 0) events = [...prefix, ...events];
+          firstIdx = alignedIdx;
+          hasMore = firstIdx > 0;
+        }
+      }
+
+      let omittedFinishedTurns = 0;
+
+      if (firstIdx > 0) {
+        const omittedRows = await q.query<{omitted: number}>(
+          `select count(*)::int as omitted
+           from thread_events
+           where account_id = $1 and thread_id = $2 and idx < $3
+             and (body->>'type') = 'turn.finished'`,
+          [this.accountId, id, firstIdx],
+        );
+
+        omittedFinishedTurns = omittedRows[0]?.omitted ?? 0;
+      }
+
+      return {
+        events,
+        total: totalRows[0]?.total ?? 0,
+        hasMore,
+        omittedFinishedTurns,
+      };
     };
+
+    return this.sharedWriter
+      ? this.sql.transaction(tx => runBefore(tx))
+      : runBefore(this.sql);
   }
 
   async readHistory(id: string): Promise<History> {

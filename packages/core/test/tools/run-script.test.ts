@@ -3,7 +3,8 @@ import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import type {CoreEvent} from '@n8n-loop/protocol';
+import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import type {ModelMessage} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 import {z} from 'zod';
@@ -513,7 +514,8 @@ test('a read-only file tool still needs session authorization in a script', asyn
 });
 
 test('run_script returns partial logs on timeout, spills large outputs, and supports background scripts', async () => {
-  const {dir, sandbox} = tempSandbox();
+  const {dir} = tempSandbox();
+  const sandbox = new LocalSandbox({root: dir, isolation: 'bubblewrap'});
   const ns = makeNamespace(() => {});
   ns.ready = () => new Promise<void>(() => {});
   const tool = runScriptTool({namespaces: [ns]});
@@ -579,7 +581,11 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     );
 
     assert.equal(bgStart.ok, true);
-    const {scriptId} = JSON.parse(bgStart.output) as {scriptId: string};
+    const {scriptId, logFile} = JSON.parse(bgStart.output) as {
+      scriptId: string;
+      logFile: string;
+    };
+
     assert.ok(scriptId.startsWith('scr_'));
 
     const bgWait = await tool.run(
@@ -598,6 +604,8 @@ test('run_script returns partial logs on timeout, spills large outputs, and supp
     assert.equal(waited.result.status, 'completed');
     assert.equal(waited.result.result.answer, 42);
     assert.deepEqual(waited.result.logs, ['working']);
+    assert.deepEqual(sandbox.toolOutputFiles, new Set([logFile]));
+    rmSync(logFile, {force: true});
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
@@ -2191,6 +2199,46 @@ test('history.search includes mid-turn compacted messages of the current turn an
     assert.deepEqual(out.result.step2Tail, ['p1', 'p2']);
     assert.deepEqual(out.result.lastStepTools, ['assistant']);
     assert.equal(out.result.lastReadHasTail, true);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('run_script binds namespace aliases as shorthand globals (e.g. loop.loop_mcp -> werk.werk_mcp)', async () => {
+  const {dir, sandbox} = tempSandbox();
+  const ns: ToolNamespace = {
+    ...makeNamespace(() => {}),
+    name: 'werk',
+    aliases: ['loop'],
+    toolAliases: {loop_read_item: 'read_item'},
+  };
+
+  try {
+    const res = await runScriptTool({namespaces: [ns]}).run(
+      {
+        title: 'alias shorthand',
+        code: [
+          "const a = await loop.loop_read_item({id: 'legacy'});",
+          "const b = await werk.read_item({id: 'canonical'});",
+          'return {a, b};',
+        ].join('\n'),
+      },
+      {
+        sandbox,
+        signal: new AbortController().signal,
+        onOutput: () => {},
+      },
+    );
+
+    assert.equal(res.ok, true, res.output);
+    const out = JSON.parse(res.output) as {
+      result: {a: {id: string; ok: boolean}; b: {id: string; ok: boolean}};
+    };
+
+    assert.deepEqual(out.result, {
+      a: {id: 'legacy', ok: true},
+      b: {id: 'canonical', ok: true},
+    });
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

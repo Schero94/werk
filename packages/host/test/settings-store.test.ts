@@ -13,7 +13,7 @@ import {afterEach, test} from 'node:test';
 
 import {testEnv} from './host-env.ts';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'rokura-settings-'));
+const dir = mkdtempSync(path.join(tmpdir(), 'loop-settings-'));
 
 // A reversible stand-in for the OS keychain.
 const env = testEnv(dir);
@@ -28,7 +28,7 @@ async function load() {
   const {SettingsStore: RawSettingsStore} =
     await import('../src/stores/settings-store.ts');
 
-  const {snapshotCatalog, listProviders} = await import('@n8n-loop/core');
+  const {snapshotCatalog, listProviders} = await import('@n8n-werk/core');
   const open = RawSettingsStore.open.bind(RawSettingsStore);
   const SettingsStore = Object.assign(
     Object.create(RawSettingsStore) as typeof RawSettingsStore,
@@ -829,7 +829,7 @@ test('a custom model keeps the price it was given, which can be changed or clear
 
 test('an unreadable settings or auth file is set aside, not overwritten by the next save', async () => {
   const {SettingsStore} = await load();
-  const own = mkdtempSync(path.join(tmpdir(), 'rokura-settings-corrupt-'));
+  const own = mkdtempSync(path.join(tmpdir(), 'loop-settings-corrupt-'));
   const ownFile = path.join(own, 'settings.json');
   const ownAuth = path.join(own, 'auth.json');
   writeFileSync(ownFile, '{"policy": "ask", "credentials": [');
@@ -859,7 +859,7 @@ test('an unreadable settings or auth file is set aside, not overwritten by the n
 
 test('saves replace both files whole and keep them private', async () => {
   const {SettingsStore} = await load();
-  const own = mkdtempSync(path.join(tmpdir(), 'rokura-settings-atomic-'));
+  const own = mkdtempSync(path.join(tmpdir(), 'loop-settings-atomic-'));
   const ownFile = path.join(own, 'settings.json');
   const ownAuth = path.join(own, 'auth.json');
   // An older file made with a looser mode is locked down by the save too.
@@ -947,7 +947,7 @@ test('Vertex AI credentials support ADC (project + location) and Express Mode (A
 
 test('sandbox defaults to true and persists when toggled', async () => {
   const {SettingsStore, catalog} = await load();
-  const isolated = mkdtempSync(path.join(tmpdir(), 'rokura-sandbox-setting-'));
+  const isolated = mkdtempSync(path.join(tmpdir(), 'loop-sandbox-setting-'));
   const store = await SettingsStore.open(testEnv(isolated));
 
   assert.equal(store.sandbox, true);
@@ -964,7 +964,7 @@ test('sandbox defaults to true and persists when toggled', async () => {
 
 test('Bifrost credential normalizes gateway URL and routes Claude, OpenAI, and compatible models to native endpoints', async () => {
   const {SettingsStore, catalog, providers} = await load();
-  const isolated = mkdtempSync(path.join(tmpdir(), 'rokura-bifrost-'));
+  const isolated = mkdtempSync(path.join(tmpdir(), 'loop-bifrost-'));
   const store = await SettingsStore.open(testEnv(isolated));
 
   const credId = store.addCredential(
@@ -1066,7 +1066,7 @@ test('Bifrost credential normalizes gateway URL and routes Claude, OpenAI, and c
 
 test('catalog models can connect to custom endpoint credentials with a matching adapter', async () => {
   const {SettingsStore, catalog, providers} = await load();
-  const isolated = mkdtempSync(path.join(tmpdir(), 'rokura-custom-catalog-'));
+  const isolated = mkdtempSync(path.join(tmpdir(), 'loop-custom-catalog-'));
   const store = await SettingsStore.open(testEnv(isolated));
 
   const customAnthropic = store.addCredential(
@@ -1341,7 +1341,7 @@ test('version 5 migration leaves env-var-authenticated catalog models alone', as
 test('favoriteModels persist with per-favorite effort and context defaults', async () => {
   const {SettingsStore, catalog, providers} = await load();
   const {threadOwnSettings} = await import('../src/threads/thread-defaults.ts');
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-favs-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-favs-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -1416,7 +1416,7 @@ test('favoriteModels persist with per-favorite effort and context defaults', asy
 
 test('Claude and ChatGPT subscription credentials store encrypted auth, expose summary fields, and reject sk-ant-oat keys', async () => {
   const {SettingsStore, catalog} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-settings-subs-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-settings-subs-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -1883,7 +1883,7 @@ test('SettingsStore keeps credential check fingerprint across ChatGPT refresh an
 
 test('SettingsStore guards stale Claude refresh metadata, missing ChatGPT secrets, and hostId discovery', async () => {
   const {SettingsStore, catalog} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-guards-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-sub-guards-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -1943,7 +1943,7 @@ test('SettingsStore guards stale Claude refresh metadata, missing ChatGPT secret
 
     // Different hostId marks Claude subscription discovery target unusable
     await store.flush();
-    const otherTmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-foreign-'));
+    const otherTmp = mkdtempSync(path.join(tmpdir(), 'loop-sub-foreign-'));
 
     try {
       writeFileSync(
@@ -2015,7 +2015,7 @@ test('SettingsStore guards stale Claude refresh metadata, missing ChatGPT secret
 
 test('disconnecting a subscription restores adopted catalog models, settings, selections, and favorites', async () => {
   const {SettingsStore, catalog} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-adopt-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-sub-adopt-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -2127,7 +2127,7 @@ test('disconnecting a subscription restores adopted catalog models, settings, se
 
 test('removing overlapping subscriptions out of order restores the prior keyless credential', async () => {
   const {SettingsStore, catalog} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-overlap-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-sub-overlap-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -2228,7 +2228,7 @@ test('removing overlapping subscriptions out of order restores the prior keyless
 
 test('SettingsStore rejects corrupted ChatGPT subscription JSON in credentialHasAuth', async () => {
   const {SettingsStore, catalog} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-chatgpt-corrupt-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-chatgpt-corrupt-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -2287,7 +2287,7 @@ test('SettingsStore rejects corrupted ChatGPT subscription JSON in credentialHas
 
 test('SettingsStore disambiguates duplicate default subscription credential names', async () => {
   const {SettingsStore, catalog} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-names-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-sub-names-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -2372,7 +2372,7 @@ test('SettingsStore disambiguates duplicate default subscription credential name
 
 test('SettingsStore keeps working API-key models until switched manually to a subscription', async () => {
   const {SettingsStore, catalog, providers} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-routing-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-sub-routing-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -2455,10 +2455,10 @@ test('SettingsStore keeps working API-key models until switched manually to a su
 test('subscription rollback handles originally unbound models, deleted prior credentials, and keepModels=true', async () => {
   const {SettingsStore, catalog} = await load();
   const tmpUnbound = mkdtempSync(
-    path.join(tmpdir(), 'rokura-sub-rollback-unbound-'),
+    path.join(tmpdir(), 'loop-sub-rollback-unbound-'),
   );
 
-  const tmpKeys = mkdtempSync(path.join(tmpdir(), 'rokura-sub-rollback-keys-'));
+  const tmpKeys = mkdtempSync(path.join(tmpdir(), 'loop-sub-rollback-keys-'));
 
   try {
     // Part A: Connecting a subscription never hijacks an unbound API-key catalog model;
@@ -2648,7 +2648,7 @@ test('subscription rollback handles originally unbound models, deleted prior cre
 
 test('credentialProbe picks the latest everyday OpenAI model instead of gpt-5.5 for ChatGPT subscriptions', async () => {
   const {SettingsStore, catalog} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-chatgpt-probe-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-chatgpt-probe-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -2678,7 +2678,7 @@ test('credentialProbe picks the latest everyday OpenAI model instead of gpt-5.5 
 
 test('subscription and API-key models stay separate for both Anthropic and OpenAI', async () => {
   const {SettingsStore, catalog, providers} = await load();
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-sub-separate-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-sub-separate-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -2757,7 +2757,7 @@ test('chatgpt-subscription filters unsupported OpenAI catalog models while API k
   const {SettingsStore, isChatGptSubscriptionModel} =
     await import('../src/stores/settings-store.ts');
 
-  const {snapshotCatalog, listProviders} = await import('@n8n-loop/core');
+  const {snapshotCatalog, listProviders} = await import('@n8n-werk/core');
 
   // Direct predicate checks for supported vs unsupported Codex models.
   assert.equal(isChatGptSubscriptionModel('gpt-6.3-astra'), true);
@@ -2770,7 +2770,7 @@ test('chatgpt-subscription filters unsupported OpenAI catalog models while API k
   assert.equal(isChatGptSubscriptionModel('gpt-5.4-mini'), false);
   assert.equal(isChatGptSubscriptionModel('gpt-5.2'), false);
 
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-chatgpt-filter-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-chatgpt-filter-'));
 
   try {
     const store = await SettingsStore.open(testEnv(tmp));
@@ -2818,6 +2818,28 @@ test('chatgpt-subscription filters unsupported OpenAI catalog models while API k
     assert.ok(apiKeyModels.includes('gpt-6.3-astra-healthcare'));
     assert.ok(apiKeyModels.includes('gpt-5.5'));
     assert.ok(apiKeyModels.includes('gpt-5.4-mini'));
+  } finally {
+    rmSync(tmp, {recursive: true, force: true});
+  }
+});
+
+test('voiceSpokenReplies defaults to false and persists when enabled', async () => {
+  const {SettingsStore, catalog} = await load();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-voice-spoken-'));
+
+  try {
+    const store = await SettingsStore.open(testEnv(tmp));
+    assert.equal(store.toPublic(catalog).voiceSpokenReplies, false);
+
+    store.update({voiceSpokenReplies: true});
+    assert.equal(store.toPublic(catalog).voiceSpokenReplies, true);
+    await store.flush();
+
+    const reopened = await SettingsStore.open(testEnv(tmp));
+    assert.equal(reopened.toPublic(catalog).voiceSpokenReplies, true);
+
+    reopened.update({voiceSpokenReplies: false});
+    assert.equal(reopened.toPublic(catalog).voiceSpokenReplies, false);
   } finally {
     rmSync(tmp, {recursive: true, force: true});
   }

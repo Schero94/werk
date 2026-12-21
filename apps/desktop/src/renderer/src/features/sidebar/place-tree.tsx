@@ -1,4 +1,4 @@
-import type {CreateWorktreeInput} from '@n8n-loop/protocol/host-api/inputs';
+import type {CreateWorktreeInput} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchPr,
   GitJob,
@@ -8,7 +8,7 @@ import type {
   ThreadSummary,
   Worktree,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronRightIcon,
   CloudIcon,
@@ -557,15 +557,12 @@ export function PlaceTree({
               shortName={issue?.title}
               alias={alias}
               trailing={
-                pr &&
-                !(merged && pr.state === 'merged') && (
-                  <PrMark pr={pr} className="-mr-0.5" />
-                )
+                pr && !(merged && pr.state === 'merged') && <PrMark pr={pr} />
               }
               tooltip={[
                 `${w.name} · ${isBoardWorktree ? 'board worktree' : 'worktree'}`,
                 finishedLine ??
-                  'A separate folder n8n Loop keeps for its threads.',
+                  'A separate folder n8n Werk keeps for its threads.',
                 ...(ws?.repos
                   ? ws.repos.map(
                       r =>
@@ -1015,7 +1012,7 @@ export function PlaceTree({
         <button
           type="button"
           onClick={shared.onImportWorktrees}
-          title="Worktrees of this repository made outside n8n Loop"
+          title="Worktrees of this repository made outside n8n Werk"
           className="group flex h-[26px] w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 text-left type-caption text-muted-soft outline-none transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus-ring"
         >
           <span className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-soft/80 transition-colors duration-(--duration-fast) group-hover:text-ink">
@@ -1023,7 +1020,8 @@ export function PlaceTree({
           </span>
           <span className="min-w-0 truncate">
             {shared.outsideCount}{' '}
-            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside Loop
+            {shared.outsideCount === 1 ? 'worktree' : 'worktrees'} outside n8n
+            Werk
           </span>
           <span className="ml-auto flex shrink-0 items-center gap-0.5 text-muted-soft/75 transition-colors duration-(--duration-fast) group-hover:text-ink">
             Manage
