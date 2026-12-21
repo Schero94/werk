@@ -7,6 +7,8 @@ import type {
   PullRequestChoice,
 } from '@n8n-werk/protocol/host-api/types';
 
+import {git} from './git';
+
 /** `gh` asks GitHub, so a slow network mustn't hold the panel. */
 const GH_TIMEOUT_MS = 10_000;
 
@@ -736,9 +738,106 @@ export async function inspectPullRequest(
 
 const shortSha = (sha: string) => sha.slice(0, 7);
 
+const gitSays = (root: string, args: string[]) =>
+  git(root, args).then(
+    () => true,
+    () => false,
+  );
+
+const hasCommit = (root: string, sha: string) =>
+  gitSays(root, ['cat-file', '-e', `${sha}^{commit}`]);
+
+/** The remote that holds `slug` on GitHub, `origin` when none names it outright. */
+async function remoteFor(root: string, slug: string): Promise<string> {
+  const remotes = await git(root, ['remote', '-v']).catch(() => '');
+  const wanted = slug.toLowerCase();
+  const named = remotes
+    .split('\n')
+    .map(line => line.split(/\s+/))
+    .find(([, url = '']) => {
+      const path = url
+        .toLowerCase()
+        .replace(/\/$/, '')
+        .replace(/\.git$/, '');
+
+      return (
+        path.endsWith(`github.com/${wanted}`) ||
+        path.endsWith(`github.com:${wanted}`)
+      );
+    });
+
+  return named?.[0] ?? 'origin';
+}
+
+/**
+ * Why a review written for `reviewed` can't go on a PR whose head is now `live`: the checkout has commits that weren't
+ * pushed, the PR has commits that weren't reviewed, or both. GitHub's head is fetched when this checkout doesn't have it.
+ */
+async function headsApart(
+  root: string,
+  slug: string,
+  prNumber: number,
+  reviewed: string,
+  live: string,
+): Promise<string> {
+  const was = shortSha(reviewed);
+  const now = shortSha(live);
+
+  if (!(await hasCommit(root, live))) {
+    const remote = await remoteFor(root, slug);
+    await git(root, [
+      'fetch',
+      '--no-tags',
+      '--quiet',
+      remote,
+      `refs/pull/${prNumber}/head`,
+    ]).catch(() => '');
+  }
+
+  const comparable =
+    (await hasCommit(root, live)) && (await hasCommit(root, reviewed));
+
+  if (!comparable) {
+    return (
+      `The PR is at ${now}, not the reviewed ${was}, and the two couldn't be compared here. ` +
+      'Nothing was posted; make sure your checkout matches the PR, then post.'
+    );
+  }
+
+  const isAncestor = (a: string, b: string) =>
+    gitSays(root, ['merge-base', '--is-ancestor', a, b]);
+
+  if (await isAncestor(live, reviewed)) {
+    const count = await git(root, [
+      'rev-list',
+      '--count',
+      `${live}..${reviewed}`,
+    ])
+      .then(out => Number(out.trim()))
+      .catch(() => 0);
+
+    return count === 1
+      ? "Your checkout has 1 commit that isn't on the PR yet. Push it, then post."
+      : `Your checkout has ${count || 'some'} commits that aren't on the PR yet. Push them, then post.`;
+  }
+
+  if (await isAncestor(reviewed, live)) {
+    return (
+      `This PR moved since the review: reviewed ${was}, now ${now}. ` +
+      'Nothing was posted; update the checkout and review the new commits first.'
+    );
+  }
+
+  return (
+    `Your checkout and the PR have both changed: reviewed ${was}, the PR is at ${now}, and neither has the other's ` +
+    'commits. Nothing was posted; pull and push so they match before posting.'
+  );
+}
+
 /**
  * Posts a GitHub pull request review (summary + inline comments) using `gh api`, against the commit it was written
- * for: when the PR's head has moved since, nobody reviewed what it points at now, so nothing is posted.
+ * for: when the PR's head is anywhere else, nothing is posted, and the error says which side has commits the other
+ * lacks.
  */
 export async function postPullRequestReview(
   root: string,
@@ -779,10 +878,10 @@ export async function postPullRequestReview(
     );
   }
 
+  // GitHub anchors the review to commit_id, so anything but the PR's own head would put it on code it didn't see.
   if (liveHead !== input.headSha) {
     throw new Error(
-      `This PR moved since the review: reviewed ${shortSha(input.headSha)}, now ${shortSha(liveHead)}. ` +
-        'Nothing was posted; update the checkout and review the new commits first.',
+      await headsApart(root, slug, input.prNumber, input.headSha, liveHead),
     );
   }
 

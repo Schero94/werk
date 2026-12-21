@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -415,20 +417,129 @@ test('posts a review against the commit it was written for when the PR has not m
   );
 });
 
-test('refuses to post, approval included, when the PR moved since the review', async () => {
-  process.env.FAKE_GH_HEAD = 'b'.repeat(40);
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
+    cwd,
+    encoding: 'utf8',
+  }).trim();
 
-  await assert.rejects(
-    postPullRequestReview(ghDir, review({event: 'APPROVE'})),
-    {
-      message:
-        /^This PR moved since the review: reviewed aaaaaaa, now bbbbbbb\./,
-    },
+/** A new commit in `cwd`, by its SHA. */
+const commit = (cwd: string, text: string) => {
+  writeFileSync(join(cwd, 'a.txt'), `${text}\n`);
+  git(cwd, 'commit', '-qam', text);
+
+  return git(cwd, 'rev-parse', 'HEAD');
+};
+
+/**
+ * A checkout whose last commit is PR #7's head on its bare `origin` (as GitHub keeps it, at refs/pull/7/head), and
+ * `pushElsewhere`, which adds a commit to the PR from another clone, so this checkout doesn't have it.
+ */
+function prCheckout() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pr-heads-')));
+  const origin = join(dir, 'origin.git');
+  const app = join(dir, 'app');
+  const other = join(dir, 'other');
+  git(dir, 'init', '-q', '--bare', origin);
+
+  for (const repo of [app, other]) {
+    mkdirSync(repo);
+    git(repo, 'init', '-q');
+    git(repo, 'config', 'user.email', 't@t');
+    git(repo, 'config', 'user.name', 't');
+    git(repo, 'remote', 'add', 'origin', origin);
+  }
+
+  writeFileSync(join(app, 'a.txt'), 'base\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'base');
+  const pushed = commit(app, 'pushed');
+  git(app, 'push', '-q', 'origin', 'HEAD:refs/pull/7/head');
+
+  const pushElsewhere = (text: string) => {
+    git(other, 'fetch', '-q', 'origin', 'refs/pull/7/head');
+    git(other, 'checkout', '-q', 'FETCH_HEAD');
+    const sha = commit(other, text);
+    git(other, 'push', '-q', '-f', 'origin', 'HEAD:refs/pull/7/head');
+
+    return sha;
+  };
+
+  return {app, pushed, pushElsewhere};
+}
+
+/** Posts `reviewedHead`'s review while GitHub says the PR is at `liveHead`; what it refused with, having posted nothing. */
+async function refusal(root: string, reviewedHead: string, liveHead: string) {
+  process.env.FAKE_GH_HEAD = liveHead;
+  const err = await postPullRequestReview(
+    root,
+    review({event: 'APPROVE', headSha: reviewedHead}),
+  ).then(
+    () => assert.fail('posted'),
+    (e: unknown) => e as Error,
   );
 
   const calls = ghCalls();
   assert.ok(calls.some(c => c.args.includes('repos/acme/app/pulls/7')));
   assert.equal(posts(calls).length, 0);
+
+  return err.message;
+}
+
+test('commits made here but not pushed are named as such, not as the PR moving', async () => {
+  const {app, pushed} = prCheckout();
+  commit(app, 'local one');
+  const reviewedHead = commit(app, 'local two');
+
+  assert.equal(
+    await refusal(app, reviewedHead, pushed),
+    "Your checkout has 2 commits that aren't on the PR yet. Push them, then post.",
+  );
+
+  git(app, 'reset', '-q', '--hard', 'HEAD~1');
+  assert.equal(
+    await refusal(app, git(app, 'rev-parse', 'HEAD'), pushed),
+    "Your checkout has 1 commit that isn't on the PR yet. Push it, then post.",
+  );
+});
+
+test('refuses to post, approval included, when the PR moved on past the reviewed commit', async () => {
+  const {app, pushed, pushElsewhere} = prCheckout();
+  const live = pushElsewhere('pushed by someone else');
+
+  assert.equal(
+    await refusal(app, pushed, live),
+    `This PR moved since the review: reviewed ${pushed.slice(0, 7)}, now ${live.slice(0, 7)}. ` +
+      'Nothing was posted; update the checkout and review the new commits first.',
+  );
+
+  // Told apart by fetching the PR's head, which this checkout didn't have.
+  assert.equal(git(app, 'cat-file', '-t', live), 'commit');
+});
+
+test('says both changed when the checkout and the PR each have commits the other lacks', async () => {
+  const {app, pushElsewhere} = prCheckout();
+  const live = pushElsewhere('theirs');
+  const reviewedHead = commit(app, 'mine');
+
+  assert.match(
+    await refusal(app, reviewedHead, live),
+    /^Your checkout and the PR have both changed: .*pull and push so they match before posting\.$/,
+  );
+});
+
+test("falls back to a plain refusal when the PR's head can't be found to compare", async () => {
+  const {app, pushed} = prCheckout();
+
+  assert.match(
+    await refusal(app, pushed, 'b'.repeat(40)),
+    /^The PR is at bbbbbbb, not the reviewed [0-9a-f]{7}, and the two couldn't be compared here\. Nothing was posted/,
+  );
+
+  assert.match(
+    await refusal(ghDir, reviewed, 'b'.repeat(40)),
+    /couldn't be compared here/,
+  );
 });
 
 test("refuses to post when the PR's current head can't be read", async () => {
