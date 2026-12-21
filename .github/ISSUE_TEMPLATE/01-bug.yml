@@ -1,0 +1,69 @@
+name: Bug report
+description: Report something in n8n Werk that does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > Never report a security vulnerability here. Follow [SECURITY.md](https://github.com/n8n-io/werk/blob/main/SECURITY.md) instead.
+        > Remove API keys, tokens, passwords, and private data before pasting logs or screenshots.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe what went wrong, including any error message.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Run ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Scrub keys, tokens, and private paths first.
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run n8n Werk?
+      options:
+        - macOS desktop app
+        - Linux AppImage
+        - CLI (werk)
+        - From source (pnpm desktop)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: n8n Werk version
+      description: 'Desktop: About in the app menu. Source: git rev-parse --short HEAD.'
+      placeholder: e.g. 0.1.93
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: e.g. macOS 15.6 (Apple Silicon) or Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model / provider (if relevant)
+      placeholder: e.g. Anthropic Claude, OpenAI, Gemini, local

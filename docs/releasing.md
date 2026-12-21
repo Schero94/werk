@@ -54,6 +54,15 @@ gcloud run services update-traffic n8n-loop \
   --to-revisions=<previous-revision-name>=100
 ```
 
+> **Important:** `--to-revisions` pins 100% of traffic to that revision, so subsequent `gcloud run deploy` runs will create a new revision at **0% traffic** (and the service health check will keep hitting the pinned revision). Once the forward fix is deployed, unpin traffic so new revisions serve:
+>
+> ```bash
+> gcloud run services update-traffic n8n-loop \
+>   --region=europe-west1 \
+>   --project=loop-515720 \
+>   --to-latest
+> ```
+
 ## Required repository setup (for repo admins)
 
 - **Branch ruleset on `main`:** Require pull requests, at least 1 approval, and passing `CI` checks (allow `github-actions[bot]` bypass or a dedicated app token for `commit-version`).
