@@ -11,6 +11,7 @@ import {
   contextsFor,
   focusKind,
   modeOf,
+  regionOf,
 } from '../src/renderer/src/features/vim/contexts.ts';
 import {hintsFor} from '../src/renderer/src/features/vim/hints.ts';
 import {applyKeymapOps} from '../src/renderer/src/features/vim/keymap.ts';
@@ -581,4 +582,29 @@ test("the app's own Ctrl chords are never taken: off a Mac, Ctrl+F finds and Ctr
     assert.equal(isAppChord(ctrl('u'), env), false, `C-u, mac ${mac}`);
     assert.equal(isAppChord({...ctrl('f'), ctrlKey: false}, env), false);
   }
+});
+
+test('the region a key is pressed in is read from the element and its ancestors, never from the layout', () => {
+  // Stand-ins with no getBoundingClientRect: reading the layout would throw.
+  const within = (...markers: string[]) => ({
+    closest: (selector: string) =>
+      markers.some(m => selector.includes(m))
+        ? within(...markers.slice(1))
+        : null,
+  });
+
+  assert.equal(regionOf(null), null);
+  assert.equal(regionOf(within('data-composer-input')), 'composer');
+  assert.equal(regionOf(within('data-chrome="sidebar"')), 'sidebar');
+  // An artefact's own sidebar, inside a pane, isn't the app's.
+  assert.equal(
+    regionOf(
+      within('data-chrome="sidebar"', 'data-pane-content', 'transcript'),
+    ),
+    'transcript',
+  );
+
+  assert.equal(regionOf(within('"panel"')), 'panel');
+  assert.equal(regionOf(within('"transcript"')), 'transcript');
+  assert.equal(regionOf(plain), null);
 });

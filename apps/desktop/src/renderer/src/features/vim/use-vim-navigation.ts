@@ -12,6 +12,7 @@ import {
   focusKind,
   modeOf,
   type NavRegion,
+  regionOf,
   type VimMode,
 } from './contexts';
 import {hintsFor} from './hints';
@@ -115,16 +116,6 @@ function layout(): NavLayout {
     composer: Boolean(composerEl()),
     panel: dock === 'bottom' || dock === 'right' ? dock : null,
   };
-}
-
-function regionOf(el: Element | null): NavRegion | null {
-  if (!el) return null;
-  if (el.closest(NAV.composer)) return 'composer';
-  if (sidebarEl()?.contains(el)) return 'sidebar';
-  if (el.closest(NAV.panel)) return 'panel';
-  if (el.closest(NAV.transcript)) return 'transcript';
-
-  return null;
 }
 
 /** What takes the keyboard when it's put in a region other than the composer. */
@@ -481,11 +472,14 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
 
     // As the focus leaves it's already on the page itself, and normal mode shows at once; where it lands next is
     // looked at when it has. A dialog that closes can take its field off the page a moment later with no event to
-    // say so, so each key and click that could have closed one is followed by a second look.
+    // say so, so each key and click that could have closed one is followed by a second look. Only the last key's
+    // looks are kept: typing or holding a key never piles them up.
+    let looks: number[] = [];
+
     const syncSoon = () => {
       syncMode();
-      later(syncMode, 0);
-      later(syncMode, FOCUS_SETTLE_MS);
+      for (const id of looks) window.clearTimeout(id);
+      looks = [0, FOCUS_SETTLE_MS].map(ms => window.setTimeout(syncMode, ms));
     };
 
     const onPointerDown = () => {
@@ -508,7 +502,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('focusout', syncSoon, true);
       window.removeEventListener('pointerdown', onPointerDown, true);
-      for (const id of timers) window.clearTimeout(id);
+      for (const id of [...timers, ...looks]) window.clearTimeout(id);
       // Told to the indicator too, or a run under way when the keys change would stay on screen.
       setState(IDLE);
     };

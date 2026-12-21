@@ -1,6 +1,8 @@
 /** Which mode a focused element puts the keyboard in, and which bindings apply there. Kept free of the DOM. */
 import type {VimContext} from '@n8n-werk/protocol/host-api/vim-keymap';
 
+import {NAV} from './nav-targets';
+
 /** Normal mode moves around; insert mode leaves every key to what's being typed in. */
 export type VimMode = 'normal' | 'insert';
 
@@ -38,6 +40,21 @@ export function focusKind(
 
 export const modeOf = (target: TargetLike | null): VimMode =>
   focusKind(target) === 'free' ? 'normal' : 'insert';
+
+/**
+ * The part of the window an element is in, read from its ancestors alone: asked on every key, it never lays out the
+ * page. The app's sidebar, not one an artefact draws inside its own pane.
+ */
+export function regionOf(target: TargetLike | null): NavRegion | null {
+  if (typeof target?.closest !== 'function') return null;
+  if (target.closest(NAV.composer)) return 'composer';
+  const side = target.closest(NAV.sidebar) as TargetLike | null;
+  if (side && !side.closest?.(NAV.paneContent)) return 'sidebar';
+  if (target.closest(NAV.panel)) return 'panel';
+  if (target.closest(NAV.transcript)) return 'transcript';
+
+  return null;
+}
 
 /**
  * The contexts whose bindings apply, the most specific first. Normal mode outside the sidebar and the panel scrolls
