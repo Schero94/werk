@@ -30,12 +30,14 @@ const request = (threadId: string) => ({
 
 function setup(cards: Record<string, unknown[]>) {
   const requested: string[] = [];
+  // One time for all: threads list newest first, so a clock tick between them would reorder the rows.
+  const updatedAt = Date.now();
   const members = Object.keys(cards).map(id => ({
     id,
     worktreeId: 'linked',
     projectId: 'p',
     privateTo: '',
-    updatedAt: Date.now(),
+    updatedAt,
     unread: true,
     catchUp: {turn: 0, outcome: undefined as ProjectActivity['outcome']},
   }));
