@@ -3,10 +3,12 @@ import {
   closeSync,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   readSync,
+  renameSync,
   statSync,
   watch,
   writeFileSync,
@@ -264,9 +266,21 @@ const STARTER = `${JSON.stringify({$schema: `./${SCHEMA_FILE}`, map: {}, unmap: 
 const schemaText = (): string =>
   `${JSON.stringify({$comment: SCHEMA_NOTE, ...z.toJSONSchema(KeymapFile, {io: 'input'})}, null, 2)}\n`;
 
+/** The schema there now: null when there's none, empty when it isn't a plain file (a link is someone's, kept). */
+function schemaThere(schemaFile: string): string | null {
+  try {
+    return lstatSync(schemaFile).isFile()
+      ? readFileSync(schemaFile, 'utf8')
+      : '';
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Puts a starter keymap where it's looked for when there's none, and the schema beside it. A keymap that's there is
- * the user's, and never written over; so is a schema the app didn't write.
+ * the user's, and never written over; so is a schema the app didn't write. The schema is written whole, then moved
+ * into place, so a half-written one is never left to be taken for the user's.
  */
 function ensureKeymap(file: string): void {
   mkdirSync(dirname(file), {recursive: true});
@@ -274,12 +288,13 @@ function ensureKeymap(file: string): void {
 
   const schemaFile = join(dirname(file), SCHEMA_FILE);
   const ours = schemaText();
-  const there = existsSync(schemaFile)
-    ? readFileSync(schemaFile, 'utf8')
-    : null;
+  const there = schemaThere(schemaFile);
 
-  if (there === null || (there !== ours && there.includes(SCHEMA_NOTE)))
-    writeFileSync(schemaFile, ours);
+  if (there === null || (there !== ours && there.includes(SCHEMA_NOTE))) {
+    const next = `${schemaFile}.${process.pid}.tmp`;
+    writeFileSync(next, ours);
+    renameSync(next, schemaFile);
+  }
 }
 
 export function keymapHandlers(

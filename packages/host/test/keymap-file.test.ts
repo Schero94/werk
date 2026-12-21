@@ -5,7 +5,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -245,6 +247,39 @@ test('opening the keymap makes a starter and its schema, never writes over it, a
   rmSync(file);
   assert.deepEqual(await handlers.keymap(), {path: file, ops: []});
   assert.equal(existsSync(file), false);
+});
+
+test('an old schema of the app is replaced whole, and one linked from elsewhere is left alone', async t => {
+  const home = ownHome(t);
+  const handlers = keymapHandlers({
+    env: {desktop: {openPath: async () => '', showItemInFolder: () => {}}},
+    events: {push: () => {}},
+  } as unknown as Deps);
+
+  const schemaFile = join(home, 'keymap.schema.json');
+  const old =
+    '{"$comment": "Written by n8n Loop, and again whenever its commands change. Changes made here are lost."}';
+
+  writeFileSync(schemaFile, old);
+  await handlers.openKeymap();
+  assert.ok(JSON.parse(readFileSync(schemaFile, 'utf8')).properties.map);
+  assert.deepEqual(readdirSync(home).sort(), [
+    'keymap.json',
+    'keymap.schema.json',
+  ]);
+
+  // Written through, a link would change a file outside the folder.
+  if (process.platform === 'win32') return t.skip('links need rights here');
+  const elsewhere = join(
+    mkdtempSync(join(tmpdir(), 'keymap-other-')),
+    'x.json',
+  );
+
+  writeFileSync(elsewhere, old);
+  rmSync(schemaFile);
+  symlinkSync(elsewhere, schemaFile);
+  await handlers.openKeymap();
+  assert.equal(readFileSync(elsewhere, 'utf8'), old);
 });
 
 test("a host that serves others reads and makes nobody's file", async t => {
