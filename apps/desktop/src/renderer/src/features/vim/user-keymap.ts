@@ -49,10 +49,17 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
 
   // The file is read when Vim-style navigation is on, and never for a user who leaves it off. Read again each time
-  // it's turned on, for what was saved while it was off.
+  // it's turned on, for what was saved while it was off, and each time the window comes back from another app: a
+  // file made by hand in a folder that wasn't there yet has no watch on it until it's read.
   if (!stopFollowing) {
-    stopFollowing =
-      local()?.onKeymapChanged(() => void refresh()) ?? (() => {});
+    const reread = (): void => void refresh();
+    const stopSaves = local()?.onKeymapChanged(reread);
+    window.addEventListener('focus', reread);
+
+    stopFollowing = () => {
+      stopSaves?.();
+      window.removeEventListener('focus', reread);
+    };
 
     void refresh();
   }

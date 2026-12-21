@@ -282,6 +282,32 @@ test('an old schema of the app is replaced whole, and one linked from elsewhere 
   assert.equal(readFileSync(elsewhere, 'utf8'), old);
 });
 
+test('a keymap made by hand in a folder that was not there, or was thrown away, is watched once it is read', async t => {
+  const home = join(ownHome(t), 'later');
+  process.env.N8N_LOOP_CONFIG_HOME = home;
+  t.after(() => delete process.env.N8N_LOOP_CONFIG_HOME);
+
+  let saved = () => {};
+
+  const handlers = keymapHandlers({
+    env: {desktop: {}},
+    events: {push: (name: string) => name === 'keymapChanged' && saved()},
+  } as unknown as Deps);
+
+  for (let round = 0; round < 2; round++) {
+    assert.deepEqual((await handlers.keymap()).ops, []);
+    mkdirSync(home);
+    writeFileSync(join(home, 'keymap.json'), '{}');
+    assert.deepEqual((await handlers.keymap()).ops, []);
+
+    const change = new Promise<void>(resolve => (saved = resolve));
+    writeFileSync(join(home, 'keymap.json'), '{"unmap": ["H"]}');
+    await change;
+    assert.deepEqual((await handlers.keymap()).ops, [{op: 'unmap', keys: 'H'}]);
+    rmSync(home, {recursive: true});
+  }
+});
+
 test("a host that serves others reads and makes nobody's file", async t => {
   const home = ownHome(t);
 

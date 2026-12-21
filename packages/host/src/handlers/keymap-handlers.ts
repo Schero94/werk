@@ -306,10 +306,18 @@ export function keymapHandlers(
   // Watched from the first time anyone asks, so the keys change as the file is saved. The folder rather than the
   // file: an editor that saves by writing a new file over the old one would leave a watch on the old one behind.
   const watchKeymap = (file: string) => {
-    if (watcher || !existsSync(dirname(file))) return;
+    const dir = dirname(file);
+
+    // A folder thrown away takes its watch with it: the next read watches the one made in its place.
+    if (watcher && !existsSync(dir)) {
+      watcher.close();
+      watcher = undefined;
+    }
+
+    if (watcher || !existsSync(dir)) return;
 
     try {
-      watcher = watch(dirname(file), (_event, name) => {
+      watcher = watch(dir, (_event, name) => {
         if (name && name !== FILE) return;
         clearTimeout(timer);
         timer = setTimeout(() => ctx.events.push('keymapChanged', null), 100);
