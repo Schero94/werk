@@ -48,10 +48,11 @@ async function setup() {
 }
 
 test('getBranchLog reports null upstream counts and no ahead/behind when clean on main', async () => {
-  const {host, id} = await setup();
+  const {host, app, id} = await setup();
   const log = await host.handlers.getBranchLog(id, undefined);
 
   assert.equal(log?.branch, 'main');
+  assert.equal(log?.head, git(app, 'rev-parse', 'HEAD'));
   assert.equal(log?.base, 'origin/main');
   assert.equal(log?.defaultBranch, 'main');
   assert.equal(log?.ahead, 0);
@@ -71,6 +72,8 @@ test('getBranchLog with a base override compares against it instead of the defau
   const auto = await host.handlers.getBranchLog(id, undefined);
   assert.equal(auto?.base, 'origin/main');
   assert.equal(auto?.ahead, 1);
+  // The commit just made: what the branch's diff is read at.
+  assert.equal(auto?.head, git(app, 'rev-parse', 'HEAD'));
 
   const overridden = await host.handlers.getBranchLog(id, 'main');
   assert.equal(overridden?.base, 'main');

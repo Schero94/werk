@@ -623,6 +623,7 @@ async function branchLog(
 
       return {
         branch,
+        head: head || null,
         base,
         defaultBranch: defaultB,
         ahead,
@@ -641,6 +642,7 @@ async function branchLog(
 
   return {
     branch: refPart.branch,
+    head: refPart.head,
     base: refPart.base,
     defaultBranch: refPart.defaultBranch,
     ahead: refPart.ahead,
