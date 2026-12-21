@@ -95,11 +95,12 @@ const MAX_OBSERVER_RETRIES = 3;
 
 /**
  * After the Reflector fails, how long observations go without asking it again, so each one isn't held up by another
- * try likely to fail the same way. The log grows meanwhile, up to `REFLECT_CEILING_SHARE`.
+ * try likely to fail the same way. The log grows meanwhile, up to `REFLECT_CEILING_SHARE`; one that fails past that
+ * isn't tried again at all until the rest is over.
  */
 const REFLECT_COOLDOWN_MS = 5 * 60_000;
 
-/** Share of the smaller window past which the log is reflected even during the cooldown: too long to carry around. */
+/** Share of the smaller window past which the log is reflected once more even during the cooldown: too long to carry around. */
 const REFLECT_CEILING_SHARE = 0.25;
 
 /** The least of the window a turn adds after continuing from observations before an overflow is worth covering again. */
@@ -158,6 +159,8 @@ export class MemoryScheduler {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   /** Until when the Reflector rests after failing, as a time rather than a timer: nothing to clear. See `REFLECT_COOLDOWN_MS`. */
   private reflectPausedUntil = 0;
+  /** The same after failing on a log past `REFLECT_CEILING_SHARE`, when nothing cuts the rest short. */
+  private ceilingPausedUntil = 0;
 
   constructor(private readonly host: MemoryHost) {}
 
@@ -244,6 +247,7 @@ export class MemoryScheduler {
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.reflectPausedUntil = 0;
+    this.ceilingPausedUntil = 0;
   }
 
   /**
@@ -590,7 +594,7 @@ export class MemoryScheduler {
 
     return (
       log !== undefined &&
-      Date.now() >= this.reflectPausedUntil &&
+      Date.now() >= this.ceilingPausedUntil &&
       Math.max(log.tokens, estimateTokens(log.observations.length)) >
         reflectCeiling(window, memory)
     );
@@ -812,6 +816,7 @@ export class MemoryScheduler {
     // unless the log has crossed the emergency ceiling so a 120–210s Reflector call never
     // stalls a running coding turn. Post-turn background observations still reflect normally.
     const reflectDeferred = skipDurable || Date.now() < this.reflectPausedUntil;
+    const reflectPaused = Date.now() < this.ceilingPausedUntil;
     const timeout = AbortSignal.timeout(300_000);
     const result = await observe({
       ...(longTerm && {longTerm}),
@@ -822,9 +827,11 @@ export class MemoryScheduler {
       messages: before.slice(start),
       priorTurns: turnStarts(before.slice(0, start)).length,
       ...(window && {
-        reflectAboveTokens: reflectDeferred
-          ? reflectCeiling(window, memory)
-          : Math.floor(window * memory.reflectAtShare),
+        ...(!reflectPaused && {
+          reflectAboveTokens: reflectDeferred
+            ? reflectCeiling(window, memory)
+            : Math.floor(window * memory.reflectAtShare),
+        }),
         reflectToTokens: Math.floor(window * memory.reflectToShare),
         continueReflecting: !reflectDeferred,
         workingSetTokens: Math.floor(window * memory.workingSetShare),
@@ -848,10 +855,11 @@ export class MemoryScheduler {
 
     if (
       result.reflectError !== undefined ||
-      (!result.reflected && stillOverCeiling)
-    )
+      (!reflectPaused && !result.reflected && stillOverCeiling)
+    ) {
       this.reflectPausedUntil = Date.now() + REFLECT_COOLDOWN_MS;
-    else if (result.reflected) this.reflectPausedUntil = 0;
+      if (stillOverCeiling) this.ceilingPausedUntil = this.reflectPausedUntil;
+    } else if (result.reflected) this.reflectPausedUntil = 0;
 
     // Use the file hashes captured before `observe()` ran so edits made while the Observer
     // was in flight are accurately flagged by `changedFiles()` on resume.

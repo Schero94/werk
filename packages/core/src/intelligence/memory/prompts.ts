@@ -5,7 +5,7 @@ import {
   estimateTokens as estimate,
 } from '../../shared/units.ts';
 import {type DurableCandidate, parseDurable} from './long-term.ts';
-import {SECTION_TAGS, stripLeakedSections} from './sections.ts';
+import {NEXT_SECTION, stripLeakedSections} from './sections.ts';
 import {formatTranscript} from './transcript.ts';
 import type {Memory} from './types.ts';
 
@@ -305,7 +305,7 @@ export function parseOutput(
     // "the <working-set> parser" inside prose are never mistaken for the real section opener.
     const lineOpen = `(?:^|\\n)[ \\t]*<${tag}>`;
     const anyOpen = `(?<!\`)<${tag}>`;
-    const nextSection = `(?=\\n[ \\t]*<(?:${SECTION_TAGS})>|$)`;
+    const nextSection = `(?=${NEXT_SECTION}|$)`;
 
     const closedLine = text.match(
       new RegExp(`${lineOpen}([\\s\\S]*?)</${tag}>`),

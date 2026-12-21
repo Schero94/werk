@@ -3791,6 +3791,98 @@ test('parseOutput stops unclosed tags at the next section and preserves inline t
     parseOutput(`<observations>\n${prose}\n</observations>`).observations,
     prose,
   );
+
+  assert.equal(
+    parseOutput(`<observations>\n${prose}\n<current-task>\n- Ship`)
+      .observations,
+    prose,
+  );
+});
+
+test('a hint left open in a saved log ends before the observations written after it', () => {
+  const cleaned = (observations: string) =>
+    latestObservation([
+      withObservation(
+        {role: ROLE.assistant, content: 'done'},
+        {observations, tokens: 20, covers: 1, at: 0, files: {}},
+      ),
+    ])?.observation.observations;
+
+  assert.equal(
+    cleaned('* A\n<current-task>\n- Old\n\nDate: Dec 21, 2026\n* Decided B'),
+    '* A\n\nDate: Dec 21, 2026\n* Decided B',
+  );
+
+  // Nor does it reach for the closing tag of a later one.
+  assert.equal(
+    cleaned(
+      '* A\n<current-task>\n- Old\n\n* Decided B\n<current-task>\n- New\n</current-task>\n\n* C',
+    ),
+    '* A\n\n* Decided B\n\n* C',
+  );
+});
+
+test("a reply's durable details don't count towards the size of its observations", async () => {
+  const memory = memoryModel({
+    text: `<observations>\n* 🔴 ${'a'.repeat(400)}\n</observations>\n<durable>\n- [project] fact (${'d'.repeat(3_600)})\n</durable>`,
+    tokens: 2_000,
+  });
+
+  const result = await observe({
+    memory: {model: memory.model},
+    messages: [{role: ROLE.user, content: 'hi'}],
+  });
+
+  assert.ok(result.tokens < 300, `counted ${result.tokens}`);
+});
+
+test('a rewrite that fails on a log past the ceiling is not tried again until the rest is over', async t => {
+  t.mock.timers.enable({apis: ['Date'], now: Date.now()});
+  const {sandbox} = tempSandbox();
+  const fresh = {
+    text: `<observations>\n* 🔴 ${'a long, detailed observation '.repeat(20)}\n</observations>`,
+    tokens: 100,
+  };
+
+  const memory = scriptedMemory(
+    {...fresh, tokens: 30_000},
+    new Error('overloaded'),
+    fresh,
+    fresh,
+    new Error('still overloaded'),
+    fresh,
+  );
+
+  const session = new Session({
+    model: new MockLanguageModelV4({
+      doStream: async () => textStep('Hi.'),
+    }),
+    contextWindow: 100_000,
+    memory: {
+      model: {model: memory.model},
+      observeAtShare: 0,
+      observeNewShare: 0,
+    },
+    sandbox,
+    onEvent: () => {},
+  });
+
+  for (const minutes of [0, 1, 1, 4]) {
+    t.mock.timers.tick(minutes * 60_000);
+    await session.handle({type: 'session.message', text: 'hello'});
+    await session.settled();
+  }
+
+  session.dispose();
+
+  assert.deepEqual(memory.calls.map(systemOf), [
+    OBSERVER_SYSTEM,
+    REFLECTOR_SYSTEM,
+    OBSERVER_SYSTEM,
+    OBSERVER_SYSTEM,
+    REFLECTOR_SYSTEM,
+    OBSERVER_SYSTEM,
+  ]);
 });
 
 test('observe grounds tracked tokens against actual observation text and triggers reflection on drifted logs', async () => {

@@ -21,6 +21,7 @@ import {
   REFLECTOR_SYSTEM,
   reflectorPrompt,
 } from './prompts.ts';
+import {SECTION_TAGS} from './sections.ts';
 import {formatTranscript} from './transcript.ts';
 import {
   type Memory,
@@ -318,18 +319,9 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
 
     const parsed = parseOutput(result.text);
 
-    // Only the observations join the log; compute share from the parsed sections (excluding
-    // wrapper tags) and floor at the character-based estimate so tracked tokens can never drift low.
-    const obsChars = parsed.observations.length;
-    const otherChars =
-      (parsed.currentTask?.length ?? 0) +
-      (parsed.suggestedResponse?.length ?? 0) +
-      (parsed.workingSet?.length ?? 0) +
-      parsed.durable.reduce((sum, item) => sum + item.text.length, 0);
-
-    const share =
-      obsChars + otherChars > 0 ? obsChars / (obsChars + otherChars) : 0;
-
+    // Only the observations join the log: their share of what the reply wrote, tags and spacing aside.
+    const written = solidLength(result.text.replace(SECTION_TAG, ''));
+    const share = written ? solidLength(parsed.observations) / written : 0;
     const tokens = groundedTokens(
       parsed.observations,
       Math.round(
@@ -655,6 +647,10 @@ function textTokens(
     ? Math.min(outputTokens, estimate(text.length))
     : estimate(text.length);
 }
+
+const SECTION_TAG = new RegExp(`</?(?:${SECTION_TAGS})>`, 'g');
+
+const solidLength = (text: string) => text.replace(/\s+/g, '').length;
 
 /** Floors a reported token count at the character-based estimate so tracked tokens can never drift low. */
 function groundedTokens(observations: string, reported: number): number {
