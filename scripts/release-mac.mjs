@@ -1,29 +1,42 @@
-// Releases a new version of the macOS app: bumps the version, builds a signed, notarized and stapled DMG and update
-// zip, checks them with Gatekeeper, and publishes them to github.com/n8n-io/loop-releases with the CLI's tarball
-// (`npm install -g loop-cli-<version>.tgz`). Installed apps pick the release up from there by themselves
-// (src/main/updater.ts).
-//
-// Run with `pnpm release:mac` (patch bump), `pnpm release:mac minor`, `pnpm release:mac major` or `pnpm release:mac 1.2.3`.
-// One-time setup: xcrun notarytool store-credentials rokura-notary --apple-id <id> --team-id GRHFXT3RL9, and `gh auth login`.
-// Override the notary profile with APPLE_KEYCHAIN_PROFILE. Release notes list the commits since the last release (shown in
-// Settings › Updates); pass LOOP_RELEASE_NOTES=<file> to write them yourself.
+// Build, sign and verify the macOS app, then stage it and the CLI for the shared release.
 import {execFile, execFileSync} from 'node:child_process';
-import {copyFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import {basename, dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseEnv, promisify} from 'node:util';
 
 import {finalizeMacMetadata} from './release-mac-metadata.mjs';
-import {
-  checkReleaseAvailable,
-  releasesRepo,
-  resolveVersion,
-} from './release-version.mjs';
+import {checkReleaseAvailable, resolveVersion} from './release-version.mjs';
 
 const execFileAsync = promisify(execFile);
 
+const stage = process.env.WERK_STAGE_DIR;
+
+if (!stage) {
+  console.error(
+    'Refusing to publish a macOS-only release: WERK_STAGE_DIR is not set.\n' +
+      'Desktop releases must publish macOS and Linux together via the Release workflow:\n' +
+      '  gh workflow run release.yml --ref main -f target=desktop',
+  );
+
+  process.exit(1);
+}
+
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const root = join(repoRoot, 'apps/desktop');
+
+if (process.argv.length > 3)
+  throw new Error('Expected at most one bump or version.');
+// The next version: installed apps only update to a higher one.
+const pkgPath = join(root, 'package.json');
+const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+const version = resolveVersion(pkg.version, process.argv[2]);
 
 // Load local gitignored .env files (most specific first, without overriding explicit shell env vars)
 // so release credentials like POSTHOG_CLI_API_KEY and APPLE_KEYCHAIN_PROFILE work automatically.
@@ -95,10 +108,6 @@ if (!works('xcrun', ['notarytool', 'history', ...notaryAuthArgs])) {
   process.exit(1);
 }
 
-// The next version: installed apps only update to a higher one.
-const pkgPath = join(root, 'package.json');
-const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-const version = resolveVersion(pkg.version, process.argv[2]);
 checkReleaseAvailable(version);
 
 /**
@@ -106,7 +115,7 @@ checkReleaseAvailable(version);
  * package.json to its version; there are no tags to go by.
  */
 const releaseNotes = previous => {
-  const file = process.env.LOOP_RELEASE_NOTES;
+  const file = process.env.WERK_RELEASE_NOTES || process.env.LOOP_RELEASE_NOTES;
   if (file) return readFileSync(file, 'utf8').trim();
   const git = args =>
     execFileSync('git', args, {cwd: root, encoding: 'utf8'}).trim();
@@ -126,15 +135,26 @@ const releaseNotes = previous => {
       ? git(['log', `${since}..HEAD`, '--no-merges', '--format=- %s'])
       : '';
 
-    if (changes) return `### What’s new\n\n${changes}`;
+    const cliUpgradeNote =
+      '\n\n### CLI upgrade\n\nIf you previously installed `@n8n-loop/cli` globally, uninstall it before installing `werk-cli-' +
+      version +
+      '.tgz` so npm can replace the `loop` bin:\n\n```sh\nnpm uninstall -g @n8n-loop/cli\nnpm install -g werk-cli-' +
+      version +
+      '.tgz\n```';
+
+    if (changes) return `### What’s new\n\n${changes}${cliUpgradeNote}`;
   } catch {
     // Not a git checkout: fall back to the plain line below.
   }
 
-  return `Loop ${version} for Apple Silicon Macs.`;
+  return `n8n Werk ${version} for Apple Silicon Macs and x86_64 Linux.`;
 };
 
-const previousVersion = process.env.LOOP_PREVIOUS_VERSION || pkg.version;
+const previousVersion =
+  process.env.WERK_PREVIOUS_VERSION ||
+  process.env.LOOP_PREVIOUS_VERSION ||
+  pkg.version;
+
 const notes = releaseNotes(previousVersion);
 console.log(`Releasing ${previousVersion} -> ${version}\n\n${notes}`);
 
@@ -145,17 +165,18 @@ if (pkg.version !== version) {
 
 // The CLI, at the same version (apps/cli/scripts/package.mjs reads it from this package.json): one tarball for every
 // platform, as npm installs its native dependencies where it lands.
-run('pnpm', ['--filter', '@n8n-loop/cli', 'package']);
-const cli = join(repoRoot, 'apps/cli/out', `loop-cli-${version}.tgz`);
+run('pnpm', ['--filter', '@n8n-werk/cli', 'package']);
+const cli = join(repoRoot, 'apps/cli/out', `werk-cli-${version}.tgz`);
 
 const dist = join(root, 'dist');
-const dmg = join(dist, `Loop-${version}-mac.dmg`);
-const zip = join(dist, `Loop-${version}-mac.zip`);
-const app = join(dist, 'mac-arm64', 'n8n Loop.app');
+const dmg = join(dist, `n8n-Werk-${version}-mac.dmg`);
+const zip = join(dist, `n8n-Werk-${version}-mac.zip`);
+const app = join(dist, 'mac-arm64', 'n8n Werk.app');
 
 // Builds, signs and notarizes the app, then signs the DMG (dmg.sign in electron-builder.yml) and writes the zip and
 // latest-mac.yml that installed apps update from. Uploading is done below, once the DMG is notarized too.
 run('pnpm', ['exec', 'electron-vite', 'build'], {
+  N8N_WERK_RELEASE_BUILD: '1',
   N8N_LOOP_RELEASE_BUILD: '1',
 });
 
@@ -194,7 +215,7 @@ if (posthogCliKey) {
           '-d',
           dir,
           '--release-name',
-          'n8n-loop',
+          'n8n-werk',
           '--release-version',
           version,
         ]);
@@ -207,7 +228,7 @@ if (posthogCliKey) {
           '-d',
           dir,
           '--release-name',
-          'n8n-loop',
+          'n8n-werk',
           '--release-version',
           version,
           '--delete-after',
@@ -235,12 +256,26 @@ run('xcrun', ['stapler', 'staple', dmg]);
 run('spctl', ['-a', '-vv', '-t', 'exec', app]);
 run('spctl', ['-a', '-vv', '-t', 'install', dmg]);
 
-// A copy under a fixed name, so /releases/latest/download/Loop-mac.dmg always points at the newest one.
-const latestDmg = join(dist, 'Loop-mac.dmg');
+// Copies under fixed names so /releases/latest/download/n8n-Werk-mac.dmg (and legacy Loop-mac.dmg links) always point at the newest one.
+const latestDmg = join(dist, 'n8n-Werk-mac.dmg');
+const legacyLatestDmg = join(dist, 'Loop-mac.dmg');
 copyFileSync(dmg, latestDmg);
+copyFileSync(dmg, legacyLatestDmg);
+
+const legacyCli = join(repoRoot, 'apps/cli/out', `loop-cli-${version}.tgz`);
+copyFileSync(cli, legacyCli);
 
 const manifest = join(dist, 'latest-mac.yml');
-const files = [dmg, latestDmg, zip, `${zip}.blockmap`, manifest, cli];
+const files = [
+  dmg,
+  latestDmg,
+  legacyLatestDmg,
+  zip,
+  `${zip}.blockmap`,
+  manifest,
+  cli,
+  legacyCli,
+];
 
 for (const f of files) {
   if (!existsSync(f)) {
@@ -251,23 +286,8 @@ for (const f of files) {
 
 await finalizeMacMetadata({manifest, version, dmg, zip});
 
-run('gh', [
-  'release',
-  'create',
-  `v${version}`,
-  ...files,
-  '--repo',
-  releasesRepo,
-  '--title',
-  `Loop ${version}`,
-  '--notes',
-  notes,
-  '--latest',
-]);
-
-const link = `https://github.com/${releasesRepo}/releases/latest/download/Loop-mac.dmg`;
-console.log(
-  `\nReleased ${version}. Installed apps update within 30 minutes.\n` +
-    `Download link for new users: ${link}\n` +
-    `Commit the version bump in apps/desktop/package.json.`,
-);
+// Stage assets for the Release workflow publish job so macOS and Linux publish together.
+mkdirSync(stage, {recursive: true});
+for (const file of files) copyFileSync(file, join(stage, basename(file)));
+writeFileSync(join(stage, 'notes.md'), notes);
+console.log(`\nStaged macOS release ${version} to ${stage}.`);

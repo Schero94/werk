@@ -3,7 +3,7 @@ import type {
   Project,
   ThreadSummary,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -48,6 +48,7 @@ import {useArchiveOrder} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {newThreadKey, parseNewThreadKey, type Place} from '@/lib/places';
 import {useRelativeTimeTick} from '@/lib/relative-time';
+import {shortcutHint} from '@/lib/shortcuts';
 import {
   effectiveThreadGroupBy,
   setThreadGroupBy,
@@ -87,6 +88,7 @@ import {PlainStatusGroupedList} from './status-grouped-tree';
 import {ThreadGroupItems} from './thread-group-items';
 import {groupContains, groupPlaceThreads} from './thread-groups';
 import {ThreadListRow} from './thread-list-row';
+import {enterSidebarThreadsFromFilter} from './thread-nav';
 import {threadPlace} from './thread-place';
 import {
   cachedWorktreePrs,
@@ -94,7 +96,7 @@ import {
   useWorktreeStatus,
 } from './use-worktree-status';
 
-const NEW_THREAD_KEY = navigator.platform.startsWith('Mac') ? '⌘N' : 'Ctrl+N';
+const NEW_THREAD_KEY = shortcutHint('new-thread');
 
 /** New thread, beside its list's caption; lit while the new thread view is open. */
 function NewThreadAction({
@@ -698,6 +700,7 @@ export function HomeColumn({
   onOpenThread?: () => void;
 }): ReactNode {
   const [limit, setLimit] = useState(RECENT_PAGE);
+  const [closedLimit, setClosedLimit] = useState(RECENT_PAGE);
   const [query, setQuery] = useState('');
   const [closedOpen, setClosedOpen] = useState(false);
 
@@ -793,6 +796,7 @@ export function HomeColumn({
 
   const shown = activeRecent.slice(0, limit);
   const list = useRef<HTMLUListElement>(null);
+  const scrollRef = useRef<HTMLElement>(null);
   useGlide(
     list,
     shown.map(t => t.id),
@@ -860,6 +864,8 @@ export function HomeColumn({
               if (e.key === 'Escape') {
                 setQuery('');
                 e.currentTarget.blur();
+              } else {
+                enterSidebarThreadsFromFilter(e, scrollRef.current);
               }
             }}
             placeholder="Filter threads..."
@@ -878,7 +884,7 @@ export function HomeColumn({
           )}
         </div>
       </div>
-      <SidebarScroll className="pt-1">
+      <SidebarScroll ref={scrollRef} className="pt-1">
         <ul className="flex flex-col gap-px empty:hidden">
           {drafts.map((d, i) => (
             <DraftItem
@@ -930,9 +936,24 @@ export function HomeColumn({
                     </SidebarFold>
                   </SidebarFoldRow>
                   {closedExpanded && (
-                    <ul className="flex flex-col gap-px">
-                      {mergedRecent.map(renderThreadRow)}
-                    </ul>
+                    <>
+                      <ul className="flex flex-col gap-px">
+                        {mergedRecent
+                          .slice(0, closedLimit)
+                          .map(renderThreadRow)}
+                      </ul>
+                      <MoreFewer
+                        more={Math.min(
+                          RECENT_PAGE,
+                          mergedRecent.length -
+                            Math.min(closedLimit, mergedRecent.length),
+                        )}
+                        fewer={closedLimit > RECENT_PAGE}
+                        onMore={() => setClosedLimit(n => n + RECENT_PAGE)}
+                        onFewer={() => setClosedLimit(RECENT_PAGE)}
+                        className="mt-px px-2"
+                      />
+                    </>
                   )}
                 </div>
               </div>

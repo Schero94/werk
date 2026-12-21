@@ -2,7 +2,7 @@
  * Vim-style navigation's rules, kept free of the DOM so they can be tested: which mode a focused element puts the
  * keyboard in, how a key press is named, and which command a run of keys stands for where the keyboard is.
  */
-import type {KeymapOp} from '@n8n-loop/protocol/host-api/ipc';
+import type {KeymapOp} from '@n8n-werk/protocol/host-api/ipc';
 
 /** Normal mode moves around; insert mode leaves every key to what's being typed in. */
 export type VimMode = 'normal' | 'insert';

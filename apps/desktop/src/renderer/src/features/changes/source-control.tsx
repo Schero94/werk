@@ -1,11 +1,11 @@
-import type {Checkout, Place} from '@n8n-loop/protocol/host-api/inputs';
+import type {Checkout, Place} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   BranchLog,
   ChangeStage,
   Project,
   StagedChange,
   UnstagedChange,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -73,6 +73,7 @@ import {
 import {host, local as localHost} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {notify} from '@/lib/notify';
+import {isShortcut} from '@/lib/shortcuts';
 import {moveTabFocus} from '@/lib/tab-keys';
 import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
@@ -629,13 +630,13 @@ export const SourceControl = memo(function SourceControl({
   /** Runs a branch-level git action (merge/rebase) and refreshes both the panel and place status. */
   const runPlaceAction = async (
     fn: () => Promise<
-      import('@n8n-loop/protocol/host-api/types').WorktreeResult
+      import('@n8n-werk/protocol/host-api/types').WorktreeResult
     >,
     options: {
       worktreeId?: string | null;
       inLocal?: boolean;
       again?: Notice['again'];
-      placement?: import('@n8n-loop/protocol/host-api/types').Placement;
+      placement?: import('@n8n-werk/protocol/host-api/types').Placement;
     },
   ) => {
     setActionBusy(true);
@@ -1138,16 +1139,18 @@ export const SourceControl = memo(function SourceControl({
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <span
-                          className="inline-flex items-center gap-2 py-0.5 font-mono tabular-nums"
-                          aria-label={aheadBehind.summary}
-                        />
+                        <span className="inline-flex items-center gap-2 py-0.5 font-mono tabular-nums" />
                       }
                     >
                       {log.ahead > 0 && (
-                        <span className="text-ink">↑{log.ahead}</span>
+                        <span aria-hidden="true" className="text-ink">
+                          ↑{log.ahead}
+                        </span>
                       )}
-                      {log.behind > 0 && <span>↓{log.behind}</span>}
+                      {log.behind > 0 && (
+                        <span aria-hidden="true">↓{log.behind}</span>
+                      )}
+                      <span className="sr-only">{aheadBehind.summary}</span>
                     </TooltipTrigger>
                     <TooltipContent
                       align="end"
@@ -1216,7 +1219,7 @@ export const SourceControl = memo(function SourceControl({
               value={message}
               onChange={e => setMessage(e.target.value)}
               onKeyDown={e => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                if (isShortcut('submit-field', e)) {
                   e.preventDefault();
                   if (canCommit) void commit();
                 }
@@ -1228,7 +1231,7 @@ export const SourceControl = memo(function SourceControl({
                 <TooltipTrigger render={<span className="inline-flex" />}>
                   <button
                     type="button"
-                    aria-label="Write commit message"
+                    aria-label="Suggest commit message"
                     disabled={!threadId || staged.length === 0 || writing}
                     onClick={() => void writeMessage()}
                     className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40"
@@ -1862,7 +1865,7 @@ function formatAheadBehind(log: BranchLog): {
     log.upstream.behind === log.behind
   ) {
     if (log.upstream.ahead > 0 && log.upstream.behind > 0) {
-      detail = 'Diverged from remote — sync to reconcile';
+      detail = 'Diverged from remote. Sync to reconcile';
     } else if (log.upstream.ahead > 0) {
       detail = 'Not yet pushed to remote';
     } else {

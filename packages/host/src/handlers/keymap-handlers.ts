@@ -12,8 +12,8 @@ import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {Worker} from 'node:worker_threads';
 
-import {loopHome} from '@n8n-loop/mcp';
-import type {KeymapOp, UserKeymap} from '@n8n-loop/protocol/host-api/ipc';
+import {loopHome} from '@n8n-werk/mcp';
+import type {KeymapOp, UserKeymap} from '@n8n-werk/protocol/host-api/ipc';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';

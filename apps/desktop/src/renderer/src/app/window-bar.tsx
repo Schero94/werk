@@ -1,8 +1,15 @@
-import {MicIcon, PanelBottomIcon} from 'lucide-react';
+import {
+  BugIcon,
+  LifeBuoyIcon,
+  LightbulbIcon,
+  MicIcon,
+  PanelBottomIcon,
+} from 'lucide-react';
 import {
   type ComponentProps,
   createContext,
   type ReactNode,
+  type RefObject,
   useContext,
   useEffect,
 } from 'react';
@@ -14,13 +21,26 @@ import {
 } from '@/components/icons';
 import {Button} from '@/components/ui/button';
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
   Tooltip,
   TooltipContent,
   TooltipShortcut,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {openFeedback} from '@/features/feedback';
+import {ModStatusPills} from '@/features/mods';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
+import {shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
 import {panelShortcutLabel} from './panel-shortcut';
@@ -31,13 +51,19 @@ const History = createContext<ReturnType<typeof useNavHistory> | null>(null);
 
 export function Navigation({
   params,
+  historyRef,
   children,
 }: {
   params: Parameters<typeof useNavHistory>;
+  historyRef?: RefObject<ReturnType<typeof useNavHistory> | null>;
   children: ReactNode;
 }): ReactNode {
   const history = useNavHistory(...params);
   const latest = useLatest(history);
+  useEffect(() => {
+    if (historyRef) historyRef.current = history;
+  }, [historyRef, history]);
+
   useEffect(
     () => local()?.onNavHistory(direction => latest.current[direction]()),
     [latest],
@@ -45,8 +71,6 @@ export function Navigation({
 
   return <History.Provider value={history}>{children}</History.Provider>;
 }
-
-const MAC = navigator.platform.startsWith('Mac');
 
 /**
  * The draggable bar across the top of the window: the macOS window controls, the sidebar toggle, back and forward
@@ -61,6 +85,7 @@ export function WindowBar({
   panelNeed,
   voiceActive,
   onToggleVoice,
+  onReportProblem,
   children,
 }: {
   sidebarOpen: boolean;
@@ -74,6 +99,8 @@ export function WindowBar({
   voiceActive?: boolean;
   /** Toggles realtime voice control. */
   onToggleVoice?: () => void;
+  /** Exports a diagnostic bundle for the open thread, when available. */
+  onReportProblem?: () => void;
   /**
    * The dot of the most urgent other thread needing you (waiting, interrupted, or finished and unread), and how many
    * do. With the panel closed its toggle wears the dot, so the Threads tab's signal isn't hidden with it.
@@ -87,7 +114,7 @@ export function WindowBar({
   const need =
     !panelOpen && onTogglePanel && panelNeed?.count ? panelNeed : null;
 
-  const panelToggleShortcut = panelShortcutLabel('toggle', MAC);
+  const panelToggleShortcut = panelShortcutLabel('toggle', IS_MAC);
   const side = panelDock === 'bottom' ? 'bottom' : 'right';
   const toggleTitle = `${panelOpen ? 'Hide' : 'Show'} ${side} panel`;
   const PanelIcon = panelDock === 'bottom' ? PanelBottomIcon : SidebarIcon;
@@ -131,6 +158,8 @@ export function WindowBar({
       </div>
       <div className="flex min-w-0 flex-1 items-center pl-2">{children}</div>
       <div className="flex h-full shrink-0 items-center gap-0.5">
+        <ModStatusPills slot="windowbar" className="mr-1" />
+        <FeedbackMenuButton onReportProblem={onReportProblem} />
         {onToggleVoice ? (
           <Tooltip>
             <TooltipTrigger
@@ -160,9 +189,7 @@ export function WindowBar({
               <span>
                 {voiceActive ? 'Stop voice control' : 'Voice control'}
               </span>
-              <TooltipShortcut>
-                {MAC ? '⇧⌘Space' : 'Ctrl+Shift+Space'}
-              </TooltipShortcut>
+              <TooltipShortcut>{shortcutHint('voice-global')}</TooltipShortcut>
             </TooltipContent>
           </Tooltip>
         ) : null}
@@ -218,6 +245,63 @@ export function WindowBar({
         </Tooltip>
       </div>
     </header>
+  );
+}
+
+/** Opens a compact menu to report a bug, suggest an idea, or export diagnostics for the open thread. */
+function FeedbackMenuButton({onReportProblem}: {onReportProblem?: () => void}) {
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Report a bug or send feedback"
+                  className="mr-1 h-7 gap-1.5 rounded-md border border-hairline bg-surface/90 px-2.5 text-xs font-medium text-ink shadow-2xs hover:border-line hover:bg-surface-hover"
+                >
+                  <BugIcon size={13} className="shrink-0 text-cta" />
+                  <span>Feedback</span>
+                </Button>
+              }
+            />
+          }
+        />
+        <TooltipContent side="bottom" align="end">
+          Report a bug or suggest an idea
+        </TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent
+        side="bottom"
+        align="end"
+        sideOffset={6}
+        className="w-52"
+      >
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Feedback</DropdownMenuLabel>
+          <DropdownMenuItem onClick={() => openFeedback('bug')}>
+            <BugIcon size={13} />
+            Report a bug
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => openFeedback('idea')}>
+            <LightbulbIcon size={13} />
+            Suggest an idea
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+        {onReportProblem && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onReportProblem}>
+              <LifeBuoyIcon size={13} />
+              Export problem report…
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

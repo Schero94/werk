@@ -1,4 +1,4 @@
-// Releases a new version of the n8n Loop cloud server + web client to GCP.
+// Releases a new version of the n8n Werk cloud server + web client to GCP.
 //
 // Targets (`--target=<cloud-run|gke>` or `N8N_LOOP_CLOUD_TARGET`, default: `cloud-run`):
 //
@@ -37,20 +37,35 @@ for (let i = 0; i < args.length; i++) {
     dryRun = true;
   } else if (arg === '--no-infra-pr') {
     skipInfraPr = true;
-  } else if (arg === '--target') {
-    targetArg = args[++i] ?? '';
-  } else if (arg.startsWith('--target=')) {
-    targetArg = arg.slice('--target='.length);
-  } else if (arg.startsWith('--')) {
+  } else if (arg === '--target' || arg.startsWith('--target=')) {
+    const value =
+      arg === '--target' ? args[++i] : arg.slice('--target='.length);
+
+    if (
+      targetArg !== null ||
+      !['gke', 'cloud-run'].includes(value?.toLowerCase())
+    ) {
+      console.error('Pass --target once with a value of gke or cloud-run.');
+      process.exit(1);
+    }
+
+    targetArg = value;
+  } else if (arg.startsWith('-')) {
     console.error(`Unknown option: ${arg}`);
     process.exit(1);
   } else {
+    if (!arg || positional.length) {
+      console.error('Expected at most one non-empty bump or version.');
+      process.exit(1);
+    }
+
     positional.push(arg);
   }
 }
 
 const TARGET = (
   targetArg ||
+  process.env.N8N_WERK_CLOUD_TARGET ||
   process.env.N8N_LOOP_CLOUD_TARGET ||
   'cloud-run'
 ).toLowerCase();
@@ -63,27 +78,64 @@ if (TARGET !== 'gke' && TARGET !== 'cloud-run') {
 const isCloudRun = TARGET === 'cloud-run';
 
 const GCP_PROJECT =
+  process.env.N8N_WERK_GCP_PROJECT ||
   process.env.N8N_LOOP_GCP_PROJECT ||
   (isCloudRun ? 'loop-515720' : 'n8n-model-training');
 
-const GCP_REGION = process.env.N8N_LOOP_GCP_REGION || 'europe-west1';
-const AR_REPO = process.env.N8N_LOOP_AR_REPO || 'n8n-loop';
+const GCP_REGION =
+  process.env.N8N_WERK_GCP_REGION ||
+  process.env.N8N_LOOP_GCP_REGION ||
+  'europe-west1';
+
+const AR_REPO =
+  process.env.N8N_WERK_AR_REPO || process.env.N8N_LOOP_AR_REPO || 'n8n-loop';
+
 const IMAGE_NAME = `${GCP_REGION}-docker.pkg.dev/${GCP_PROJECT}/${AR_REPO}/server`;
 
-const CLOUD_RUN_SERVICE = process.env.N8N_LOOP_CLOUD_RUN_SERVICE || 'n8n-loop';
-const GKE_CLUSTER = process.env.N8N_LOOP_GKE_CLUSTER || 'research-cluster';
-const GKE_ZONE = process.env.N8N_LOOP_GKE_ZONE || 'europe-north1-a';
-const K8S_NAMESPACE = process.env.N8N_LOOP_K8S_NAMESPACE || 'n8n-loop';
-const K8S_DEPLOYMENT = process.env.N8N_LOOP_K8S_DEPLOYMENT || 'n8n-loop-server';
-const K8S_CONTAINER = process.env.N8N_LOOP_K8S_CONTAINER || 'server';
+const CLOUD_RUN_SERVICE =
+  process.env.N8N_WERK_CLOUD_RUN_SERVICE ||
+  process.env.N8N_LOOP_CLOUD_RUN_SERVICE ||
+  'n8n-loop';
+
+const GKE_CLUSTER =
+  process.env.N8N_WERK_GKE_CLUSTER ||
+  process.env.N8N_LOOP_GKE_CLUSTER ||
+  'research-cluster';
+
+const GKE_ZONE =
+  process.env.N8N_WERK_GKE_ZONE ||
+  process.env.N8N_LOOP_GKE_ZONE ||
+  'europe-north1-a';
+
+const K8S_NAMESPACE =
+  process.env.N8N_WERK_K8S_NAMESPACE ||
+  process.env.N8N_LOOP_K8S_NAMESPACE ||
+  'n8n-loop';
+
+const K8S_DEPLOYMENT =
+  process.env.N8N_WERK_K8S_DEPLOYMENT ||
+  process.env.N8N_LOOP_K8S_DEPLOYMENT ||
+  'n8n-loop-server';
+
+const K8S_CONTAINER =
+  process.env.N8N_WERK_K8S_CONTAINER ||
+  process.env.N8N_LOOP_K8S_CONTAINER ||
+  'server';
 
 const DEFAULT_HEALTH_URL = isCloudRun
   ? 'https://n8n-loop-804240560056.europe-west1.run.app/api/health'
   : 'https://loop-34-49-224-49.sslip.io/healthz';
 
-const HEALTH_URL = process.env.N8N_LOOP_HEALTH_URL || DEFAULT_HEALTH_URL;
+const HEALTH_URL =
+  process.env.N8N_WERK_HEALTH_URL ||
+  process.env.N8N_LOOP_HEALTH_URL ||
+  DEFAULT_HEALTH_URL;
 
-const INFRA_REPO = process.env.N8N_LOOP_INFRA_REPO || 'n8n-io/model-training';
+const INFRA_REPO =
+  process.env.N8N_WERK_INFRA_REPO ||
+  process.env.N8N_LOOP_INFRA_REPO ||
+  'n8n-io/model-training';
+
 const INFRA_TFVARS = 'infra/gcp/deployment.auto.tfvars';
 
 const ROLLOUT_TIMEOUT_MS = 5 * 60 * 1000;
@@ -288,7 +340,7 @@ const openInfraSyncPr = (version, digest) => {
     `chore(n8n-loop): bump server image to v${version}`,
     '--body',
     [
-      `Pins \`n8n_loop_image_tag\` to the image deployed live by \`pnpm release\` for Loop \`v${version}\`:`,
+      `Pins \`n8n_loop_image_tag\` to the image deployed live by \`pnpm release\` for n8n Werk \`v${version}\`:`,
       '',
       `- Image: \`${IMAGE_NAME}:${version}\``,
       `- Digest: \`${digestRef}\``,
@@ -298,6 +350,12 @@ const openInfraSyncPr = (version, digest) => {
 
   return prUrl;
 };
+
+const {version: current} = JSON.parse(
+  readFileSync(join(repoRoot, 'apps/desktop/package.json'), 'utf8'),
+);
+
+const version = resolveVersion(current, positional[0] ?? current);
 
 // Preflight checks.
 if (!works('docker', ['buildx', 'version'])) {
@@ -315,11 +373,6 @@ if (!isCloudRun && !skipInfraPr && !works('gh', ['auth', 'status'])) {
   process.exit(1);
 }
 
-const {version: current} = JSON.parse(
-  readFileSync(join(repoRoot, 'apps/desktop/package.json'), 'utf8'),
-);
-
-const version = resolveVersion(current, positional[0] ?? current);
 const versionTag = `${IMAGE_NAME}:${version}`;
 const latestTag = `${IMAGE_NAME}:latest`;
 
@@ -429,7 +482,7 @@ if (isCloudRun) {
     '--quiet',
   ]);
 
-  if (!process.env.N8N_LOOP_HEALTH_URL) {
+  if (!process.env.N8N_WERK_HEALTH_URL && !process.env.N8N_LOOP_HEALTH_URL) {
     const serviceUrl = capture('gcloud', [
       'run',
       'services',

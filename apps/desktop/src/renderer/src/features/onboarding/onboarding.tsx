@@ -1,4 +1,4 @@
-import type {AppSettings} from '@n8n-loop/protocol/host-api/types';
+import type {AppSettings} from '@n8n-werk/protocol/host-api/types';
 import {ArrowLeftIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 
@@ -32,7 +32,7 @@ export function Onboarding({
 }) {
   const ob = useOnboarding({settings, onSettings, onDone, initialStep});
   const [editingImport, setEditingImport] = useState<ImportKind | null>(null);
-  const {busy, current, setCurrent, goBack} = ob;
+  const {busy, current, advanceFrom, goBack} = ob;
   const activeImportEdit = current === 'import' ? editingImport : null;
 
   const handleBack = () => {
@@ -56,10 +56,10 @@ export function Onboarding({
 
         if (current === 'welcome') {
           e.preventDefault();
-          setCurrent('appearance');
+          void advanceFrom('welcome');
         } else if (current === 'appearance') {
           e.preventDefault();
-          setCurrent('connect');
+          void advanceFrom('appearance');
         }
       } else if (e.key === 'Escape' && current !== 'welcome') {
         e.preventDefault();
@@ -77,7 +77,7 @@ export function Onboarding({
     window.addEventListener('keydown', onKeyDown);
 
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, current, setCurrent, goBack, activeImportEdit]);
+  }, [busy, current, advanceFrom, goBack, activeImportEdit]);
 
   const isLastStep = ob.stepIndex === ob.steps.length - 1;
 
@@ -95,14 +95,14 @@ export function Onboarding({
         }}
       />
 
-      {/* Clean drag region — kept clear of macOS traffic lights, compact on mobile */}
+      {/* Clean drag region: kept clear of macOS traffic lights, compact on mobile */}
       <header className="relative z-10 h-6 shrink-0 pt-[env(safe-area-inset-top)] [-webkit-app-region:drag] sm:h-12" />
 
       {/* Main centered stage */}
       <main className="relative z-10 flex min-h-0 flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-4 pb-8 sm:px-6">
         <div className="my-auto flex w-full flex-col items-center">
           {ob.current === 'welcome' && (
-            <WelcomeStep onStart={() => ob.setCurrent('appearance')} />
+            <WelcomeStep onStart={() => void ob.advanceFrom('welcome')} />
           )}
 
           {ob.current === 'appearance' && (
@@ -110,7 +110,7 @@ export function Onboarding({
               mode={ob.mode}
               preference={ob.themePref}
               onPick={ob.pickTheme}
-              onNext={() => ob.setCurrent('connect')}
+              onNext={() => void ob.advanceFrom('appearance')}
             />
           )}
 
@@ -121,6 +121,8 @@ export function Onboarding({
               keyUrl={ob.providerInfo.keyUrl}
               shownTabs={ob.shownTabs}
               allProviders={ob.allProviders}
+              authMode={ob.authMode}
+              onAuthModeChange={ob.handleAuthModeChange}
               apiKey={ob.apiKey}
               baseURL={ob.baseURL}
               showOthers={ob.showOthers}
@@ -130,16 +132,31 @@ export function Onboarding({
               onBaseURLChange={ob.handleBaseURLChange}
               connected={ob.connected}
               connectedModel={ob.connectedModel}
+              connectedAccount={ob.connectedAccount}
+              detectedClaudeSession={ob.detectedClaudeSession}
               busy={ob.busy}
               locked={ob.locked}
               error={ob.error}
+              errorInfo={ob.errorInfo}
               onConnect={() => void ob.connect()}
-              onContinue={() =>
-                ob.needsModel
-                  ? ob.setCurrent('model')
-                  : void ob.run(() => ob.advanceFrom('connect'))
+              onCancelSignIn={ob.cancelSignIn}
+              onContinue={() => {
+                const meta = {
+                  provider: ob.provider,
+                  authMode: ob.effectiveAuthMode,
+                };
+
+                if (ob.needsModel) {
+                  void ob.advanceFrom('connect', undefined, meta);
+                } else {
+                  void ob.run(() => ob.advanceFrom('connect', undefined, meta));
+                }
+              }}
+              onSkipConnect={() =>
+                void ob.run(() =>
+                  ob.advanceFrom('connect', undefined, {skipped: true}),
+                )
               }
-              onSkipConnect={() => void ob.run(() => ob.advanceFrom('connect'))}
             />
           )}
 
@@ -179,8 +196,8 @@ export function Onboarding({
             >
               <ImportStep
                 scan={ob.scan}
-                onFinish={importedFrom =>
-                  ob.advanceFrom('import', importedFrom)
+                onFinish={(importedFrom, options) =>
+                  ob.advanceFrom('import', importedFrom, options)
                 }
                 editing={activeImportEdit}
                 onEditingChange={setEditingImport}

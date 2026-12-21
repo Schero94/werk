@@ -64,7 +64,7 @@ export const PendingAction = z.discriminatedUnion('kind', [
     path: z.string(),
     directory: z.string(),
   }),
-  /** A change to Rokura itself; always asked about, whatever the approval policy. */
+  /** A change to n8n Werk itself; always asked about, whatever the approval policy. */
   z.object({kind: z.literal('app'), proposal: AppProposal}),
   /**
    * Questions the agent asks the user; always asked, whatever the approval policy. Clients approve with the action
@@ -121,6 +121,8 @@ export const StepUsage = z.object({
   cost: z.number().nonnegative().optional(),
   /** Some of `cost` is a lower bound: a price the catalog doesn't list was taken from another (see `CallCost`). */
   costEstimated: z.boolean().optional(),
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what it would have cost at API rates, not a charge. */
+  subscription: z.boolean().optional(),
 });
 export type StepUsage = z.infer<typeof StepUsage>;
 
@@ -233,6 +235,8 @@ export const UsageRecord = z.object({
   /** The rates it was priced at; null when the model has none listed (e.g. custom models). */
   price: ModelPrice.nullable(),
   cost: CallCost.nullable(),
+  /** Covered by a subscription plan (Claude / ChatGPT): `cost` is what it would have cost at the model's API rates. */
+  subscription: z.boolean().optional(),
   /** How many calls this line sums; 1 when absent. Only imported lines sum several. */
   calls: z.number().int().positive().optional(),
   /** Imported from a thread's log: its date may be the thread's, and it was priced at the thread's model then. */
@@ -328,7 +332,7 @@ export const MessageIntent = z.discriminatedUnion('kind', [
     fromName: z.string().max(200),
   }),
   /**
-   * Another of the user's threads sent it with loop_threads, once the user approved; nobody typed it here. The text
+   * Another of the user's threads sent it with werk_threads, once the user approved; nobody typed it here. The text
    * starts "[From the thread …]" so the model knows where it came from; clients show a line instead.
    */
   z.object({
@@ -380,6 +384,13 @@ export const MessageIntent = z.discriminatedUnion('kind', [
 ]);
 export type MessageIntent = z.infer<typeof MessageIntent>;
 
+/** Marks a message delivered by an external channel mod (e.g. Telegram) so the local composer never reclaims it. */
+export const ExternalOrigin = z.object({
+  modId: z.string().min(1).max(64),
+  meta: z.record(z.string(), z.unknown()).optional(),
+});
+export type ExternalOrigin = z.infer<typeof ExternalOrigin>;
+
 // Client -> Core
 
 export const ClientMsg = z.discriminatedUnion('type', [
@@ -389,6 +400,7 @@ export const ClientMsg = z.discriminatedUnion('type', [
       text: z.string(),
       attachments: z.array(Attachment).max(MAX_ATTACHMENTS).optional(),
       intent: MessageIntent.optional(),
+      external: ExternalOrigin.optional(),
       /** Set when this message replaced an earlier one via rewind-and-resend. */
       edited: z.literal(true).optional(),
     })
@@ -494,7 +506,7 @@ export const ScriptStep = z.object({
   tool: z.string(),
   subject: z.string(),
   count: z.number().optional(),
-  status: z.enum(['ok', 'error', 'running']),
+  status: z.enum(['ok', 'error', 'running', 'denied']),
   output: z.string().optional(),
   exitCode: z.number().optional(),
 });
@@ -510,6 +522,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     intent: MessageIntent.optional(),
+    external: ExternalOrigin.optional(),
     /** Set when the user edited a past message and rewound the thread from this turn. */
     edited: z.literal(true).optional(),
     /** How this turn ran, when that changed since the thread's previous stamp (see `TurnRuntime`). */
@@ -632,6 +645,8 @@ export const CoreEvent = z.discriminatedUnion('type', [
     callId: z.string(),
     ok: z.boolean(),
     summary: z.string(),
+    /** Exit status of a completed foreground command, independent of tool success. */
+    exitCode: z.number().int().optional(),
     /** The result the model saw, possibly truncated. Absent when the tool never ran. */
     output: z.string().optional(),
     /** File edits made inside a compound tool such as `run_script` or `spawn_agent`, in order. */
@@ -693,7 +708,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     expired: z.literal(true).optional(),
   }),
   /**
-   * A change to Rokura's own setup ran without a card, because the user lets it (an auto-approve setting or a saved
+   * A change to n8n Werk's own setup ran without a card, because the user lets it (an auto-approve setting or a saved
    * rule). Clients can still show what it did, as they show one the user approved.
    */
   z.object({
