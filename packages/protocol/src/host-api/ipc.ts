@@ -422,8 +422,6 @@ export const invokes = {
     name: string;
     worktrees: number;
     threads: number;
-    memories: number;
-    proposals: number;
     revision: string;
   }>()(z.tuple([Id, GroupId])),
   deleteWorkspaceGroup: returns()(

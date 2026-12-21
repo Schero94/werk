@@ -5,12 +5,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 
-import {type MemoryScope, workspaceGroupMemoryScope} from '@n8n-werk/protocol';
+import type {MemoryScope} from '@n8n-werk/protocol';
 
 import {migrate} from '../../src/data/pg/migrations';
 import {openStorage} from '../../src/data/pg/open-storage';
 import {PgMemoryStore} from '../../src/data/pg/pg-memory-store';
-import {isPgStorage, pgStorage} from '../../src/data/pg/pg-storage';
 import type {Sql} from '../../src/data/pg/sql';
 import {runMemorySql} from '../../src/memory/memory-sql-tool';
 import {JsonMemoryStore} from '../../src/stores/memory-store';
@@ -20,46 +19,6 @@ const repoScope: MemoryScope = {
   kind: 'repo',
   remote: 'github.com/acme/webhook-ingestor',
 };
-
-test('deleting group memory is scoped to one Postgres account', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'rokura-pg-group-'));
-  const {storage} = await openStorage(dir, true);
-  t.after(async () => {
-    await storage.close();
-    rmSync(dir, {recursive: true, force: true});
-  });
-
-  assert.ok(isPgStorage(storage));
-  const local = storage.memories();
-  const tenant = pgStorage(storage.sql, {accountId: 'other'});
-  const other = tenant.memories();
-  const scope = workspaceGroupMemoryScope('p', 'a');
-  const change = {
-    kind: 'add',
-    fields: {text: 'Private', confidence: 'observed'},
-  } as const;
-
-  const entry = await local.apply(scope, change, 'user');
-  assert.ok(entry);
-  await other.adopt([entry], 'Same ID in another account');
-
-  for (const store of [local, other]) {
-    await store.noteReads([entry.id]);
-    await store.propose({scope, change, source: 'thread:t', origin: 'user'});
-  }
-
-  await assert.rejects(local.deleteGroupMemory(userScope));
-  await local.deleteGroupMemory(scope);
-  assert.equal(await local.get(entry.id), undefined);
-  assert.deepEqual(await local.proposals(), []);
-  assert.deepEqual(await local.history(entry.id), []);
-  assert.deepEqual(await local.reads(), {});
-  tenant.documents.forget();
-  assert.deepEqual(await other.get(entry.id), entry);
-  assert.equal((await other.proposals()).length, 1);
-  assert.equal((await other.history(entry.id)).length, 1);
-  assert.equal((await other.reads())[entry.id]?.count, 1);
-});
 
 test('PgMemoryStore migrates existing memory.json idempotently, supports FTS + CRUD + undo, and leaves old doc intact', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'loop-pg-mem-'));
@@ -331,7 +290,7 @@ test('migrate() scrubs legacy \\u0000 escapes before building thread_events part
 
     assert.equal(encRows[0]?.server_encoding, 'UTF8');
 
-    // Simulate a pre-0.1.92 database at migration 14: remove migrations 15..18 and their partial indexes.
+    // Simulate a pre-0.1.92 database at migration 14: remove migrations 15..17 and their partial indexes.
     await pg.sql.exec(`
       drop index if exists thread_events_turn_finished_idx;
       drop index if exists thread_events_turn_started_idx;
@@ -411,7 +370,7 @@ test('migrate() scrubs legacy \\u0000 escapes before building thread_events part
 
     // Re-running migrate() must scrub \u0000 before creating migrations 15 & 16 partial indexes.
     const ran = await migrate(pg.sql);
-    assert.deepEqual(ran, [15, 16, 17, 18]);
+    assert.deepEqual(ran, [15, 16, 17]);
 
     const events = await pg.sql.query<{
       idx: number;

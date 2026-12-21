@@ -2,7 +2,6 @@ import {randomUUID} from 'node:crypto';
 
 import {rankBM25, searchWords} from '@n8n-werk/core';
 import {
-  isWorkspaceGroupMemoryScope,
   type MemoryActor,
   type MemoryChange,
   type MemoryChangesQuery,
@@ -243,61 +242,6 @@ export class JsonMemoryStore implements MemoryStore {
     await this.save();
 
     return entry;
-  }
-
-  async deleteGroupMemory(scope: MemoryScope): Promise<void> {
-    if (!isWorkspaceGroupMemoryScope(scope))
-      throw new Error('Only project group memory can be deleted.');
-    const key = memoryScopeKey(scope);
-    await this.refresh();
-    const removed = new Set<string>();
-
-    // Match changes()'s scope, including entries already removed but still recoverable via undo.
-    const history = await this.logs.read<MemoryRevision>(HISTORY);
-    const kept = history.filter(r => {
-      const entry = r.after ?? r.before;
-      if (!entry || memoryScopeKey(entry.scope) !== key) return true;
-      removed.add(r.entryId);
-
-      return false;
-    });
-
-    // An entry moved out of this group keeps its read counts.
-    for (const entry of this.data.entries) {
-      if (memoryScopeKey(entry.scope) === key) removed.add(entry.id);
-      else removed.delete(entry.id);
-    }
-
-    if (removed.size) {
-      const reads = await this.reads();
-      let changed = false;
-
-      for (const id of removed) {
-        if (!Object.hasOwn(reads, id)) continue;
-        delete reads[id];
-        changed = true;
-      }
-
-      if (changed) await this.docs.write(READS, JSON.stringify(reads));
-    }
-
-    if (kept.length !== history.length) await this.logs.replace(HISTORY, kept);
-    await this.refresh();
-    const entries = this.data.entries.filter(
-      e => memoryScopeKey(e.scope) !== key,
-    );
-
-    const proposals = this.data.proposals.filter(
-      p => memoryScopeKey(p.scope) !== key,
-    );
-
-    if (
-      entries.length !== this.data.entries.length ||
-      proposals.length !== this.data.proposals.length
-    ) {
-      this.data = {...this.data, entries, proposals};
-      await this.persist();
-    }
   }
 
   async history(entryId: string): Promise<MemoryRevision[]> {
@@ -635,10 +579,6 @@ export class JsonMemoryStore implements MemoryStore {
       .slice(0, KEEP_DECIDED);
 
     this.data.proposals = [...pending, ...decided];
-    await this.persist();
-  }
-
-  private async persist(): Promise<void> {
     await this.docs.write(MEMORY, JSON.stringify(this.data, null, 2));
     this.version = await this.docs.version(MEMORY);
 

@@ -16,8 +16,8 @@ import {forgetGroup} from './state';
 
 type Impact = Awaited<ReturnType<typeof host.workspaceGroupImpact>>;
 
-function count(n: number, word: string, plural = word + 's') {
-  return n + ' ' + (n === 1 ? word : plural);
+function count(n: number, word: string) {
+  return n + ' ' + (n === 1 ? word : word + 's');
 }
 
 export function DeleteProject({
@@ -85,13 +85,7 @@ export function DeleteProject({
               </strong>{' '}
               will move to the Default project.
             </p>
-            <p>
-              Loop will remove{' '}
-              {count(impact.memories, 'project memory', 'project memories')}
-              {impact.proposals > 0 &&
-                ', ' + count(impact.proposals, 'pending memory suggestion')}
-              , and all project notes.
-            </p>
+            <p>All project notes will be deleted.</p>
             <p className="text-muted-ink">
               Git branches, files, and conversation history will not change.
             </p>

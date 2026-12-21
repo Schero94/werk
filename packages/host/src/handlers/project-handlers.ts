@@ -10,7 +10,6 @@ import {
 import {rm} from 'node:fs/promises';
 import path from 'node:path';
 
-import {workspaceGroupMemoryScope} from '@n8n-werk/protocol';
 import type {ProjectInput} from '@n8n-werk/protocol/host-api/inputs';
 
 import type {AppContext} from '../app-context';
@@ -118,18 +117,6 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
   async function impact(id: string, groupId: string) {
     if (groupId === 'default')
       throw new Error('The Default project cannot be deleted.');
-    if (!store.project(id)?.groups?.some(g => g.id === groupId))
-      throw new Error('Project not found.');
-    const scope = workspaceGroupMemoryScope(id, groupId);
-    const [entries, proposals] = await Promise.all([
-      ctx.memory.find({
-        scopes: [scope],
-        all: true,
-        limit: Number.MAX_SAFE_INTEGER,
-      }),
-      ctx.memory.proposals([scope]),
-    ]);
-
     const project = store.project(id);
     const group = project?.groups?.find(g => g.id === groupId);
     if (!project || !group) throw new Error('Project not found.');
@@ -144,23 +131,13 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     );
 
     const revision = createHash('sha256')
-      .update(
-        JSON.stringify([
-          id,
-          group,
-          threads.map(t => t.id).sort(),
-          entries.map(e => e.id + ':' + e.version).sort(),
-          proposals.map(p => p.id).sort(),
-        ]),
-      )
+      .update(JSON.stringify([id, group, threads.map(t => t.id).sort()]))
       .digest('hex');
 
     return {
       name: group.name,
       worktrees: trees.size,
       threads: threads.length,
-      memories: entries.length,
-      proposals: proposals.length,
       revision,
     };
   }
@@ -319,9 +296,6 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
           throw new Error(
             'Project contents changed. Reopen the dialog to review the new counts.',
           );
-        await ctx.memory.deleteGroupMemory(
-          workspaceGroupMemoryScope(id, groupId),
-        );
 
         store.deleteWorkspaceGroup(id, groupId);
         ctx.broadcastWorkspace();

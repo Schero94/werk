@@ -234,7 +234,7 @@ export interface TelemetryEventMap {
   };
   memory_searched: {
     action: 'search' | 'open' | 'sql';
-    scope_kind?: 'all' | 'user' | 'workspace' | 'project' | 'system';
+    scope_kind?: 'all' | 'user' | 'project' | 'system';
     result_count: number;
     thread_hit_count?: number;
   };

@@ -41,7 +41,6 @@ function fakeStore(entries: MemoryEntry[]): MemoryStore {
       return null;
     },
     async reject() {},
-    async deleteGroupMemory() {},
     async apply() {
       return null;
     },

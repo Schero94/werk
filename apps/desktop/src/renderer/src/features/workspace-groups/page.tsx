@@ -37,7 +37,6 @@ import {
 import {Input} from '@/components/ui/input';
 import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
-import {ProjectMemory} from '@/features/memory/memory-page';
 import {requestNewWorktree} from '@/features/sidebar/new-worktree-request';
 import {groupPlaces, sidebarThreads} from '@/features/sidebar/project-places';
 import {host} from '@/lib/host';
@@ -230,13 +229,11 @@ function Details({
               className="max-w-full overflow-x-auto"
               aria-label="Project sections"
             >
-              {['Overview', 'Worktrees', 'Threads', 'Memory', 'Resources'].map(
-                tab => (
-                  <TabsTrigger value={tab} key={tab}>
-                    {tab}
-                  </TabsTrigger>
-                ),
-              )}
+              {['Overview', 'Worktrees', 'Threads', 'Resources'].map(tab => (
+                <TabsTrigger value={tab} key={tab}>
+                  {tab}
+                </TabsTrigger>
+              ))}
             </TabsList>
             <TabsContent value="Overview" keepMounted className="space-y-5">
               <CatchUp
@@ -249,21 +246,6 @@ function Details({
             <TabsContent value="Worktrees">{worktrees}</TabsContent>
             <TabsContent value="Threads">
               <ThreadRows threads={threads} />
-            </TabsContent>
-            <TabsContent value="Memory">
-              {project.memoryOff ? (
-                <p className="text-muted-ink">
-                  Memory is off for this workspace. Enable it in Workspace
-                  settings to use project memory.
-                </p>
-              ) : (
-                <ProjectMemory
-                  workspaceId={project.id}
-                  groupId={group.id}
-                  threads={workspace.threads}
-                  projects={workspace.projects}
-                />
-              )}
             </TabsContent>
             <TabsContent value="Resources" className="space-y-3">
               <label htmlFor="group-notes">Project notes</label>

@@ -89,8 +89,6 @@ export interface SessionOptions {
    * the start of the turn after `reloadTools` or a provider's `onChange`.
    */
   loadTools?: () => Promise<ToolProvider>;
-  /** Checked before each turn for changes that do not emit provider notifications. */
-  toolsKey?: () => string;
   /** Who the agent is and how it works; the main agent's by default. */
   role?: AgentRole;
   /** Groups model calls that share a prompt prefix, for providers that route on it; the session id by default. */
