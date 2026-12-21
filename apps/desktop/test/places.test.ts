@@ -16,6 +16,7 @@ import {
   sidebarThreads,
 } from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
+  usesLocalCheckout,
   latestThreadIn,
   MAX_PLACE_VIEWS,
   MAX_PROJECT_PLACES,
@@ -49,6 +50,9 @@ test('a project orchestrator is not a main checkout conversation', () => {
   const main = t('main', 1);
   const orchestrator = t('orchestrator', 2, {orchestratorGroupId: 'group'});
   const threads = [main, orchestrator];
+  assert.equal(usesLocalCheckout(main), true);
+  assert.equal(usesLocalCheckout(orchestrator), false);
+  assert.equal(usesLocalCheckout(t('cloud', 3, {placement: 'cloud'})), false);
 
   assert.deepEqual(sidebarThreads(threads, 'p'), [main]);
   assert.equal(
