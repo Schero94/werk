@@ -127,7 +127,7 @@ export function PlaceHeader({
   /** What it is measured against for ahead and behind, if anything. */
   base: string | null;
   merged: boolean;
-  /** The worktree is in the Finished section: either its PR/branch was merged or its folder was deleted on disk. */
+  /** Show a status icon for a merged branch or a folder deleted on disk. */
   finished?: 'merged' | 'deleted' | null;
   /** Quick clean-up action shown on hover for a finished worktree. */
   onCleanup?: () => void;
