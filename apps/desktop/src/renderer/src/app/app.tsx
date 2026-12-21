@@ -232,6 +232,7 @@ import {newGroupThread} from '@/features/workspace-groups/new-thread';
 import {OrchestratorPanel} from '@/features/workspace-groups/orchestrator-panel';
 import {SHOW_PROJECT_PRS} from '@/features/workspace-groups/project-prs';
 import {
+  defaultGroup,
   restoreGroupPage,
   selectedGroup,
   useGroupNavigation,
@@ -1695,8 +1696,9 @@ export function App() {
                 p =>
                   p.id === l.overview &&
                   (!l.groupId ||
-                    l.groupId === 'default' ||
-                    p.groups?.some(g => g.id === l.groupId)),
+                    (projectsOn &&
+                      (l.groupId === 'default' ||
+                        p.groups?.some(g => g.id === l.groupId)))),
               ) ?? false)
             : l.board
               ? boardOn &&
@@ -1705,8 +1707,11 @@ export function App() {
                 ? !session?.threadId &&
                   !workspace?.overview &&
                   !(boardOn && workspace?.board)
-                : (workspace?.threads.some(t => t.id === l.thread) ??
-                  false))) &&
+                : (workspace?.threads.some(
+                    t =>
+                      t.id === l.thread &&
+                      (projectsOn || !t.orchestratorGroupId),
+                  ) ?? false))) &&
         (tab === null || l.thread !== session?.threadId || tabs.tabOpen(tab)) &&
         (!projectEditor?.projectId ||
           (workspace?.projects.some(p => p.id === projectEditor.projectId) ??
@@ -1714,7 +1719,8 @@ export function App() {
       );
     },
     (l: NavLocation) => {
-      if (l.overview && !isHubPage(l)) restoreGroupPage(l.overview, l.groupId);
+      if (l.overview && !isHubPage(l))
+        restoreGroupPage(l.overview, projectsOn ? l.groupId : null);
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
       setMemoryView(l.memoryView as MemoryView);
@@ -2809,7 +2815,7 @@ export function App() {
       target.id === project?.id ? (placeWorktreeId ?? undefined) : undefined;
 
     // The main checkout belongs to the Default project: with another one selected, the thread starts in its worktrees.
-    const group = selectedGroup(target);
+    const group = projectsOn ? selectedGroup(target) : defaultGroup;
 
     if (!nextWorktree && group.id !== 'default') {
       if (

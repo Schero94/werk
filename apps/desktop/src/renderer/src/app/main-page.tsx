@@ -32,6 +32,7 @@ import {ChangesPage, type ReviewMode} from '@/features/changes';
 import type {ReviewMenuProps} from '@/features/changes/changes-page';
 import {ConflictsPage} from '@/features/conflicts';
 import {ContextPage, type useThreadContext} from '@/features/context-meter';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {
   CloudSetup,
   InlineModelConnect,
@@ -240,7 +241,9 @@ interface Props {
 /** The page in the main card: a page over the thread, one of the thread's pages, or the conversation itself. */
 export function MainPage(props: Props): ReactNode {
   const {kind, workspace, settings, setSettings, session, nav, project} = props;
-  const groupPage = useGroupPage(project?.id);
+  const projectsOn = useFeatureFlag('projects');
+  const rawGroupPage = useGroupPage(project?.id);
+  const groupPage = projectsOn ? rawGroupPage : null;
   const error = session.error;
   const {scroller} = props;
 

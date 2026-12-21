@@ -22,6 +22,7 @@ import {
 } from '@/features/issues/use-project-issues';
 import {
   assignWorktree,
+  defaultGroup,
   selectedGroup,
   openGroupPage,
 } from '@/features/workspace-groups/state';
@@ -302,11 +303,11 @@ export function ProjectThreads({
 
     return registerNewWorktree(
       project.id,
-      (target = selectedGroup(project)) => {
+      (target = projectsOn ? selectedGroup(project) : defaultGroup) => {
         setNaming({placement: targetPlacement, group: target, goAfter: true});
       },
     );
-  }, [project, canWorktree, targetPlacement]);
+  }, [project, canWorktree, targetPlacement, projectsOn]);
 
   const canManage =
     canWorktree ||

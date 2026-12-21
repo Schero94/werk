@@ -11,6 +11,7 @@ import {
 import type {ComponentProps, ReactNode} from 'react';
 
 import {BrainIcon, SettingsIcon} from '@/components/icons';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {modIcon} from '@/features/mods';
 import {
   PROJECT_TABS,
@@ -102,7 +103,9 @@ export function Titlebar({
   /** The breadcrumb's project name opens a new thread in it. */
   onNewThread: () => void;
 }) {
-  const groupPage = useGroupPage(project?.id);
+  const projectsOn = useFeatureFlag('projects');
+  const rawGroupPage = useGroupPage(project?.id);
+  const groupPage = projectsOn ? rawGroupPage : null;
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-0.5">
