@@ -17,15 +17,20 @@ interface UserKeymapState {
   problems: readonly string[];
   /** Where the file is, to tell the user; empty until the host has said. */
   path: string;
+  /** Whether the user was told the file is code that runs here, and chose to run it. It isn't run before. */
+  trusted: boolean;
 }
 
 const DEFAULTS: UserKeymapState = {
   keymap: DEFAULT_KEYMAP,
   problems: [],
   path: '',
+  trusted: false,
 };
 
-let state = DEFAULTS;
+/** Set once, by the warning in Settings. */
+const TRUST_KEY = 'rokura:vim-keymap-trusted';
+let state = {...DEFAULTS, trusted: localStorage.getItem(TRUST_KEY) === '1'};
 /** Stops following the file's saves; set while anyone wants the keys. */
 let stopFollowing: (() => void) | undefined;
 const listeners = new Set<() => void>();
@@ -36,12 +41,17 @@ const files = () => ({starter: keymapStarter(), types: keymapTypes()});
 /** Asks the host to run the file again, made first when there's none; only a host on this computer has one. */
 async function refresh(): Promise<void> {
   const api = local();
-  if (!api) return;
+  if (!api || !state.trusted) return;
 
   try {
     const {ops, error, path} = await api.keymap(files());
     const {keymap, problems} = applyKeymapOps(ops);
-    state = {keymap, problems: error ? [error, ...problems] : problems, path};
+    state = {
+      ...state,
+      keymap,
+      problems: error ? [error, ...problems] : problems,
+      path,
+    };
   } catch {
     // Keep the keys in use; the next save tries again.
     return;
@@ -77,6 +87,14 @@ export const useUserKeymap = (enabled: boolean): UserKeymapState =>
   useSyncExternalStore(enabled ? subscribe : unsubscribed, () =>
     enabled ? state : DEFAULTS,
   );
+
+/** The user read the warning in Settings and chose to run their `keymap.ts`. */
+export function trustKeymapFile(): void {
+  localStorage.setItem(TRUST_KEY, '1');
+  state = {...state, trusted: true};
+  for (const listener of listeners) listener();
+  void refresh();
+}
 
 /** Opens `keymap.ts` in the user's editor. */
 export async function openKeymapFile(): Promise<void> {
