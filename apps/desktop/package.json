@@ -1,6 +1,6 @@
 {
   "name": "@n8n-werk/desktop",
-  "version": "0.1.90",
+  "version": "0.1.91",
   "private": true,
   "description": "n8n Werk, a coding agent for your repositories",
   "author": "Riqwan",
