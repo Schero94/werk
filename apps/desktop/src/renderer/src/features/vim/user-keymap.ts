@@ -1,14 +1,12 @@
+import {
+  DEFAULT_KEYMAP,
+  type VimKeymap,
+} from '@n8n-werk/protocol/host-api/vim-keymap';
 import {useSyncExternalStore} from 'react';
 
 import {local} from '@/lib/host';
 
-import {
-  applyKeymapOps,
-  DEFAULT_KEYMAP,
-  keymapStarter,
-  keymapTypes,
-  type VimKeymap,
-} from './keymap';
+import {applyKeymapOps, keymapStarter, keymapTypes} from './keymap';
 
 /** The keys in use: the default ones after the user's `keymap.ts`, and what was wrong with that file. */
 interface UserKeymapState {

@@ -2,7 +2,11 @@
  * How a key press is named, and which command a run of keys stands for where the keyboard is. Kept free of the DOM so
  * it can be tested.
  */
-import type {VimCommand, VimContext, VimKeymap} from './keymap';
+import type {
+  VimCommand,
+  VimContext,
+  VimKeymap,
+} from '@n8n-werk/protocol/host-api/vim-keymap';
 
 /**
  * How quickly the keys of a run typed in a field (`j k` in the composer) must follow each other, in ms. Slower than

@@ -1,5 +1,5 @@
 /** Which mode a focused element puts the keyboard in, and which bindings apply there. Kept free of the DOM. */
-import type {VimContext} from './keymap';
+import type {VimContext} from '@n8n-werk/protocol/host-api/vim-keymap';
 
 /** Normal mode moves around; insert mode leaves every key to what's being typed in. */
 export type VimMode = 'normal' | 'insert';

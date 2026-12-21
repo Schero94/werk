@@ -1,4 +1,7 @@
-import type {VimContext, VimKeymap} from './keymap';
+import type {
+  VimContext,
+  VimKeymap,
+} from '@n8n-werk/protocol/host-api/vim-keymap';
 
 /** What can follow the keys in `pending`, for the hint: the keys still to press and what they do. */
 export function hintsFor(

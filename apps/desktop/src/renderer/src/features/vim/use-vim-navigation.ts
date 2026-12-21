@@ -1,3 +1,4 @@
+import type {VimCommand} from '@n8n-werk/protocol/host-api/vim-keymap';
 import {useEffect, useSyncExternalStore} from 'react';
 
 import {CHAT} from '@/features/panes/layout';
@@ -12,7 +13,6 @@ import {
   type VimMode,
 } from './contexts';
 import {hintsFor} from './hints';
-import type {VimCommand} from './keymap';
 import {type KeyRun, keyToken, NO_RUN, readKey} from './keys';
 import {refreshModeSlot} from './mode-slot';
 import {type Direction, type NavLayout, neighbour} from './panes';

@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
+  DEFAULT_KEYMAP,
+  type VimContext,
+  type VimKeymap,
+} from '@n8n-werk/protocol/host-api/vim-keymap';
+
+import {
   contextsFor,
   focusKind,
   modeOf,
@@ -9,11 +15,8 @@ import {
 import {hintsFor} from '../src/renderer/src/features/vim/hints.ts';
 import {
   applyKeymapOps,
-  DEFAULT_KEYMAP,
   keymapStarter,
   keymapTypes,
-  type VimContext,
-  type VimKeymap,
 } from '../src/renderer/src/features/vim/keymap.ts';
 import {
   keyToken,
