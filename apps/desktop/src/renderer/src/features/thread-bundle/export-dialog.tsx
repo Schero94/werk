@@ -173,6 +173,12 @@ function ExportContent({threadId}: {threadId: string}) {
           </>
         )}
 
+        <p className="type-caption text-muted-ink">
+          Your report includes this conversation, which may contain content from
+          connected services such as Gmail or Drive. The n8n team reads it to
+          fix the issue.
+        </p>
+
         {error && (
           <Alert variant="destructive">
             <CircleAlertIcon />
