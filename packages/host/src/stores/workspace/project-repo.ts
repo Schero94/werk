@@ -408,8 +408,11 @@ export class ProjectRepo {
         throw new Error('Worktree not found in this project.');
     }
 
+    // Older clients omit taskIds. Only an explicit empty list clears the links.
+    const taskIds = group.taskIds ?? existing?.taskIds;
     const saved = {
       ...group,
+      ...(taskIds && {taskIds: [...new Set(taskIds)]}),
       worktreeIds: [...selected],
       issueIds: [...new Set(group.issueIds)],
       linearProjectIds: [...new Set(group.linearProjectIds)],

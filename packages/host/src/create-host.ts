@@ -33,7 +33,7 @@ import {terminalHandlers} from './handlers/terminal-handlers';
 import {themeHandlers} from './handlers/theme-handlers';
 import {threadHandlers} from './handlers/thread-handlers';
 import {threadRoutineHandlers} from './handlers/thread-routine-handlers';
-import {todoHandlers} from './handlers/todo-handlers';
+import {projectTaskStarter, todoHandlers} from './handlers/todo-handlers';
 import {usageHandlers} from './handlers/usage-handlers';
 import {viewStateHandlers} from './handlers/view-state-handlers';
 import {voiceHandlers} from './handlers/voice-handlers';
@@ -139,6 +139,7 @@ function hostHandlers(ctx: AppContext) {
     ...threadRoutineHandlers(ctx),
     ...boardHandlers(ctx),
     ...todoHandlers(ctx),
+    startProjectTask: projectTaskStarter(ctx, worktrees),
     ...linkPreviewHandlers(ctx),
     ...checksHandlers(ctx),
     ...portsHandlers(ctx),

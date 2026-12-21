@@ -139,7 +139,10 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       name: group.name,
       worktrees: trees.size,
       threads: threads.length,
-      links: group.issueIds.length + group.linearProjectIds.length,
+      links:
+        group.issueIds.length +
+        group.linearProjectIds.length +
+        (group.taskIds?.length ?? 0),
       revision,
     };
   }

@@ -144,6 +144,7 @@ export const invokeChannels = {
   validateProjectTicket: 'project:validate-ticket',
   projectCatchUp: 'project:catch-up',
   replyProjectQuestions: 'project:reply-questions',
+  startProjectTask: 'project:start-task',
   launchProjectTickets: 'project:launch-tickets',
   groupLinearIssues: 'issue:group',
   createWorktree: 'worktree:create',

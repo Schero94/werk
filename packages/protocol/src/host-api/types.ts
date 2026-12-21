@@ -349,6 +349,7 @@ export interface WorkspaceGroup {
   name: string;
   description: string;
   worktreeIds: string[];
+  taskIds?: string[];
   issueIds: string[];
   linearProjectIds: string[];
   notes: string;

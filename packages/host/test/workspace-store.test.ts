@@ -228,7 +228,12 @@ test('workspace groups persist, move worktrees exclusively and prune removed wor
     worktreeIds: ['w'],
   };
 
-  store.saveWorkspaceGroup(projectId, group);
+  store.saveWorkspaceGroup(projectId, {
+    ...group,
+    taskIds: ['local:a', 'local:a'],
+  });
+
+  store.saveWorkspaceGroup(projectId, group); // Older client without taskIds.
   const home = {...group, id: 'default', name: 'Home'};
   store.saveWorkspaceGroup(projectId, {...home, worktreeIds: ['w', 'w']});
   assert.throws(
@@ -246,7 +251,7 @@ test('workspace groups persist, move worktrees exclusively and prune removed wor
   const project = reopened.project(projectId);
   assert.ok(project);
   assert.deepEqual(reopened.toPublicProject(project).groups, [
-    {...group, worktreeIds: []},
+    {...group, taskIds: ['local:a'], worktreeIds: []},
     home,
   ]);
 
@@ -261,17 +266,18 @@ test('workspace groups persist, move worktrees exclusively and prune removed wor
   );
 
   assert.deepEqual(reopened.project(projectId)?.groups?.[1], home);
+  reopened.saveWorkspaceGroup(projectId, {...group, taskIds: []});
   reopened.moveWorktreesToGroup(projectId, group.id, ['w']);
   reopened.saveWorkspaceGroup(projectId, home); // A stale save must not move w back.
   assert.deepEqual(reopened.project(projectId)?.groups, [
-    group,
+    {...group, taskIds: []},
     {...home, worktreeIds: []},
   ]);
 
   reopened.saveWorkspaceGroup(projectId, {...group, name: 'Renamed'});
   reopened.removeWorktree(projectId, 'w');
   assert.deepEqual(reopened.project(projectId)?.groups, [
-    {...group, name: 'Renamed', worktreeIds: []},
+    {...group, name: 'Renamed', taskIds: [], worktreeIds: []},
     {...home, worktreeIds: []},
   ]);
 });
@@ -292,6 +298,7 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
     description: '',
     notes: 'note',
     issueIds: ['DEV-1'],
+    taskIds: ['local:a'],
     linearProjectIds: [],
     worktreeIds: [],
   };
@@ -301,6 +308,7 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   store.moveWorktreesToGroup(id, 'g', ['w']);
   const t = store.createThread(id, 'Keep this', undefined, 'w');
   const before = await handlers.workspaceGroupImpact(id, 'g');
+  assert.equal(before.links, 2);
   assert.equal(before.threads, 1);
   assert.equal(before.worktrees, 1);
   await handlers.saveWorkspaceGroup(id, {...group, notes: 'Updated notes'});

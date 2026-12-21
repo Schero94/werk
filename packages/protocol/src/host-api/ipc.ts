@@ -91,6 +91,7 @@ import {
 } from './imports.ts';
 import {
   AddModelInput,
+  BranchName,
   Checkout,
   CreateWorktreeInput,
   CredentialInput,
@@ -310,6 +311,8 @@ const GroupId = z
   .max(200)
   .regex(/^[\w.-]+$/);
 
+const TaskId = z.string().trim().min(1).max(300);
+
 const GroupLinks = {
   issueIds: z
     .array(
@@ -454,6 +457,7 @@ export const invokes = {
         description: z.string().max(10_000),
         worktreeIds: z.array(Id).max(1000),
         ...GroupLinks,
+        taskIds: z.array(TaskId).max(1000).optional(),
         notes: z.string().max(100_000),
         autoLinearStatus: z.boolean().optional(),
       }),
@@ -867,6 +871,9 @@ export const invokes = {
         .max(1000),
       z.string().trim().min(1).max(MAX_ANSWER_CHARS),
     ]),
+  ),
+  startProjectTask: returns<string>()(
+    z.tuple([Id, GroupId, TaskId, BranchName, z.string().min(1).max(1000)]),
   ),
   launchProjectTickets: returns<ProjectLaunchResult[]>()(
     z.tuple([

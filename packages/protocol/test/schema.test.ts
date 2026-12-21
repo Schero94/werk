@@ -33,6 +33,7 @@ test('workspace group IPC trims names, normalizes issue keys and rejects malform
     notes: '',
     worktreeIds: [],
     issueIds: ['cet-123'],
+    taskIds: ['github:123'],
     linearProjectIds: ['P-ENG-1'],
   };
 
@@ -46,6 +47,7 @@ test('workspace group IPC trims names, normalizes issue keys and rejects malform
     {name: ' '},
     {id: ''},
     {issueIds: ['bad']},
+    {taskIds: [' ']},
     {worktreeIds: ['']},
     {linearProjectIds: [' ']},
   ]) {
@@ -58,6 +60,21 @@ test('workspace group IPC trims names, normalizes issue keys and rejects malform
   assert.deepEqual(
     invokes.groupLinearIssues.args.parse(['project', {query: ' '}]),
     ['project', {query: ''}],
+  );
+});
+
+test('project task starts require a valid new branch and task id', () => {
+  const schema = invokes.startProjectTask.args;
+  const args = ['p', 'default', 'local:123', 'feat/task', 'Task'];
+  assert.deepEqual(schema.parse(args), args);
+  assert.equal(
+    schema.safeParse(['p', 'g', '', 'branch', 'Task']).success,
+    false,
+  );
+
+  assert.equal(
+    schema.safeParse(['p', 'g', 't', '-bad', 'Task']).success,
+    false,
   );
 });
 
