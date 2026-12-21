@@ -72,7 +72,8 @@ It's very easy to get started with n8n Werk:
 
 ## Reviews
 
-<img width="2320" height="3358" alt="n8n-werk-reviews" src="docs/assets/readme-reviews.png" />
+<img width="2320" height="3358" alt="readme-reviews" src="https://github.com/user-attachments/assets/fe6af48c-9bc6-42de-81f9-6d9d9ccf37eb" />
+
 
 ## Feedback and contributing
 
