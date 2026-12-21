@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -140,6 +142,23 @@ test('keymaps over the limits change no keys', () => {
     ops: [],
     error: 'keymap.json is over 64 KB',
   });
+});
+
+test('a keymap.json that is not a file is refused without being read', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'keymap-'));
+  const path = join(dir, 'keymap.json');
+  mkdirSync(path);
+  assert.deepEqual(readKeymap(path), {
+    path,
+    ops: [],
+    error: 'keymap.json is not a file',
+  });
+
+  if (process.platform === 'win32') return t.skip('no named pipes here');
+  // A pipe would hold the host until something writes to it.
+  const pipe = join(dir, 'pipe.json');
+  execFileSync('mkfifo', [pipe]);
+  assert.equal(readKeymap(pipe).error, 'keymap.json is not a file');
 });
 
 /** A home folder of the test's own, in place of the user's for as long as the test runs. */

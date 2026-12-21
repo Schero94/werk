@@ -1,8 +1,12 @@
 import {
   type FSWatcher,
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   statSync,
   watch,
   writeFileSync,
@@ -209,15 +213,41 @@ export function parseKeymap(
   return {ops};
 }
 
+/**
+ * A regular file's text, or null when it's over `MAX_BYTES`. Never more than that is read, however it grows meanwhile;
+ * and what isn't a file (a pipe, a device a link points to) is refused before it's opened, so it can't hold the host.
+ */
+function readSmallFile(path: string): string | null {
+  if (!statSync(path).isFile()) throw new Error(`${FILE} is not a file`);
+  const fd = openSync(path, 'r');
+
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error(`${FILE} is not a file`);
+    const buffer = Buffer.alloc(MAX_BYTES + 1);
+    let length = 0;
+
+    while (length < buffer.length) {
+      const n = readSync(fd, buffer, length, buffer.length - length, null);
+      if (n === 0) break;
+      length += n;
+    }
+
+    return length > MAX_BYTES ? null : buffer.toString('utf8', 0, length);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The user's keymap as it is on disk now; no keys when there's no file. */
 export function readKeymap(path: string = keymapFile()): UserKeymap {
   if (!existsSync(path)) return {path, ops: []};
 
   try {
-    if (statSync(path).size > MAX_BYTES)
+    const source = readSmallFile(path);
+    if (source === null)
       return {path, ops: [], error: `${FILE} is over ${MAX_BYTES / 1024} KB`};
 
-    return {path, ...parseKeymap(readFileSync(path, 'utf8'))};
+    return {path, ...parseKeymap(source)};
   } catch (err) {
     return {
       path,
