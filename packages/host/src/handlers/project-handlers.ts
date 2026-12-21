@@ -20,6 +20,7 @@ import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {forgetLinearGroup} from '../issues/linear-cache';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {pruneThreadDrafts} from '../threads/archive-purge';
+import {threadOwnSettings} from '../threads/thread-defaults';
 import {listProjectThreadsView} from '../views/workspace';
 
 type ProjectHandlers = Pick<
@@ -36,6 +37,8 @@ type ProjectHandlers = Pick<
   | 'moveWorktreesToGroup'
   | 'workspaceGroupImpact'
   | 'deleteWorkspaceGroup'
+  | 'openProjectOrchestrator'
+  | 'setProjectOrchestration'
   | 'saveWorkspaceGroup'
 >;
 
@@ -128,7 +131,10 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     );
 
     const threads = store.threads.filter(
-      t => t.projectId === id && t.worktreeId && trees.has(t.worktreeId),
+      t =>
+        t.projectId === id &&
+        (t.orchestratorGroupId === groupId ||
+          (t.worktreeId && trees.has(t.worktreeId))),
     );
 
     const revision = createHash('sha256')
@@ -288,6 +294,45 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       store.moveWorktreesToGroup(id, groupId, worktreeIds);
       ctx.broadcastWorkspace();
     },
+    openProjectOrchestrator(id, groupId) {
+      if (deleting.has(id)) throw new Error('A project is being deleted.');
+      const group = store.project(id)?.groups?.find(g => g.id === groupId);
+      if (!group || groupId === 'default')
+        throw new Error('Named project not found.');
+      if (ctx.bots.ofProject(id))
+        throw new Error('A bot has just the one conversation.');
+
+      // Keep lookup and creation synchronous: simultaneous opens must select the same thread.
+      let thread = store.threads.find(
+        t => t.projectId === id && t.orchestratorGroupId === groupId,
+      );
+
+      if (!thread) {
+        const modelId = ctx.settings.modelFor(null)?.id;
+        thread = store.createThread(
+          id,
+          group.name + ' orchestrator',
+          modelId,
+          undefined,
+          'local',
+          {
+            ...threadOwnSettings(ctx.settings, modelId),
+            orchestratorGroupId: groupId,
+          },
+        );
+      } else if (thread.archivedAt) {
+        store.updateThread(thread.id, {archivedAt: undefined});
+      }
+
+      ctx.activate(id, thread.id);
+
+      return thread.id;
+    },
+    setProjectOrchestration(id, groupId, settings) {
+      if (deleting.has(id)) throw new Error('A project is being deleted.');
+      store.setProjectOrchestration(id, groupId, settings);
+      ctx.broadcastWorkspace();
+    },
     workspaceGroupImpact: impact,
     async deleteWorkspaceGroup(id, groupId, revision) {
       if (deleting.has(id))
@@ -302,8 +347,16 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
             'Project contents changed. Reopen the dialog to review the new counts.',
           );
 
-        store.deleteWorkspaceGroup(id, groupId);
-        ctx.broadcastWorkspace();
+        const active = store.activeThreadId;
+        const archived = store.deleteWorkspaceGroup(id, groupId);
+
+        for (const threadId of archived) {
+          ctx.queue.clear(threadId);
+          ctx.threads.discard(threadId);
+        }
+
+        if (active && archived.includes(active)) ctx.activate(id, null);
+        else ctx.broadcastWorkspace();
         await store.flush();
         await forgetLinearGroup(ctx, id, groupId).catch(err =>
           console.warn(
@@ -319,7 +372,14 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       if (deleting.has(id)) throw new Error('A project is being deleted.');
       const groups = store.project(id)?.groups ?? [];
       const existing = groups.find(g => g.id === group.id);
-      if (mode === 'create' && (existing || group.id === 'default'))
+      if (
+        mode === 'create' &&
+        (existing ||
+          group.id === 'default' ||
+          store.threads.some(
+            t => t.projectId === id && t.orchestratorGroupId === group.id,
+          ))
+      )
         throw new Error('Project already exists.');
       if (!existing && mode !== 'create' && group.id !== 'default')
         throw new Error('Project no longer exists.');

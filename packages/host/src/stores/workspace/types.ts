@@ -40,7 +40,9 @@ export interface StoredCloud {
 export interface ThreadMeta {
   id: string;
   projectId: string;
-  /** The worktree the thread works in; null for Local, the project's own folders. */
+  /** A coordinator belongs to a named project, never a checkout. */
+  orchestratorGroupId?: string;
+  /** Null for Local or a coordinator without a checkout. */
   worktreeId: string | null;
   /** Where it runs: this computer, or a cloud machine. */
   placement: 'local' | 'cloud';
@@ -131,6 +133,7 @@ export type StoredThreadMeta = Omit<ThreadMeta, 'worktreeId' | 'placement'> & {
 /** What a thread keeps of its own when it's made: the settings it runs with, and who started it if not the user. */
 export type ThreadRunOptions = Pick<
   ThreadMeta,
+  | 'orchestratorGroupId'
   | 'automationId'
   | 'startedBy'
   | 'privateTo'

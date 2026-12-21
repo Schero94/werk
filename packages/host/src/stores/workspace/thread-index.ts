@@ -112,6 +112,8 @@ export class ThreadIndex {
   ): ThreadMeta {
     this.file.refresh();
     const now = Date.now();
+    if (run?.orchestratorGroupId && worktreeId)
+      throw new Error('A project orchestrator cannot work in a checkout.');
     const line = firstMessage.trim().split('\n')[0]!.trim();
     const title =
       line.length > MAX_TITLE
@@ -128,6 +130,9 @@ export class ThreadIndex {
       placement,
       worktreeId: worktreeId || null,
       owner: this.owner(now),
+      ...(run?.orchestratorGroupId && {
+        orchestratorGroupId: run.orchestratorGroupId,
+      }),
       ...(run?.automationId && {automationId: run.automationId}),
       ...(run?.startedBy && {startedBy: run.startedBy}),
       ...(run?.privateTo && {privateTo: run.privateTo}),
@@ -251,6 +256,9 @@ export class ThreadIndex {
   setWorktree(threadIds: readonly string[], worktreeId: string | null): void {
     this.file.refresh();
 
+    if (threadIds.some(id => this.get(id)?.orchestratorGroupId))
+      throw new Error('A project orchestrator cannot move to a checkout.');
+
     for (const id of threadIds) {
       const t = this.get(id);
       if (t) t.worktreeId = worktreeId;
@@ -275,6 +283,8 @@ export class ThreadIndex {
     this.file.refresh();
     const t = this.get(threadId);
     if (!t) return;
+    if (t.orchestratorGroupId)
+      throw new Error('A project orchestrator cannot move projects.');
     t.projectId = projectId;
     t.worktreeId = null;
     delete t.board;

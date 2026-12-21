@@ -282,6 +282,97 @@ test('workspace groups persist, move worktrees exclusively and prune removed wor
   ]);
 });
 
+test('named project orchestrators stay unique, checkout-free and scoped across saves and restarts', async () => {
+  const {dataDir, folder} = fresh();
+  let store = await WorkspaceStore.open(folder, dataDir);
+  const id = store.projects[0]!.id;
+  const discarded: string[] = [];
+  const cleared: string[] = [];
+  const handlers = () =>
+    projectHandlers({
+      store,
+      storage: fileStorage(dataDir),
+      bots: {ofProject: () => undefined},
+      settings: {modelFor: () => undefined},
+      activate: store.setActive.bind(store),
+      threads: {discard: (id: string) => discarded.push(id)},
+      queue: {clear: (id: string) => cleared.push(id)},
+      broadcastWorkspace() {},
+    } as unknown as AppContext);
+
+  const group = {
+    id: 'g',
+    name: 'Launch',
+    description: '',
+    notes: '',
+    issueIds: [],
+    linearProjectIds: [],
+    worktreeIds: [],
+  };
+
+  const settings = {autoReplies: false, askBeforeStart: false};
+  const api = handlers();
+  await api.saveWorkspaceGroup(id, group, 'create');
+
+  for (const invalid of ['default', 'missing']) {
+    await assert.rejects(
+      async () => api.openProjectOrchestrator(id, invalid),
+      /Named project/,
+    );
+
+    await assert.rejects(
+      async () => api.setProjectOrchestration(id, invalid, settings),
+      /Named project/,
+    );
+  }
+
+  const [threadId, again] = await Promise.all([
+    api.openProjectOrchestrator(id, 'g'),
+    api.openProjectOrchestrator(id, 'g'),
+  ]);
+
+  assert.equal(threadId, again);
+  assert.equal(store.activeThreadId, threadId);
+  assert.equal(store.thread(threadId)?.worktreeId, null);
+  assert.deepEqual(store.mounts(id, threadId), []);
+  const local = store.createThread(id, 'Local');
+  assert.throws(
+    () => store.setThreadsWorktree([local.id, threadId], 'w'),
+    /orchestrator/,
+  );
+
+  assert.equal(local.worktreeId, null);
+  assert.throws(
+    () => store.setThreadProject(threadId, 'other'),
+    /orchestrator/,
+  );
+
+  await api.setProjectOrchestration(id, 'g', settings);
+  await api.saveWorkspaceGroup(id, {...group, notes: 'Changed'});
+  store.updateThread(threadId, {archivedAt: Date.now()});
+  await store.flush();
+
+  store = await WorkspaceStore.open(folder, dataDir);
+  const reopened = handlers();
+  assert.deepEqual(
+    store.toPublicProject(store.project(id)!).groups?.[0]?.orchestration,
+    settings,
+  );
+
+  assert.equal(await reopened.openProjectOrchestrator(id, 'g'), threadId);
+  assert.equal(store.thread(threadId)?.archivedAt, undefined);
+  const {revision} = await reopened.workspaceGroupImpact(id, 'g');
+  await reopened.deleteWorkspaceGroup(id, 'g', revision);
+  assert.deepEqual(discarded, [threadId]);
+  assert.deepEqual(cleared, [threadId]);
+  store = await WorkspaceStore.open(folder, dataDir);
+  assert.equal(store.activeThreadId, null);
+  assert.ok(store.thread(threadId)?.archivedAt);
+  assert.equal(store.thread(threadId)?.orchestratorGroupId, 'g');
+  assert.deepEqual(store.mounts(id, threadId), []);
+  assert.equal(store.thread(local.id)?.archivedAt, undefined);
+});
+
 test('deleting a group rejects stale confirmation and keeps the original worktree and thread after reload', async () => {
   const {dataDir, folder} = fresh();
   const store = await WorkspaceStore.open(folder, dataDir);

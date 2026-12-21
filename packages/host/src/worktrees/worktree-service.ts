@@ -156,6 +156,7 @@ export function worktreePlaces(ctx: AppContext) {
     return store.threads.filter(
       t =>
         t.projectId === projectId &&
+        !t.orchestratorGroupId &&
         t.worktreeId === worktreeId &&
         (worktreeId !== null || t.placement === placement),
     );

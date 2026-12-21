@@ -355,6 +355,8 @@ export interface WorkspaceGroup {
   notes: string;
   /** Off only when the user turned it off: Loop moves linked tickets in Linear as agents work. */
   autoLinearStatus?: boolean;
+  /** Both options default to true when no settings have been saved. */
+  orchestration?: {autoReplies: boolean; askBeforeStart: boolean};
 }
 
 export interface Project {
@@ -458,7 +460,9 @@ export interface ProjectIssues {
 export interface ThreadSummary {
   id: string;
   projectId: string;
-  /** The worktree the thread works in, or null for Local, the project's own folders. */
+  /** A named project's coordinator has no checkout, even though worktreeId is null. */
+  orchestratorGroupId?: string;
+  /** The worktree the thread works in, or null for Local on ordinary threads. */
   worktreeId: string | null;
   /** Where its files and commands are: this computer, or its own cloud sandbox. Fixed when it's created. */
   placement: Placement;

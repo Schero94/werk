@@ -24,6 +24,20 @@ import {
   toolCallSubject,
 } from '../src/index.ts';
 
+test('orchestrator IPC requires a project, group and explicit boolean settings', () => {
+  const open = invokes.openProjectOrchestrator.args;
+  const set = invokes.setProjectOrchestration.args;
+  const settings = {autoReplies: false, askBeforeStart: true};
+  assert.deepEqual(open.parse(['p', 'g']), ['p', 'g']);
+  assert.equal(open.safeParse(['p', '']).success, false);
+  assert.deepEqual(set.parse(['p', 'g', settings])[2], settings);
+  assert.equal(set.safeParse(['p', 'g', {autoReplies: true}]).success, false);
+  assert.equal(
+    set.safeParse(['p', 'g', {...settings, autoReplies: 1}]).success,
+    false,
+  );
+});
+
 test('workspace group IPC trims names, normalizes issue keys and rejects malformed groups', () => {
   const schema = invokes.saveWorkspaceGroup.args;
   const group = {

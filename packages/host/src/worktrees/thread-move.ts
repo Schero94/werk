@@ -119,6 +119,8 @@ export function threadWorktreeHost(
   function here() {
     const t = store.thread(threadId);
     if (!t) throw new Error('Thread not found.');
+    if (t.orchestratorGroupId)
+      throw new Error('A project orchestrator cannot move to a checkout.');
     const placement = ctx.effectivePlacement(t.placement);
     const p = project(t.projectId);
     const w = t.worktreeId ? worktree(p, t.worktreeId) : undefined;

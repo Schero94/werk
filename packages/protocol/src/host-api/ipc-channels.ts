@@ -34,6 +34,8 @@ export const invokeChannels = {
   workspaceGroupImpact: 'project:group-impact',
   deleteWorkspaceGroup: 'project:delete-group',
   saveWorkspaceGroup: 'project:save-group',
+  openProjectOrchestrator: 'project:open-orchestrator',
+  setProjectOrchestration: 'project:set-orchestration',
   newThread: 'thread:new',
   createReviewThread: 'thread:create-review',
   openThread: 'thread:open',

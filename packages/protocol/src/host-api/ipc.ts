@@ -448,6 +448,14 @@ export const invokes = {
   deleteWorkspaceGroup: returns()(
     z.tuple([Id, GroupId, z.string().length(64)]),
   ),
+  openProjectOrchestrator: returns<string>()(z.tuple([Id, GroupId])),
+  setProjectOrchestration: returns()(
+    z.tuple([
+      Id,
+      GroupId,
+      z.object({autoReplies: z.boolean(), askBeforeStart: z.boolean()}),
+    ]),
+  ),
   saveWorkspaceGroup: returns()(
     z.tuple([
       Id,
