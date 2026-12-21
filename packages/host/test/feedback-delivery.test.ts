@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {describe, it} from 'node:test';
+
+import type {AppContext} from '../src/app-context';
+import {
+  buildFeedbackEnvelope,
+  createFeedbackDelivery,
+  createN8nFeedback,
+  DEFAULT_FEEDBACK_URL,
+  parseFeedbackUrl,
+} from '../src/feedback/feedback-delivery';
+import {feedbackHandlers} from '../src/handlers/feedback-handlers';
+
+const SAMPLE_ID = '11111111-2222-4333-8444-555555555555';
+
+function makeEnvelope(
+  overrides: Partial<Parameters<typeof buildFeedbackEnvelope>[0]> = {},
+) {
+  return buildFeedbackEnvelope({
+    category: 'bug',
+    feedback: 'Sidebar flickers when resizing.',
+    submissionId: SAMPLE_ID,
+    source: 'desktop',
+    appVersion: '0.12.0',
+    platform: 'darwin-arm64',
+    development: false,
+    ...overrides,
+  });
+}
+
+describe('parseFeedbackUrl', () => {
+  it('accepts clean HTTPS URLs', () => {
+    assert.equal(
+      parseFeedbackUrl(DEFAULT_FEEDBACK_URL).href,
+      DEFAULT_FEEDBACK_URL,
+    );
+  });
+
+  it('rejects non-HTTPS, credentials, queries, fragments, and traversal', () => {
+    for (const bad of [
+      'http://internal.users.n8n.cloud/webhook/werk/feedback',
+      'https://user:pass@internal.users.n8n.cloud/webhook/werk/feedback',
+      'https://internal.users.n8n.cloud/webhook/werk/feedback?foo=1',
+      'https://internal.users.n8n.cloud/webhook/werk/feedback#hash',
+      'https://internal.users.n8n.cloud/webhook/../feedback',
+      'https://internal.users.n8n.cloud/webhook/%2e%2e/feedback',
+    ]) {
+      assert.throws(() => parseFeedbackUrl(bad));
+    }
+  });
+});
+
+describe('buildFeedbackEnvelope', () => {
+  it('trims feedback, maps UI values to workflow schema, and hashes canonical fields', () => {
+    const a = makeEnvelope({
+      feedback: '  Great idea!  ',
+      category: 'idea',
+      source: 'web',
+      appVersion: '   ',
+    });
+
+    const b = makeEnvelope({
+      feedback: 'Great idea!',
+      category: 'idea',
+      source: 'web',
+      appVersion: null,
+    });
+
+    assert.equal(a.feedback, 'Great idea!');
+    assert.equal(a.category, 'feature');
+    assert.equal(a.source, 'local-web');
+    assert.equal(a.appVersion, null);
+    assert.equal(a.payloadHash, b.payloadHash);
+    assert.equal(a.schemaVersion, 1);
+    assert.deepEqual(a.attachments, []);
+    assert.equal(a.report, null);
+
+    const expectedHash = createHash('sha256')
+      .update(
+        JSON.stringify({
+          schemaVersion: 1,
+          submissionId: a.submissionId,
+          category: a.category,
+          feedback: a.feedback,
+          computerName: a.computerName,
+          appVersion: a.appVersion,
+          appRelease: a.appRelease,
+          platform: a.platform,
+          development: a.development,
+          source: a.source,
+          appModified: a.appModified,
+          report: a.report,
+          attachments: a.attachments,
+        }),
+      )
+      .digest('hex');
+
+    assert.equal(a.payloadHash, expectedHash);
+  });
+});
+
+describe('createN8nFeedback', () => {
+  it('posts the envelope with optional token header and parses a Linear receipt', async () => {
+    let seenUrl = '';
+    let seenHeaders: Record<string, string> = {};
+    let seenBody = '';
+
+    const delivery = createN8nFeedback({
+      url: DEFAULT_FEEDBACK_URL,
+      token: 'secret-token',
+      request: async (input, init) => {
+        seenUrl = String(input);
+        seenHeaders = (init?.headers ?? {}) as Record<string, string>;
+        seenBody = String(init?.body ?? '');
+
+        return new Response(
+          JSON.stringify({
+            submissionId: SAMPLE_ID,
+            status: 'submitted',
+            issueUrl: 'https://linear.app/n8n/issue/LAB-9999/sidebar-flicker',
+            message: 'Logged in Linear.',
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      },
+    });
+
+    const envelope = makeEnvelope();
+    const receipt = await delivery.submit(envelope);
+
+    assert.equal(seenUrl, DEFAULT_FEEDBACK_URL);
+    assert.equal(seenHeaders['x-werk-feedback-token'], 'secret-token');
+    assert.deepEqual(JSON.parse(seenBody), envelope);
+    assert.deepEqual(receipt, {
+      submissionId: SAMPLE_ID,
+      status: 'submitted',
+      httpStatus: 200,
+      issueUrl: 'https://linear.app/n8n/issue/LAB-9999/sidebar-flicker',
+      message: 'Logged in Linear.',
+    });
+  });
+
+  it('drops untrusted issueUrl domains from receipts', async () => {
+    const delivery = createN8nFeedback({
+      url: DEFAULT_FEEDBACK_URL,
+      request: async () =>
+        new Response(
+          JSON.stringify({
+            submissionId: SAMPLE_ID,
+            status: 'submitted',
+            issueUrl: 'https://evil.example.com/issue/1',
+          }),
+          {status: 200},
+        ),
+    });
+
+    const receipt = await delivery.submit(makeEnvelope());
+    assert.equal(receipt.status, 'submitted');
+    assert.equal(receipt.issueUrl, undefined);
+  });
+
+  it('treats plain 200 webhook responses as submitted', async () => {
+    const delivery = createN8nFeedback({
+      url: DEFAULT_FEEDBACK_URL,
+      request: async () => new Response('{"ok":true}', {status: 200}),
+    });
+
+    const receipt = await delivery.submit(makeEnvelope());
+    assert.deepEqual(receipt, {
+      submissionId: SAMPLE_ID,
+      status: 'submitted',
+      httpStatus: 200,
+    });
+  });
+
+  it('returns rate_limited on HTTP 429', async () => {
+    const delivery = createN8nFeedback({
+      url: DEFAULT_FEEDBACK_URL,
+      request: async () => new Response('', {status: 429}),
+    });
+
+    const receipt = await delivery.submit(makeEnvelope());
+    assert.deepEqual(receipt, {
+      submissionId: SAMPLE_ID,
+      status: 'rejected',
+      reason: 'rate_limited',
+      message: 'Please try again in a minute.',
+      httpStatus: 429,
+    });
+  });
+
+  it('returns unknown on 500 or network error', async () => {
+    const delivery500 = createN8nFeedback({
+      url: DEFAULT_FEEDBACK_URL,
+      request: async () => new Response('boom', {status: 500}),
+    });
+
+    assert.deepEqual(await delivery500.submit(makeEnvelope()), {
+      submissionId: SAMPLE_ID,
+      status: 'unknown',
+      httpStatus: 500,
+    });
+
+    const deliveryErr = createN8nFeedback({
+      url: DEFAULT_FEEDBACK_URL,
+      request: async () => {
+        throw new Error('offline');
+      },
+    });
+
+    assert.deepEqual(await deliveryErr.submit(makeEnvelope()), {
+      submissionId: SAMPLE_ID,
+      status: 'unknown',
+    });
+  });
+
+  it('returns rejected when disabled via env', async () => {
+    const delivery = createFeedbackDelivery({WERK_FEEDBACK_ENABLED: 'false'});
+    assert.equal(delivery.configured, false);
+    const receipt = await delivery.submit(makeEnvelope());
+    assert.equal(receipt.status, 'rejected');
+  });
+});
+
+describe('feedbackHandlers', () => {
+  it('does not throw on invalid feedback env config and returns a rejected receipt', async () => {
+    const ctx = {env: {app: {version: '0.12.0'}}} as AppContext;
+    const handlers = feedbackHandlers(ctx, {
+      WERK_FEEDBACK_URL: 'http://localhost:5678/webhook/feedback',
+    });
+
+    const receipt = await handlers.submitFeedback({
+      category: 'bug',
+      feedback: 'Test report',
+      submissionId: SAMPLE_ID,
+    });
+
+    assert.equal(receipt.submissionId, SAMPLE_ID);
+    assert.equal(receipt.status, 'rejected');
+    assert.equal(receipt.reason, 'invalid_configuration');
+    assert.match(receipt.message ?? '', /HTTPS/);
+  });
+});

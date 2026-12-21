@@ -1,12 +1,12 @@
-import type {MessageIntent} from '@n8n-loop/protocol';
-import {projectBoardStages} from '@n8n-loop/protocol/host-api/board';
-import type {Bot, BotInput} from '@n8n-loop/protocol/host-api/bots';
-import type {Checkout} from '@n8n-loop/protocol/host-api/inputs';
+import type {MessageIntent} from '@n8n-werk/protocol';
+import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
+import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
 import type {
   ChangeStage,
   Project,
   ThreadSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -23,8 +23,10 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {CSSProperties, ReactNode} from 'react';
 import {flushSync} from 'react-dom';
 
+import {AppContextMenu} from '@/components/app-context-menu';
 import {PaperclipIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
+import {Button} from '@/components/ui/button';
 import {UnexpectedSignOutDialog} from '@/components/unexpected-sign-out-dialog';
 import {
   type ArtifactFix,
@@ -38,6 +40,7 @@ import {
   startNewFile,
   useCreatedPaths,
   useDirtyPaths,
+  versionAt,
 } from '@/features/artifacts';
 import {
   botPeers,
@@ -106,7 +109,12 @@ import {
   useFileDrop,
   WorkspaceLine,
 } from '@/features/composer';
-import {keptDrafts} from '@/features/composer/kept-drafts';
+import {
+  keptDrafts,
+  resetNewThread,
+  useHasDraft,
+} from '@/features/composer/kept-drafts';
+import {segmentsToText} from '@/features/composer/segments';
 import {
   ContextPanel,
   ContextToggle,
@@ -116,6 +124,7 @@ import {
   windowAt,
 } from '@/features/context-meter';
 import {useFeatureFlag} from '@/features/feature-flags';
+import {FeedbackDialog, openFeedback} from '@/features/feedback';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {WebFindBar} from '@/features/find/web-find-bar';
 import {BackdropHostContext} from '@/features/home';
@@ -206,6 +215,7 @@ import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
+import {useActiveEditorSelection} from '@/features/voice/active-selection';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
 import {findBestByName} from '@/features/voice/voice-actions';
 import {VoiceHud} from '@/features/voice/voice-hud';
@@ -222,7 +232,13 @@ import {
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
 import {deferred} from '@/lib/deferred';
-import {focusComposerIn, paneContentOf} from '@/lib/focus';
+import {
+  clearSteppedSidebarRow,
+  focusComposerIn,
+  isSteppedSidebarRowFocused,
+  isSteppingSidebarRow,
+  paneContentOf,
+} from '@/lib/focus';
 import {useLatest, useStableCallback} from '@/lib/hooks';
 import {
   host,
@@ -230,6 +246,7 @@ import {
   NEW_THREAD_EVENT,
   OPEN_BOARD_EVENT,
   OPEN_OVERVIEW_EVENT,
+  OPEN_THREAD_EVENT,
   terminals,
 } from '@/lib/host';
 import {showNotice} from '@/lib/notify';
@@ -540,14 +557,14 @@ export function App() {
 
   const [savedChangesScope, setSavedChangesScope] =
     useStoredState<ChangesScopeMode>(
-      'n8n-loop:changes-scope',
+      'n8n-werk:changes-scope',
       'uncommitted',
       (v): v is ChangesScopeMode => v === 'uncommitted' || v === 'branch',
     );
 
   const [changesCompareBase, setChangesCompareBase] = useStoredState<
     string | null
-  >('n8n-loop:changes-compare-base', null, isNullableString);
+  >('n8n-werk:changes-compare-base', null, isNullableString);
 
   const openChanges = () => {
     openPage({kind: 'changes'});
@@ -782,6 +799,7 @@ export function App() {
 
   // Each thread keeps its own unsent text and files; a blank thread keeps one per place.
   const draftKey = session?.threadId ?? blankKey ?? 'new:';
+  const hasComposerDraft = useHasDraft(draftKey);
 
   const attachments = useAttachments(draftKey);
   const drop = useFileDrop(attachments.add);
@@ -1045,20 +1063,10 @@ export function App() {
     if (dead.length > 0) forgetMarks(dead);
   }, [markedIds, openIds, tabGone, forgetMarks]);
 
-  // The conversation took the focus by a key (Escape or Ctrl+` in a tab, Ctrl+Tab) while the tab the keyboard was in
-  // is still in view in another pane: the keyboard comes along, to the composer when there is one. A tab that went
-  // behind the conversation instead loses the keyboard by itself.
   const chatBox = useRef<HTMLDivElement>(null);
   const chatFocused = activeTabId === null;
+  const chatDirectFocus = useRef(false);
   const paneOfTab = useLatest(panes.paneOf);
-  useEffect(() => {
-    if (!chatFocused) return;
-    const at = document.activeElement;
-    const tab = paneContentOf(at)?.dataset.paneContent;
-    if (!(at instanceof HTMLElement) || !tab || tab === CHAT) return;
-    if (paneOfTab.current(tab)?.front !== tab) return;
-    if (!focusComposerIn(chatBox.current)) at.blur();
-  }, [chatFocused, paneOfTab]);
 
   // The conversation changed pane, from its tab's menu or dropped on another: the press left the keyboard on the
   // strip it was in, or nowhere. It goes to the composer, as a tab that moves takes it into its own panel.
@@ -1117,13 +1125,13 @@ export function App() {
 
   // The strip's stop in front (as `stops` below names them): a tab, a page, or the chat. Closing it goes back to the
   // one it was switched to from, as in a browser.
-  const recentStops = useRecentStops(
-    explorerKey,
+  const activeStop =
     activeTabId ??
-      (view.page.kind !== 'conversation' && !view.behind
-        ? `page:${view.page.kind}`
-        : 'chat'),
-  );
+    (view.page.kind !== 'conversation' && !view.behind
+      ? `page:${view.page.kind}`
+      : CHAT);
+
+  const recentStops = useRecentStops(explorerKey, activeStop);
 
   // What's picked on the new-artefact page goes to the pane whose + opened it. The page left, however that was,
   // that pane is asked for nothing more: what opens next goes where it would have anyway.
@@ -1214,6 +1222,60 @@ export function App() {
 
   const showingThreadArea =
     Boolean(currentProject) && !front && !overviewOpen && !boardOpen;
+
+  // Returning to the conversation from an artefact tab or thread page (by clicking Chat, closing the tab, or a
+  // keyboard shortcut like Ctrl+Tab, Cmd+Shift+[/], Ctrl+`, Escape, Cmd+W) puts the keyboard in the prompt box ready
+  // to type. Clicking directly inside the chat pane in a split layout leaves focus where the user clicked.
+  const prevStop = useRef({key: explorerKey, stop: activeStop});
+  useEffect(() => {
+    const prev = prevStop.current;
+    prevStop.current = {key: explorerKey, stop: activeStop};
+
+    if (activeStop !== CHAT) {
+      chatDirectFocus.current = false;
+
+      return;
+    }
+
+    const direct = chatDirectFocus.current;
+    chatDirectFocus.current = false;
+
+    if (
+      direct ||
+      !showingThreadArea ||
+      prev.key !== explorerKey ||
+      prev.stop === CHAT
+    )
+      return;
+
+    const focus = () => {
+      if (isSteppedSidebarRowFocused()) return;
+      const box = chatBox.current;
+      const at = document.activeElement;
+      if (
+        at instanceof HTMLElement &&
+        box?.contains(at) &&
+        at.matches('[data-composer-input]')
+      )
+        return;
+
+      if (!focusComposerIn(box)) {
+        const tab = paneContentOf(at)?.dataset.paneContent;
+        if (
+          at instanceof HTMLElement &&
+          tab &&
+          tab !== CHAT &&
+          paneOfTab.current(tab)?.front === tab
+        )
+          at.blur();
+      }
+    };
+
+    focus();
+    const frame = window.requestAnimationFrame(focus);
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [explorerKey, activeStop, showingThreadArea, paneOfTab]);
 
   const artifactsContext = useMemo(
     (): ArtifactsContextValue => ({
@@ -1517,6 +1579,9 @@ export function App() {
       dispatch({type: 'uncover', kind: 'project'});
   }, [workspace, editor, dispatch]);
 
+  const navHistoryRef = useRef<ReturnType<typeof useNavHistory> | null>(null);
+  const activeEditorSelection = useActiveEditorSelection();
+
   const navigation: Parameters<typeof useNavHistory> = [
     {
       thread: session?.threadId ?? null,
@@ -1660,12 +1725,31 @@ export function App() {
   // A server's name on its sign-in card opens it here.
   const openMcpSettings = () => openSettings('mcp');
 
-  // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings).
+  // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings),
+  // brings the conversation in front of any open tab, and moves focus into the prompt box.
+  const wantNewThreadFocus = useRef(false);
+  const [newThreadFocusTick, setNewThreadFocusTick] = useState(0);
   useEffect(() => {
-    const leave = () => dispatch({type: 'leave'});
-    window.addEventListener(NEW_THREAD_EVENT, leave);
+    const onNewThread = () => {
+      dispatch({type: 'leave'});
+      if (isSteppingSidebarRow()) return;
+      clearSteppedSidebarRow();
+      dispatch({type: 'chat'});
+      wantNewThreadFocus.current = true;
+      setNewThreadFocusTick(n => n + 1);
+    };
 
-    return () => window.removeEventListener(NEW_THREAD_EVENT, leave);
+    const onOpenThread = () => {
+      wantNewThreadFocus.current = false;
+    };
+
+    window.addEventListener(NEW_THREAD_EVENT, onNewThread);
+    window.addEventListener(OPEN_THREAD_EVENT, onOpenThread);
+
+    return () => {
+      window.removeEventListener(NEW_THREAD_EVENT, onNewThread);
+      window.removeEventListener(OPEN_THREAD_EVENT, onOpenThread);
+    };
   }, [dispatch]);
 
   // Opening Overview or Board from anywhere leaves any cover or thread page, even when already open underneath.
@@ -1689,6 +1773,40 @@ export function App() {
   useEffect(() => {
     void host.coverThread(threadCovered);
   }, [threadCovered]);
+
+  const showingNewThread =
+    Boolean(session && !session.threadId && !session.error) &&
+    transcript.items.length === 0 &&
+    !opening &&
+    !threadCovered &&
+    !workspace?.overview &&
+    !workspace?.board &&
+    (view.page.kind === 'conversation' || Boolean(view.behind)) &&
+    chatFocused;
+
+  useEffect(() => {
+    if (!wantNewThreadFocus.current || !showingNewThread) return;
+    wantNewThreadFocus.current = false;
+
+    const focus = () => {
+      if (isSteppedSidebarRowFocused()) return;
+      const box = chatBox.current;
+      const at = document.activeElement;
+      if (
+        at instanceof HTMLElement &&
+        box?.contains(at) &&
+        at.matches('[data-composer-input]')
+      )
+        return;
+      focusComposerIn(box);
+    };
+
+    focus();
+    // Menus (e.g. DropdownMenu) may restore focus to their trigger as they close; re-focus on the next frame.
+    const frame = window.requestAnimationFrame(focus);
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [newThreadFocusTick, showingNewThread, draftKey]);
 
   // A notification the user clicked opens its thread in front of whatever page was showing.
   useEffect(
@@ -1964,6 +2082,13 @@ export function App() {
     credentials: settings?.credentials,
     availableProviders: settings?.voiceAvailableProviders,
   });
+
+  const voicePendingApprovalsRef = useRef(
+    new Map<
+      string,
+      Extract<(typeof transcript.items)[number], {kind: 'approval'}>
+    >(),
+  );
 
   if (!settings || !workspace || !session)
     return (
@@ -3225,6 +3350,8 @@ export function App() {
               })
               .then(setSettings)
         : undefined,
+      reportBug: () => openFeedback('bug'),
+      suggestIdea: () => openFeedback('idea'),
       reportProblem:
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,
@@ -3509,6 +3636,7 @@ export function App() {
     let pendingApproval: VoicePendingApproval | null = null;
 
     if (pendingItem) {
+      voicePendingApprovalsRef.current.set(pendingItem.id, pendingItem);
       const action = pendingItem.action;
 
       if (action.kind === 'question') {
@@ -3543,25 +3671,37 @@ export function App() {
     }
 
     const activeModel = settings?.models.find(m => m.id === session.modelId);
-    const activeViewName = rail
-      ? railNav
-        ? rail.page
-        : `settings:${settingsTab}`
-      : showUsage
-        ? 'usage'
-        : boardOpen
-          ? 'board'
-          : overviewOpen
-            ? 'overview'
-            : showingChanges
-              ? 'changes'
-              : showingContextPage
-                ? 'context'
-                : showingConflicts
-                  ? 'conflicts'
-                  : showingNewArtifact
-                    ? 'new-artifact'
-                    : 'conversation';
+    const activeViewName =
+      mainKind === 'settings'
+        ? `settings:${settingsTab}`
+        : mainKind === 'project'
+          ? `project:${projectTab}`
+          : mainKind === 'hub' && hubPage
+            ? `hub:${hubPage}`
+            : mainKind === 'transcript'
+              ? 'conversation'
+              : mainKind;
+
+    const activeViewDetail =
+      showingTodos && selectedTodo
+        ? `selected task: "${selectedTodo.title}"`
+        : showingConflicts
+          ? `${conflicts.count} unresolved conflict${conflicts.count === 1 ? '' : 's'}`
+          : showingModPage && activeModRailPage
+            ? activeModRailPage.title
+            : editingProject
+              ? editingProject.name
+              : editingProject === null
+                ? 'new workspace'
+                : showingChanges
+                  ? `${changes.length + branchChanges.length} files`
+                  : openBotOf
+                    ? `bot: ${openBotOf.name}`
+                    : rightOpen &&
+                        panelTab === 'issue' &&
+                        issueThread?.issue?.id
+                      ? `issue: ${issueThread.issue.id}`
+                      : null;
 
     const clip = (s: string, max = 220) => {
       const clean = s.replace(/\s+/g, ' ').trim();
@@ -3601,12 +3741,118 @@ export function App() {
       item => item.kind === 'turn-end',
     ).length;
 
-    const openTabs = openItems.map(item => ({
-      id: item.id,
-      title: item.title,
-      kind: item.kind,
-      active: frontStop === item.id,
-    }));
+    const tabDetailById = new Map<string, string>();
+
+    for (const f of tabs.fileTabs.tabs) {
+      if (!f.pick && f.path) tabDetailById.set(f.id, f.path);
+    }
+
+    for (const b of tabs.browserTabs.tabs) {
+      if (b.url) tabDetailById.set(b.id, b.url);
+    }
+
+    for (const t of tabs.toolTabs) {
+      const cwd = terminalCwds?.get(t.terminalId);
+      if (cwd) tabDetailById.set(t.id, cwd);
+    }
+
+    for (const t of tabs.artifactTabs.tabs) {
+      const a = artifacts.byGroup.get(t.group);
+      if (!a) continue;
+      const v = versionAt(a, t.n);
+
+      if (v.kind === 'page' && v.pages.length > 1) {
+        const sub = v.pages[Math.min(t.page, v.pages.length - 1)];
+        if (sub?.label) tabDetailById.set(t.id, `page: ${sub.label}`);
+      } else if (v.kind === 'code-guide') {
+        tabDetailById.set(t.id, 'code guide');
+      }
+    }
+
+    const openTabs: NonNullable<VoiceAppSnapshot['openTabs']> = [
+      ...openItems.map(item => ({
+        id: item.id,
+        title: item.title,
+        kind: item.kind,
+        active: showingThreadArea && frontStop === item.id,
+        detail: tabDetailById.get(item.id) ?? item.hint,
+        unsaved: item.unsaved,
+      })),
+      ...threadPages.map(page => ({
+        id: page.id,
+        title: page.label,
+        kind: 'page',
+        active: showingThreadArea && frontStop === page.id,
+      })),
+    ];
+
+    const activeTab: VoiceAppSnapshot['activeTab'] = showingThreadArea
+      ? (openTabs.find(t => t.active) ?? {
+          id: CHAT,
+          title: 'Chat',
+          kind: 'chat',
+          active: true,
+        })
+      : null;
+
+    const visibleTabs:
+      | NonNullable<VoiceAppSnapshot['visibleTabs']>
+      | undefined =
+      showingThreadArea && split
+        ? panes.panes.map(p => {
+            const focused = p.front === frontStop;
+
+            if (p.front === CHAT) {
+              return {
+                id: CHAT,
+                title: 'Chat',
+                kind: 'chat',
+                active: focused,
+              };
+            }
+
+            const found = openTabs.find(t => t.id === p.front);
+
+            return found
+              ? {...found, active: focused}
+              : {
+                  id: p.front,
+                  title: p.front,
+                  kind: 'tab',
+                  active: focused,
+                };
+          })
+        : undefined;
+
+    const draftSegments = hasComposerDraft
+      ? keptDrafts.get(draftKey)
+      : undefined;
+
+    const draftText = draftSegments ? segmentsToText(draftSegments).trim() : '';
+    const composerState: VoiceAppSnapshot['composerState'] =
+      draftText || attachments.items.length > 0 || pendingComments > 0
+        ? {
+            hasDraft: Boolean(draftText),
+            draftPreview: draftText ? clip(draftText, 100) : undefined,
+            attachmentCount: attachments.items.length,
+            pendingCommentsCount: pendingComments,
+          }
+        : null;
+
+    const matchingSelection =
+      activeEditorSelection &&
+      (showingChanges ||
+        (showingThreadArea &&
+          (activeTab?.detail === activeEditorSelection.path ||
+            visibleTabs?.some(t => t.detail === activeEditorSelection.path))))
+        ? {
+            path: activeEditorSelection.path,
+            startLine: activeEditorSelection.startLine,
+            endLine: activeEditorSelection.endLine,
+            preview: clip(activeEditorSelection.text, 140),
+            diff: activeEditorSelection.diff,
+          }
+        : null;
 
     return {
       activeProjectId: project?.id ?? null,
@@ -3615,6 +3861,12 @@ export function App() {
       activeThreadTitle: thread?.title ?? null,
       activeThreadRunning: transcript.running || sending,
       activeView: activeViewName,
+      activeViewDetail,
+      activeTab,
+      visibleTabs,
+      composerState,
+      activeSelection: matchingSelection,
+      activeBot: openBotOf ? {id: openBotOf.id, name: openBotOf.name} : null,
       sidebarOpen: columnShown,
       panelOpen: rightOpen,
       panelTab:
@@ -3670,6 +3922,7 @@ export function App() {
         canManageWorktrees: Boolean(project && canManageWorktrees(project.id)),
         canOpenChanges: Boolean(session.threadId && changesTotal > 0),
         canOpenTodos: Boolean(todosOn),
+        canOpenMods: Boolean(modsOn),
         canOpenTerminal: Boolean(project && shells && explorerKey),
         canExport: Boolean(thread && canExport()),
         canFork: Boolean(
@@ -3677,6 +3930,8 @@ export function App() {
         ),
         hasActiveThread: Boolean(session.threadId),
         isArchived,
+        canGoBack: Boolean(navHistoryRef.current?.canGoBack),
+        canGoForward: Boolean(navHistoryRef.current?.canGoForward),
       },
       pendingApproval,
       projects: workspace.projects
@@ -3918,28 +4173,110 @@ export function App() {
       toThread();
       await host.newThread(projectId);
     },
-    sendMessage: async ({text, threadId, mode}) => {
+    sendMessage: async ({
+      text,
+      threadId,
+      mode,
+      includePendingComments,
+      includeDraft,
+    }) => {
       if (threadId && threadId !== session.threadId) {
-        await send(text, [], undefined, threadId);
+        const target = workspace.threads.find(t => t.id === threadId);
+
+        if (target?.status === 'running' || mode === 'queue') {
+          await queue(
+            text,
+            [],
+            undefined,
+            mode === 'steer' ? 'steer' : 'queue',
+            threadId,
+          );
+        } else {
+          await send(text, [], undefined, threadId);
+        }
 
         return;
       }
 
+      let outgoing = text;
+
+      if (includeDraft) {
+        const segs = keptDrafts.get(draftKey);
+        const draftBody = segs ? segmentsToText(segs).trim() : '';
+
+        if (draftBody) {
+          outgoing = outgoing ? `${draftBody}\n\n${outgoing}` : draftBody;
+          resetNewThread(draftKey);
+        }
+      }
+
+      if (includePendingComments && pendingComments > 0) {
+        outgoing = withComments(outgoing);
+      }
+
       if (transcript.running || sending) {
-        await queue(text, [], undefined, mode === 'steer' ? 'steer' : 'queue');
+        await queue(
+          outgoing,
+          [],
+          undefined,
+          mode === 'steer' ? 'steer' : 'queue',
+        );
       } else {
-        await send(text, []);
+        await send(outgoing, []);
       }
     },
-    stopTurn: () => {
+    stopTurn: threadId => {
+      if (threadId && threadId !== session.threadId) {
+        void host.sendToThread(threadId, {type: 'session.cancel'});
+
+        return;
+      }
+
       stop();
     },
-    readThread: (limit = 6) => {
+    readThread: async opts => {
+      const limit = typeof opts === 'number' ? opts : (opts?.limit ?? 6);
+      const targetThreadId =
+        typeof opts === 'object' ? opts?.threadId : undefined;
+
       const clipText = (s: string, max = 320) => {
         const clean = s.replace(/\s+/g, ' ').trim();
 
         return clean.length > max ? `${clean.slice(0, max)}...` : clean;
       };
+
+      if (targetThreadId && targetThreadId !== session.threadId) {
+        const targetMeta = workspace.threads.find(t => t.id === targetThreadId);
+        const ctx = await host.getThreadContext(targetThreadId);
+        const msgs: Array<{
+          role: 'user' | 'assistant' | 'error' | 'tool';
+          text: string;
+        }> = [];
+
+        for (const m of ctx.messages) {
+          if (m.role !== 'user' && m.role !== 'assistant') continue;
+          const rawText =
+            typeof m.content === 'string'
+              ? m.content
+              : m.content
+                  .map(part => (typeof part.text === 'string' ? part.text : ''))
+                  .filter(Boolean)
+                  .join(' ');
+
+          if (!rawText.trim()) continue;
+          msgs.push({role: m.role, text: clipText(rawText)});
+        }
+
+        return {
+          threadId: targetThreadId,
+          title: targetMeta?.title ?? null,
+          running: targetMeta?.status === 'running',
+          status: targetMeta?.status ?? 'idle',
+          messages: msgs.slice(-limit),
+          pendingApproval: null,
+          changesCount: 0,
+        };
+      }
 
       const msgs: Array<{
         role: 'user' | 'assistant' | 'error' | 'tool';
@@ -3969,6 +4306,7 @@ export function App() {
       }
 
       return {
+        threadId: session.threadId ?? null,
         title: thread?.title ?? null,
         running: transcript.running || sending,
         status: thread?.status ?? (transcript.running ? 'running' : 'idle'),
@@ -3977,38 +4315,332 @@ export function App() {
         changesCount: changes.length + branchChanges.length,
       };
     },
-    respondToApproval: ({requestId, approved, note, remember}) => {
-      const pending = transcript.items.find(
-        (
-          it,
-        ): it is Extract<
-          (typeof transcript.items)[number],
-          {kind: 'approval'}
-        > => it.kind === 'approval' && it.id === requestId,
-      );
+    readActiveTab: async opts => {
+      const stripAnsi = (s: string) =>
+        s.replace(
+          new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, 'g'),
+          '',
+        );
 
-      answer(
-        requestId,
-        approved,
-        note,
-        undefined,
-        remember && pending?.suggest?.length ? pending.suggest : undefined,
-      );
+      const candidates = [
+        ...(voiceSnapshot.visibleTabs ?? []),
+        ...(voiceSnapshot.openTabs ?? []),
+      ];
+
+      const targetTab = opts?.tab
+        ? findBestByName(
+            candidates,
+            opts.tab,
+            t => t.id,
+            t => `${t.title} ${t.kind} ${t.detail ?? ''}`,
+          )
+        : voiceSnapshot.activeTab;
+
+      if (!targetTab) {
+        if (showingChanges) {
+          const allChanges = [...changes, ...branchChanges];
+
+          return {
+            ok: true,
+            summary: `Code Review (${allChanges.length} files)`,
+            data: {
+              view: 'changes',
+              files: allChanges.slice(0, 20).map(c => c.path),
+              totalFiles: allChanges.length,
+              activeSelection: voiceSnapshot.activeSelection ?? null,
+            },
+          };
+        }
+
+        if (showingConflicts) {
+          return {
+            ok: true,
+            summary: `Conflicts (${conflicts.count} remaining)`,
+            data: {
+              view: 'conflicts',
+              count: conflicts.count,
+            },
+          };
+        }
+
+        return {
+          ok: true,
+          summary: `Currently on ${voiceSnapshot.activeView}`,
+          data: {
+            activeView: voiceSnapshot.activeView,
+            activeViewDetail: voiceSnapshot.activeViewDetail ?? null,
+          },
+        };
+      }
+
+      if (targetTab.kind === 'chat') {
+        return {
+          ok: true,
+          summary: `Active tab is Chat (${thread?.title ?? 'new thread'})`,
+          data: {
+            kind: 'chat',
+            threadId: session.threadId ?? null,
+            title: thread?.title ?? null,
+            activeThreadContext: voiceSnapshot.activeThreadContext ?? null,
+            composerState: voiceSnapshot.composerState ?? null,
+          },
+        };
+      }
+
+      if (targetTab.kind === 'file') {
+        const ft = fileTabs.tabs.find(t => t.id === targetTab.id);
+
+        if (!ft || ft.pick) {
+          return {
+            ok: true,
+            summary: `File picker tab: ${targetTab.title}`,
+            data: {kind: 'file', title: targetTab.title},
+          };
+        }
+
+        const selection =
+          activeEditorSelection && activeEditorSelection.path === ft.path
+            ? activeEditorSelection
+            : null;
+
+        if (ft.diff) {
+          const d = diffs.get(ft.path);
+          const loaded = d && !('error' in d) ? d : null;
+
+          return {
+            ok: true,
+            summary: `Diff of ${ft.path}`,
+            data: {
+              kind: 'diff',
+              path: ft.path,
+              diffScope: ft.diff,
+              additions: loaded?.additions ?? 0,
+              deletions: loaded?.deletions ?? 0,
+              selection,
+              modifiedExcerpt: loaded?.modified?.slice(0, 2200) ?? '',
+            },
+          };
+        }
+
+        const file = await host.readFile(ft.path).catch(() => null);
+
+        if (!file) {
+          return {
+            ok: false,
+            summary: `Could not read ${ft.path}`,
+          };
+        }
+
+        const content =
+          file.type === 'text' ? file.text.slice(0, 2400) : `[${file.type}]`;
+
+        return {
+          ok: true,
+          summary: `Read ${ft.path}`,
+          data: {
+            kind: 'file',
+            path: ft.path,
+            unsaved: unsavedPaths.has(ft.path),
+            selection,
+            excerpt: content,
+          },
+        };
+      }
+
+      if (targetTab.kind === 'terminal') {
+        const term = tabs.toolTabs.find(t => t.id === targetTab.id);
+
+        if (!term) {
+          return {
+            ok: false,
+            summary: `Terminal tab not found: ${targetTab.title}`,
+          };
+        }
+
+        const snap = shells
+          ? await shells.terminalSnapshot(term.terminalId).catch(() => null)
+          : null;
+
+        const clean = snap ? stripAnsi(snap.data).trimEnd() : '';
+        const tail = clean.length > 2400 ? clean.slice(-2400) : clean;
+
+        return {
+          ok: true,
+          summary: `Read terminal "${term.title}"`,
+          data: {
+            kind: 'terminal',
+            title: term.title,
+            cwd: terminalCwds?.get(term.terminalId) ?? term.folder.path,
+            exited: term.exited,
+            outputTail: tail || '(no output yet)',
+          },
+        };
+      }
+
+      if (targetTab.kind === 'browser') {
+        const b = tabs.browserTabs.tabs.find(t => t.id === targetTab.id);
+
+        if (!b) {
+          return {
+            ok: false,
+            summary: `Browser tab not found: ${targetTab.title}`,
+          };
+        }
+
+        return {
+          ok: true,
+          summary: `Browser tab: ${b.title || b.url || 'New tab'}`,
+          data: {
+            kind: 'browser',
+            title: b.title,
+            url: b.url,
+            loading: b.loading,
+            canGoBack: b.canGoBack,
+            canGoForward: b.canGoForward,
+          },
+        };
+      }
+
+      const artTab = tabs.artifactTabs.tabs.find(t => t.id === targetTab.id);
+
+      if (artTab) {
+        const a = artifacts.byGroup.get(artTab.group);
+        const v = a ? versionAt(a, artTab.n) : null;
+
+        if (v?.kind === 'code-guide' && session.threadId) {
+          const guide = await host
+            .getCodeGuide(session.threadId, v.callId)
+            .catch(() => null);
+
+          return {
+            ok: true,
+            summary: `Code guide: ${v.title}`,
+            data: {
+              kind: 'code-guide',
+              title: v.title,
+              summary: guide?.summary ?? null,
+              references:
+                guide?.references?.slice(0, 12).map(r => ({
+                  title: r.title,
+                  path: guide.files[r.file]?.path ?? '',
+                  lines: `${r.startLine}-${r.endLine}`,
+                })) ?? [],
+            },
+          };
+        }
+
+        if (v?.kind === 'page') {
+          const sub = v.pages[Math.min(artTab.page, v.pages.length - 1)];
+
+          return {
+            ok: true,
+            summary: `Artifact page: ${v.title}`,
+            data: {
+              kind: 'page',
+              title: v.title,
+              activeSubPage: sub?.label ?? null,
+              pages: v.pages.map(p => p.label),
+            },
+          };
+        }
+      }
+
+      if (targetTab.id === 'page:changes') {
+        const allChanges = [...changes, ...branchChanges];
+
+        return {
+          ok: true,
+          summary: `Code Review (${allChanges.length} files)`,
+          data: {
+            kind: 'changes',
+            files: allChanges.slice(0, 20).map(c => c.path),
+            totalFiles: allChanges.length,
+          },
+        };
+      }
+
+      if (targetTab.id === 'page:conflicts') {
+        return {
+          ok: true,
+          summary: `Conflicts (${conflicts.count} remaining)`,
+          data: {kind: 'conflicts', count: conflicts.count},
+        };
+      }
+
+      return {
+        ok: true,
+        summary: `Active tab: ${targetTab.title}`,
+        data: {
+          id: targetTab.id,
+          title: targetTab.title,
+          kind: targetTab.kind,
+          detail: targetTab.detail ?? null,
+        },
+      };
     },
-    answerQuestion: ({requestId, answers, skipped}) => {
-      const item = transcript.items.find(
-        (
-          it,
-        ): it is Extract<
-          (typeof transcript.items)[number],
-          {kind: 'approval'}
-        > => it.kind === 'approval' && it.id === requestId,
-      );
+    respondToApproval: ({requestId, approved, note, remember, threadId}) => {
+      const pending =
+        transcript.items.find(
+          (
+            it,
+          ): it is Extract<
+            (typeof transcript.items)[number],
+            {kind: 'approval'}
+          > => it.kind === 'approval' && it.id === requestId,
+        ) ?? voicePendingApprovalsRef.current.get(requestId);
+
+      const rules =
+        remember && pending?.suggest?.length ? pending.suggest : undefined;
+
+      if (threadId && threadId !== session.threadId) {
+        void host.sendToThread(threadId, {
+          type: 'approval.respond',
+          requestId,
+          decision: approved ? 'approve' : 'reject',
+          note,
+          ...(approved && rules?.length ? {remember: rules} : {}),
+        });
+
+        return;
+      }
+
+      answer(requestId, approved, note, undefined, rules);
+    },
+    answerQuestion: ({requestId, answers, skipped, threadId}) => {
+      const item =
+        transcript.items.find(
+          (
+            it,
+          ): it is Extract<
+            (typeof transcript.items)[number],
+            {kind: 'approval'}
+          > => it.kind === 'approval' && it.id === requestId,
+        ) ?? voicePendingApprovalsRef.current.get(requestId);
 
       if (!item || item.action.kind !== 'question') return;
 
+      const sendRevised = (revised: {
+        kind: 'question';
+        questions: typeof item.action.questions;
+        skipped?: boolean;
+        answers?: never[];
+      }) => {
+        if (threadId && threadId !== session.threadId) {
+          void host.sendToThread(threadId, {
+            type: 'approval.respond',
+            requestId,
+            decision: 'approve',
+            revised,
+          });
+
+          return;
+        }
+
+        answer(requestId, true, undefined, revised);
+      };
+
       if (skipped) {
-        answer(requestId, true, undefined, {
+        sendRevised({
           kind: 'question',
           questions: item.action.questions,
           skipped: true,
@@ -4079,7 +4711,7 @@ export function App() {
         };
       });
 
-      answer(requestId, true, undefined, {
+      sendRevised({
         kind: 'question',
         questions: item.action.questions,
         answers: normalized as never[],
@@ -4226,8 +4858,13 @@ export function App() {
             return {ok: true, summary: 'Switched to Chat'};
           }
 
+          const switchableTabs = [
+            ...openItems.map(i => ({id: i.id, title: i.title, kind: i.kind})),
+            ...threadPages.map(p => ({id: p.id, title: p.label, kind: 'page'})),
+          ];
+
           const matched = findBestByName(
-            openItems,
+            switchableTabs,
             tab,
             i => i.id,
             i => `${i.title} ${i.kind}`,
@@ -4237,8 +4874,8 @@ export function App() {
             return {
               ok: false,
               summary: `Tab not found: ${tab}`,
-              detail: openItems.length
-                ? `Open tabs: Chat, ${openItems.map(i => i.title).join(', ')}`
+              detail: switchableTabs.length
+                ? `Open tabs: Chat, ${switchableTabs.map(i => i.title).join(', ')}`
                 : 'Only Chat is open.',
             };
           }
@@ -4258,6 +4895,15 @@ export function App() {
 
           if (tab) {
             const lower = tab.trim().toLowerCase();
+            const matchedPage =
+              threadPages.find(p => p.label.trim().toLowerCase() === lower) ??
+              findBestByName(
+                threadPages,
+                tab,
+                p => p.id,
+                p => `${p.label} page`,
+              );
+
             const matched =
               openItems.find(i => i.title.trim().toLowerCase() === lower) ??
               findBestByName(
@@ -4273,33 +4919,49 @@ export function App() {
                 i => `${i.title} ${i.kind}`,
               );
 
-            if (!matched) {
-              return {
-                ok: false,
-                summary: `Tab not found: ${tab}`,
-                detail: 'That tab is not open.',
-              };
+            if (matched) {
+              const dirty = isDirtyFileTab(matched.id);
+              closeStripTab(matched.id);
+
+              return dirty
+                ? {
+                    ok: true,
+                    summary: `Opened save prompt for ${matched.title}`,
+                    detail:
+                      'That file has unsaved changes. Choose Save or Discard in the prompt.',
+                  }
+                : {ok: true, summary: `Closed ${matched.title}`};
             }
 
-            const dirty = isDirtyFileTab(matched.id);
-            closeStripTab(matched.id);
+            if (matchedPage) {
+              matchedPage.close();
 
-            return dirty
-              ? {
-                  ok: true,
-                  summary: `Opened save prompt for ${matched.title}`,
-                  detail:
-                    'That file has unsaved changes. Choose Save or Discard in the prompt.',
-                }
-              : {ok: true, summary: `Closed ${matched.title}`};
+              return {ok: true, summary: `Closed ${matchedPage.label}`};
+            }
+
+            return {
+              ok: false,
+              summary: `Tab not found: ${tab}`,
+              detail: 'That tab is not open.',
+            };
           }
 
-          if (view.tab) {
-            const dirty = isDirtyFileTab(view.tab);
-            const activeTitle =
-              openItems.find(i => i.id === view.tab)?.title ?? 'tab';
+          if (!showingThreadArea) {
+            return {
+              ok: false,
+              summary: 'No tab to close',
+              detail: `You are currently on ${voiceSnapshot.activeView}, not a thread tab.`,
+            };
+          }
 
-            closeStripTab(view.tab);
+          const focusedTabId = showingTab ? activeTabId : view.tab;
+
+          if (focusedTabId) {
+            const dirty = isDirtyFileTab(focusedTabId);
+            const activeTitle =
+              openItems.find(i => i.id === focusedTabId)?.title ?? 'tab';
+
+            closeStripTab(focusedTabId);
 
             if (dirty) {
               return {
@@ -4310,12 +4972,14 @@ export function App() {
               };
             }
 
-            break;
+            return {ok: true, summary: `Closed ${activeTitle}`};
           }
 
           if (shownPage) {
+            const title = shownPage.label;
             shownPage.close();
-            break;
+
+            return {ok: true, summary: `Closed ${title}`};
           }
 
           return {
@@ -4347,6 +5011,61 @@ export function App() {
 
           splitNewArtifact('bottom');
           break;
+
+        case 'focus_other_pane': {
+          if (!showingThreadArea || panes.panes.length < 2) {
+            return {
+              ok: false,
+              summary: 'No split pane open',
+              detail: 'Only one pane is currently open.',
+            };
+          }
+
+          const curIdx = panes.panes.findIndex(p => p.front === frontStop);
+          const nextPane = panes.panes[(curIdx + 1) % panes.panes.length];
+
+          if (nextPane) {
+            panes.focusOn(nextPane.front);
+            const label =
+              nextPane.front === CHAT
+                ? 'Chat'
+                : (openItems.find(i => i.id === nextPane.front)?.title ??
+                  'other pane');
+
+            return {ok: true, summary: `Focused ${label}`};
+          }
+
+          break;
+        }
+
+        case 'go_back': {
+          if (!navHistoryRef.current?.canGoBack) {
+            return {
+              ok: false,
+              summary: 'Nothing to go back to',
+              detail: 'You are at the start of navigation history.',
+            };
+          }
+
+          navHistoryRef.current.back();
+
+          return {ok: true, summary: 'Went back'};
+        }
+
+        case 'go_forward': {
+          if (!navHistoryRef.current?.canGoForward) {
+            return {
+              ok: false,
+              summary: 'Nothing to go forward to',
+              detail: 'You are at the latest page in navigation history.',
+            };
+          }
+
+          navHistoryRef.current.forward();
+
+          return {ok: true, summary: 'Went forward'};
+        }
+
         case 'toggle_panel':
           setPanelOpen(open => !open);
           break;
@@ -4657,7 +5376,12 @@ export function App() {
   };
 
   const stripsShown = showingStrip && Boolean(place);
-  const focusChat = stripsShown ? () => panes.focusOn(CHAT) : undefined;
+  const focusChat = stripsShown
+    ? () => {
+        if (activeTabId !== null) chatDirectFocus.current = true;
+        panes.focusOn(CHAT);
+      }
+    : undefined;
 
   // The chat's box: its pane's, or the whole area while a page covers the thread (Settings, Bots, …).
   const chatBoxStyle = paneBodyStyle(
@@ -4938,7 +5662,21 @@ export function App() {
                 ) : (
                   <Alert variant="destructive">
                     <CircleAlertIcon />
-                    <AlertDescription>{session.error}</AlertDescription>
+                    <AlertDescription className="flex min-w-0 items-start gap-3">
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        {session.error}
+                      </span>
+                      {session.errorSource === 'project' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-ink"
+                          onClick={editProject}
+                        >
+                          Workspace settings
+                        </Button>
+                      )}
+                    </AlertDescription>
                   </Alert>
                 ))}
             </ComposerDock>
@@ -4958,7 +5696,7 @@ export function App() {
                       Local thread · Read-only on web
                     </p>
                     <p className="type-micro text-muted-soft">
-                      Open n8n Loop on your Mac to continue this conversation.
+                      Open n8n Werk on your Mac to continue this conversation.
                     </p>
                   </div>
                 </div>
@@ -5053,6 +5791,7 @@ export function App() {
             {/* Quote and Comment on a selection anywhere in the thread; the composer's tray shows what's pending. */}
             <ThreadCommentsContext.Provider value={threadComments}>
               {!isMobile && !isArchived && <QuoteCapture />}
+              <AppContextMenu />
             </ThreadCommentsContext.Provider>
             {isMobile ? (
               <MobileShell
@@ -5184,6 +5923,11 @@ export function App() {
                   panelDock={panelDock}
                   voiceActive={voiceControlOn ? voice.active : undefined}
                   onToggleVoice={voiceControlOn ? voice.toggle : undefined}
+                  onReportProblem={
+                    thread && canExport()
+                      ? () => openExport(thread.id)
+                      : undefined
+                  }
                   onTogglePanel={
                     panelAllowed
                       ? () => setPanelOpen(open => !open)
@@ -5708,6 +6452,11 @@ export function App() {
             />
             {!local && <WebFindBar view={findView} />}
             <ExportDialog />
+            <FeedbackDialog
+              onReportProblem={
+                thread && canExport() ? () => openExport(thread.id) : undefined
+              }
+            />
             <ImportDialog
               projects={workspace.projects}
               activeProjectId={workspace.activeProjectId}
@@ -5722,7 +6471,9 @@ export function App() {
 
   return (
     <ModUiContext.Provider value={modUi}>
-      <Navigation params={navigation}>{shell}</Navigation>
+      <Navigation params={navigation} historyRef={navHistoryRef}>
+        {shell}
+      </Navigation>
     </ModUiContext.Provider>
   );
 }

@@ -19,10 +19,11 @@ import {
   type MemoryStore,
   memoryWriter,
   PROPOSAL_TTL_MS,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {findSecrets} from '../../secret-scan';
 import type {DocumentStore, EntryLog} from '../storage';
+import {bodyJson} from './pg-helpers';
 import {PgDocuments} from './pg-records';
 import {buildOrTsQuery} from './search-text';
 import type {Sql, SqlValue} from './sql';
@@ -138,7 +139,7 @@ export class PgMemoryStore implements MemoryStore {
             Boolean(entry.pinned),
             entry.expires ?? null,
             entry.updatedAt ?? entry.createdAt ?? Date.now(),
-            JSON.stringify(entry),
+            bodyJson(entry),
             memorySearchText(entry),
           ],
         );
@@ -158,7 +159,7 @@ export class PgMemoryStore implements MemoryStore {
             proposal.status ?? 'pending',
             proposal.createdAt ?? Date.now(),
             proposal.decidedAt ?? null,
-            JSON.stringify(proposal),
+            bodyJson(proposal),
           ],
         );
       }
@@ -817,7 +818,7 @@ export class PgMemoryStore implements MemoryStore {
         Boolean(entry.pinned),
         entry.expires ?? null,
         entry.updatedAt,
-        JSON.stringify(entry),
+        bodyJson(entry),
         memorySearchText(entry),
         entry.visibility ?? defaultVisibility,
         entry.authorId ?? null,
@@ -845,7 +846,7 @@ export class PgMemoryStore implements MemoryStore {
         proposal.status,
         proposal.createdAt,
         proposal.decidedAt ?? null,
-        JSON.stringify(proposal),
+        bodyJson(proposal),
       ] as SqlValue[],
     );
   }

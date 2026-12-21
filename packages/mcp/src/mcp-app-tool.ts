@@ -5,7 +5,7 @@ import {
   ok,
   type ProposalOf,
   type ToolResult,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   CALL_TOOL,
   FIND_TOOLS,
@@ -22,7 +22,7 @@ import {
   MCP_SIGN_IN_FILE_CONTACT,
   mcpCatalogInfo,
   mcpSecretRefs,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {z} from 'zod';
 
 import type {McpService} from './service.ts';
@@ -129,7 +129,7 @@ const ThreadInput = Input.extend({
 
 type Input = z.infer<typeof ThreadInput>;
 
-const DESCRIPTION = `Manages the MCP servers connected to n8n Loop, the app you run in, the way the user would in its settings. Use it whenever the user wants to set up, check, fix, change or remove an MCP server; never edit ~/.rokura/mcp.json yourself. Servers are shared by every project.
+const DESCRIPTION = `Manages the MCP servers connected to n8n Werk, the app you run in, the way the user would in its settings. Use it whenever the user wants to set up, check, fix, change or remove an MCP server; never edit ~/.n8n-werk/mcp.json yourself. Servers are shared by every project.
 - list, and status with a name: what's configured, whether it's connected and its tools. These run right away.
 - search_catalog with a query: known servers and how to set them up. Runs right away.
 - When the user is asking about one server, always pass its name (list, status) or the service (search_catalog query). If that server isn't working, the call shows the user a card instead and you get the outcome only once it's fixed or they cancel: a remote server that needs signing in gets a sign-in card that stays open, through failed attempts, until it connects; one that couldn't connect or is missing a secret gets a card that saves it again and asks for the secret. A list with no name never waits. Adding a server that already exists but isn't working does the same.
@@ -689,7 +689,9 @@ function formatCatalog(
     const setup = e.client
       ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : `the card first asks for the n8n sign-in file (${MCP_SIGN_IN_FILE_CONTACT.label.toLowerCase()} for it)`}`
       : e.auth === 'oauth'
-        ? 'the user signs in from the card'
+        ? e.tokenAuth
+          ? `the card asks for ${e.secrets.map(s => s.label).join(', ')} and signs in with OAuth by default; choose the MCP token tab to use an access token instead`
+          : 'the user signs in from the card'
         : e.auth === 'secret'
           ? `needs ${e.secrets.map(s => `\${${s.name}} (${s.label})`).join(', ')}; the card asks for ${e.secrets.length === 1 ? 'it' : 'them'}`
           : e.source === 'registry'

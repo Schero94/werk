@@ -8,6 +8,7 @@ export {
 export {
   DEFAULT_POSTHOG_HOST,
   DEFAULT_POSTHOG_KEY,
+  isTelemetryDisabledByEnv,
   resolveBrowserTelemetryConfig,
   resolveNodeTelemetryConfig,
   type ResolvedTelemetryConfig,

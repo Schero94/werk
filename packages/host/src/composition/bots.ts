@@ -7,9 +7,9 @@ import {
   summarizeWork,
   withUsage,
   writeQuickReply,
-} from '@n8n-loop/core';
-import type {ApprovalPolicy} from '@n8n-loop/protocol';
-import {stripHandoff} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/core';
+import type {ApprovalPolicy} from '@n8n-werk/protocol';
+import {stripHandoff} from '@n8n-werk/protocol/host-api/bots';
 
 import type {AppContext} from '../app-context';
 import {smallModel} from '../bots/bot-gate';
@@ -33,12 +33,69 @@ function placeSources(own: string, folders: readonly string[] = []) {
   }));
 }
 
+/** Reconciles a bot's project sources with its folders and own scratch dir, preserving existing source ids. */
+function syncBotProjectSources(
+  store: AppContext['store'],
+  env: AppContext['env'],
+  bot: Pick<StoredBot, 'id' | 'name' | 'projectId' | 'folders' | 'icon'>,
+) {
+  const project = store.project(bot.projectId);
+  if (!project) return;
+
+  const own = botFolder(env.dataDir, bot.id);
+  mkdirSync(own, {recursive: true});
+  const folderSources = project.sources.filter(s => s.kind === 'folder');
+  const byPath = new Map<string, string>();
+
+  for (const s of folderSources) {
+    if (s.path && !byPath.has(s.path)) byPath.set(s.path, s.id);
+  }
+
+  // Reuse the existing own-folder source id even when unbound on this host, so sync never mints duplicate bot folders.
+  const ownId =
+    byPath.get(own) ??
+    folderSources.find(s => s.name === bot.id && s.path)?.id ??
+    folderSources.find(s => s.name === bot.id)?.id;
+
+  store.updateProject(bot.projectId, {
+    name: bot.name,
+    // The folders it works in, then its own; a folder it already had keeps its id.
+    sources: placeSources(own, env.cloudOnly ? [] : bot.folders).map(s => {
+      const id = s.path === own ? ownId : byPath.get(s.path);
+
+      return id ? {...s, id} : s;
+    }),
+    ...(bot.icon && {icon: bot.icon}),
+  });
+}
+
+function hasDuplicateFolderSources(
+  sources: readonly {kind: string; name: string; path?: string}[],
+): boolean {
+  const seenNames = new Set<string>();
+  const seenPaths = new Set<string>();
+
+  for (const s of sources) {
+    if (s.kind !== 'folder') continue;
+    if (seenNames.has(s.name) || (s.path && seenPaths.has(s.path))) return true;
+    seenNames.add(s.name);
+    if (s.path) seenPaths.add(s.path);
+  }
+
+  return false;
+}
+
 /** Bots, each in a place of its own with one conversation. Started by the caller. */
-export function composeBots(ctx: AppContext): Promise<Bots> {
+export async function composeBots(ctx: AppContext): Promise<Bots> {
   const {store, settings, env} = ctx;
 
-  return Bots.open({
+  const bots = await Bots.open({
     documents: ctx.storage.documents,
+    onTriggerFired: trigger =>
+      ctx.telemetry.track('bot_interacted', {
+        action: 'trigger_fired',
+        trigger_kind: trigger.when.event,
+      }),
     maxDepth: () => settings.botTeamMaxDepth,
     makePlace: ({id, name, input}) => {
       const folder = botFolder(env.dataDir, id);
@@ -81,30 +138,7 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
       };
     },
     syncPlace: (bot, previous) => {
-      const project = store.project(bot.projectId);
-
-      if (project) {
-        const own = botFolder(env.dataDir, bot.id);
-        mkdirSync(own, {recursive: true});
-        const byPath = new Map(
-          project.sources.flatMap(s =>
-            s.kind === 'folder' ? [[s.path, s.id] as const] : [],
-          ),
-        );
-
-        store.updateProject(bot.projectId, {
-          name: bot.name,
-          // The folders it works in, then its own; a folder it already had keeps its id.
-          sources: placeSources(own, env.cloudOnly ? [] : bot.folders).map(
-            s => {
-              const id = byPath.get(s.path);
-
-              return id ? {...s, id} : s;
-            },
-          ),
-          ...(bot.icon && {icon: bot.icon}),
-        });
-      }
+      syncBotProjectSources(store, env, bot);
 
       const thread = store.thread(bot.threadId);
       const policyChanged = Boolean(
@@ -272,6 +306,24 @@ export function composeBots(ctx: AppContext): Promise<Bots> {
         : null;
     },
   });
+
+  // Self-heal any bot project that accumulated duplicate folder sources or lacks a local binding for its own folder.
+  if (!env.cloudOnly) {
+    for (const bot of bots.all()) {
+      const project = store.project(bot.projectId);
+      if (!project) continue;
+      const own = botFolder(env.dataDir, bot.id);
+      const hasOwnBound = project.sources.some(
+        s => s.kind === 'folder' && s.path === own,
+      );
+
+      if (hasDuplicateFolderSources(project.sources) || !hasOwnBound) {
+        syncBotProjectSources(store, env, bot);
+      }
+    }
+  }
+
+  return bots;
 }
 
 /** A visible handoff is linked to the bot, but only a private thread uses its rules and app limits. */

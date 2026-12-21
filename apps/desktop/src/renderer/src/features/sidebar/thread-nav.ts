@@ -1,6 +1,10 @@
 import type {KeyboardEvent} from 'react';
 
-import {focusComposerIn} from '../../lib/focus';
+import {
+  clearSteppedSidebarRow,
+  focusComposerIn,
+  stepSidebarRow,
+} from '../../lib/focus';
 
 const TEXT_CONTROL = 'input, textarea, select, [contenteditable]';
 
@@ -51,7 +55,7 @@ export function enterSidebarThreadsFromFilter(
   event.preventDefault();
   first.focus({preventScroll: true});
   first.scrollIntoView({block: 'nearest'});
-  first.click();
+  stepSidebarRow(first, () => first.click());
 }
 
 /**
@@ -71,6 +75,7 @@ export function moveSidebarThread(event: KeyboardEvent<HTMLElement>): void {
     const row = target.closest<HTMLButtonElement>('[data-thread-row]');
     if (!row) return;
     event.preventDefault();
+    clearSteppedSidebarRow();
     if (row.getAttribute('aria-current') !== 'page') row.click();
     focusComposerIn(document.querySelector('main') ?? document.body);
 
@@ -105,5 +110,5 @@ export function moveSidebarThread(event: KeyboardEvent<HTMLElement>): void {
   if (!next) return;
   next.focus({preventScroll: true});
   next.scrollIntoView({block: 'nearest'});
-  next.click();
+  stepSidebarRow(next, () => next.click());
 }

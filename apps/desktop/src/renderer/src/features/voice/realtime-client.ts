@@ -1,5 +1,4 @@
-import {host} from '@/lib/host';
-
+import {host} from '../../lib/host';
 import {buildVoiceInstructions, VOICE_TOOLS} from './voice-tools';
 import type {
   VoiceAppSnapshot,
@@ -13,6 +12,8 @@ export interface RealtimeClientCallbacks {
   onLevel: (level: number) => void;
   onTranscript: (text: string, final: boolean) => void;
   onAssistantText: (text: string) => void;
+  onSpeechStart?: () => void;
+  onTurnEnd?: () => void;
   onToolStart?: (name: string, args: Record<string, unknown>) => void;
   onToolCall: (
     name: string,
@@ -209,6 +210,7 @@ export class OpenAIRealtimeClient {
       this.cb.onModel(result.model);
       await pc.setRemoteDescription({type: 'answer', sdp: result.sdp});
     } catch (err) {
+      if (this.closed) return;
       const msg =
         err instanceof Error ? err.message : 'Failed to start voice control.';
 
@@ -282,6 +284,12 @@ export class OpenAIRealtimeClient {
   setSpokenReplies(enabled: boolean, snapshot: VoiceAppSnapshot): void {
     this.spokenReplies = enabled;
     if (this.audioEl) this.audioEl.muted = !enabled;
+
+    if (!enabled) {
+      this.send({type: 'output_audio_buffer.clear'});
+      this.cb.onStatus(this.responseInFlight ? 'thinking' : 'listening');
+    }
+
     this.sendSessionUpdate(snapshot, true);
   }
 
@@ -344,7 +352,7 @@ export class OpenAIRealtimeClient {
 
   private sendSessionUpdate(snapshot: VoiceAppSnapshot, force: boolean): void {
     if (!this.dc || this.dc.readyState !== 'open') return;
-    const instructions = buildVoiceInstructions(snapshot);
+    const instructions = buildVoiceInstructions(snapshot, this.spokenReplies);
     if (!force && instructions === this.lastInstructions) return;
     this.lastInstructions = instructions;
 
@@ -394,6 +402,8 @@ export class OpenAIRealtimeClient {
   private handleEvent(ev: RealtimeServerEvent): void {
     switch (ev.type) {
       case 'input_audio_buffer.speech_started':
+        this.cb.onSpeechStart?.();
+
         // Instant barge-in: cut off any in-flight spoken/text reply when the user starts speaking.
         if (this.responseInFlight) {
           this.send({type: 'response.cancel'});
@@ -440,7 +450,7 @@ export class OpenAIRealtimeClient {
         if (ev.delta) {
           this.currentAssistantText += ev.delta;
           this.cb.onAssistantText(this.currentAssistantText);
-          this.cb.onStatus('speaking');
+          if (this.spokenReplies) this.cb.onStatus('speaking');
         }
 
         break;
@@ -479,6 +489,7 @@ export class OpenAIRealtimeClient {
               this.sendSessionUpdate(next, false);
             }
 
+            this.cb.onTurnEnd?.();
             this.cb.onStatus('listening');
           }
         }
@@ -490,6 +501,7 @@ export class OpenAIRealtimeClient {
 
         // Ignore benign "buffer too small" on accidental short PTT taps.
         if (msg && /buffer.*small|empty/i.test(msg)) {
+          this.cb.onTurnEnd?.();
           this.cb.onStatus('listening');
           break;
         }
@@ -509,6 +521,8 @@ export class OpenAIRealtimeClient {
     rawArguments: string,
   ): Promise<void> {
     this.pendingToolOutputs++;
+    this.currentAssistantText = '';
+    this.cb.onAssistantText('');
     this.cb.onStatus('thinking');
 
     let parsedArgs: Record<string, unknown> = {};
@@ -561,6 +575,13 @@ export class OpenAIRealtimeClient {
       this.pendingToolOutputs > 0
     )
       return;
+
+    if (this.pendingSnapshot) {
+      const next = this.pendingSnapshot;
+      this.pendingSnapshot = null;
+      this.sendSessionUpdate(next, false);
+    }
+
     this.needsFollowupResponse = false;
     this.responseInFlight = true;
     this.send({type: 'response.create'});

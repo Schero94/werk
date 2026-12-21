@@ -10,8 +10,8 @@ import type {
   MemoryEntry,
   MemoryScope,
   MemoryStore,
-} from '@n8n-loop/protocol';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {type ModelMessage, simulateReadableStream} from 'ai';
 import {MockLanguageModelV4} from 'ai/test';
 
@@ -623,7 +623,7 @@ const userTexts = (history: readonly ModelMessage[]) =>
   );
 
 test('a thread’s first message carries triggered moment rules, and a later one a reminder', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-'));
   const triggered = [
     {...staged, when: ['commit' as const]},
     tables,
@@ -665,7 +665,7 @@ test('a thread’s first message carries triggered moment rules, and a later one
 });
 
 test('the thread says which entries were brought up, and a message the app wrote brings up none', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-'));
   const commitRule = {...staged, when: ['commit' as const]};
   const tools = await provider([
     commitRule,
@@ -708,7 +708,7 @@ test('the thread says which entries were brought up, and a message the app wrote
 });
 
 test('a turn stopped before the agent does anything is still taken back when memory brought something up', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-recall-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-recall-'));
   const tools = await provider([
     {...staged, when: ['commit' as const]},
     tables,
@@ -977,7 +977,7 @@ const toolCallReply = (
 });
 
 test('a corrected commit rule and its undo each pause the action exactly once within one turn', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-rule-retry-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-rule-retry-'));
   const rule = entry('Original rule', {scope: user, when: ['commit']});
   const tools = await provider([rule]);
   const pauses: string[] = [];
@@ -1012,7 +1012,7 @@ test('a corrected commit rule and its undo each pause the action exactly once wi
 });
 
 test('Layer 2 soft-blocks a pre-action call once before execution, preserves mixed-batch order, and runs on retry', async () => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-pre-action-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-pre-action-'));
   writeFileSync(path.join(dir, 'note.txt'), 'hello from note\n');
 
   const commitRule = entry(

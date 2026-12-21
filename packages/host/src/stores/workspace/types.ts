@@ -1,17 +1,17 @@
-import type {SessionOptions} from '@n8n-loop/core';
+import type {SessionOptions} from '@n8n-werk/core';
 import type {
   ApprovalPolicy,
   CoreEvent,
   NetworkAccess,
-} from '@n8n-loop/protocol';
-import type {ThreadBoardState} from '@n8n-loop/protocol/host-api/board';
-import type {ImportedFrom} from '@n8n-loop/protocol/host-api/thread-bundle';
+} from '@n8n-werk/protocol';
+import type {ThreadBoardState} from '@n8n-werk/protocol/host-api/board';
+import type {ImportedFrom} from '@n8n-werk/protocol/host-api/thread-bundle';
 import type {
   Project,
   ProjectActivity,
   ThreadIssueLink,
   ThreadTopic,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import type {StoredSource, StoredWorktree} from '../../sources';
 

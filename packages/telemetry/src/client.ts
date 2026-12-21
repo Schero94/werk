@@ -23,7 +23,8 @@ export function createTelemetryClient(
   options: TelemetryClientOptions,
 ): TelemetryClient {
   const {adapter} = options;
-  let enabled = options.enabled ?? true;
+  const isNoop = adapter instanceof NoopTelemetryAdapter;
+  let enabled = isNoop ? false : (options.enabled ?? true);
   let superProperties: TelemetrySuperProperties = {
     ...options.superProperties,
   };
@@ -121,6 +122,7 @@ export function createTelemetryClient(
     },
 
     setEnabled(next: boolean): void {
+      if (isNoop) return;
       enabled = next;
 
       try {
@@ -242,8 +244,16 @@ export function createScopedTelemetryClient(
   };
 }
 
-/** Shared no-op client used as default in tests and unconfigured runtimes. */
-export const noopTelemetry: TelemetryClient = createTelemetryClient({
-  adapter: new NoopTelemetryAdapter(),
-  enabled: false,
-});
+/** Shared immutable no-op client used as default in tests and unconfigured runtimes. */
+export const noopTelemetry: TelemetryClient = {
+  track() {},
+  captureError() {},
+  identify() {},
+  reset() {},
+  setSuperProperties() {},
+  setEnabled() {},
+  isEnabled: () => false,
+  setDefaultDistinctId() {},
+  async flush() {},
+  async shutdown() {},
+};

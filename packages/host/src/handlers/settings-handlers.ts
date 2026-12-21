@@ -15,8 +15,8 @@ import {
   minimalReasoning,
   resolveModel,
   testModelConnection,
-} from '@n8n-loop/core';
-import type {SettingsRequest, SubscriptionProvider} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {SettingsRequest, SubscriptionProvider} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -95,6 +95,46 @@ export function settingsHandlers(
     });
   };
 
+  const DEFAULT_VOICE_MODEL_BY_PROVIDER: Record<
+    'openai' | 'google' | 'xai',
+    string
+  > = {
+    openai: 'gpt-realtime-2.1',
+    google: 'gemini-live-1',
+    xai: 'grok-voice-2.0',
+  };
+
+  const resolveVoiceModelInfo = (
+    voiceModelId: string | null | undefined,
+    availableProviders: readonly ('openai' | 'google' | 'xai')[] | undefined,
+  ): {provider: string; model: string; is_default_model: boolean} => {
+    if (voiceModelId) {
+      const slash = voiceModelId.indexOf('/');
+
+      if (slash > 0) {
+        return {
+          provider: voiceModelId.slice(0, slash),
+          model: voiceModelId.slice(slash + 1),
+          is_default_model: false,
+        };
+      }
+
+      return {
+        provider: 'unknown',
+        model: voiceModelId,
+        is_default_model: false,
+      };
+    }
+
+    const provider = availableProviders?.[0] ?? 'openai';
+
+    return {
+      provider,
+      model: DEFAULT_VOICE_MODEL_BY_PROVIDER[provider],
+      is_default_model: true,
+    };
+  };
+
   const apply = (req: SettingsRequest) => {
     applySettings(ctx, req);
 
@@ -120,6 +160,18 @@ export function settingsHandlers(
           ? {...settings.featureFlags}
           : undefined;
 
+        const prevVoice =
+          rest.voiceModelId !== undefined
+            ? (() => {
+                const pub = publicSettings();
+
+                return resolveVoiceModelInfo(
+                  pub.voiceModelId,
+                  pub.voiceAvailableProviders,
+                );
+              })()
+            : undefined;
+
         settings.update(rest);
 
         if (rest.telemetryEnabled !== undefined) {
@@ -133,6 +185,21 @@ export function settingsHandlers(
           for (const [flag, enabled] of Object.entries(nextFlags)) {
             if (prevFlags[flag as keyof typeof prevFlags] !== enabled) {
               ctx.telemetry?.track('feature_flag_changed', {flag, enabled});
+
+              if (flag === 'voiceControl') {
+                const pub = publicSettings();
+                const voice = resolveVoiceModelInfo(
+                  pub.voiceModelId,
+                  pub.voiceAvailableProviders,
+                );
+
+                ctx.telemetry?.track('voice_mode_toggled', {
+                  enabled,
+                  ...voice,
+                  input_mode: pub.voiceInputMode,
+                  spoken_replies: pub.voiceSpokenReplies,
+                });
+              }
             }
           }
 
@@ -140,6 +207,31 @@ export function settingsHandlers(
             void (nextFlags.mods ? ctx.mods.start() : ctx.mods.stop()).catch(
               () => {},
             );
+          }
+        }
+
+        if (rest.voiceModelId !== undefined) {
+          const pub = publicSettings();
+          const nextVoice = resolveVoiceModelInfo(
+            pub.voiceModelId,
+            pub.voiceAvailableProviders,
+          );
+
+          if (
+            !prevVoice ||
+            prevVoice.provider !== nextVoice.provider ||
+            prevVoice.model !== nextVoice.model
+          ) {
+            ctx.telemetry?.track('voice_model_changed', {
+              provider: nextVoice.provider,
+              model: nextVoice.model,
+              ...(prevVoice
+                ? {
+                    previous_provider: prevVoice.provider,
+                    previous_model: prevVoice.model,
+                  }
+                : {}),
+            });
           }
         }
 

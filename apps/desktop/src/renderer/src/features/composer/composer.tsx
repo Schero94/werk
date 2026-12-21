@@ -1,5 +1,5 @@
-import type {MessageWhileRunning, SkillInfo} from '@n8n-loop/protocol';
-import {fileView} from '@n8n-loop/protocol/host-api/preview';
+import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
   useCallback,
@@ -327,6 +327,15 @@ export function Composer({
 
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const focused = !disabled && focusKey === draftKey;
+  const wasFocused = useRef(false);
+  useEffect(() => {
+    if (wasFocused.current && !focused) {
+      input.current?.focus();
+    }
+
+    wasFocused.current = focused;
+  }, [focused]);
+
   const setFocused = useCallback(
     (next: boolean | ((v: boolean) => boolean)) => {
       setFocusKey(prev => {
@@ -419,14 +428,21 @@ export function Composer({
       .map(a => a.key);
 
     for (const key of keys) placedImages.add(key);
-    const current = input.current?.get() ?? [];
+    const current = input.current?.get() ?? keptDrafts.get(draftKey) ?? [];
     const message = imageTokensToSegments(restored.text, keys);
-    input.current?.set(
-      segmentsToText(current).trim() ? [...message, '\n', ...current] : message,
-    );
+    const next = segmentsToText(current).trim()
+      ? [...message, '\n', ...current]
+      : message;
+
+    if (input.current) {
+      input.current.set(next);
+    } else {
+      keptDrafts.set(draftKey, next);
+      setDraft({key: draftKey, segments: next});
+    }
 
     onRestored?.();
-  }, [restored, onRestored, add]);
+  }, [restored, onRestored, add, draftKey]);
 
   const Stack = docked ? ComposerDock : 'div';
 

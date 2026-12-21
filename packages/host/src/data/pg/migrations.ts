@@ -1,4 +1,138 @@
+import {createHash} from 'node:crypto';
+
+import {scrubNulJson} from './pg-helpers';
 import type {Sql} from './sql';
+
+interface Migration {
+  id: number;
+  name: string;
+  sql?: string;
+  before?: (tx: Sql) => Promise<void>;
+}
+
+interface NulScrubTarget {
+  name: string;
+  jsonCol: 'body' | 'data';
+  pkCols: readonly string[];
+  hasHash: boolean;
+}
+
+const THREAD_EVENTS_TARGET: NulScrubTarget = {
+  name: 'thread_events',
+  jsonCol: 'body',
+  pkCols: ['account_id', 'thread_id', 'idx'],
+  hasHash: true,
+};
+
+/**
+ * Tables scrubbed in migration 17. `thread_events` is already scrubbed by migration 15 before its partial indexes
+ * are built (which reject new `\u0000` inserts thereafter), so it does not need a second scan here.
+ */
+const REMAINING_NUL_TARGETS: readonly NulScrubTarget[] = [
+  {
+    name: 'thread_messages',
+    jsonCol: 'body',
+    pkCols: ['account_id', 'thread_id', 'idx'],
+    hasHash: true,
+  },
+  {
+    name: 'thread_journal',
+    jsonCol: 'body',
+    pkCols: ['account_id', 'thread_id', 'idx'],
+    hasHash: false,
+  },
+  {
+    name: 'records',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'kind', 'id'],
+    hasHash: false,
+  },
+  {
+    name: 'memories',
+    jsonCol: 'data',
+    pkCols: ['account_id', 'id'],
+    hasHash: false,
+  },
+];
+
+const SCRUB_BATCH = 500;
+
+/**
+ * Scrubs legacy `\u0000` escapes from JSON columns in bounded batches before Postgres evaluates `->>`
+ * (e.g. partial index builds or `memory_api` views). Runs inside the caller's migration transaction so
+ * temporarily relaxing FORCE RLS is invisible to other sessions and rolls back automatically on error.
+ */
+async function scrubNulBodies(
+  tx: Sql,
+  targets: readonly NulScrubTarget[],
+): Promise<void> {
+  for (const {name} of targets) {
+    await tx.exec(`alter table ${name} no force row level security`);
+  }
+
+  for (const {name, jsonCol, pkCols, hasHash} of targets) {
+    const pkList = pkCols.join(', ');
+    let cursor: (string | number)[] | null = null;
+
+    for (;;) {
+      const params: (string | number)[] = ['\\u0000'];
+      let cursorClause = '';
+
+      if (cursor) {
+        const placeholders = cursor.map(v => {
+          params.push(v);
+
+          return `$${params.length}`;
+        });
+
+        cursorClause = `and (${pkList}) > (${placeholders.join(', ')})`;
+      }
+
+      const rows = await tx.query<Record<string, string | number>>(
+        `select ${pkList}, ${jsonCol}::text as raw_json
+         from ${name}
+         where strpos(${jsonCol}::text, $1) > 0
+           ${cursorClause}
+         order by ${pkList}
+         limit ${SCRUB_BATCH}`,
+        params,
+      );
+
+      if (rows.length === 0) break;
+
+      for (const row of rows) {
+        const raw = String(row.raw_json);
+        const cleaned = scrubNulJson(raw);
+        if (cleaned === raw) continue;
+
+        const pkValues = pkCols.map(c => row[c]!);
+
+        if (hasHash) {
+          const hash = createHash('sha1').update(cleaned).digest('base64');
+          const where = pkCols.map((c, i) => `${c} = $${i + 3}`).join(' and ');
+          await tx.query(
+            `update ${name} set ${jsonCol} = $1::json, hash = $2 where ${where}`,
+            [cleaned, hash, ...pkValues],
+          );
+        } else {
+          const where = pkCols.map((c, i) => `${c} = $${i + 2}`).join(' and ');
+          await tx.query(
+            `update ${name} set ${jsonCol} = $1::json where ${where}`,
+            [cleaned, ...pkValues],
+          );
+        }
+      }
+
+      if (rows.length < SCRUB_BATCH) break;
+      const last = rows[rows.length - 1]!;
+      cursor = pkCols.map(c => last[c]!);
+    }
+  }
+
+  for (const {name} of targets) {
+    await tx.exec(`alter table ${name} force row level security`);
+  }
+}
 
 /**
  * The schema, as numbered plain-SQL steps run once each, in order, each in its own transaction. They're written for
@@ -8,7 +142,7 @@ import type {Sql} from './sql';
  *
  * JSON is kept as `json`, not `jsonb`, so what's read back is exactly what was written, key order included.
  */
-const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
+const MIGRATIONS: readonly Migration[] = [
   {
     id: 1,
     name: 'storage',
@@ -1816,6 +1950,34 @@ const MIGRATIONS: readonly {id: number; name: string; sql: string}[] = [
   },
   {
     id: 15,
+    name: 'thread_events_turn_finished_idx',
+    before: tx => scrubNulBodies(tx, [THREAD_EVENTS_TARGET]),
+    sql: `
+      -- Partial index over turn.finished events so tail-only thread opens and earlier-event paging can count
+      -- omittedFinishedTurns in O(turns) via Index-Only Scan instead of scanning all 200k+ thread_events rows.
+      create index if not exists thread_events_turn_finished_idx
+        on thread_events (account_id, thread_id, idx)
+        where ((body->>'type') = 'turn.finished');
+    `,
+  },
+  {
+    id: 16,
+    name: 'thread_events_turn_started_idx',
+    sql: `
+      -- Partial index over turn.started events so tail-only opens and earlier-event paging align to the preceding
+      -- turn boundary in O(1) via Index-Only Scan without touching heap/TOAST rows.
+      create index if not exists thread_events_turn_started_idx
+        on thread_events (account_id, thread_id, idx)
+        where ((body->>'type') = 'turn.started');
+    `,
+  },
+  {
+    id: 17,
+    name: 'scrub_nul_in_thread_bodies',
+    before: tx => scrubNulBodies(tx, REMAINING_NUL_TARGETS),
+  },
+  {
+    id: 18,
     name: 'exclude_project_groups_from_org_memory',
     sql: `
       -- Only the thread-scoped memory tool knows which workspace group is current.
@@ -1866,13 +2028,24 @@ export async function migrate(sql: Sql): Promise<number[]> {
   for (const m of MIGRATIONS) {
     if (done.has(m.id)) continue;
 
-    await sql.transaction(async tx => {
-      await tx.exec(m.sql);
-      await tx.query(
-        'insert into schema_migrations (id, name) values ($1, $2)',
-        [m.id, m.name],
+    try {
+      await sql.transaction(async tx => {
+        if (m.before) await m.before(tx);
+        if (m.sql) await tx.exec(m.sql);
+        await tx.query(
+          'insert into schema_migrations (id, name) values ($1, $2)',
+          [m.id, m.name],
+        );
+      });
+    } catch (err) {
+      const detail =
+        err instanceof Error && err.message ? err.message : String(err);
+
+      throw new Error(
+        `Migration ${m.id} (${m.name}) failed: ${detail}`,
+        err instanceof Error ? {cause: err} : undefined,
       );
-    });
+    }
 
     ran.push(m.id);
   }

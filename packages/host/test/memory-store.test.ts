@@ -4,12 +4,12 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {memoryTools} from '@n8n-loop/core';
+import {memoryTools} from '@n8n-werk/core';
 import {
   MemorySecretError,
   type MemoryScope,
   workspaceGroupMemoryScope,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import {projectMemoryScopes} from '../src/memory/long-term-memory.ts';
 import {JsonMemoryStore} from '../src/stores/memory-store.ts';
@@ -20,7 +20,7 @@ const repo: MemoryScope = {kind: 'repo', remote: 'github.com/acme/api'};
 const user: MemoryScope = {kind: 'user'};
 
 function fresh(known: string[] = []) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rokura-memory-'));
+  const dir = mkdtempSync(path.join(tmpdir(), 'loop-memory-'));
 
   return {dir, store: new JsonMemoryStore(testEnv(dir), () => known)};
 }

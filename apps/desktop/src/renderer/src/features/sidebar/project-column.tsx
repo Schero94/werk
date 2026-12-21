@@ -4,7 +4,7 @@ import type {
   ThreadSummary,
   Workspace,
   WorkspaceGroup,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CheckIcon,
   ChevronDownIcon,

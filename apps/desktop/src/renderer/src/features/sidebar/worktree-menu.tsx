@@ -6,7 +6,7 @@ import type {
   ThreadSummary,
   Worktree,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   CloudIcon,
   CopyIcon,
@@ -127,7 +127,7 @@ export function worktreeMenu({
         if (worktree.adopted) {
           if (
             confirm(
-              `Remove ${worktree.name} from n8n Loop?\n${own.length ? `${threads}. ` : ''}Its folder and the ${branch} branch stay on disk.`,
+              `Remove ${worktree.name} from n8n Werk?\n${own.length ? `${threads}. ` : ''}Its folder and the ${branch} branch stay on disk.`,
             )
           )
             onRemove(false);
@@ -153,7 +153,7 @@ export function worktreeMenu({
       }}
     >
       <TrashIcon size={13} />
-      {worktree.adopted ? 'Remove from n8n Loop…' : 'Remove worktree…'}
+      {worktree.adopted ? 'Remove from n8n Werk…' : 'Remove worktree…'}
     </DropdownMenuItem>
   );
 

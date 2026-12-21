@@ -5,7 +5,7 @@ import type {
   Project,
   ThreadSummary,
   WorktreeStatus,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 
 import {
   cloudFallbackThreads,
@@ -115,7 +115,7 @@ test('opening a place goes to its latest thread, or starts one there', async () 
   const calls: unknown[][] = [];
   (globalThis as {window?: unknown}).window = {
     dispatchEvent: () => true,
-    n8nLoop: {
+    n8nWerk: {
       openThread: async (...a: unknown[]) => void calls.push(['open', ...a]),
       newThread: async (...a: unknown[]) => void calls.push(['new', ...a]),
     },
@@ -339,7 +339,7 @@ test('a blank thread in a project other than Default starts in one of its worktr
 test('rememberPlaceView caps placeViews and projectPlaces as an LRU', () => {
   (globalThis as {window?: unknown}).window = {
     dispatchEvent: () => true,
-    n8nLoop: {
+    n8nWerk: {
       setViewState: async () => {},
     },
   };

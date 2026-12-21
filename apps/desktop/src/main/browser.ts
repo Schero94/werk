@@ -1,13 +1,13 @@
 import {randomUUID} from 'node:crypto';
 
-import type {BrowserControl, BrowserFrame, BrowserPage} from '@n8n-loop/host';
+import type {BrowserControl, BrowserFrame, BrowserPage} from '@n8n-werk/host';
 import {
   evaluateExpression,
   findScript,
   readScript,
   toUrl,
-} from '@n8n-loop/host/desktop';
-import type {BrowserState, BrowserTab} from '@n8n-loop/protocol/host-api/ipc';
+} from '@n8n-werk/host/desktop';
+import type {BrowserState, BrowserTab} from '@n8n-werk/protocol/host-api/ipc';
 import {
   type BrowserWindow,
   type BrowserWindowConstructorOptions,
@@ -1037,9 +1037,9 @@ class BrowserTabView {
     const wc = this.ensure().webContents;
     const wrapped = `(async () => {
       try {
-        return { __rokuraOk: true, value: await (${script}) };
+        return { __loopOk: true, value: await (${script}) };
       } catch (e) {
-        return { __rokuraOk: false, message: e instanceof Error ? e.message : String(e) };
+        return { __loopOk: false, message: e instanceof Error ? e.message : String(e) };
       }
     })()`;
 
@@ -1056,12 +1056,12 @@ class BrowserTabView {
       throw new Error(err instanceof Error ? err.message : String(err));
     }
 
-    if (result && typeof result === 'object' && '__rokuraOk' in result) {
+    if (result && typeof result === 'object' && '__loopOk' in result) {
       const tagged = result as
-        | {__rokuraOk: true; value: unknown}
-        | {__rokuraOk: false; message: string};
+        | {__loopOk: true; value: unknown}
+        | {__loopOk: false; message: string};
 
-      if (!tagged.__rokuraOk) throw new Error(tagged.message);
+      if (!tagged.__loopOk) throw new Error(tagged.message);
 
       return tagged.value;
     }

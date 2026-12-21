@@ -3,7 +3,7 @@ import {
   describeProposal,
   type MemoryScope,
   isWorkspaceGroupMemoryScope,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {useState} from 'react';
 
 import {

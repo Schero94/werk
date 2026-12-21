@@ -4,6 +4,7 @@ import {describe, it} from 'node:test';
 import {
   createScopedTelemetryClient,
   createTelemetryClient,
+  noopTelemetry,
 } from '../src/client.ts';
 import {resolveNodeTelemetryConfig} from '../src/config.ts';
 import {
@@ -12,6 +13,7 @@ import {
 } from '../src/posthog-browser.ts';
 import {
   CompositeTelemetryAdapter,
+  NoopTelemetryAdapter,
   type TelemetryAdapter,
 } from '../src/types.ts';
 
@@ -603,6 +605,33 @@ describe('Browser telemetry', () => {
       }).enabled,
       false,
     );
+
+    const ciConfig = resolveNodeTelemetryConfig({
+      isProduction: true,
+      env: {CI: 'true'},
+    });
+
+    assert.equal(ciConfig.enabled, false);
+    assert.equal(ciConfig.env, 'test');
+
+    assert.equal(
+      resolveNodeTelemetryConfig({
+        isProduction: true,
+        env: {N8N_WERK_TELEMETRY: '', N8N_LOOP_TELEMETRY: '0'},
+      }).enabled,
+      false,
+    );
+
+    noopTelemetry.setEnabled(true);
+    assert.equal(noopTelemetry.isEnabled(), false);
+
+    const noopClient = createTelemetryClient({
+      adapter: new NoopTelemetryAdapter(),
+      enabled: false,
+    });
+
+    noopClient.setEnabled(true);
+    assert.equal(noopClient.isEnabled(), false);
   });
 
   it('browser adapter preserves capture-time distinct_id for events queued while posthog loads', async () => {

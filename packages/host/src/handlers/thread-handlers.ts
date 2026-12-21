@@ -7,13 +7,13 @@ import {
   minimalReasoning,
   resolveModel,
   streamBtwAnswer,
-} from '@n8n-loop/core';
-import type {Attachment} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {Attachment} from '@n8n-werk/protocol';
 import type {
   AttachmentInput,
   Checkout,
-} from '@n8n-loop/protocol/host-api/inputs';
-import type {ThreadContext} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/inputs';
+import type {ThreadContext} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import {readCodeGuide} from '../canvas/code-guide';
@@ -45,7 +45,11 @@ import {
 } from '../threads/sidebar-order';
 import {chooseModel, threadOwnSettings} from '../threads/thread-defaults';
 import {createTopicTracker} from '../threads/thread-topics';
-import {earlierEventsPage, searchThreadsView} from '../views/workspace';
+import {
+  EARLIER_EVENT_PAGE,
+  earlierEventsPage,
+  searchThreadsView,
+} from '../views/workspace';
 import {
   worktreeService,
   type WorktreeService,
@@ -121,6 +125,13 @@ export function threadHandlers(
   /** In-flight `/btw` side questions, at most one per thread. */
   const btwRuns = new Map<string, AbortController>();
   const topicTracker = createTopicTracker(ctx);
+
+  /** Defer topic backfill so opening/reconnecting a thread never races a full-history load against eventTail. */
+  const scheduleTopicBackfill = (id: string) => {
+    setTimeout(() => {
+      if (store.activeThreadId === id) void topicTracker.ensureBackfilled(id);
+    }, 2000).unref();
+  };
 
   /**
    * Takes ownership of a thread before starting or queueing a turn:
@@ -322,7 +333,7 @@ export function threadHandlers(
       if (!meta) throw new Error('Thread not found.');
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
-      void topicTracker.ensureBackfilled(id);
+      scheduleTopicBackfill(id);
     },
 
     openOverview(projectId) {
@@ -487,7 +498,7 @@ export function threadHandlers(
       await ctx.syncFromDisk();
 
       if (store.activeThreadId) {
-        void topicTracker.ensureBackfilled(store.activeThreadId);
+        scheduleTopicBackfill(store.activeThreadId);
       }
 
       return ctx.sessionInfo();
@@ -501,6 +512,15 @@ export function threadHandlers(
 
     async getEarlierThreadEvents(threadId, beforeSeq, limit) {
       if (!store.thread(threadId)) throw new Error('No such thread.');
+      const paged = ctx.threads.eventsBefore
+        ? await ctx.threads.eventsBefore(
+            threadId,
+            beforeSeq,
+            limit ?? EARLIER_EVENT_PAGE,
+          )
+        : null;
+
+      if (paged) return paged;
       const allEvents = await ctx.threads.events(threadId);
 
       return earlierEventsPage(allEvents, beforeSeq, limit);
@@ -627,6 +647,10 @@ export function threadHandlers(
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
 
+      if (!intent && ctx.bots?.ofThread(threadId)) {
+        ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
+      }
+
       if (created && text.trim()) void retitle(threadId, text);
       else if (!created && text.trim())
         void topicTracker.onMessageSent(threadId, text, intent);
@@ -634,10 +658,16 @@ export function threadHandlers(
       return true;
     },
 
-    async queueMessage({text, attachments, intent, mode: requestedMode}) {
-      const threadId = store.activeThreadId;
+    async queueMessage({
+      text,
+      attachments,
+      intent,
+      mode: requestedMode,
+      threadId: targetThreadId,
+    }) {
+      const threadId = targetThreadId ?? store.activeThreadId;
       // Only a thread with a turn running has anything to wait for, so a blank one never queues.
-      if (!threadId)
+      if (!threadId || !store.thread(threadId))
         throw new Error('There is no thread to queue the message in.');
       ctx.promptSuggestions.clear(threadId);
       const saved = saveAttachments(
@@ -805,6 +835,10 @@ export function threadHandlers(
       await claim(threadId);
       if (ctx.gitQueue.holds(threadId)) ctx.queue.add(threadId, message);
       else await ctx.startTurn(threadId, message);
+
+      if (!intent && ctx.bots?.ofThread(threadId)) {
+        ctx.telemetry.track('bot_interacted', {action: 'message_sent'});
+      }
 
       return true;
     },

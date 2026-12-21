@@ -1,9 +1,9 @@
-import type {Bot} from '@n8n-loop/protocol/host-api/bots';
+import type {Bot} from '@n8n-werk/protocol/host-api/bots';
 import type {
   AppSettings,
   UsageHourlyEntry,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -12,7 +12,7 @@ import {
   SearchIcon,
   XIcon,
 } from 'lucide-react';
-import {type ReactNode, useMemo, useState} from 'react';
+import {type ReactNode, useEffect, useMemo, useState} from 'react';
 
 import {SubscriptionCostHint} from '@/components/cost-tag';
 import {Mascot} from '@/components/mascot';
@@ -24,6 +24,7 @@ import {ProjectGlyph} from '@/features/projects';
 import {isSubscriptionCredential} from '@/features/settings/credential-state';
 import {subscriptionCostNote, usd, usdCents} from '@/lib/cost';
 import {moveTabFocus} from '@/lib/tab-keys';
+import {telemetry} from '@/lib/telemetry';
 import {cn} from '@/lib/utils';
 
 import {
@@ -156,6 +157,10 @@ function splitDelta(sub: string): {delta: string | null; rest: string} {
 }
 
 export function UsagePage({entries, error, onClose, ...props}: UsageProps) {
+  useEffect(() => {
+    telemetry.track('usage_page_viewed', {});
+  }, []);
+
   if (error || !entries || entries.length === 0) {
     return (
       <Page
@@ -552,7 +557,7 @@ function Explorer({
     b.estimated &&
       'Some tokens have no listed price (cache tokens on some models, hour-long cache writes), so they are counted at the nearest rate and the total is a lower bound.',
     b.approximate &&
-      'Calls from before n8n Loop recorded each one are priced at their thread’s model now, and may be dated by their thread.',
+      'Calls from before n8n Werk recorded each one are priced at their thread’s model now, and may be dated by their thread.',
   ].filter(Boolean) as string[];
 
   const k = kind ? kindInfo(kind) : null;

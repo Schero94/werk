@@ -42,12 +42,12 @@ export const NETWORK_ACCESS: Record<
   off: {label: 'Blocked', detail: 'No internet.'},
   git: {
     label: 'Git and web only',
-    detail: 'Git, websites, package installs.',
+    detail: 'Git and web ports on macOS. Blocked in the Linux sandbox.',
   },
   full: {label: 'Allowed', detail: 'Anything on the internet.'},
 };
 
-/** The AI SDK adapters Rokura can drive a model with. */
+/** The AI SDK adapters n8n Werk can drive a model with. */
 export const AdapterId = z.enum([
   'anthropic',
   'openai',
@@ -213,12 +213,12 @@ export const FEATURE_FLAGS: Record<
   todos: {
     label: 'Tasks',
     description:
-      'Track personal tasks and synced items from Todoist, Linear, Apple Reminders, GitHub, Notion, and Gmail, and hand them off to Loop threads.',
+      'Track personal tasks and synced items from Todoist, Linear, Apple Reminders, GitHub, Notion, and Gmail, and hand them off to n8n Werk threads.',
   },
   voiceControl: {
     label: 'Voice control',
     description:
-      'Control Loop hands-free with OpenAI Realtime voice commands (requires an OpenAI API key and microphone access).',
+      'Control n8n Werk hands-free with realtime voice commands (requires an OpenAI, Google, or xAI API key and microphone access).',
   },
   mods: {
     label: 'Mods',
@@ -257,12 +257,12 @@ export const DEFAULT_BOT_TEAM_MAX_DEPTH = 4;
 export const MIN_BOT_TEAM_MAX_DEPTH = 1;
 export const MAX_BOT_TEAM_MAX_DEPTH = 10;
 
-/** Rokura's settings as every client shows them. Keys never leave the host. */
+/** n8n Werk's settings as every client shows them. Keys never leave the host. */
 export const SettingsView = z.object({
   policy: ApprovalPolicy,
   /** Saved allow and deny rules, for every project. */
   rules: z.array(PermissionRule),
-  /** Run local shell commands inside the OS sandbox (macOS Seatbelt). Off gives commands the user's full permissions. */
+  /** Run local shell commands inside the OS sandbox (macOS Seatbelt or Linux Bubblewrap). Off gives commands the user's full permissions. */
   sandbox: z.boolean(),
   network: NetworkAccess,
   credentials: z.array(CredentialSummary),

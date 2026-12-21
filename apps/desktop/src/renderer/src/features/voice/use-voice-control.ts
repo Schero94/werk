@@ -1,8 +1,9 @@
-import type {CredentialSummary} from '@n8n-loop/protocol/host-api/types';
+import type {CredentialSummary} from '@n8n-werk/protocol/host-api/types';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {local} from '@/lib/host';
 import {isShortcut} from '@/lib/shortcuts';
+import {telemetry} from '@/lib/telemetry';
 
 import {
   OpenAIRealtimeClient,
@@ -14,7 +15,7 @@ import {
   resolveVoiceName,
   type VoiceProviderId,
 } from './voice-models';
-import {describeVoiceToolCall} from './voice-tools';
+import {describeVoiceToolCall, getVoiceActiveContextKey} from './voice-tools';
 import type {
   VoiceActionLog,
   VoiceAppBridge,
@@ -29,6 +30,14 @@ import {
 } from './ws-realtime-clients';
 
 const MAX_ACTION_LOGS = 4;
+
+/** Tools that intentionally move the user's active thread/project focus within a turn. */
+const NAVIGATION_ANCHOR_RESET_TOOLS = new Set([
+  'switch_thread',
+  'switch_project',
+  'new_thread',
+  'open_bot',
+]);
 
 export interface VoiceControlState {
   active: boolean;
@@ -97,7 +106,7 @@ export function useVoiceControl(
   const [pttHeld, setPttHeld] = useState(false);
   const [muted, setMuted] = useState(false);
   const [spokenReplies, setSpokenReplies] = useState(
-    prefs?.spokenReplies ?? true,
+    prefs?.spokenReplies ?? false,
   );
 
   const [model, setModel] = useState<string | null>(null);
@@ -111,10 +120,45 @@ export function useVoiceControl(
   const clientRef = useRef<VoiceRealtimeClient | null>(null);
   const startingRef = useRef(false);
   const sessionGenRef = useRef(0);
+  const sessionTelemetryRef = useRef<{
+    gen: number;
+    provider: VoiceProviderId;
+    model: string;
+    inputMode: VoiceMode;
+    spokenReplies: boolean;
+    startedAt: number | null;
+    turns: number;
+    toolCalls: number;
+    ended: boolean;
+  } | null>(null);
+
+  const finishSessionTelemetry = useCallback(
+    (outcome: 'completed' | 'error' | 'mic_denied') => {
+      const s = sessionTelemetryRef.current;
+      if (!s || s.ended) return;
+      s.ended = true;
+      sessionTelemetryRef.current = null;
+      telemetry.track('voice_session_ended', {
+        provider: s.provider,
+        model: s.model,
+        input_mode: s.inputMode,
+        spoken_replies: s.spokenReplies,
+        duration_ms: s.startedAt ? Math.max(0, Date.now() - s.startedAt) : 0,
+        turn_count: s.turns,
+        tool_call_count: s.toolCalls,
+        outcome,
+      });
+    },
+    [],
+  );
+
   const prefsRef = useRef(prefs);
   const bridgeRef = useRef<VoiceAppBridge | null>(null);
   const snapshotRef = useRef<VoiceAppSnapshot | null>(null);
+  const turnAnchorRef = useRef<VoiceAppSnapshot | null>(null);
+  const turnActiveRef = useRef(false);
   const snapshotTimerRef = useRef<number | null>(null);
+  const lastContextKeyRef = useRef<string | null>(null);
   const modeRef = useRef(mode);
   const mutedRef = useRef(muted);
   const spokenRef = useRef(spokenReplies);
@@ -150,6 +194,9 @@ export function useVoiceControl(
       bridgeRef.current = bridge;
       snapshotRef.current = snapshot;
 
+      const contextKey = getVoiceActiveContextKey(snapshot);
+      const contextChanged = contextKey !== lastContextKeyRef.current;
+
       if (
         !clientRef.current ||
         statusRef.current === 'idle' ||
@@ -160,12 +207,32 @@ export function useVoiceControl(
 
       if (snapshotTimerRef.current !== null) {
         window.clearTimeout(snapshotTimerRef.current);
+        snapshotTimerRef.current = null;
+      }
+
+      // While a voice utterance/turn is in flight, keep the model anchored to the
+      // context where the user started speaking; flush live updates once the turn ends.
+      if (turnActiveRef.current) {
+        return;
+      }
+
+      // Push active-context changes (tab, page/view, thread, project, approval) immediately
+      // so the voice agent stays aligned when the user speaks right after switching focus.
+      if (contextChanged) {
+        lastContextKeyRef.current = contextKey;
+        clientRef.current.updateSnapshot(snapshot);
+
+        return;
       }
 
       snapshotTimerRef.current = window.setTimeout(() => {
         snapshotTimerRef.current = null;
 
-        if (snapshotRef.current) {
+        if (!turnActiveRef.current && snapshotRef.current) {
+          lastContextKeyRef.current = getVoiceActiveContextKey(
+            snapshotRef.current,
+          );
+
           clientRef.current?.updateSnapshot(snapshotRef.current);
         }
       }, 350);
@@ -174,6 +241,7 @@ export function useVoiceControl(
   );
 
   const stop = useCallback(() => {
+    finishSessionTelemetry('completed');
     sessionGenRef.current += 1;
     startingRef.current = false;
 
@@ -182,6 +250,8 @@ export function useVoiceControl(
       snapshotTimerRef.current = null;
     }
 
+    turnActiveRef.current = false;
+    turnAnchorRef.current = null;
     const c = clientRef.current;
     clientRef.current = null;
     if (c) c.disconnect();
@@ -194,7 +264,7 @@ export function useVoiceControl(
     setActiveTool(null);
     setError(null);
     setMicDenied(false);
-  }, [emitLevel]);
+  }, [emitLevel, finishSessionTelemetry]);
 
   const start = useCallback(async () => {
     if (
@@ -218,6 +288,28 @@ export function useVoiceControl(
     statusRef.current = 'connecting';
     setStatus('connecting');
 
+    const initialMode: VoiceMode =
+      prefsRef.current?.inputMode === 'ptt' ? 'ptt' : 'vad';
+
+    const initialSpoken = prefsRef.current?.spokenReplies ?? false;
+    const resolvedModel = resolveVoiceModel(
+      prefsRef.current?.modelId,
+      prefsRef.current?.credentials ?? [],
+      prefsRef.current?.availableProviders,
+    );
+
+    sessionTelemetryRef.current = {
+      gen,
+      provider: resolvedModel.providerId,
+      model: resolvedModel.apiModel,
+      inputMode: initialMode,
+      spokenReplies: initialSpoken,
+      startedAt: null,
+      turns: 0,
+      toolCalls: 0,
+      ended: false,
+    };
+
     try {
       const desktop = local();
 
@@ -234,7 +326,8 @@ export function useVoiceControl(
               setMicDenied(true);
               statusRef.current = 'error';
               setStatus('error');
-              setError('Microphone permission is required for Voice Control.');
+              setError('Microphone permission is required for voice control.');
+              finishSessionTelemetry('mic_denied');
 
               return;
             }
@@ -243,8 +336,10 @@ export function useVoiceControl(
             statusRef.current = 'error';
             setStatus('error');
             setError(
-              'Microphone access is blocked in System Settings -> Privacy & Security -> Microphone.',
+              'Microphone access is blocked in System Settings → Privacy & Security → Microphone.',
             );
+
+            finishSessionTelemetry('mic_denied');
 
             return;
           }
@@ -255,22 +350,12 @@ export function useVoiceControl(
 
       if (sessionGenRef.current !== gen || !snapshotRef.current) return;
 
-      const initialMode: VoiceMode =
-        prefsRef.current?.inputMode === 'ptt' ? 'ptt' : 'vad';
-
-      const initialSpoken = prefsRef.current?.spokenReplies ?? true;
       setModeState(initialMode);
       setSpokenReplies(initialSpoken);
       setMuted(false);
       modeRef.current = initialMode;
       spokenRef.current = initialSpoken;
       mutedRef.current = false;
-
-      const resolvedModel = resolveVoiceModel(
-        prefsRef.current?.modelId,
-        prefsRef.current?.credentials ?? [],
-        prefsRef.current?.availableProviders,
-      );
 
       const resolvedVoice = resolveVoiceName(
         resolvedModel.providerId,
@@ -282,8 +367,37 @@ export function useVoiceControl(
       const callbacks: RealtimeClientCallbacks = {
         onStatus: next => {
           if (!isCurrent()) return;
+          const prev = statusRef.current;
           statusRef.current = next;
           setStatus(next);
+
+          // Flush any active-context changes that happened while the session was connecting.
+          if (
+            prev === 'connecting' &&
+            next === 'listening' &&
+            clientRef.current === client
+          ) {
+            const s = sessionTelemetryRef.current;
+
+            if (s && s.gen === gen && s.startedAt === null) {
+              s.startedAt = Date.now();
+              telemetry.track('voice_session_started', {
+                provider: s.provider,
+                model: s.model,
+                input_mode: s.inputMode,
+                spoken_replies: s.spokenReplies,
+              });
+            }
+
+            if (snapshotRef.current) {
+              const latestKey = getVoiceActiveContextKey(snapshotRef.current);
+
+              if (latestKey !== lastContextKeyRef.current) {
+                lastContextKeyRef.current = latestKey;
+                client.updateSnapshot(snapshotRef.current);
+              }
+            }
+          }
         },
         onLevel: next => {
           if (!isCurrent()) return;
@@ -299,25 +413,63 @@ export function useVoiceControl(
         },
         onModel: m => {
           if (!isCurrent()) return;
+
+          if (sessionTelemetryRef.current?.gen === gen) {
+            sessionTelemetryRef.current.model = m;
+          }
+
           setModel(m);
         },
         onError: msg => {
           if (!isCurrent()) return;
+          const isMicError = /permission|notallowederror|microphone/i.test(msg);
 
-          if (/permission|notallowederror|microphone/i.test(msg)) {
+          if (isMicError) {
             setMicDenied(true);
           }
 
           setError(msg);
           statusRef.current = 'error';
           setStatus('error');
+          finishSessionTelemetry(isMicError ? 'mic_denied' : 'error');
+        },
+        onSpeechStart: () => {
+          if (!isCurrent()) return;
+          turnActiveRef.current = true;
+
+          if (snapshotRef.current) {
+            turnAnchorRef.current = snapshotRef.current;
+          }
+        },
+        onTurnEnd: () => {
+          if (!isCurrent()) return;
+
+          if (sessionTelemetryRef.current?.gen === gen) {
+            sessionTelemetryRef.current.turns += 1;
+          }
+
+          turnActiveRef.current = false;
+          turnAnchorRef.current = null;
+
+          if (snapshotRef.current && clientRef.current === client) {
+            const latestKey = getVoiceActiveContextKey(snapshotRef.current);
+
+            if (latestKey !== lastContextKeyRef.current) {
+              lastContextKeyRef.current = latestKey;
+              client.updateSnapshot(snapshotRef.current);
+            }
+          }
         },
         onClosed: () => {
           if (clientRef.current === client) {
             clientRef.current = null;
           }
 
+          turnActiveRef.current = false;
+          turnAnchorRef.current = null;
+
           if (!isCurrent()) return;
+          finishSessionTelemetry('completed');
           setPttHeld(false);
           emitLevel(0);
           setActiveTool(null);
@@ -338,11 +490,16 @@ export function useVoiceControl(
           const activeBridge = bridgeRef.current;
 
           if (!activeBridge) {
-            return {ok: false, summary: 'Loop is not ready'};
+            return {ok: false, summary: 'n8n Werk is not ready'};
+          }
+
+          if (sessionTelemetryRef.current?.gen === gen) {
+            sessionTelemetryRef.current.toolCalls += 1;
           }
 
           const result = await executeVoiceTool(name, args, {
             ...activeBridge,
+            getTurnSnapshot: () => turnAnchorRef.current,
             endVoiceSession: () => {
               if (!isCurrent()) return;
 
@@ -355,6 +512,14 @@ export function useVoiceControl(
               }
             },
           });
+
+          if (
+            isCurrent() &&
+            result.ok &&
+            NAVIGATION_ANCHOR_RESET_TOOLS.has(name)
+          ) {
+            turnAnchorRef.current = null;
+          }
 
           if (isCurrent()) {
             setActions(prev => [
@@ -391,6 +556,10 @@ export function useVoiceControl(
             ? undefined
             : resolvedModel.apiModel;
 
+        lastContextKeyRef.current = getVoiceActiveContextKey(
+          snapshotRef.current,
+        );
+
         await client.connect({
           snapshot: snapshotRef.current,
           mode: modeRef.current,
@@ -400,18 +569,19 @@ export function useVoiceControl(
         });
       } catch {
         if (clientRef.current === client) clientRef.current = null;
+        finishSessionTelemetry('error');
       }
     } finally {
       if (sessionGenRef.current === gen) {
         startingRef.current = false;
       }
     }
-  }, [emitLevel, stop]);
+  }, [emitLevel, finishSessionTelemetry, stop]);
 
   const toggle = useCallback(() => {
     if (!enabledRef.current) return;
 
-    if (statusRef.current === 'idle' || statusRef.current === 'error') {
+    if (statusRef.current === 'idle') {
       void start();
     } else {
       stop();
@@ -475,6 +645,19 @@ export function useVoiceControl(
   const pttStart = useCallback(() => {
     if (modeRef.current !== 'ptt' || mutedRef.current || !clientRef.current)
       return;
+
+    if (snapshotTimerRef.current !== null) {
+      window.clearTimeout(snapshotTimerRef.current);
+      snapshotTimerRef.current = null;
+    }
+
+    if (snapshotRef.current) {
+      turnAnchorRef.current = snapshotRef.current;
+      turnActiveRef.current = true;
+      lastContextKeyRef.current = getVoiceActiveContextKey(snapshotRef.current);
+      clientRef.current.updateSnapshot(snapshotRef.current);
+    }
+
     setPttHeld(true);
     clientRef.current.pttStart();
   }, []);
@@ -484,6 +667,21 @@ export function useVoiceControl(
     setPttHeld(false);
     clientRef.current.pttEnd();
   }, []);
+
+  // Keep active voice sessions in sync when Spoken replies is toggled in Settings.
+  useEffect(() => {
+    if (prefs?.spokenReplies === undefined) return;
+    if (spokenRef.current === prefs.spokenReplies) return;
+    spokenRef.current = prefs.spokenReplies;
+    setSpokenReplies(prefs.spokenReplies);
+
+    if (snapshotRef.current) {
+      clientRef.current?.setSpokenReplies(
+        prefs.spokenReplies,
+        snapshotRef.current,
+      );
+    }
+  }, [prefs?.spokenReplies]);
 
   // Stop any active session immediately when the feature flag is turned off.
   useEffect(() => {
@@ -571,6 +769,7 @@ export function useVoiceControl(
   // Clean up on unmount.
   useEffect(() => {
     return () => {
+      finishSessionTelemetry('completed');
       sessionGenRef.current += 1;
 
       if (snapshotTimerRef.current !== null) {
@@ -580,11 +779,12 @@ export function useVoiceControl(
       clientRef.current?.disconnect();
       clientRef.current = null;
     };
-  }, []);
+  }, [finishSessionTelemetry]);
 
   const resolvedModel = resolveVoiceModel(
     prefs?.modelId,
     prefs?.credentials ?? [],
+    prefs?.availableProviders,
   );
 
   return {

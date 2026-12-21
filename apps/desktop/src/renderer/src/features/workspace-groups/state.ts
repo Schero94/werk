@@ -2,7 +2,7 @@ import type {
   Project,
   WorkspaceGroup,
   Workspace,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
 import {useEffect, useSyncExternalStore} from 'react';
 
 import {host, OPEN_OVERVIEW_EVENT, OPEN_BOARD_EVENT} from '@/lib/host';

@@ -1,4 +1,4 @@
-import type {SkillInfo} from '@n8n-loop/protocol';
+import type {SkillInfo} from '@n8n-werk/protocol';
 import {
   forwardRef,
   useEffect,
@@ -25,6 +25,7 @@ import {
   useMentionDirectory,
   useMentionResults,
 } from '@/features/mentions';
+import {isSteppedSidebarRowFocused} from '@/lib/focus';
 import {isShortcut} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
@@ -45,7 +46,7 @@ import {SkillPicker} from './skill-picker';
 import {matchSkills} from './skill-search';
 
 /** Clipboard type holding the copied segments, so image chips paste back as chips in the composer. */
-const SEGMENTS_MIME = 'application/x-n8n-loop-segments';
+const SEGMENTS_MIME = 'application/x-n8n-werk-segments';
 
 /** A paste that is a single URL and nothing else becomes a chip; anything more stays plain text. */
 const LONE_URL_RE = /^https?:\/\/[^\s<>"'`]+$/;
@@ -709,11 +710,13 @@ export const ComposerInput = forwardRef<
   }));
 
   // Filled once per mount; the composer remounts it when another thread's draft is shown.
+  // Reads `history.now.segments` rather than `initial` so a parent effect calling `set()` on mount
+  // (e.g. restoring a stopped prompt) is not wiped when StrictMode re-runs this effect.
   useEffect(() => {
     const node = el.current;
 
     if (node) {
-      render(node, initial, dir.current);
+      render(node, history.now.segments, dir.current);
 
       if (refreshImageChips(node, imagesRef.current)) {
         const now = read(node);
@@ -722,13 +725,9 @@ export const ComposerInput = forwardRef<
       }
     }
 
-    const inSidebarThreadRow =
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement.closest('[data-thread-row]') !== null;
-
     if (
       node &&
-      !inSidebarThreadRow &&
+      !isSteppedSidebarRowFocused() &&
       (autoFocus || performance.now() - focusTakenDownAt < CARRY_FOCUS_MS)
     ) {
       node.focus();

@@ -1,4 +1,4 @@
-import type {WorkspaceGroup} from '@n8n-loop/protocol/host-api/types';
+import type {WorkspaceGroup} from '@n8n-werk/protocol/host-api/types';
 
 import type {AppContext} from '../app-context';
 import type {StoredWorktree} from '../sources';
