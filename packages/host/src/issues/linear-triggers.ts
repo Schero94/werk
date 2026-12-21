@@ -104,7 +104,10 @@ export function createLinearTriggers(
     );
 
     // The PR belongs to the checkout. Don't guess which ticket it concerns when threads share it.
-    if (linked.length === 1 && linked[0]) return observe(linked[0], pr);
+    if (!linked.length || new Set(linked.map(linkedIssue)).size !== 1) return;
+    // Keep the same owner for a draft and its review transition when a follow-up thread joins.
+    const first = linked.sort((a, b) => a.createdAt - b.createdAt)[0];
+    if (first) return observe(first, pr);
   }
 
   function observe(t: ThreadMeta, pr: BranchPr) {

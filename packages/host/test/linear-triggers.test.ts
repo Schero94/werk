@@ -66,7 +66,8 @@ function setup(success = true) {
 }
 
 test('one live first turn, serialized with a new PR; neither event retries after restart', async () => {
-  const {triggers, start, calls} = setup();
+  const {triggers, start, calls, threads, thread} = setup();
+  threads.unshift({...thread, id: 'follow-up', createdAt: 3000});
   const first = triggers.turnStarted('t');
   await triggers.turnStarted('t');
   await triggers.worktreePr('p', 'w', pr);
