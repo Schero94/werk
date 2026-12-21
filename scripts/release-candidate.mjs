@@ -67,7 +67,77 @@ async function latestGreen(api, cwd, from, head) {
   throw new Error('No successful main CI push since the previous release.');
 }
 
-function automaticNotes(cwd, source, previous, version) {
+function previousSource(cwd, head, {native, previous}) {
+  const tag = previous.tag;
+  const from = git(
+    cwd,
+    'rev-parse',
+    '--verify',
+    `refs/tags/${tag}^{commit}`,
+  ).trim();
+
+  const last = native.releases.find(
+    r => r.tag_name === tag && !r.draft && !r.prerelease,
+  );
+
+  if (
+    tag === 'v0.1.95' &&
+    last.id === 491156334 &&
+    last.immutable &&
+    last.target_commitish === 'main'
+  ) {
+    assert.equal(
+      native.tags.find(t => t.name === tag)?.commit.sha,
+      from,
+      'The bridge tag does not match GitHub.',
+    );
+
+    // This immutable bridge predates the public docs rewrite. Match its
+    // exact subject on main, then verify everything except the docs and README.
+    const subject = git(cwd, 'show', '-s', '--format=%s', from).trim();
+    const matches = git(
+      cwd,
+      'log',
+      '--first-parent',
+      '--format=%H %s',
+      '--fixed-strings',
+      `--grep=${subject}`,
+      head,
+    )
+      .split('\n')
+      .filter(line => line.slice(41) === subject);
+
+    assert.equal(matches.length, 1, 'Missing or ambiguous bridge commit.');
+    const base = matches[0].slice(0, 40);
+    assert.equal(
+      git(
+        cwd,
+        'diff',
+        '--name-only',
+        from,
+        base,
+        '--',
+        '.',
+        ':(exclude)docs/',
+        ':(exclude)README.md',
+      ),
+      '',
+      'The bridge source differs from the published version.',
+    );
+
+    return base;
+  }
+
+  assert.equal(
+    last.target_commitish,
+    from,
+    'The previous release tag has moved.',
+  );
+
+  return from;
+}
+
+function automaticNotes(cwd, source, previous, version, base) {
   if (previous.repository === legacyRepository)
     return [
       `n8n Werk ${version} for Apple Silicon Macs and x86_64 Linux.`,
@@ -75,7 +145,6 @@ function automaticNotes(cwd, source, previous, version) {
       cliUpgrade(version),
     ].join('\n\n');
 
-  const base = `refs/tags/${previous.tag}`;
   const log = git(
     cwd,
     'log',
@@ -107,17 +176,17 @@ function automaticNotes(cwd, source, previous, version) {
       return `- ${subject} ([${sha.slice(0, 7)}](https://github.com/${repository}/commit/${sha}))`;
     });
 
-  const compare = `[All changes since ${previous.tag}](https://github.com/${repository}/compare/${previous.tag}...${source})`;
+  const compare = `[All changes since ${previous.tag}](https://github.com/${repository}/compare/${base}...${source})`;
 
   return changes.length
     ? `### What's new\n\n${changes.join('\n')}\n\n${compare}`
     : compare;
 }
 
-function generatedRelease(cwd, source, previous) {
+function generatedRelease(cwd, source, previous, base) {
   const {version: current} = packageAt(cwd, source);
   const version = proposedVersion(current, 'patch', previous);
-  const notes = automaticNotes(cwd, source, previous, version);
+  const notes = automaticNotes(cwd, source, previous, version, base);
   checkNotes(notes);
 
   return {version, previous, target: 'desktop', notes};
@@ -171,25 +240,10 @@ export async function selectCandidate(api, cwd, head, mode, state) {
   }
 
   let source = head;
+  let from;
 
   if (previous.repository === repository) {
-    const from = git(
-      cwd,
-      'rev-parse',
-      '--verify',
-      `refs/tags/${previous.tag}^{commit}`,
-    ).trim();
-
-    const last = state.native.releases.find(
-      r => r.tag_name === previous.tag && !r.draft && !r.prerelease,
-    );
-
-    assert.equal(
-      last.target_commitish,
-      from,
-      'The previous release tag has moved.',
-    );
-
+    from = previousSource(cwd, head, state);
     git(cwd, 'merge-base', '--is-ancestor', from, head);
     if (from === head) return {skip: 'This commit is already released.'};
 
@@ -201,7 +255,7 @@ export async function selectCandidate(api, cwd, head, mode, state) {
     }
   }
 
-  const release = generatedRelease(cwd, source, previous);
+  const release = generatedRelease(cwd, source, previous, from);
   assertAvailable(release.version, state);
 
   return {source, release};

@@ -27,8 +27,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # GitHub hides draft releases from readers. Give only this checkout-free
+  # lookup push access and pass the reserved versions to the read-only planner.
+  drafts:
+    if: >-
+      github.repository == 'n8n-io/werk' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'schedule' && vars.WERK_NIGHTLY_RELEASES == 'true') ||
+       inputs.operation == 'release' || inputs.operation == 'prepared')
+    environment: release-draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tags: ${{ steps.list.outputs.tags }}
+    steps:
+      - name: List reserved draft versions
+        id: list
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push')" != true ]]; then
+            echo "::error::Push access is required to see all release drafts."
+            exit 1
+          fi
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -cs '[.[][] | select(.draft) | .tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))]')
+          printf 'tags=%s\n' "$tags" >> "$GITHUB_OUTPUT"
+
   plan:
-    if: github.repository == 'n8n-io/werk' && github.ref == 'refs/heads/main'
+    needs: drafts
+    if: >-
+      !cancelled() && github.repository == 'n8n-io/werk' && github.ref == 'refs/heads/main' &&
+      (needs.drafts.result == 'success' || needs.drafts.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -68,6 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OPERATION: ${{ inputs.operation }}
           BUILD_RUN: ${{ inputs.build_run }}
+          DRAFT_TAGS: ${{ needs.drafts.outputs.tags }}
           NIGHTLY_ENABLED: ${{ vars.WERK_NIGHTLY_RELEASES }}
           COMBINED_ENABLED: ${{ vars.WERK_COMBINED_RELEASES }}
         run: node scripts/release-plan.mjs

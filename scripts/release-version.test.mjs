@@ -39,6 +39,7 @@ test('rejects malformed inputs, unsafe increments and downgrades', () => {
 
 function releases(versions, tags = []) {
   return {
+    get: async () => ({permissions: {push: true}}),
     all: async path =>
       path === '/tags'
         ? tags.map(name => ({name}))
@@ -47,6 +48,17 @@ function releases(versions, tags = []) {
           ),
   };
 }
+
+test('local version checks require push access before listing drafts', async () => {
+  for (const permissions of [undefined, {push: false}, {push: 'true'}]) {
+    const api = {
+      get: async () => ({permissions}),
+      all: () => assert.fail('Cannot trust a partial catalog'),
+    };
+
+    await assert.rejects(history(api), /Push access/);
+  }
+});
 
 test('bootstrap uses the highest shipped stable version across the rename', async () => {
   const state = await history(
@@ -82,6 +94,7 @@ test('drafts and tags in either repository reserve versions, including later one
 
 test('all releases after bootstrap work without the legacy repository', async () => {
   const offline = {
+    get: async () => ({permissions: {push: true}}),
     all: async () => {
       throw new Error('API failed');
     },

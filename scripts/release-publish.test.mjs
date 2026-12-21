@@ -117,7 +117,10 @@ async function fixture(t, target = 'desktop', previous = legacyRepository) {
 
     if (options.method === 'GET') {
       if (path === '')
-        return Response.json({visibility: data.public ? 'public' : 'private'});
+        return Response.json({
+          visibility: data.public ? 'public' : 'private',
+          permissions: {push: !!options.headers.Authorization},
+        });
 
       if (path === '/releases') {
         const catalog = data.release ? [data.release] : [];
@@ -150,7 +153,25 @@ async function fixture(t, target = 'desktop', previous = legacyRepository) {
 
     data.writes.push(path);
 
+    if (options.method === 'DELETE') {
+      assert(data.release.draft);
+      const index = data.release.assets.findIndex(
+        a => path === `/releases/assets/${a.id}`,
+      );
+
+      assert(index >= 0);
+      const [asset] = data.release.assets.splice(index, 1);
+      assert.equal(asset.state, 'starter');
+      assert.equal(asset.size, 0);
+
+      return new Response(null, {status: 204});
+    }
+
     if (path === '/releases/1/assets') {
+      assert(
+        !data.release.assets.some(a => a.name === searchParams.get('name')),
+      );
+
       assert.equal(hostname, 'uploads.github.com');
       const name = searchParams.get('name');
       const contents = Buffer.from(
@@ -288,6 +309,56 @@ test('recover resumes a partial draft after an interrupted upload, never overwri
   await run('recover');
   assert.equal(data.files.size, 11);
   assert.equal(data.release.draft, true);
+});
+
+test('only recovery can replace an empty starter left after a failed upload', async t => {
+  const {run, data} = await fixture(t);
+  data.failUpload = names.zip;
+  await assert.rejects(run('build'), /502/);
+  data.failUpload = null;
+  const starter = {id: 500, name: names.zip, state: 'starter', size: 0};
+  data.release.assets.push(starter);
+  const before = data.writes.length;
+
+  for (const operation of ['build', 'publish', 'promote']) {
+    await assert.rejects(run(operation), /Incomplete upload/);
+  }
+
+  for (const change of [
+    {size: 1},
+    {state: 'uploaded'},
+    {name: 'unknown'},
+    {id: -1},
+    {name: names.dmg},
+  ]) {
+    data.release.assets[data.release.assets.length - 1] = {
+      ...starter,
+      ...change,
+    };
+
+    await assert.rejects(run('recover'));
+  }
+
+  data.release.assets[data.release.assets.length - 1] = starter;
+  data.release.assets.push({...starter, id: 501});
+  await assert.rejects(run('recover'), /duplicate/);
+  data.release.assets.pop();
+  assert.equal(data.writes.length, before);
+
+  await run('recover');
+  assert.equal(data.writes[before], '/releases/assets/500');
+  assert.equal(data.files.size, 11);
+  assert.equal(data.release.assets.length, 11);
+  assert(data.release.assets.every(a => a.state === 'uploaded'));
+  const after = data.writes.length;
+  await run('recover');
+  assert.equal(data.writes.length, after);
+
+  await run('promote');
+  data.release.assets[0] = {...starter, name: data.release.assets[0].name};
+  const published = data.writes.length;
+  await assert.rejects(run('recover'), /Incomplete upload/);
+  assert.equal(data.writes.length, published);
 });
 
 test('an interrupted publication can finish with the existing tag and original assets', async t => {

@@ -72,8 +72,32 @@ async function catalog(api) {
 
 // The package on main can lag behind shipped clients. After the first native
 // release, the old feed is no longer a dependency of the release workflow.
-export async function history(api, legacy = github(legacyRepository)) {
+export async function history(
+  api,
+  legacy = github(legacyRepository),
+  draftTags,
+) {
+  // The read-only planner gets a separate snapshot from the protected
+  // drafts job. Local preparation and publication must see drafts directly.
+  if (draftTags === undefined) {
+    const repo = await api.get('');
+    assert.equal(
+      repo.permissions?.push,
+      true,
+      'Push access to Werk is required to see all release drafts.',
+    );
+  } else {
+    assert(
+      Array.isArray(draftTags) &&
+        draftTags.every(tag => typeof tag === 'string'),
+      'Invalid draft version list.',
+    );
+  }
+
   const native = await catalog(api);
+  for (const tag_name of draftTags ?? [])
+    native.releases.push({draft: true, tag_name});
+
   const prior = native.latest ? undefined : await catalog(legacy);
   const previous = native.latest ?? prior.latest;
   assert(

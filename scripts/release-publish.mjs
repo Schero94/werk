@@ -87,8 +87,9 @@ function checkRelease(release, evidence, notes) {
   }
 }
 
-export function checkAssets(assets, hashes, allowMissing = false) {
+export function checkAssets(assets, hashes, operation) {
   const missing = new Set(Object.keys(hashes));
+  const starters = [];
 
   for (const asset of assets) {
     const {name} = asset;
@@ -97,15 +98,28 @@ export function checkAssets(assets, hashes, allowMissing = false) {
       `Unexpected or duplicate release asset: ${name}`,
     );
 
+    // GitHub can leave a zero-byte placeholder on a 502. Validate every
+    // entry (including duplicate names) before deleting anything.
+    if (operation === 'recover' && asset.state === 'starter') {
+      assert.equal(asset.size, 0, `Nonempty starter: ${name}`);
+      assert(
+        Number.isSafeInteger(asset.id) && asset.id > 0,
+        'Invalid starter asset ID.',
+      );
+
+      starters.push(asset);
+      continue;
+    }
+
     assert.equal(asset.state, 'uploaded', `Incomplete upload: ${name}`);
     assert.equal(asset.size, hashes[name].size, `Wrong size: ${name}`);
     assert.equal(asset.digest, hashes[name].digest, `Wrong digest: ${name}`);
   }
 
-  if (!allowMissing)
+  if (operation !== 'build' && operation !== 'recover')
     assert(!missing.size, `Missing release assets: ${[...missing].join(', ')}`);
 
-  return missing;
+  return {missing, starters};
 }
 
 async function verifyTag(api, tag, source) {
@@ -178,11 +192,16 @@ export async function publish({
     assert.equal(String(id), approvedId, 'Draft changed after approval.');
   if (ref) await verifyTag(api, tag, evidence.source);
 
-  const missing = checkAssets(
+  const {missing, starters} = checkAssets(
     release.assets,
     evidence.hashes,
-    stage && release.draft,
+    release.draft ? operation : undefined,
   );
+
+  for (const asset of starters) {
+    await api.deleteAsset(asset.id);
+    missing.add(asset.name);
+  }
 
   for (const name of missing) await api.upload(id, name, join(dir, name));
 

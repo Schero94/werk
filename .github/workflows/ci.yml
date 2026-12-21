@@ -25,6 +25,7 @@ jobs:
       - name: Check version, changelog and scope of release changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PROPOSAL_HEAD: ${{ github.event.pull_request.head.sha }}
         run: node scripts/prepare-release.mjs
       - name: Use the host's bundled ripgrep for search tests
         working-directory: packages/host

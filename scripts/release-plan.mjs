@@ -83,7 +83,7 @@ export async function originalBuild(api, id) {
   );
 
   assert.equal(run.status, 'completed');
-  await checkJobs(api, run, ['plan', 'mac', 'linux', 'verify']);
+  await checkJobs(api, run, ['drafts', 'plan', 'mac', 'linux', 'verify']);
 
   return run;
 }
@@ -240,12 +240,17 @@ export async function planRelease(api, env, cwd, legacy) {
   if (resume) {
     plan = await recoverPlan(api, cwd, env);
   } else if (mode !== 'rehearse' && mode !== 'cloud') {
+    assert(
+      env.DRAFT_TAGS,
+      'Missing draft version list from the protected lookup.',
+    );
+
     const candidate = await selectCandidate(
       api,
       cwd,
       head,
       mode,
-      await history(api, legacy),
+      await history(api, legacy, JSON.parse(env.DRAFT_TAGS)),
     );
 
     if (candidate.skip) return {operation: 'skip', reason: candidate.skip};

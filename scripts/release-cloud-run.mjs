@@ -78,6 +78,37 @@ export async function deployCloudRun({
     if (summary) appendFileSync(summary, message + '\n\n');
   };
 
+  function revisionDigest(name) {
+    const {status} = JSON.parse(
+      capture('gcloud', [
+        'run',
+        'revisions',
+        'describe',
+        name,
+        ...location,
+        '--format=json(status.imageDigest,status.conditions)',
+      ]),
+    );
+
+    const digest = status.imageDigest.split('@').at(-1);
+    assert.match(digest, digestPattern);
+
+    if (name === revision) {
+      assert.equal(
+        status.imageDigest,
+        `${image}@${digest}`,
+        'Unexpected Cloud Run image.',
+      );
+
+      assert(
+        status.conditions.some(c => c.type === 'Ready' && c.status === 'True'),
+        'The candidate Cloud Run revision is not ready.',
+      );
+    }
+
+    return digest;
+  }
+
   function serving() {
     const status = JSON.parse(
       capture('gcloud', [
@@ -98,30 +129,54 @@ export async function deployCloudRun({
 
     const name = active[0].revisionName;
     assert.match(name, /^[a-z0-9-]+$/);
-    const pinned = capture('gcloud', [
-      'run',
-      'revisions',
-      'describe',
-      name,
-      ...location,
-      '--format=value(status.imageDigest)',
-    ]);
 
-    const digest = pinned.split('@').at(-1);
-    assert.match(digest, digestPattern);
-
-    return {name, digest};
+    return {name, digest: revisionDigest(name)};
   }
 
   const previous = serving();
   record(`Before deploy: ${previous.name} at ${previous.digest}`);
-  let digest = previous.digest;
+  let existing = previous.name === revision;
 
-  if (previous.name !== revision) {
+  if (!existing) {
     const liveSource = previous.name.match(/-gh-([0-9a-f]{40})$/)?.[1];
     if (liveSource)
       run('git', ['merge-base', '--is-ancestor', liveSource, source]);
 
+    // A rollback moves traffic away from a revision but keeps its name.
+    // Only a successful empty lookup permits creating a new one.
+    const found = capture('gcloud', [
+      'run',
+      'revisions',
+      'list',
+      ...location,
+      `--service=${service}`,
+      `--filter=metadata.name=${revision}`,
+      '--format=value(metadata.name)',
+    ]);
+
+    assert(
+      found === '' || found === revision,
+      'Unexpected Cloud Run revision lookup.',
+    );
+
+    existing = found === revision;
+  }
+
+  let digest;
+
+  if (existing) {
+    digest = capture('gcloud', [
+      'artifacts',
+      'docker',
+      'images',
+      'describe',
+      `${image}:${source}`,
+      `--project=${project}`,
+      '--format=value(image_summary.digest)',
+    ]);
+
+    assert.match(digest, digestPattern);
+  } else {
     run('gcloud', [
       'auth',
       'configure-docker',
@@ -161,6 +216,25 @@ export async function deployCloudRun({
       ...location,
       `--image=${image}@${digest}`,
       `--revision-suffix=${suffix}`,
+      '--no-traffic',
+      '--quiet',
+    ]);
+  }
+
+  if (previous.name !== revision) {
+    assert.equal(
+      revisionDigest(revision),
+      digest,
+      'Cloud Run revision does not match the build digest.',
+    );
+
+    run('gcloud', [
+      'run',
+      'services',
+      'update-traffic',
+      service,
+      ...location,
+      `--to-revisions=${revision}=100`,
       '--quiet',
     ]);
   }

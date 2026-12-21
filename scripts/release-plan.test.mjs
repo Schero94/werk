@@ -13,6 +13,7 @@ import {test} from 'node:test';
 import {parse} from 'yaml';
 
 import {
+  checkReleaseRange,
   git,
   prepare,
   readRelease,
@@ -82,6 +83,7 @@ function githubFixture(sha, cwd, previous) {
     'workflow-lint',
     'cli-package',
     'postgres',
+    'drafts',
     'plan',
     'mac',
     'linux',
@@ -98,6 +100,7 @@ function githubFixture(sha, cwd, previous) {
 
   const api = {
     get: async path => {
+      if (path === '') return {permissions: {push: true}};
       if (path.startsWith('/actions/workflows/ci.yml/runs?'))
         return {workflow_runs: [ci]};
       if (path === '/actions/runs/7') return build;
@@ -138,6 +141,7 @@ function dispatch(cwd, sha, operation = 'release') {
     GITHUB_SHA: sha,
     GITHUB_EVENT_NAME: 'workflow_dispatch',
     OPERATION: operation,
+    DRAFT_TAGS: '[]',
     RUNNER_TEMP: join(cwd, '.git'),
   };
 }
@@ -250,6 +254,41 @@ test('ordinary commits are not release proposals', t => {
   const {cwd, base, commit} = repo(t);
   writeFileSync(join(cwd, 'README.md'), 'hello');
   assert.equal(readRelease(cwd, commit(), base), null);
+});
+
+test('CI checks the same manifest commit as prepared, even behind a synthetic merge', async t => {
+  for (const split of ['none', 'missing-notes', 'fixup']) {
+    const {cwd, base, run, notes, commit} = repo(t);
+    prepare(cwd, await proposal());
+    const text = readFileSync(notes, 'utf8');
+    if (split === 'missing-notes') rmSync(notes);
+    if (split === 'fixup')
+      writeFileSync(notes, text.replace('Faster', 'Fater'));
+    let head = commit();
+
+    if (split !== 'none') {
+      writeFileSync(notes, text);
+      head = commit('fix changelog');
+    }
+
+    const merge = run(
+      'commit-tree',
+      run('rev-parse', 'HEAD^{tree}'),
+      '-p',
+      base,
+      '-p',
+      head,
+      '-m',
+      'Test merge',
+    );
+
+    for (const sha of [head, merge]) {
+      assert(readRelease(cwd, sha, base), 'The combined diff is valid');
+      const check = () => checkReleaseRange(cwd, sha, base, head);
+      if (split === 'none') assert.doesNotThrow(check);
+      else assert.throws(check, /release files|one commit/);
+    }
+  }
 });
 
 test('the first native release includes upgrade instructions and retires stale approvals', async t => {
@@ -432,6 +471,13 @@ test('only the schedule and an explicit dispatch can run the release workflow', 
   );
 
   assert.equal(workflow.concurrency['cancel-in-progress'], false);
+  assert.equal(workflow.jobs.drafts.environment, 'release-draft');
+  assert.deepEqual(workflow.jobs.drafts.permissions, {contents: 'write'});
+  assert.equal(workflow.jobs.drafts.steps.length, 1);
+  assert.match(workflow.jobs.drafts.steps[0].run, /permissions\.push/);
+  assert.match(workflow.jobs.drafts.steps[0].run, /--paginate/);
+  assert.equal(workflow.jobs.plan.needs, 'drafts');
+  assert.equal(workflow.jobs.plan.permissions.contents, 'read');
   assert.match(
     workflow.jobs.publish.environment,
     /'schedule' && 'release-nightly' \|\| 'release'/,
@@ -447,6 +493,96 @@ function nativeRepo(t) {
 
   return project;
 }
+
+test('the immutable migration tag uses its source-equivalent commit after the docs rewrite', async t => {
+  const {cwd, base, run, commit} = repo(t);
+  const app = join(cwd, 'apps/desktop/app.ts');
+  writeFileSync(app, 'bridge');
+  mkdirSync(join(cwd, 'docs'));
+  writeFileSync(join(cwd, 'docs/old.md'), 'removed');
+  const tagSource = commit('switch updater feed');
+  run('tag', 'v0.1.95', tagSource);
+  run('checkout', '-q', '--detach', base);
+  writeFileSync(app, 'bridge');
+  writeFileSync(join(cwd, 'README.md'), 'updated screenshot');
+  const rewritten = commit('switch updater feed');
+  writeFileSync(app, 'next');
+  const head = commit('app change\n\nFollow up on switch updater feed.');
+  const {api} = githubFixture(head, cwd);
+  const release = {
+    tag_name: 'v0.1.95',
+    id: 491156334,
+    immutable: true,
+    target_commitish: 'main',
+  };
+
+  const tag = {name: release.tag_name, commit: {sha: tagSource}};
+  const lookup = {
+    ...api,
+    all: path => {
+      if (path === '/releases') return [release];
+      if (path === '/tags') return [tag];
+
+      return api.all(path);
+    },
+  };
+
+  const env = nightly(cwd, head);
+  const plan = await planRelease(lookup, env, cwd);
+  assert.equal(plan.version, '0.1.96');
+  const {notes} = readPlan(artifact(env, plan));
+  assert(notes.includes(`${rewritten}...${head}`));
+  assert.match(notes, /app change/);
+  assert.doesNotMatch(notes, /switch updater feed/);
+  tag.commit.sha = head;
+  await assert.rejects(planRelease(lookup, env, cwd), /tag does not match/);
+  tag.commit.sha = tagSource;
+  release.immutable = false;
+  await assert.rejects(planRelease(lookup, env, cwd), /tag has moved/);
+  release.immutable = true;
+  writeFileSync(app, 'another change');
+  const repeated = commit('switch updater feed');
+  await assert.rejects(
+    planRelease(lookup, nightly(cwd, repeated), cwd),
+    /ambiguous bridge/,
+  );
+
+  run('checkout', '-q', '--detach', base);
+  writeFileSync(app, 'different build');
+  const unrelated = commit('switch updater feed');
+  await assert.rejects(
+    planRelease(lookup, nightly(cwd, unrelated), cwd),
+    /bridge source differs/,
+  );
+});
+
+test('a draft hidden from the read-only planner blocks signing in every release mode', async t => {
+  const {cwd, base, commit} = nativeRepo(t);
+  writeFileSync(join(cwd, 'apps/desktop/new.ts'), 'feature');
+  const sha = commit();
+  const {api} = githubFixture(sha, cwd, base);
+
+  for (const env of [dispatch(cwd, sha), nightly(cwd, sha)]) {
+    await assert.rejects(
+      planRelease(api, {...env, DRAFT_TAGS: '["v0.1.94"]'}, cwd),
+      /already exists/,
+    );
+
+    for (const bad of ['', undefined, 'null', '{}', '[1]']) {
+      await assert.rejects(
+        planRelease(api, {...env, DRAFT_TAGS: bad}, cwd),
+        /draft version list/i,
+      );
+    }
+  }
+
+  prepare(cwd, await proposal());
+  const env = dispatch(cwd, commit(), 'prepared');
+  await assert.rejects(
+    planRelease(api, {...env, DRAFT_TAGS: '["v0.1.95"]'}, cwd),
+    /already exists/,
+  );
+});
 
 test('on demand uses a patch above the published version and stamps only the build checkout', async t => {
   const {cwd, pkg, base, run, commit} = nativeRepo(t);

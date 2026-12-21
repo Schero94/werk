@@ -180,6 +180,28 @@ export function releaseAt(cwd, sha) {
   return result;
 }
 
+// A synthetic merge can hide a split proposal. Validate the source history
+// too, since prepared will read the commit that last changed the manifest.
+export function checkReleaseRange(cwd, sha, base, head = sha) {
+  const combined = readRelease(cwd, sha, base);
+  if (!combined) return;
+  assert.match(head, /^[a-f0-9]{40}$/);
+  const commit = git(
+    cwd,
+    'rev-list',
+    '--first-parent',
+    `${base}..${head}`,
+    '--',
+    manifest,
+  ).trim();
+
+  const message =
+    'Prepare the version, manifest and release notes together in one commit.';
+
+  assert.match(commit, /^[a-f0-9]{40}$/, message);
+  assert.deepEqual(releaseAt(cwd, commit), combined, message);
+}
+
 // The renderer, Electron Builder and the CLI packer all read this file.
 // Only change it in the ephemeral Mac and Linux checkouts.
 export function setBuildVersion(cwd, env) {
@@ -205,9 +227,10 @@ if (import.meta.main) {
   if (process.argv[2] === '--set-build-version')
     setBuildVersion(cwd, process.env);
   else
-    readRelease(
+    checkReleaseRange(
       cwd,
       git(cwd, 'rev-parse', 'HEAD').trim(),
       process.env.BASE_SHA,
+      process.env.PROPOSAL_HEAD || undefined,
     );
 }

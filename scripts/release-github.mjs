@@ -36,6 +36,8 @@ export function github(repo, token, request = fetch) {
       );
     }
 
+    if (response.status === 204) return;
+
     return binary ? response.body : response.json();
   }
 
@@ -64,6 +66,7 @@ export function github(repo, token, request = fetch) {
         method: 'POST',
         file,
       }),
+    deleteAsset: id => send(`/releases/assets/${id}`, {method: 'DELETE'}),
     download: id => send(`/releases/assets/${id}`, {binary: true}),
   };
 }
