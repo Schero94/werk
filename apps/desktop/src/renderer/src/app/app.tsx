@@ -3498,27 +3498,53 @@ export function App() {
       isPinned,
     );
 
-  /**
-   * Close others: closes a pane's tabs but one, the chat and the pinned ones, and brings the one kept to the front.
-   * A page the agent still works in stays. A file with unsaved edits stays too; the first of them comes to the front
-   * instead and asks whether to save them.
-   */
-  const closeOthers = (pane: ShownPane, keep: string) => {
-    const others = tabsOf(pane).filter(
-      id => id !== keep && !isPinned(id) && id !== tabs.peekBrowser?.id,
-    );
+  /** Whether a tab's menu may close it along with others: not a pinned tab, nor the page the agent still works in. */
+  const closesWithOthers = (id: string) =>
+    !isPinned(id) && id !== tabs.peekBrowser?.id;
 
-    const unsaved = others.filter(id => {
+  /** What Close others closes: every closable tab in the pane except `keep`, the tab that was right-clicked. */
+  const othersOf = (pane: ShownPane, keep: string) =>
+    tabsOf(pane).filter(id => id !== keep && closesWithOthers(id));
+
+  /**
+   * What Close to the right closes: the closable tabs to the right of `from`, the tab that was right-clicked. When
+   * that's the chat, which comes first, it's all of them.
+   */
+  const rightOf = (pane: ShownPane, from: string) => {
+    const strip = tabsOf(pane);
+
+    return strip.slice(strip.indexOf(from) + 1).filter(closesWithOthers);
+  };
+
+  /**
+   * Closes many of a pane's tabs at once, then brings `front` to the front when given. Files with unsaved edits
+   * stay. The first unsaved file comes to the front with a prompt asking whether to save them.
+   */
+  const closeMany = (ids: string[], front?: string) => {
+    const unsaved = ids.filter(id => {
       const file = fileTabs.tabs.find(t => t.id === id);
 
       return file && !file.pick && unsavedPaths.has(file.path);
     });
 
-    const closing = others.filter(id => !unsaved.includes(id));
-    panes.close(closing, unsaved[0] ?? keep);
+    const closing = ids.filter(id => !unsaved.includes(id));
+    panes.close(closing, unsaved[0] ?? front);
     marks.forget(closing);
     for (const id of closing) closeTab(id);
     if (unsaved[0]) setAskingClose(unsaved[0]);
+  };
+
+  /** Close others: closes a pane's tabs but one, the chat and the pinned ones, and brings the one kept to the front. */
+  const closeOthers = (pane: ShownPane, keep: string) =>
+    closeMany(othersOf(pane, keep), keep);
+
+  /**
+   * Close to the right: closes the tabs to the right of `from`, the tab that was right-clicked, except the pinned
+   * ones. The tab in front stays there, unless it was one of them; then `from` comes to the front.
+   */
+  const closeToRight = (pane: ShownPane, from: string) => {
+    const right = rightOf(pane, from);
+    closeMany(right, right.includes(pane.front) ? from : undefined);
   };
 
   const pagesOf = (pane: ShownPane) => {
@@ -5293,12 +5319,6 @@ export function App() {
       const mark = marks.of(id);
       const file = fileTabs.tabs.find(t => t.id === id);
 
-      // What Close others would close: not the pinned ones, nor the page the agent still works in.
-      const closable = tabsOf(pane).some(
-        other =>
-          other !== id && !isPinned(other) && other !== tabs.peekBrowser?.id,
-      );
-
       return {
         moves: movesOf(pane, id),
         pinned: Boolean(mark?.pinned),
@@ -5314,7 +5334,14 @@ export function App() {
               },
         color: mark?.color,
         onColor: color => marks.set(id, {color}),
-        onCloseOthers: closable ? () => closeOthers(pane, id) : undefined,
+        onCloseOthers:
+          othersOf(pane, id).length > 0
+            ? () => closeOthers(pane, id)
+            : undefined,
+        onCloseToRight:
+          rightOf(pane, id).length > 0
+            ? () => closeToRight(pane, id)
+            : undefined,
       };
     };
 
