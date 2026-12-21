@@ -1136,3 +1136,74 @@ test('enforces declared permissions, re-reviews edited workspace mods, and suppo
 
   await h.manager.stop();
 });
+
+test('retry starts a failed mod once, asks for approval after an edit, and leaves disabled mods off', async () => {
+  const wsRoot = makeTempDir();
+  const h = await createHarness([
+    {workspaceId: 'ws-1', workspaceName: 'Demo', dir: wsRoot},
+  ]);
+
+  const counter = globalThis as {__modRetryStarts?: number};
+  counter.__modRetryStarts = 0;
+
+  const write = (dir: string, id: string, body: string) => {
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(
+      join(dir, 'mod.json'),
+      JSON.stringify({id, name: id, description: 'Test mod', host: 'host.ts'}),
+    );
+
+    writeFileSync(
+      join(dir, 'host.ts'),
+      `export default {onStart() { globalThis.__modRetryStarts++; ${body} }};`,
+    );
+  };
+
+  const get = (id: string) => h.manager.view().mods.find(m => m.id === id)!;
+  const dir = join(h.userDir, 'flaky');
+  write(dir, 'flaky', "throw new Error('one');");
+  await h.manager.start();
+  await h.manager.setEnabled('flaky', true);
+  assert.equal(get('flaky').status, 'error');
+
+  // Edited but still failing: one start, not one for the rescan and one for the retry.
+  write(dir, 'flaky', "throw new Error('two');");
+  counter.__modRetryStarts = 0;
+  await h.manager.retry('flaky');
+  assert.equal(counter.__modRetryStarts, 1);
+  assert.match(get('flaky').error ?? '', /two/);
+
+  write(dir, 'flaky', '');
+  await h.manager.retry('flaky');
+  assert.equal(get('flaky').status, 'active');
+
+  // An unreadable manifest can be turned off, and a retry after the repair keeps it off.
+  writeFileSync(join(dir, 'mod.json'), '{');
+  await h.manager.refresh();
+  assert.equal(get('flaky').status, 'error');
+  await h.manager.setEnabled('flaky', false);
+  assert.equal(get('flaky').enabled, false);
+  await assert.rejects(h.manager.setEnabled('flaky', true));
+  write(dir, 'flaky', '');
+  counter.__modRetryStarts = 0;
+  await h.manager.retry('flaky');
+  assert.equal(get('flaky').status, 'disabled');
+  assert.equal(counter.__modRetryStarts, 0);
+
+  // A repaired workspace mod needs approval again, and says so.
+  const shared = join(wsRoot, '.n8n-werk', 'mods', 'shared');
+  write(shared, 'shared', "throw new Error('three');");
+  await h.manager.refresh();
+  await h.manager.approve('shared');
+  assert.equal(get('shared').status, 'error');
+  write(shared, 'shared', '');
+  counter.__modRetryStarts = 0;
+  await h.manager.retry('shared');
+  assert.equal(get('shared').status, 'needs-review');
+  assert.equal(counter.__modRetryStarts, 0);
+  await h.manager.approve('shared');
+  assert.equal(get('shared').status, 'active');
+
+  await h.manager.stop();
+  delete counter.__modRetryStarts;
+});

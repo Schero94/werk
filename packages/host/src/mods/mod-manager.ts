@@ -413,12 +413,13 @@ export class ModManager {
         status = 'error';
         error = item.parseError;
         errorCount = 1;
+      } else if (!approved) {
+        // Before the last error: a mod edited since it failed needs approval, not another try.
+        status = 'needs-review';
       } else if (errState) {
         status = 'error';
         error = errState.error;
         errorCount = errState.count;
-      } else if (!approved) {
-        status = 'needs-review';
       } else if (enabled && !this.store.paused) {
         status = 'active';
 
@@ -485,7 +486,8 @@ export class ModManager {
   async setEnabled(modId: string, enabled: boolean): Promise<ModsView> {
     const item = this.discovered.get(modId);
     if (!item) throw new Error(`Mod "${modId}" not found.`);
-    if (item.parseError) throw new Error(item.parseError);
+    // An unreadable manifest only blocks turning a mod on.
+    if (enabled && item.parseError) throw new Error(item.parseError);
 
     const rec = this.store.record(modId);
     const approved = this.isApproved(item, rec);
@@ -505,6 +507,25 @@ export class ModManager {
       } else {
         await this.stopMod(modId);
       }
+    }
+
+    this.deps.changed();
+
+    return this.view();
+  }
+
+  /** Re-reads a broken mod from disk and starts it at most once. A mod the user turned off stays off. */
+  async retry(modId: string): Promise<ModsView> {
+    this.scan();
+
+    const item = this.discovered.get(modId);
+    if (!item) throw new Error(`Mod "${modId}" not found.`);
+
+    const rec = this.store.record(modId);
+    const wanted = Boolean(rec?.enabled || this.runtimeErrors.has(modId));
+
+    if (wanted && !item.parseError && this.isApproved(item, rec)) {
+      return this.setEnabled(modId, true);
     }
 
     this.deps.changed();

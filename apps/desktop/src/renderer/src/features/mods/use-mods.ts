@@ -87,25 +87,12 @@ export function useMods(active: boolean): ModsState {
   }, []);
 
   const retry = useCallback(async (id: string) => {
-    const isBroken = (v: ModsView) =>
-      v.mods.some(m => m.id === id && m.status === 'error');
-
     try {
-      let next = await host.modsRefresh();
-
-      if (isBroken(next)) {
-        // Refreshing skips a broken mod whose files didn't change, so start it by hand. This rejects when its
-        // manifest can't be read; the refreshed view already says so.
-        const before = next;
-        next = await host
-          .modsSetEnabled({id, enabled: true})
-          .catch(() => before);
-      }
-
+      const next = await host.modsRetry(id);
       setView(next);
       setError(null);
 
-      return !isBroken(next);
+      return !next.mods.some(m => m.id === id && m.status === 'error');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
 
