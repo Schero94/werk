@@ -15,6 +15,7 @@ import {bundleHandlers} from './handlers/bundle-handlers';
 import {checksHandlers} from './handlers/checks-handlers';
 import {cloudHandlers} from './handlers/cloud-handlers';
 import {commitMessageHandlers} from './handlers/commit-message-handlers';
+import {feedbackHandlers} from './handlers/feedback-handlers';
 import {fileHandlers} from './handlers/file-handlers';
 import {importHandlers} from './handlers/import-handlers';
 import {issueHandlers} from './handlers/issue-handlers';
@@ -123,6 +124,7 @@ function hostHandlers(ctx: AppContext) {
     ...commitMessageHandlers(ctx),
     ...terminalHandlers(ctx),
     ...voiceHandlers(ctx),
+    ...feedbackHandlers(ctx),
   };
 }
 

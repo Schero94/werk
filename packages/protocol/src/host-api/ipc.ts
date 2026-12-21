@@ -82,6 +82,7 @@ import {
 } from './checks.ts';
 import type {CodeGuideSnapshot} from './code-guide.ts';
 import {CommentOp, type CommentThread} from './comments.ts';
+import {type FeedbackReceipt, FeedbackSubmitInput} from './feedback.ts';
 import {
   type ImportResult,
   type ImportScan,
@@ -1536,6 +1537,8 @@ export const invokes = {
   modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
   /** Runs an action chosen from the renderer's fallback right-click context menu. */
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
+  /** Sends a bug report or feature idea to the configured n8n feedback webhook. */
+  submitFeedback: returns<FeedbackReceipt>()(z.tuple([FeedbackSubmitInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**

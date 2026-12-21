@@ -124,6 +124,7 @@ import {
   windowAt,
 } from '@/features/context-meter';
 import {useFeatureFlag} from '@/features/feature-flags';
+import {FeedbackDialog, openFeedback} from '@/features/feedback';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {WebFindBar} from '@/features/find/web-find-bar';
 import {BackdropHostContext} from '@/features/home';
@@ -3325,6 +3326,8 @@ export function App() {
               })
               .then(setSettings)
         : undefined,
+      reportBug: () => openFeedback('bug'),
+      suggestIdea: () => openFeedback('idea'),
       reportProblem:
         thread && canExport() ? () => openExport(thread.id) : undefined,
       importThread: canExport() ? () => void openImport() : undefined,
@@ -6069,6 +6072,11 @@ export function App() {
                     onScratchpad={openScratchpad}
                     onSettings={() => openSettings()}
                     onAccountSettings={() => openSettings('cloud')}
+                    onReportProblem={
+                      thread && canExport()
+                        ? () => openExport(thread.id)
+                        : undefined
+                    }
                     onOpenModRail={openModRail}
                   />
                   {/* Stays mounted so state like scroll position is kept; hidden snaps immediately without animating width,
@@ -6420,6 +6428,11 @@ export function App() {
             />
             {!local && <WebFindBar view={findView} />}
             <ExportDialog />
+            <FeedbackDialog
+              onReportProblem={
+                thread && canExport() ? () => openExport(thread.id) : undefined
+              }
+            />
             <ImportDialog
               projects={workspace.projects}
               activeProjectId={workspace.activeProjectId}
