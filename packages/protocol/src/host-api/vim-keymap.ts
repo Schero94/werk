@@ -15,14 +15,20 @@ export type VimContext =
   | 'transcript';
 
 export interface VimBinding {
-  /** Each a run of key names separated by spaces, as `keyToken` names them: `j`, `G`, `C-d`, `g g`, `Space Space`. */
+  /**
+   * Each a run of key names separated by spaces, as `keyToken` names them: `j`, `G`, `C-d` (Ctrl), `A-h` (Alt), `g g`,
+   * `Space Space`.
+   */
   readonly keys: readonly string[];
   readonly when: VimContext;
   /** What it does, for the hint shown while a run of keys is half typed. */
   readonly label: string;
 }
 
-/** Every command and its keys. The one place bindings are defined; the user's `keymap.json` changes them from here. */
+/**
+ * Every command and its keys, as they are on macOS. The one place bindings are defined: `PLATFORM_KEYS` gives some
+ * commands other keys on Windows and Linux, and the user's `keymap.json` changes them from there.
+ */
 export const DEFAULT_KEYMAP = {
   'mode.normal': {keys: ['Esc', 'j k'], when: 'composer', label: 'Normal mode'},
   'mode.insert': {
@@ -84,3 +90,42 @@ export const DEFAULT_KEYMAP = {
 
 export type VimCommand = keyof typeof DEFAULT_KEYMAP;
 export type VimKeymap = Readonly<Record<VimCommand, VimBinding>>;
+
+/** The platforms keys can differ on, as Node names them; the user's `keymap.json` has a part for each too. */
+export type VimPlatform = 'darwin' | 'linux' | 'win32';
+
+/**
+ * Off macOS the app's own shortcuts are Ctrl chords (Ctrl+K the palette, Ctrl+L the side panel, Ctrl+D a split, Ctrl+F
+ * find), which Vim-style navigation never takes. Panes move with Alt+h/j/k/l instead, as in Zellij and the usual tmux
+ * and Neovim setups, and the transcript scrolls with d/u and f/b, as in less and Vimium. Alt is the left one alone:
+ * Ctrl+Alt is AltGr on Windows, which types.
+ */
+const OFF_MAC: Partial<Record<VimCommand, readonly string[]>> = {
+  'pane.left': ['A-h'],
+  'pane.down': ['A-j'],
+  'pane.up': ['A-k'],
+  'pane.right': ['A-l'],
+  'scroll.halfDown': ['d'],
+  'scroll.halfUp': ['u'],
+  'scroll.pageDown': ['f'],
+  'scroll.pageUp': ['b'],
+};
+
+/** The keys a command comes with on one platform instead of its own in `DEFAULT_KEYMAP`. */
+export const PLATFORM_KEYS: Readonly<
+  Record<VimPlatform, Partial<Record<VimCommand, readonly string[]>>>
+> = {darwin: {}, linux: OFF_MAC, win32: OFF_MAC};
+
+/** Every command and its keys on `platform`: `DEFAULT_KEYMAP` itself on macOS. */
+export function defaultKeymap(platform: VimPlatform): VimKeymap {
+  const own = Object.entries(PLATFORM_KEYS[platform]) as [
+    VimCommand,
+    readonly string[],
+  ][];
+
+  if (own.length === 0) return DEFAULT_KEYMAP;
+  const keymap: Record<VimCommand, VimBinding> = {...DEFAULT_KEYMAP};
+  for (const [id, keys] of own) keymap[id] = {...keymap[id], keys};
+
+  return keymap;
+}

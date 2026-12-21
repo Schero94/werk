@@ -35,17 +35,20 @@ const isCommand = (id: string): id is VimCommand =>
   Object.hasOwn(DEFAULT_KEYMAP, id);
 
 /**
- * The default keymap after the user's `keymap.json`, its changes applied in order. `map` gives a command more keys and
+ * The default keymap (`defaults`, this platform's) after the user's `keymap.json`, its changes applied in order. `map` gives a command more keys and
  * takes them from whatever else they ran in the same place, so the new meaning is the only one there (`j` in the
  * sidebar stays the sidebar's when `j` on the transcript is given away). `unmap` takes keys from one command, or from
  * every command. A change naming a command there isn't is skipped, and said in `problems` as the file has it:
  * `map "x": ...`.
  */
-export function applyKeymapOps(ops: readonly KeymapOp[]): {
+export function applyKeymapOps(
+  ops: readonly KeymapOp[],
+  defaults: VimKeymap = DEFAULT_KEYMAP,
+): {
   keymap: VimKeymap;
   problems: string[];
 } {
-  const keymap: Record<VimCommand, VimBinding> = {...DEFAULT_KEYMAP};
+  const keymap: Record<VimCommand, VimBinding> = {...defaults};
   const problems: string[] = [];
   const ids = Object.keys(keymap) as VimCommand[];
 

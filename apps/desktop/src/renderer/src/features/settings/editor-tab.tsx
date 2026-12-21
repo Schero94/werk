@@ -582,7 +582,7 @@ export function EditorTab({
         <SettingsCard>
           <SettingsRow
             title="Vim-style navigation"
-            description="Esc leaves the composer for normal mode: j and k scroll, H and L switch threads, Ctrl+h/j/k/l move between panes, Space opens a menu of keys, and i goes back to typing."
+            description={`Esc leaves the composer for normal mode: j and k scroll, H and L switch threads, ${IS_MAC ? 'Ctrl' : 'Alt'}+h/j/k/l move between panes, Space opens a menu of keys, and i goes back to typing.`}
           >
             <Switch
               aria-label="Vim-style navigation"

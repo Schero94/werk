@@ -58,23 +58,28 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
 
 /**
  * A key press's name in a binding: the character it types (`j`, `G`, `:`), `Space`, `Esc`, `Enter`, and `C-` before
- * it with Ctrl held. Null for what's never bound here: a modifier alone, or a Cmd or Alt chord, which are the app's.
+ * it with Ctrl held or `A-` with Alt. Null for what's never bound here: a modifier alone, a Cmd chord, which is the
+ * app's, and Ctrl with Alt, which is AltGr on Windows and types. On macOS Option types a character of its own, which
+ * names its chord (Option+h is `A-˙`).
  */
 export function keyToken(e: KeyLike): string | null {
-  if (e.metaKey || e.altKey || MODIFIER_KEYS.has(e.key)) return null;
+  if (e.metaKey || (e.ctrlKey && e.altKey) || MODIFIER_KEYS.has(e.key))
+    return null;
   const name = KEY_NAMES[e.key] ?? e.key;
-  if (!e.ctrlKey) return name;
+  if (!e.ctrlKey && !e.altKey) return name;
   const key = name.length === 1 ? name.toLowerCase() : name;
+  const mod = e.ctrlKey ? 'C' : 'A';
 
-  return e.shiftKey ? `C-S-${key}` : `C-${key}`;
+  return e.shiftKey ? `${mod}-S-${key}` : `${mod}-${key}`;
 }
 
 /**
- * Whether a Ctrl chord is one of the app's shortcuts where it runs, e.g. Ctrl+F for find off a Mac. Those are the
- * app's, never taken for a command, wherever their own listener sits in the window.
+ * Whether a Ctrl or Alt chord is one of the app's shortcuts where it runs, e.g. Ctrl+F for find off a Mac, or Alt+W
+ * to close a tab on the web. Those are the app's, never taken for a command, wherever their own listener sits.
  */
 export const isAppChord = (e: KeyPress, env: ShortcutEnv): boolean =>
-  e.ctrlKey && SHORTCUT_IDS.some(id => matchesShortcut(id, e, env));
+  (e.ctrlKey || e.altKey) &&
+  SHORTCUT_IDS.some(id => matchesShortcut(id, e, env));
 
 export type KeyMatch =
   | {kind: 'run'; command: VimCommand}

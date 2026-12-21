@@ -1,10 +1,11 @@
 import {
-  DEFAULT_KEYMAP,
+  defaultKeymap,
   type VimKeymap,
 } from '@n8n-werk/protocol/host-api/vim-keymap';
 import {useSyncExternalStore} from 'react';
 
 import {local} from '@/lib/host';
+import {PLATFORM} from '@/lib/platform';
 
 import {applyKeymapOps} from './keymap';
 
@@ -18,7 +19,7 @@ interface UserKeymapState {
 }
 
 const DEFAULTS: UserKeymapState = {
-  keymap: DEFAULT_KEYMAP,
+  keymap: defaultKeymap(PLATFORM),
   problems: [],
   path: '',
 };
@@ -39,7 +40,7 @@ async function refresh(): Promise<void> {
 
   try {
     const {ops, error, path} = await api.keymap();
-    const {keymap, problems} = applyKeymapOps(ops);
+    const {keymap, problems} = applyKeymapOps(ops, DEFAULTS.keymap);
     state = {keymap, problems: error ? [error, ...problems] : problems, path};
   } catch {
     // Keep the keys in use; the next save tries again.

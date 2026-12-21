@@ -3,6 +3,7 @@ import {test} from 'node:test';
 
 import {
   DEFAULT_KEYMAP,
+  defaultKeymap,
   type VimContext,
   type VimKeymap,
 } from '@n8n-werk/protocol/host-api/vim-keymap';
@@ -123,13 +124,17 @@ test('a key press is named as bindings write it', () => {
   // Caps lock or a layout that sends the capital still names the chord by its letter.
   assert.equal(keyToken(key('H', {ctrlKey: true})), 'C-h');
   assert.equal(keyToken(key('H', {ctrlKey: true, shiftKey: true})), 'C-S-h');
+  assert.equal(keyToken(key('h', {altKey: true})), 'A-h');
+  assert.equal(keyToken(key('H', {altKey: true, shiftKey: true})), 'A-S-h');
 });
 
 test("modifiers alone and the app's own chords have no name", () => {
   assert.equal(keyToken(key('Shift', {shiftKey: true})), null);
   assert.equal(keyToken(key('Control', {ctrlKey: true})), null);
   assert.equal(keyToken(key('k', {metaKey: true})), null);
-  assert.equal(keyToken(key('n', {altKey: true})), null);
+  assert.equal(keyToken(key('Alt', {altKey: true})), null);
+  // Ctrl with Alt is AltGr on Windows, which types: ł on a Polish keyboard.
+  assert.equal(keyToken(key('ł', {ctrlKey: true, altKey: true})), null);
   // A dead key, or one an input method is composing with.
   assert.equal(keyToken(key('Dead')), null);
   assert.equal(keyToken(key('Process')), null);
@@ -401,14 +406,15 @@ test('keys that work while typing must start with Ctrl, or be a run of character
     [],
   );
 
-  // The keys the app comes with keep the same rule.
-  for (const [command, binding] of Object.entries(DEFAULT_KEYMAP))
-    for (const keys of binding.keys)
-      assert.deepEqual(
-        applyKeymapOps([{op: 'map', keys, command}]).problems,
-        [],
-        keys,
-      );
+  // The keys the app comes with keep the same rule, on every platform.
+  for (const platform of ['darwin', 'linux', 'win32'] as const)
+    for (const [command, binding] of Object.entries(defaultKeymap(platform)))
+      for (const keys of binding.keys)
+        assert.deepEqual(
+          applyKeymapOps([{op: 'map', keys, command}]).problems,
+          [],
+          `${platform} ${keys}`,
+        );
 });
 
 test('the hint lists what can follow the keys typed so far', () => {
@@ -523,6 +529,45 @@ test('no calls is the default keys, which are never written to', () => {
   assert.deepEqual(applyKeymapOps([]).keymap, DEFAULT_KEYMAP);
   applyKeymapOps([{op: 'unmap', keys: 'L'}]);
   assert.deepEqual(DEFAULT_KEYMAP['thread.next'].keys, ['L', 'Space a j']);
+
+  const linux = defaultKeymap('linux');
+  assert.deepEqual(applyKeymapOps([], linux).keymap, linux);
+  applyKeymapOps([{op: 'unmap', keys: 'A-h'}], linux);
+  assert.deepEqual(linux['pane.left'].keys, ['A-h']);
+});
+
+test('macOS keeps the Ctrl keys; Windows and Linux move between panes with Alt and scroll with d, u, f and b', () => {
+  assert.equal(defaultKeymap('darwin'), DEFAULT_KEYMAP);
+
+  for (const platform of ['linux', 'win32'] as const) {
+    const keymap = defaultKeymap(platform);
+    assert.equal(type('A-h', COMPOSER, keymap), 'pane.left', platform);
+    assert.equal(type('A-j', TRANSCRIPT, keymap), 'pane.down', platform);
+    assert.equal(type('A-k', SIDEBAR, keymap), 'pane.up', platform);
+    assert.equal(type('A-l', ['anywhere'], keymap), 'pane.right', platform);
+    assert.equal(type('d', TRANSCRIPT, keymap), 'scroll.halfDown', platform);
+    assert.equal(type('u', TRANSCRIPT, keymap), 'scroll.halfUp', platform);
+    assert.equal(type('f', TRANSCRIPT, keymap), 'scroll.pageDown', platform);
+    assert.equal(type('b', TRANSCRIPT, keymap), 'scroll.pageUp', platform);
+    // The Ctrl keys are the app's there, and no longer the navigation's.
+    for (const ctrl of ['C-h', 'C-k', 'C-l', 'C-d', 'C-f'])
+      assert.equal(
+        type(ctrl, TRANSCRIPT, keymap),
+        'none',
+        `${platform} ${ctrl}`,
+      );
+    // Letters are still text in the composer, and the sidebar keeps its own.
+    assert.equal(type('d', COMPOSER, keymap), 'none', platform);
+    assert.equal(type('d', SIDEBAR, keymap), 'none', platform);
+
+    // Only the keys differ: the rest of each binding, and every other command, are macOS's.
+    for (const [id, binding] of Object.entries(keymap)) {
+      const mac = DEFAULT_KEYMAP[id as keyof typeof DEFAULT_KEYMAP];
+      assert.equal(binding.when, mac.when, id);
+      assert.equal(binding.label, mac.label, id);
+      assert.ok(binding.keys.length > 0, `${platform} ${id} has no keys`);
+    }
+  }
 });
 
 test('panes are found by direction, the panel on the right', () => {
@@ -581,6 +626,11 @@ test("the app's own Ctrl chords are never taken: off a Mac, Ctrl+F finds and Ctr
     assert.equal(isAppChord(ctrl('k'), env), !mac, `C-k, mac ${mac}`);
     assert.equal(isAppChord(ctrl('u'), env), false, `C-u, mac ${mac}`);
     assert.equal(isAppChord({...ctrl('f'), ctrlKey: false}, env), false);
+    // Alt chords too: Alt+W closes a tab on the web; Alt+h/j/k/l are free.
+    const alt = (k: string) => ({...ctrl(k), ctrlKey: false, altKey: true});
+    assert.equal(isAppChord(alt('w'), {mac, local: false}), true);
+    assert.equal(isAppChord(alt('h'), {mac, local: false}), false);
+    assert.equal(isAppChord(alt('l'), env), false);
   }
 });
 
