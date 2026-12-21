@@ -28,6 +28,10 @@ let state = DEFAULTS;
 let stopFollowing: (() => void) | undefined;
 const listeners = new Set<() => void>();
 
+function changed(): void {
+  for (const listener of listeners) listener();
+}
+
 /** Asks the host to read the file again; only a host on this computer has one. */
 async function refresh(): Promise<void> {
   const api = local();
@@ -42,7 +46,7 @@ async function refresh(): Promise<void> {
     return;
   }
 
-  for (const listener of listeners) listener();
+  changed();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -82,6 +86,16 @@ export const useUserKeymap = (enabled: boolean): UserKeymapState =>
 
 /** Opens `keymap.json` in the user's editor, made first when there's none. */
 export async function openKeymapFile(): Promise<void> {
-  await local()?.openKeymap();
+  try {
+    await local()?.openKeymap();
+  } catch (err) {
+    // A folder that can't be made (a file in its place, no rights) is said beside the button, which did nothing.
+    const why = err instanceof Error ? err.message : String(err);
+    state = {...state, problems: [`Couldn't open it: ${why}`]};
+    changed();
+
+    return;
+  }
+
   await refresh();
 }
