@@ -22,7 +22,7 @@ export interface VimBinding {
   readonly label: string;
 }
 
-/** Every command and its keys. The one place bindings are defined; the user's `keymap.ts` changes them from here. */
+/** Every command and its keys. The one place bindings are defined; the user's `keymap.json` changes them from here. */
 export const DEFAULT_KEYMAP = {
   'mode.normal': {keys: ['Esc', 'j k'], when: 'composer', label: 'Normal mode'},
   'mode.insert': {

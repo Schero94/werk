@@ -249,7 +249,7 @@ const DIRECTIONS: Partial<Record<VimCommand, Direction>> = {
  */
 export function useVimNavigation(enabled: boolean, actions: VimActions): void {
   const latest = useLatest(actions);
-  // The user's keymap.ts over the default keys; saving the file starts the listener again with the new ones.
+  // The user's keymap.json over the default keys; saving the file starts the listener again with the new ones.
   const {keymap} = useUserKeymap(enabled);
 
   useEffect(() => {

@@ -13,137 +13,133 @@ import {test} from 'node:test';
 import {
   keymapDir,
   keymapHandlers,
+  parseKeymap,
   readKeymap,
-  runKeymap,
 } from '../src/handlers/keymap-handlers';
 
 type Deps = Parameters<typeof keymapHandlers>[0];
 
-test('a keymap file gives its map and unmap calls in order', async () => {
-  const run = await runKeymap(`
-    map('Space p', 'palette.open');
-    unmap('H');
-    unmap('o', 'mode.insert');
-  `);
+const parse = (file: unknown, platform = 'darwin') =>
+  parseKeymap(JSON.stringify(file), platform);
 
-  assert.deepEqual(run, {
-    ops: [
-      {op: 'map', keys: 'Space p', command: 'palette.open'},
-      {op: 'unmap', keys: 'H'},
-      {op: 'unmap', keys: 'o', command: 'mode.insert'},
-    ],
-  });
+test('a keymap file gives its keys as changes, what it takes away first', () => {
+  assert.deepEqual(
+    parse({
+      $schema: './keymap.schema.json',
+      map: {'Space p': 'palette.open', o: ['sidebar.open', 'mode.insert']},
+      unmap: ['H', {keys: 'o', command: 'mode.insert'}],
+    }),
+    {
+      ops: [
+        {op: 'unmap', keys: 'H'},
+        {op: 'unmap', keys: 'o', command: 'mode.insert'},
+        {op: 'map', keys: 'Space p', command: 'palette.open'},
+        {op: 'map', keys: 'o', command: 'sidebar.open'},
+        {op: 'map', keys: 'o', command: 'mode.insert'},
+      ],
+    },
+  );
+
+  // Keys are read as the window writes them: one space between key names.
+  assert.deepEqual(parse({map: {'  Space   t ': ' terminal.toggle '}}).ops, [
+    {op: 'map', keys: 'Space t', command: 'terminal.toggle'},
+  ]);
+
+  assert.deepEqual(parse({}), {ops: []});
 });
 
-test('the file is TypeScript and a program: types, loops and the platform', async () => {
-  const run = await runKeymap(`
-    const threads: Record<string, string> = {']': 'thread.next', '[': 'thread.previous'};
-    for (const [keys, command] of Object.entries(threads)) map(keys, command);
-    if (platform === ${JSON.stringify(process.platform)}) map('  Space   t ', 'terminal.toggle' as string);
-  `);
+test("a platform's part applies after the rest, and only on that platform", () => {
+  const file = {
+    map: {']': 'thread.next'},
+    platforms: {
+      darwin: {map: {'C-n': 'sidebar.toggle'}, unmap: [']']},
+      linux: {map: {'C-t': 'terminal.toggle'}},
+    },
+  };
 
-  assert.equal(run.error, undefined);
-  assert.deepEqual(run.ops, [
+  assert.deepEqual(parse(file, 'darwin').ops, [
     {op: 'map', keys: ']', command: 'thread.next'},
-    {op: 'map', keys: '[', command: 'thread.previous'},
-    {op: 'map', keys: 'Space t', command: 'terminal.toggle'},
+    {op: 'unmap', keys: ']'},
+    {op: 'map', keys: 'C-n', command: 'sidebar.toggle'},
+  ]);
+
+  assert.deepEqual(parse(file, 'linux').ops, [
+    {op: 'map', keys: ']', command: 'thread.next'},
+    {op: 'map', keys: 'C-t', command: 'terminal.toggle'},
+  ]);
+
+  assert.deepEqual(parse(file, 'win32').ops, [
+    {op: 'map', keys: ']', command: 'thread.next'},
   ]);
 });
 
-test('a file that fails changes no keys and says where it failed', async () => {
-  const thrown = await runKeymap(`map(']', 'thread.next');\n\nnope();`);
-  assert.deepEqual(thrown.ops, []);
-  assert.match(thrown.error ?? '', /nope is not defined \(line 3\)/);
-
-  const syntax = await runKeymap(`map(']', 'thread.next');\nmap(`);
-  assert.deepEqual(syntax.ops, []);
-  assert.match(syntax.error ?? '', /\(line 2\)/);
-
-  const wrong = await runKeymap(`map(']');`);
-  assert.deepEqual(wrong.ops, []);
-  assert.match(wrong.error ?? '', /takes two strings.*\(line 1\)/);
+test('a command the app has no such name for is passed on, for the window to say so', () => {
+  assert.deepEqual(parse({map: {x: 'thread.nxt'}}), {
+    ops: [{op: 'map', keys: 'x', command: 'thread.nxt'}],
+  });
 });
 
-test("the file has none of Node's and can't run forever", async () => {
-  for (const source of [
-    `require('node:fs')`,
-    `process.exit(1)`,
-    `import {readFileSync} from 'node:fs';`,
-  ])
-    assert.ok((await runKeymap(source)).error, source);
+test('a file of the wrong shape changes no keys and says where it is wrong', () => {
+  const cases: [unknown, RegExp][] = [
+    [{map: {']': 'thread.next'}, keys: {}}, /^Unrecognized key: "keys"/],
+    [{map: {'Space p': 5}}, /^map\["Space p"\]: Expected a command, or a list/],
+    [{map: {x: ['palette.open', 1]}}, /^map\.x\[1\]: .*expected string/],
+    [
+      {unmap: [{keys: 'o', cmd: 'mode.insert'}]},
+      /^unmap\[0\]: Unrecognized key: "cmd"/,
+    ],
+    [
+      {unmap: [{keys: 'o', command: 'mode.insert', also: 1}]},
+      /^unmap\[0\]: Unrecognized key: "also"/,
+    ],
+    [{unmap: [7]}, /^unmap\[0\]: Expected keys, or/],
+    [{unmap: ['  ']}, /^unmap\[0\]: Empty/],
+    [{map: {'': 'palette.open'}}, /^map\[""\]: Empty/],
+    [{map: {['a'.repeat(201)]: 'palette.open'}}, /^map\.a+: Too big/],
+    [{platforms: {darwin: {map: {a: 1}}}}, /^platforms\.darwin\.map\.a:/],
+    [{platforms: {macos: {}}}, /^platforms: Unrecognized key: "macos"/],
+    [[], /expected object/],
+    [{map: {a: 1}, unmap: 'H'}, /^map\.a: .*\(and 1 more\)$/],
+  ];
 
-  assert.match((await runKeymap(`while (true) {}`)).error ?? '', /timed out/);
-  // The calls are read back by turning them into text, which the file can change.
-  assert.match(
-    (
-      await runKeymap(
-        `Object.defineProperty(Array.prototype, 'toJSON', {value() { while (true) {} }}); map('a', 'palette.open');`,
-      )
-    ).error ?? '',
-    /timed out/,
-  );
-});
-
-test('a loop left to run after the file has ended never holds up the host', async () => {
-  for (const source of [
-    `map('a', 'palette.open'); (async () => { await 0; while (true) {} })();`,
-    `map('a', 'palette.open'); Promise.resolve().then(function again() { return Promise.resolve().then(again); });`,
-  ]) {
-    const started = Date.now();
-    // What the file asked for before it ended still counts; the loop is stopped with its thread.
-    assert.deepEqual(await runKeymap(source), {
-      ops: [{op: 'map', keys: 'a', command: 'palette.open'}],
-    });
-
-    assert.ok(Date.now() - started < 1500, source);
+  for (const [file, error] of cases) {
+    const read = parse(file);
+    assert.deepEqual(read.ops, [], JSON.stringify(file));
+    assert.match(read.error ?? '', error, JSON.stringify(file));
   }
+
+  const syntax = parseKeymap('{"map": {"a": "palette.open",}}');
+  assert.deepEqual(syntax.ops, []);
+  assert.match(syntax.error ?? '', /JSON/);
 });
 
-test('a file that takes all the memory it can is stopped', async () => {
-  const run = await runKeymap(
-    `const all = []; for (;;) all.push(new Array(1e6).fill(all.length));`,
+test('keymaps over the limits change no keys', () => {
+  const long = parse({map: {a: 'x'.repeat(201)}});
+  assert.deepEqual(long.ops, []);
+  assert.match(long.error ?? '', /^map\.a: Too big/);
+
+  const map = Object.fromEntries(
+    Array.from({length: 1001}, (_, i) => [`k${i}`, 'palette.open']),
   );
 
-  assert.deepEqual(run.ops, []);
-  assert.ok(run.error);
-});
+  assert.deepEqual(parse({map}), {
+    ops: [],
+    error: 'More than 1000 keys given or taken away',
+  });
 
-test("map and unmap lead to nothing of the host's", async () => {
-  const run = await runKeymap(`
-    map('a', typeof map.constructor('return this')().process);
-    map('b', typeof unmap.constructor.constructor('return globalThis.require')());
-    map('c', this.constructor.constructor('return typeof process')());
-  `);
-
-  assert.equal(run.error, undefined);
-  assert.deepEqual(
-    run.ops.map(op => op.op === 'map' && op.command),
-    ['undefined', 'undefined', 'undefined'],
-  );
-});
-
-test('the file can neither replace how its calls are read nor give back other things', async () => {
-  assert.deepEqual(
-    await runKeymap(
-      `globalThis.__keymapOps = () => '[{"op":"map"}]'; map('a', 'palette.open');`,
-    ),
-    {ops: [{op: 'map', keys: 'a', command: 'palette.open'}]},
+  assert.equal(
+    parse({map: Object.fromEntries(Object.entries(map).slice(1))}).ops.length,
+    1000,
   );
 
-  assert.ok(
-    (
-      await runKeymap(
-        `Object.defineProperty(globalThis, '__keymapOps', {value: () => '1'});`,
-      )
-    ).error,
-  );
-
-  const pushed = await runKeymap(
-    `Array.prototype.push = function () { this[this.length] = {op: 'drop', keys: 1}; }; map('a', 'palette.open');`,
-  );
-
-  assert.deepEqual(pushed.ops, []);
-  assert.match(pushed.error ?? '', /other than its calls/);
+  const dir = mkdtempSync(join(tmpdir(), 'keymap-'));
+  const path = join(dir, 'keymap.json');
+  writeFileSync(path, JSON.stringify({map: {a: 'x'.repeat(70 * 1024)}}));
+  assert.deepEqual(readKeymap(path), {
+    path,
+    ops: [],
+    error: 'keymap.json is over 64 KB',
+  });
 });
 
 /** A home folder of the test's own, in place of the user's for as long as the test runs. */
@@ -160,12 +156,28 @@ function ownHome(t: {after(fn: () => void): void}): string {
   return home;
 }
 
-test("there's always a file: made when asked for, never written over, and a save is told to the window", async t => {
-  const home = ownHome(t);
+test('asking for the keys only reads: no file is no keys, and none is made', async t => {
+  const home = join(ownHome(t), 'not-yet');
+  process.env.N8N_LOOP_CONFIG_HOME = home;
+  t.after(() => delete process.env.N8N_LOOP_CONFIG_HOME);
 
+  const handlers = keymapHandlers({
+    env: {desktop: {}},
+    events: {push: () => {}},
+  } as unknown as Deps);
+
+  assert.deepEqual(await handlers.keymap(), {
+    path: join(home, 'keymap.json'),
+    ops: [],
+  });
+
+  assert.equal(existsSync(home), false);
+});
+
+test('opening the keymap makes a starter and its schema, never writes over it, and a save is told to the window', async t => {
+  const home = ownHome(t);
   const opened: string[] = [];
   const shown: string[] = [];
-
   let refuses = '';
 
   let saved = () => {};
@@ -180,71 +192,43 @@ test("there's always a file: made when asked for, never written over, and a save
     events: {push: (name: string) => name === 'keymapChanged' && saved()},
   } as unknown as Deps);
 
-  const file = join(home, 'keymap.ts');
-  const typesFile = join(home, 'keymap.d.ts');
+  const file = join(home, 'keymap.json');
+  const schemaFile = join(home, 'keymap.schema.json');
 
-  // Nobody opened it: asking for the keys is enough to have a file to edit.
-  assert.deepEqual(
-    await handlers.keymap({starter: '// mine', types: '// v1'}),
-    {path: file, ops: []},
-  );
-
-  assert.equal(readFileSync(file, 'utf8'), '// mine');
-  const typesNow = () => readFileSync(typesFile, 'utf8');
-  assert.match(typesNow(), /^\/\/ Written by n8n Loop.*\n\n\/\/ v1$/);
-
-  // The file is the user's from then on; the types follow the app.
-  await handlers.keymap({starter: '// not this', types: '// v2'});
-  assert.equal(readFileSync(file, 'utf8'), '// mine');
-  assert.match(typesNow(), /\n\/\/ v2$/);
-
-  await handlers.openKeymap({starter: '// nor this', types: '// v3'});
-  assert.equal(readFileSync(file, 'utf8'), '// mine');
-  assert.match(typesNow(), /\n\/\/ v3$/);
+  await handlers.openKeymap();
   assert.deepEqual(opened, [file]);
   assert.deepEqual(shown, []);
 
-  // Nothing opens it: it's shown in its folder instead.
+  // The starter changes no keys, and names the schema, which names the commands.
+  const starter = readFileSync(file, 'utf8');
+  assert.deepEqual(parseKeymap(starter), {ops: []});
+  assert.match(starter, /"\$schema": "\.\/keymap\.schema\.json"/);
+  const schema = readFileSync(schemaFile, 'utf8');
+  assert.ok(JSON.parse(schema).properties.map);
+  assert.match(schema, /"palette\.open"/);
+
+  // The keymap is the user's from then on; a schema the app didn't write is theirs too.
+  writeFileSync(file, '{"map": {"]": "thread.next"}}');
+  writeFileSync(schemaFile, '{"mine": true}');
   refuses = 'No application knows how to open it';
-  await handlers.openKeymap({starter: '', types: '// v3'});
+  await handlers.openKeymap();
+  assert.equal(readFileSync(file, 'utf8'), '{"map": {"]": "thread.next"}}');
+  assert.equal(readFileSync(schemaFile, 'utf8'), '{"mine": true}');
+  // Nothing opens it: it's shown in its folder instead.
   assert.deepEqual(shown, [file]);
-  refuses = '';
 
   const change = new Promise<void>(resolve => (saved = resolve));
-  writeFileSync(file, `map(']', 'thread.next');`);
+  writeFileSync(file, '{"unmap": ["H"]}');
   await change;
+  assert.deepEqual((await handlers.keymap()).ops, [{op: 'unmap', keys: 'H'}]);
 
-  assert.deepEqual(
-    (await handlers.keymap({starter: '// not this', types: '// v3'})).ops,
-    [{op: 'map', keys: ']', command: 'thread.next'}],
-  );
-
-  // Thrown away, it's back the next time the keys are asked for, as it first was.
+  // Thrown away, it's no keys again, and stays gone until it's opened.
   rmSync(file);
-
-  assert.deepEqual(
-    await handlers.keymap({starter: '// again', types: '// v3'}),
-    {path: file, ops: []},
-  );
-
-  assert.equal(readFileSync(file, 'utf8'), '// again');
+  assert.deepEqual(await handlers.keymap(), {path: file, ops: []});
+  assert.equal(existsSync(file), false);
 });
 
-test("types the app didn't write are left as they are", async t => {
-  const home = ownHome(t);
-  const typesFile = join(home, 'keymap.d.ts');
-  writeFileSync(typesFile, '// my own declarations');
-
-  const handlers = keymapHandlers({
-    env: {desktop: {}},
-    events: {push: () => {}},
-  } as unknown as Deps);
-
-  await handlers.keymap({starter: '// mine', types: '// v1'});
-  assert.equal(readFileSync(typesFile, 'utf8'), '// my own declarations');
-});
-
-test("a host that serves others makes and runs nobody's file", async t => {
+test("a host that serves others reads and makes nobody's file", async t => {
   const home = ownHome(t);
 
   const handlers = keymapHandlers({
@@ -252,16 +236,9 @@ test("a host that serves others makes and runs nobody's file", async t => {
     events: {push: () => {}},
   } as unknown as Deps);
 
-  assert.deepEqual(await handlers.keymap({starter: '// mine', types: ''}), {
-    path: '',
-    ops: [],
-  });
-
-  assert.equal(existsSync(join(home, 'keymap.ts')), false);
-
-  await assert.rejects(async () =>
-    handlers.openKeymap({starter: '', types: ''}),
-  );
+  assert.deepEqual(await handlers.keymap(), {path: '', ops: []});
+  await assert.rejects(async () => handlers.openKeymap());
+  assert.equal(existsSync(join(home, 'keymap.json')), false);
 });
 
 test('the keymap lives with the config, unless the home was moved', () => {
@@ -284,17 +261,4 @@ test('the keymap lives with the config, unless the home was moved', () => {
     if (before === undefined) delete process.env.N8N_LOOP_HOME;
     else process.env.N8N_LOOP_HOME = before;
   }
-});
-
-test('no file is no keys, and a file is read where it is', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'keymap-'));
-  const path = join(dir, 'keymap.ts');
-  assert.deepEqual(await readKeymap(path), {path, ops: []});
-
-  writeFileSync(path, `map('Space p', 'palette.open');`);
-
-  assert.deepEqual(await readKeymap(path), {
-    path,
-    ops: [{op: 'map', keys: 'Space p', command: 'palette.open'}],
-  });
 });

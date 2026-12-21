@@ -7,13 +7,13 @@ import {
   watch,
   writeFileSync,
 } from 'node:fs';
-import {stripTypeScriptTypes} from 'node:module';
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {Worker} from 'node:worker_threads';
 
 import {loopHome} from '@n8n-werk/mcp';
 import type {KeymapOp, UserKeymap} from '@n8n-werk/protocol/host-api/ipc';
+import {DEFAULT_KEYMAP} from '@n8n-werk/protocol/host-api/vim-keymap';
+import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
@@ -21,18 +21,17 @@ import {requireDesktop} from '../env';
 
 type KeymapDeps = Pick<AppContext, 'env' | 'events'>;
 
-const FILE = 'keymap.ts';
-/** What the editor reads the file's `map`, `unmap` and command names from. */
-const TYPES_FILE = 'keymap.d.ts';
-/** The types file's first line: one that starts otherwise was written by someone else, and is theirs to keep. */
-const TYPES_HEADER =
-  '// Written by n8n Loop, and again whenever its commands change. Changes made here are lost.';
+const FILE = 'keymap.json';
+/** Beside the keymap, for the editor's completion of its fields and commands. */
+const SCHEMA_FILE = 'keymap.schema.json';
+/** In the schema the app writes: one without it was written by someone else, and is theirs to keep. */
+const SCHEMA_NOTE =
+  'Written by n8n Loop, and again whenever its commands change. Changes made here are lost.';
 
-/** Bigger files are skipped: a keymap is a page of `map` calls. */
+/** Bigger files are skipped: a keymap is a page of keys. */
 const MAX_BYTES = 64 * 1024;
 const MAX_OPS = 1000;
-/** A keymap that hasn't finished by now is stuck in a loop. */
-const RUN_MS = 250;
+const MAX_TEXT = 200;
 
 /**
  * The folder the keymap lives in, where an editor's config would: `$XDG_CONFIG_HOME/loop`, or `~/.config/loop`.
@@ -50,190 +49,205 @@ export function keymapDir(env: NodeJS.ProcessEnv = process.env): string {
 
 const keymapFile = (): string => join(keymapDir(), FILE);
 
-/** An error's message with the file's line, which a script's errors carry in different places. */
-function describe(err: unknown): string {
-  // An error thrown inside the script is its context's Error, not this one's: read it by shape.
-  const {message, stack} = (err ?? {}) as {message?: unknown; stack?: unknown};
-  const text = typeof message === 'string' ? message : String(err);
-  const trace = typeof stack === 'string' ? stack : '';
-  const line = /keymap\.ts:(\d+)/.exec(trace) ?? /^:(\d+)/.exec(trace);
+/** Keys (`Space p`, `C-d`) or a command's name: a few words, never blank. */
+const text = z
+  .string()
+  .max(MAX_TEXT)
+  .refine(value => value.trim() !== '', 'Empty');
 
-  return line ? `${text} (line ${line[1]})` : text;
-}
+const command = text.meta({
+  description: 'A command of Vim-style navigation.',
+  examples: Object.keys(DEFAULT_KEYMAP),
+});
 
-/** The context's own way to give back the calls, fixed so the file can't put another in its place. */
-const READ = '__keymapOps';
+/** A part of the file: the whole of it, or what applies on one platform only. */
+const Section = z.strictObject({
+  map: z
+    .record(
+      text,
+      z.union([command, z.array(command)], {
+        error: 'Expected a command, or a list of commands',
+      }),
+    )
+    .optional()
+    .meta({
+      description:
+        'Keys given to a command: {"Space p": "palette.open"}. They stop running what they ran there before.',
+    }),
+  unmap: z
+    .array(
+      z.union([text, z.strictObject({keys: text, command})], {
+        error: 'Expected keys, or {"keys": ..., "command": ...}',
+      }),
+    )
+    .optional()
+    .meta({
+      description:
+        'Keys taken away: from every command, "H", or from one, {"keys": "o", "command": "mode.insert"}.',
+    }),
+});
 
-/**
- * What a keymap file has to call, made inside its own context and returning how to read back what it was asked. A
- * function of the host's would hand the file the host's `Function`, and with it `process`; these hand it only its
- * own context's. What's read back is a string, so nothing of the context's comes out either, and it's read under the
- * same time limit: the file can change how its calls turn into that string.
- */
-const RUNTIME = `(() => {
-  'use strict';
-  const ops = [];
-  const stringify = JSON.stringify;
-  const keysOf = value => typeof value === 'string' ? value.trim().replace(/\\s+/g, ' ') : '';
-  const add = op => {
-    if (ops.length >= ${MAX_OPS}) throw new RangeError('More than ${MAX_OPS} map and unmap calls');
-    ops.push(op);
-  };
-  globalThis.map = function map(keys, command) {
-    if (!keysOf(keys) || !keysOf(command))
-      throw new TypeError("map(keys, command) takes two strings, like map('Space p', 'palette.open')");
-    add({op: 'map', keys: keysOf(keys), command: keysOf(command)});
-  };
-  globalThis.unmap = function unmap(keys, command) {
-    if (!keysOf(keys) || (command !== undefined && !keysOf(command)))
-      throw new TypeError("unmap(keys, command?) takes strings, like unmap('H')");
-    add(command === undefined ? {op: 'unmap', keys: keysOf(keys)} : {op: 'unmap', keys: keysOf(keys), command: keysOf(command)});
-  };
-  globalThis.platform = ${JSON.stringify(process.platform)};
-  Object.defineProperty(globalThis, '${READ}', {value: () => stringify(ops)});
-})()`;
-
-const isText = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0 && value.length <= 200;
-
-/** The calls read back from a run, checked again here: the file could have changed what reads them. */
-function opsFrom(json: unknown): KeymapOp[] {
-  const list: unknown = typeof json === 'string' ? JSON.parse(json) : null;
-  if (!Array.isArray(list) || list.length > MAX_OPS)
-    throw new TypeError('The keymap gave back something other than its calls');
-
-  return list.map((item: unknown) => {
-    const {op, keys, command} = (item ?? {}) as Record<string, unknown>;
-    if (op === 'map' && isText(keys) && isText(command))
-      return {op, keys, command};
-    if (op === 'unmap' && isText(keys) && command === undefined)
-      return {op, keys};
-    if (op === 'unmap' && isText(keys) && isText(command))
-      return {op, keys, command};
-
-    throw new TypeError('The keymap gave back something other than its calls');
-  });
-}
-
-/** How long a run may take, its thread's start included, before the thread is stopped. */
-const RUN_LIMIT_MS = 2000;
+type Section = z.infer<typeof Section>;
 
 /**
- * The thread a keymap runs in. A file that loops (in a promise too, where `vm`'s own time limit doesn't reach) holds
- * up only this thread, which is stopped, and never the host that runs every thread of the user's. Its answer is the
- * calls as a string, or the error as two strings: nothing of the file's own objects leaves its context.
+ * `keymap.json`: keys given to commands and taken from them, then what's given and taken on this platform only. Each
+ * part takes keys away before it gives them, so a key can be freed and given again in one part.
  */
-const THREAD = `
-const {parentPort, workerData} = require('node:worker_threads');
-const {createContext, Script} = require('node:vm');
-const context = createContext(Object.create(null));
-const run = (code, filename) => new Script(code, {filename}).runInContext(context, {timeout: ${RUN_MS}});
-try {
-  run(${JSON.stringify(RUNTIME)}, 'keymap-runtime');
-  run(workerData.source, ${JSON.stringify(FILE)});
-  parentPort.postMessage({json: String(run('${READ}()', 'keymap-read'))});
-} catch (err) {
-  let message = '', stack = '';
-  try { message = String(err && err.message); stack = String(err && err.stack); } catch {}
-  parentPort.postMessage({error: {message, stack}});
-}
-`;
+const KeymapFile = Section.extend({
+  $schema: z.string().optional(),
+  platforms: z
+    .strictObject({
+      darwin: Section.optional(),
+      linux: Section.optional(),
+      win32: Section.optional(),
+    })
+    .optional()
+    .meta({description: 'Keys that apply on one platform, after the rest.'}),
+});
 
-type Run = Pick<UserKeymap, 'ops' | 'error'>;
+/** Keys as the window reads them: key names with one space between. */
+const tidy = (value: string): string => value.trim().replace(/\s+/g, ' ');
+
+function sectionOps({map = {}, unmap = []}: Section): KeymapOp[] {
+  return [
+    ...unmap.map((item): KeymapOp =>
+      typeof item === 'string'
+        ? {op: 'unmap', keys: tidy(item)}
+        : {op: 'unmap', keys: tidy(item.keys), command: tidy(item.command)},
+    ),
+    ...Object.entries(map).flatMap(([keys, to]) =>
+      [to].flat().map((id): KeymapOp => ({
+        op: 'map',
+        keys: tidy(keys),
+        command: tidy(id),
+      })),
+    ),
+  ];
+}
+
+/** Where in the file something is, as it's written in JavaScript: `map["Space p"]`, `unmap[0].command`. */
+const pathText = (path: readonly PropertyKey[]): string =>
+  path
+    .map((key, i) => {
+      if (typeof key === 'number') return `[${key}]`;
+      const name = String(key);
+
+      return /^[A-Za-z_$][\w$]*$/.test(name)
+        ? `${i > 0 ? '.' : ''}${name}`
+        : `[${JSON.stringify(name)}]`;
+    })
+    .join('');
 
 /**
- * Runs a keymap file and returns what it asked for, in order. The file is TypeScript with its types taken off, run as
- * a script in a context of its own, with `map`, `unmap` and `platform` and nothing of Node's or the host's: enough
- * to keep a keymap from reaching for the disk by accident, not a wall against a file that means harm, which `node:vm`
- * isn't. It's the user's own, like a shell profile. It runs in a thread of its own, with a little memory and a time
- * limit, so no file, however it loops, holds up the host.
+ * What's wrong, and where. In a choice of shapes, it's what's wrong with the one the value has (an object in `unmap`
+ * is told its unknown field), rather than that it's none of them.
  */
-export function runKeymap(source: string): Promise<Run> {
-  let code: string;
+function issueText(issue: z.core.$ZodIssue, at: PropertyKey[] = []): string {
+  const path = [...at, ...issue.path];
 
-  try {
-    code = stripTypeScriptTypes(source, {mode: 'strip'});
-  } catch (err) {
-    return Promise.resolve({ops: [], error: describe(err)});
+  if (issue.code === 'invalid_union') {
+    const meant = issue.errors.find(
+      issues =>
+        !issues.some(i => i.code === 'invalid_type' && i.path.length === 0),
+    );
+
+    // A misspelt field (`cmd`) says so, rather than that the field it meant is missing.
+    const first =
+      meant?.find(i => i.code === 'unrecognized_keys') ?? meant?.[0];
+
+    if (first) return issueText(first, path);
   }
 
-  return new Promise<Run>(resolve => {
-    const thread = new Worker(THREAD, {
-      eval: true,
-      workerData: {source: code},
-      resourceLimits: {maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8},
-    });
+  // Keys in `map` that are wrong say what's wrong with them, not only that they are.
+  if (issue.code === 'invalid_key' && issue.issues[0])
+    return issueText(issue.issues[0], path);
 
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    // A file that stops halfway changes no keys, so half a keymap is never the one in use.
-    const finish = (run: Run) => {
-      if (!timer) return;
-      clearTimeout(timer);
-      timer = undefined;
-      void thread.terminate();
-      resolve(run);
-    };
-
-    timer = setTimeout(
-      () =>
-        finish({
-          ops: [],
-          error: `It took longer than ${RUN_LIMIT_MS / 1000} s`,
-        }),
-      RUN_LIMIT_MS,
-    );
-
-    thread.once('message', (answer: {json?: unknown; error?: unknown}) => {
-      try {
-        finish(
-          answer.error
-            ? {ops: [], error: describe(answer.error)}
-            : {ops: opsFrom(answer.json)},
-        );
-      } catch (err) {
-        finish({ops: [], error: describe(err)});
-      }
-    });
-
-    // Out of memory, or the thread failed to start.
-    thread.once('error', err => finish({ops: [], error: describe(err)}));
-    thread.once('exit', () =>
-      finish({ops: [], error: 'It stopped before it ended'}),
-    );
-  });
+  return path.length > 0
+    ? `${pathText(path)}: ${issue.message}`
+    : issue.message;
 }
 
 /**
- * Puts the user's file where it's looked for when there's none, so there's always one to edit, and its types beside
- * it. The types are written again whenever they differ: the commands they name are this version of the app's. A
- * keymap that's there is the user's, and never written over; so are types the app didn't write.
+ * The keys a `keymap.json` asks for, in the order they apply: its own, then its `platforms` part for `platform`. A
+ * file with anything wrong changes no keys, so half a keymap is never the one in use. Commands aren't checked here:
+ * the window knows them, and says which it doesn't.
  */
-function ensureKeymap(file: string, starter: string, types: string): void {
-  const typesFile = join(dirname(file), TYPES_FILE);
-  mkdirSync(dirname(file), {recursive: true});
-  if (!existsSync(file)) writeFileSync(file, starter);
+export function parseKeymap(
+  source: string,
+  platform: string = process.platform,
+): Pick<UserKeymap, 'ops' | 'error'> {
+  let json: unknown;
 
-  const ours = `${TYPES_HEADER}\n\n${types}`;
-  const there = existsSync(typesFile) ? readFileSync(typesFile, 'utf8') : null;
-  if (there === null || (there !== ours && there.startsWith(TYPES_HEADER)))
-    writeFileSync(typesFile, ours);
+  try {
+    json = JSON.parse(source);
+  } catch (err) {
+    return {ops: [], error: err instanceof Error ? err.message : String(err)};
+  }
+
+  const file = KeymapFile.safeParse(json);
+
+  if (!file.success) {
+    const [first, ...more] = file.error.issues;
+    const error = first ? issueText(first) : file.error.message;
+
+    return {
+      ops: [],
+      error: more.length > 0 ? `${error} (and ${more.length} more)` : error,
+    };
+  }
+
+  const own = Object.entries(file.data.platforms ?? {}).find(
+    ([name]) => name === platform,
+  )?.[1];
+
+  const ops = [...sectionOps(file.data), ...(own ? sectionOps(own) : [])];
+  if (ops.length > MAX_OPS)
+    return {ops: [], error: `More than ${MAX_OPS} keys given or taken away`};
+
+  return {ops};
 }
 
 /** The user's keymap as it is on disk now; no keys when there's no file. */
-export async function readKeymap(
-  path: string = keymapFile(),
-): Promise<UserKeymap> {
+export function readKeymap(path: string = keymapFile()): UserKeymap {
   if (!existsSync(path)) return {path, ops: []};
 
   try {
     if (statSync(path).size > MAX_BYTES)
       return {path, ops: [], error: `${FILE} is over ${MAX_BYTES / 1024} KB`};
 
-    return {path, ...(await runKeymap(readFileSync(path, 'utf8')))};
+    return {path, ...parseKeymap(readFileSync(path, 'utf8'))};
   } catch (err) {
-    return {path, ops: [], error: describe(err)};
+    return {
+      path,
+      ops: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
+}
+
+/** What a new keymap starts as: no keys changed, and the schema named so the editor completes the rest. */
+const STARTER = `${JSON.stringify({$schema: `./${SCHEMA_FILE}`, map: {}, unmap: []}, null, 2)}\n`;
+
+/** The schema of this version of the app, its commands named for completion. */
+const schemaText = (): string =>
+  `${JSON.stringify({$comment: SCHEMA_NOTE, ...z.toJSONSchema(KeymapFile, {io: 'input'})}, null, 2)}\n`;
+
+/**
+ * Puts a starter keymap where it's looked for when there's none, and the schema beside it. A keymap that's there is
+ * the user's, and never written over; so is a schema the app didn't write.
+ */
+function ensureKeymap(file: string): void {
+  mkdirSync(dirname(file), {recursive: true});
+  if (!existsSync(file)) writeFileSync(file, STARTER, {flag: 'wx'});
+
+  const schemaFile = join(dirname(file), SCHEMA_FILE);
+  const ours = schemaText();
+  const there = existsSync(schemaFile)
+    ? readFileSync(schemaFile, 'utf8')
+    : null;
+
+  if (there === null || (there !== ours && there.includes(SCHEMA_NOTE)))
+    writeFileSync(schemaFile, ours);
 }
 
 export function keymapHandlers(
@@ -266,27 +280,21 @@ export function keymapHandlers(
   };
 
   return {
-    async keymap({starter, types}) {
-      // A host that serves others has no user at its keyboard, and runs nobody's file.
+    async keymap() {
+      // A host that serves others has no user at its keyboard, and reads nobody's file.
       if (ctx.env.cloudOnly) return {path: '', ops: []};
       const file = keymapFile();
-
-      try {
-        ensureKeymap(file, starter, types);
-      } catch {
-        // A home that can't be written to: the keys are the default ones, as with no file.
-      }
-
+      // Only read: with no file there are no keys of the user's, and nothing is made until they open it.
       watchKeymap(file);
 
       return readKeymap(file);
     },
-    async openKeymap({starter, types}) {
+    async openKeymap() {
       const desktop = requireDesktop(ctx.env);
       const file = keymapFile();
-      ensureKeymap(file, starter, types);
+      ensureKeymap(file);
       watchKeymap(file);
-      // Nothing on this computer opens a .ts file: show where it is instead, to open with whatever they write in.
+      // Nothing on this computer opens a .json file: show where it is instead, to open with whatever they write in.
       if (await desktop.openPath(file)) desktop.showItemInFolder(file);
     },
   };

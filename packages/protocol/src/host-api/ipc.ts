@@ -950,28 +950,12 @@ export const invokes = {
   /** Shows the themes folder in Finder, making it with an example theme the first time. */
   openThemes: returns()(none),
   /**
-   * The user's keys for Vim-style navigation: what `~/.config/loop/keymap.ts` asks for when run. The file is always
-   * there to edit: when there's none it's written from `starter` first, with `types` beside it as `keymap.d.ts` for
-   * the editor's completion. The window owns the commands, so it writes both texts. Only asked for while the
-   * navigation is on, so the file isn't made or run otherwise.
+   * The user's keys for Vim-style navigation, read from `~/.config/loop/keymap.json`, which is data and never run.
+   * Read-only: with no file there are no keys of the user's, and none is made. Asked for while the navigation is on.
    */
-  keymap: returns<UserKeymap>()(
-    z.tuple([
-      z.object({
-        starter: z.string().max(64 * 1024),
-        types: z.string().max(64 * 1024),
-      }),
-    ]),
-  ),
-  /** Opens `keymap.ts` in the user's editor, made the same way when it isn't there. */
-  openKeymap: returns()(
-    z.tuple([
-      z.object({
-        starter: z.string().max(64 * 1024),
-        types: z.string().max(64 * 1024),
-      }),
-    ]),
-  ),
+  keymap: returns<UserKeymap>()(none),
+  /** Opens `keymap.json` in the user's editor, made first when it isn't there, with its schema beside it. */
+  openKeymap: returns()(none),
   /**
    * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Werk doesn't
    * have yet: MCP servers, project folders and skills. Reads their files; changes nothing.
@@ -1672,7 +1656,7 @@ export interface Pushes {
   keepAwakeChanged: KeepAwakeState;
   /** A theme in the themes folder was added, edited or removed; theme lists should fetch again. */
   themesChanged: null;
-  /** The user's `keymap.ts` was saved, made or removed; the keys should be fetched again. */
+  /** The user's `keymap.json` was saved, made or removed; the keys should be fetched again. */
   keymapChanged: null;
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
   accountChanged: AccountStatus;
@@ -1689,20 +1673,20 @@ export interface Pushes {
 }
 
 /**
- * A line of the user's `keymap.ts`, in the order written: keys given to a command, or taken away from one command
- * (from every command when none is named). The host doesn't know the commands; the window checks them.
+ * A change the user's `keymap.json` makes, in the order it applies: keys given to a command, or taken away from one
+ * command (from every command when none is named). The host doesn't check the commands; the window does.
  */
 export type KeymapOp =
   | {op: 'map'; keys: string; command: string}
   | {op: 'unmap'; keys: string; command?: string};
 
-/** What the user's `keymap.ts` asks for. */
+/** What the user's `keymap.json` asks for. */
 export interface UserKeymap {
   /** Where the file is, or would be. */
   path: string;
-  /** Empty when there's no file, and when it failed: a file that stops halfway changes no keys. */
+  /** Empty when there's no file, and when anything in it is wrong: half a keymap is never the one in use. */
   ops: KeymapOp[];
-  /** Why the file couldn't be run, with its line when that's known. */
+  /** Why the file couldn't be read, with where in it when that's known. */
   error?: string;
 }
 

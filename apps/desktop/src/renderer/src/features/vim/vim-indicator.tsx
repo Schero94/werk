@@ -31,7 +31,7 @@ export function VimModeSlot(): React.JSX.Element {
 /**
  * Says which mode Vim-style navigation is in, as part of the quiet line under the composer, beside the thread's
  * cost; on a page without that line, in the window's bottom right corner. While a longer binding is half typed
- * (`g`, `Space`) it lists what can follow over the mode, like which-key. A `keymap.ts` that failed is said here
+ * (`g`, `Space`) it lists what can follow over the mode, like which-key. A `keymap.json` that failed is said here
  * too, where it's seen on saving the file.
  */
 export function VimIndicator(): React.JSX.Element {
@@ -47,7 +47,7 @@ export function VimIndicator(): React.JSX.Element {
     >
       {problem && (
         <span className="max-w-[40vw] truncate text-danger" title={problem}>
-          keymap.ts: {problem}
+          keymap.json: {problem}
         </span>
       )}
       {pending && <kbd className={keyClass}>{pending}</kbd>}

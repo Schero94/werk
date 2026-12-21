@@ -21,11 +21,7 @@ import {
 import {SettingsSelect} from '@/components/settings-select';
 import {Button} from '@/components/ui/button';
 import {Switch} from '@/components/ui/switch';
-import {
-  openKeymapFile,
-  trustKeymapFile,
-  useUserKeymap,
-} from '@/features/vim/user-keymap';
+import {openKeymapFile, useUserKeymap} from '@/features/vim/user-keymap';
 import {accountInitial} from '@/lib/account';
 import {local} from '@/lib/host';
 import {IS_MAC} from '@/lib/platform';
@@ -487,11 +483,7 @@ export function EditorTab({
   const sendOptions = sendKeyOptions();
   const chosenSendKey = sendOptions.find(option => option.value === sendKey);
   const vimMode = useVimMode();
-  const {
-    problems: keymapProblems,
-    path: keymapPath,
-    trusted: keymapTrusted,
-  } = useUserKeymap(vimMode);
+  const {problems: keymapProblems, path: keymapPath} = useUserKeymap(vimMode);
 
   return (
     <>
@@ -602,40 +594,28 @@ export function EditorTab({
             <SettingsRow
               title="Your keys"
               description={
-                keymapTrusted ? (
-                  <>
-                    A TypeScript file,{' '}
-                    {keymapPath.replace(/^\/(?:Users|home)\/[^/]+/, '~') ||
-                      '~/.config/loop/keymap.ts'}
-                    , that gives commands other keys: map('Space p',
-                    'palette.open'). Saving it changes the keys straight away.
-                    {keymapProblems.map(problem => (
-                      <span key={problem} className="block text-danger">
-                        {problem}
-                      </span>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    Your keys come from ~/.config/loop/keymap.ts: TypeScript run
-                    on this computer each time it's saved.{' '}
-                    <span className="text-warning-ink">
-                      Only put code you trust there.
-                    </span>{' '}
-                    It isn't run until you choose to use it.
-                  </>
-                )
+                <>
+                  A JSON file,{' '}
+                  {keymapPath.replace(/^\/(?:Users|home)\/[^/]+/, '~') ||
+                    '~/.config/loop/keymap.json'}
+                  , that gives commands other keys:{' '}
+                  {'"map": {"Space p": "palette.open"}'}. Saving it changes the
+                  keys straight away.
+                  {keymapProblems.map(problem => (
+                    <span key={problem} className="block text-danger">
+                      {problem}
+                    </span>
+                  ))}
+                </>
               }
             >
               <Button
                 size="sm"
                 variant="outline"
                 className="h-8 px-3"
-                onClick={
-                  keymapTrusted ? () => void openKeymapFile() : trustKeymapFile
-                }
+                onClick={() => void openKeymapFile()}
               >
-                {keymapTrusted ? 'Open keymap.ts' : 'Use keymap.ts'}
+                Open keymap.json
               </Button>
             </SettingsRow>
           )}

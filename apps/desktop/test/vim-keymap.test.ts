@@ -13,11 +13,7 @@ import {
   modeOf,
 } from '../src/renderer/src/features/vim/contexts.ts';
 import {hintsFor} from '../src/renderer/src/features/vim/hints.ts';
-import {
-  applyKeymapOps,
-  keymapStarter,
-  keymapTypes,
-} from '../src/renderer/src/features/vim/keymap.ts';
+import {applyKeymapOps} from '../src/renderer/src/features/vim/keymap.ts';
 import {
   keyToken,
   type KeyRun,
@@ -525,31 +521,6 @@ test('no calls is the default keys, which are never written to', () => {
   assert.deepEqual(applyKeymapOps([]).keymap, DEFAULT_KEYMAP);
   applyKeymapOps([{op: 'unmap', keys: 'L'}]);
   assert.deepEqual(DEFAULT_KEYMAP['thread.next'].keys, ['L', 'Space a j']);
-});
-
-test('the files a user starts from name every command and change nothing', () => {
-  const types = keymapTypes();
-  const starter = keymapStarter();
-
-  for (const id of Object.keys(DEFAULT_KEYMAP)) {
-    assert.ok(types.includes(`| '${id}'`), `${id} in keymap.d.ts`);
-    assert.ok(starter.includes(` ${id} `), `${id} in keymap.ts`);
-  }
-
-  assert.match(
-    types,
-    /declare function map\(keys: string, command: VimCommand\)/,
-  );
-
-  assert.match(starter, /^\/\/\/ <reference path="\.\/keymap\.d\.ts" \/>\n/);
-
-  // Every line of the starter is a comment, so a new file leaves the keys as they come.
-  const code = starter
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n')
-    .filter(line => line.trim() && !line.trim().startsWith('//'));
-
-  assert.deepEqual(code, []);
 });
 
 test('panes are found by direction, the panel on the right', () => {
