@@ -542,6 +542,37 @@ test("falls back to a plain refusal when the PR's head can't be found to compare
   );
 });
 
+test('a comment over several lines goes to GitHub with where it starts, on its own side', async () => {
+  process.env.FAKE_GH_HEAD = reviewed;
+  const span = {path: 'src/a.ts', startLine: 2, line: 4, side: 'LEFT' as const};
+  await postPullRequestReview(
+    ghDir,
+    review({comments: [{...span, body: 'x'}]}),
+  );
+
+  const [post] = posts(ghCalls());
+
+  assert.deepEqual(JSON.parse(post?.stdin ?? '{}').comments, [
+    {
+      path: 'src/a.ts',
+      start_line: 2,
+      start_side: 'LEFT',
+      line: 4,
+      side: 'LEFT',
+      body: 'x',
+    },
+  ]);
+
+  const parses = (startLine: number) =>
+    PostPrReviewInput.safeParse(
+      review({comments: [{...span, startLine, body: 'x'}]}),
+    ).success;
+
+  assert.equal(parses(2), true);
+  assert.equal(parses(4), false);
+  assert.equal(parses(5), false);
+});
+
 test("refuses to post when the PR's current head can't be read", async () => {
   process.env.FAKE_GH_HEAD = '';
 

@@ -892,6 +892,10 @@ export async function postPullRequestReview(
     ...(input.comments.length > 0 && {
       comments: input.comments.map(c => ({
         path: c.path,
+        ...(c.startLine !== undefined && {
+          start_line: c.startLine,
+          start_side: c.side,
+        }),
         line: c.line,
         side: c.side,
         body: c.body,
