@@ -15,6 +15,7 @@ import {
 import {hintsFor} from './hints';
 import {type KeyRun, keyToken, NO_RUN, readKey} from './keys';
 import {refreshModeSlot} from './mode-slot';
+import {NAV} from './nav-targets';
 import {type Direction, type NavLayout, neighbour} from './panes';
 import {useUserKeymap} from './user-keymap';
 
@@ -57,13 +58,6 @@ function subscribe(listener: () => void) {
 export const useVimState = (): VimState =>
   useSyncExternalStore(subscribe, () => state);
 
-const SIDEBAR = '[data-chrome="sidebar"]';
-const TRANSCRIPT = '[data-nav-region="transcript"]';
-const PANEL = '[data-nav-region="panel"]';
-const COMPOSER = '[data-composer-input]';
-const ROW = '[data-nav-row]';
-/** A thread's row in the sidebar, among the rows of other kinds (a branch, a bot). */
-const THREAD_ROW = `[data-archive-row] ${ROW}`;
 /** Where the keyboard lands in the panel: its first control, which is the tab that's open. Not its resize handle. */
 const PANEL_START =
   '[role="tab"][aria-selected="true"], [role="treeitem"], button:not([disabled])';
@@ -89,29 +83,27 @@ function shown(el: HTMLElement | null | undefined): el is HTMLElement {
 
 /** The app's sidebar, not the one an artefact draws inside its own pane. */
 const sidebarEl = () =>
-  [...document.querySelectorAll<HTMLElement>(SIDEBAR)].find(
-    el => !el.closest('[data-pane-content]') && shown(el),
+  [...document.querySelectorAll<HTMLElement>(NAV.sidebar)].find(
+    el => !el.closest(NAV.paneContent) && shown(el),
   ) ?? null;
 
 function chatEl() {
-  const box = document.querySelector<HTMLElement>(
-    `[data-pane-content="${CHAT}"]`,
-  );
+  const box = document.querySelector<HTMLElement>(NAV.pane(CHAT));
 
   return shown(box) ? box : null;
 }
 
 const transcriptEl = () =>
-  chatEl()?.querySelector<HTMLElement>(TRANSCRIPT) ?? null;
+  chatEl()?.querySelector<HTMLElement>(NAV.transcript) ?? null;
 
 function composerEl() {
-  const el = chatEl()?.querySelector<HTMLElement>(COMPOSER);
+  const el = chatEl()?.querySelector<HTMLElement>(NAV.composer);
 
   return el?.isContentEditable ? el : null;
 }
 
 const panelEl = () =>
-  [...document.querySelectorAll<HTMLElement>(PANEL)].find(shown) ?? null;
+  [...document.querySelectorAll<HTMLElement>(NAV.panel)].find(shown) ?? null;
 
 function layout(): NavLayout {
   const dock = panelEl()?.dataset.dock;
@@ -125,10 +117,10 @@ function layout(): NavLayout {
 
 function regionOf(el: Element | null): NavRegion | null {
   if (!el) return null;
-  if (el.closest(COMPOSER)) return 'composer';
+  if (el.closest(NAV.composer)) return 'composer';
   if (sidebarEl()?.contains(el)) return 'sidebar';
-  if (el.closest(PANEL)) return 'panel';
-  if (el.closest(TRANSCRIPT)) return 'transcript';
+  if (el.closest(NAV.panel)) return 'panel';
+  if (el.closest(NAV.transcript)) return 'transcript';
 
   return null;
 }
@@ -143,8 +135,8 @@ function landingIn(region: NavRegion): HTMLElement | null | undefined {
 
   // The open thread's row, so `j` and `k` start from where the user is.
   return (
-    side?.querySelector<HTMLElement>(`[data-active] ${ROW}`) ??
-    side?.querySelector<HTMLElement>(ROW)
+    side?.querySelector<HTMLElement>(NAV.activeRow) ??
+    side?.querySelector<HTMLElement>(NAV.row)
   );
 }
 
@@ -193,8 +185,9 @@ function scroll(by: 'line' | 'half' | 'page' | 'end', sign: 1 | -1): boolean {
  * so a key held down in a long list doesn't lay out every row on each move.
  */
 function moveRow(to: 1 | -1 | 'first' | 'last'): boolean {
-  const rows = [...(sidebarEl()?.querySelectorAll<HTMLElement>(ROW) ?? [])];
-  const current = document.activeElement?.closest<HTMLElement>(ROW);
+  const rows = [...(sidebarEl()?.querySelectorAll<HTMLElement>(NAV.row) ?? [])];
+
+  const current = document.activeElement?.closest<HTMLElement>(NAV.row);
   const at = current ? rows.indexOf(current) : -1;
   let index = at + (to === 1 || to === -1 ? to : 0);
   let step = to === -1 ? -1 : 1;
@@ -283,10 +276,10 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
 
     const stepThread = (step: 1 | -1): boolean => {
       const rows = [
-        ...(sidebarEl()?.querySelectorAll<HTMLElement>(THREAD_ROW) ?? []),
+        ...(sidebarEl()?.querySelectorAll<HTMLElement>(NAV.threadRow) ?? []),
       ];
 
-      const at = rows.findIndex(row => row.closest('[data-active]'));
+      const at = rows.findIndex(row => row.closest(NAV.active));
       // With no thread open (a new one, a page), the list is entered from the end the key points away from.
       const next = at === -1 ? rows.at(step > 0 ? 0 : -1) : rows[at + step];
       if (next) openThreadRow(next);
@@ -296,9 +289,9 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     };
 
     const openRow = (): boolean => {
-      const row = document.activeElement?.closest<HTMLElement>(ROW);
+      const row = document.activeElement?.closest<HTMLElement>(NAV.row);
       if (!row) return false;
-      if (row.closest('[data-archive-row]')) openThreadRow(row);
+      if (row.closest(NAV.inThreadRow)) openThreadRow(row);
       else row.click();
 
       return true;
@@ -465,7 +458,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       if (
         performance.now() < stayNormalUntil &&
         e.target instanceof Element &&
-        e.target.matches(COMPOSER)
+        e.target.matches(NAV.composer)
       )
         toNormal();
 

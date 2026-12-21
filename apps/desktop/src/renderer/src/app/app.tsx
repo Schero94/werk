@@ -220,6 +220,7 @@ import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
+import {TRANSCRIPT_TARGET} from '@/features/vim/nav-targets';
 import {useVimNavigation} from '@/features/vim/use-vim-navigation';
 import {VimIndicator, VimModeSlot} from '@/features/vim/vim-indicator';
 import {useActiveEditorSelection} from '@/features/voice/active-selection';
@@ -5526,7 +5527,7 @@ export function App() {
                 style={pageFade}
                 // Where Vim-style navigation's normal mode puts the keyboard, which only then can be put here: it scrolls
                 // from here, and its indicator says so.
-                data-nav-region="transcript"
+                {...TRANSCRIPT_TARGET}
                 tabIndex={vimMode ? -1 : undefined}
                 className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none md:[scrollbar-gutter:stable_both-edges]"
               >

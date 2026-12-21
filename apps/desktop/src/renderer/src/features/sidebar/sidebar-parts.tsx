@@ -2,6 +2,7 @@ import type {ComponentProps, ReactNode} from 'react';
 
 import {ChevronDownIcon} from '@/components/icons';
 import {Button} from '@/components/ui/button';
+import {ROW_TARGET} from '@/features/vim/nav-targets';
 import {cn} from '@/lib/utils';
 
 import {moveSidebarThread} from './thread-nav';
@@ -66,8 +67,8 @@ function SidebarNav({
   return (
     <Button
       variant="ghost"
-      // A row the keyboard moves to in Vim-style navigation (features/vim).
-      data-nav-row
+      // A row the keyboard moves to in Vim-style navigation.
+      {...ROW_TARGET}
       className={cn(
         'flex h-[30px] w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
         'focus-visible:text-ink focus-visible:ring-0 focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-[calc(var(--focus-ring-width)*-1)] focus-visible:outline-focus-ring focus-visible:outline-solid focus-visible:[&_svg]:text-ink',
@@ -246,8 +247,8 @@ function SidebarRowMain({className, ...props}: ComponentProps<'button'>) {
   return (
     <button
       type="button"
-      // A row the keyboard moves to in Vim-style navigation (features/vim).
-      data-nav-row
+      // A row the keyboard moves to in Vim-style navigation.
+      {...ROW_TARGET}
       // Its focus is drawn by the row it's in (`SidebarRow`).
       data-row-main
       className={cn(
