@@ -3821,6 +3821,19 @@ test('a hint left open in a saved log ends before the observations written after
     '* A\n\nDate: Dec 21, 2026\n* Decided B\n* Quoted </current-task>\n* C',
   );
 
+  assert.equal(
+    cleaned(
+      '* A\n<current-task>\n- Old\n\n- Decided B\n- Quoted </current-task>\n- C',
+    ),
+    '* A\n\n- Decided B\n- Quoted </current-task>\n- C',
+  );
+
+  // Text after the closing tag doesn't leave it open.
+  assert.equal(
+    cleaned('* A\n<current-task>\n- Old\n</current-task> (done)\n* Decided B'),
+    '* A (done)\n* Decided B',
+  );
+
   const mismatched =
     '* A\n<working-set> is trimmed before </observations>\n* B';
 

@@ -16,16 +16,12 @@ export const NEXT_SECTION = `\\n${opener(SECTIONS)}`;
 
 const BLANK_LINE = '\\r?\\n[ \\t]*\\r?\\n';
 
-/** Where observations written later start: a blank line, then a date or an observation. */
-const NEXT_BATCH = `${BLANK_LINE}[ \\t]*(?:Date:|\\* )`;
-
 /**
- * Another section's block among the observations, up to the closing tag that ends one of its lines. One that was never
- * closed ends at the next section or blank line. Neither reaches into observations written later: keeping some of a hint
- * beats losing those.
+ * Another section's block among the observations: up to its closing tag, or the next section or blank line when that
+ * comes first. Observations written later follow a blank line, and keeping some of a hint beats losing those.
  */
 const LEAKED_SECTION = new RegExp(
-  `(?:^|\\n)(?=${opener(HINTS)})[ \\t]*<([a-z-]+)>(?:(?:(?!${NEXT_SECTION}|${NEXT_BATCH})[\\s\\S])*?</\\1>${LINE_END}|[\\s\\S]*?(?=${BLANK_LINE}|${NEXT_SECTION}|$))`,
+  `(?:^|\\n)(?=${opener(HINTS)})[ \\t]*<([a-z-]+)>[\\s\\S]*?(?:</\\1>|(?=${BLANK_LINE}|${NEXT_SECTION}|$))`,
   'g',
 );
 
