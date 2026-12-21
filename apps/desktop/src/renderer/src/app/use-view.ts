@@ -364,13 +364,17 @@ export function useView(): [View, (action: ViewAction) => void] {
 
   // The one leave guard: anything that would close the project page waits for it to agree.
   const navigate = useStableCallback((action: ViewAction) => {
+    // The thread already switched underneath, so confirming only closes the page: replaying it would
+    // reset whatever page opened under it meanwhile (artefacts, terminal) back to the conversation.
+    const shown = action.type === 'thread-shown';
+    const proceed = () => dispatch(shown ? {type: 'leave'} : action);
+
     if (
       leavesProject(view, viewReducer(view, action)) &&
-      leaveBlocked(() => dispatch(action))
+      leaveBlocked(proceed)
     ) {
-      // The thread already switched underneath; the page stays in front until the user decides.
-      if (action.type === 'thread-shown')
-        dispatch({...action, keepCovers: true});
+      // The page stays in front until the user decides.
+      if (shown) dispatch({...action, keepCovers: true});
 
       return;
     }
