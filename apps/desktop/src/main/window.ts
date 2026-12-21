@@ -96,6 +96,12 @@ function inPdfViewer(frame: Electron.WebFrameMain | null): boolean {
   return false;
 }
 
+/**
+ * werkctl's test instances keep their window hidden so a test never covers the user's work. A hidden window still
+ * paints and answers the DevTools protocol (screenshots, screencasts, input), and isn't throttled like a covered one.
+ */
+export const hiddenWindow = process.env.WERK_HIDE_WINDOW === '1';
+
 /** The app's single window, and the only page allowed to talk to the main process. */
 export class MainWindow {
   private win: BrowserWindow | null = null;
@@ -250,7 +256,11 @@ export class MainWindow {
       void win.loadURL(process.env.ELECTRON_RENDERER_URL);
     else loadRendererPage(win.webContents, 'index.html');
 
-    win.once('ready-to-show', () => (isDev ? win.showInactive() : win.show()));
+    win.once('ready-to-show', () => {
+      if (hiddenWindow) return;
+      if (isDev) win.showInactive();
+      else win.show();
+    });
 
     win.on('focus', () => this.onFocusChange?.(true));
     win.on('blur', () => this.onFocusChange?.(false));

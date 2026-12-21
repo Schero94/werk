@@ -73,7 +73,7 @@ import {
   resolveAndMigrateUserData,
 } from './user-data-migration';
 import {registerVoiceShortcut, voiceHandlers} from './voice';
-import {APP_ICON, MainWindow} from './window';
+import {APP_ICON, hiddenWindow, MainWindow} from './window';
 
 // Keep all packaged Linux renderers sandboxed, even when a third-party launcher
 // supplies a Chromium sandbox override. Development and other platforms are unchanged.
@@ -666,6 +666,8 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) window.open();
+    // A test instance's hidden window comes out when the user clicks its Dock icon.
+    else if (hiddenWindow) window.show();
   });
 });
 
