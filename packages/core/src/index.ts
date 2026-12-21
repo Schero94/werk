@@ -35,10 +35,11 @@ export type {
 } from './control/capabilities/app/project-tool.ts';
 export {norm, pick} from './control/capabilities/app/pick.ts';
 export type {SettingsHost} from './control/capabilities/app/settings-tool.ts';
-export type {
-  ScheduleCall,
-  ThreadPlan,
-  ThreadStarterHost,
+export {
+  threadAppTool,
+  type ScheduleCall,
+  type ThreadPlan,
+  type ThreadStarterHost,
 } from './control/capabilities/app/thread-tool.ts';
 export type {
   WorktreeHost,

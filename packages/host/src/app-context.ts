@@ -73,6 +73,7 @@ import {localThreadRepos} from './git/thread-repos';
 import {readThemes, themesDir} from './handlers/theme-handlers';
 import {refreshLinearAfterProgress} from './issues/linear-cache';
 import {createLinearTriggers} from './issues/linear-triggers';
+import {reportChildOutcome} from './issues/orchestrator-context';
 import {createThreadOutcomes} from './issues/thread-outcomes';
 import type {MemoryWatch} from './memory-watch';
 import type {MemoryCallLog} from './memory-watch/call-log';
@@ -462,6 +463,7 @@ export class AppContext {
         if (
           meta &&
           !meta.reviewOf &&
+          !meta.orchestratorGroupId &&
           meta.placement === 'local' &&
           !this.bots.ofProject(meta.projectId)
         ) {
@@ -722,6 +724,14 @@ export class AppContext {
             this.threads.cachedEvents(threadId),
           );
 
+        if (
+          event.type === 'turn.finished' &&
+          !event.withdrawn &&
+          store.thread(threadId)?.startedBy
+        )
+          void reportChildOutcome(this, threadId).catch(err =>
+            console.warn('Could not report delegated work', err),
+          );
         this.skillWatch.onEvent(threadId, event);
         this.bots.onThreadEvent(threadId, event);
         if (this.settings.featureFlag('mods'))
@@ -907,6 +917,7 @@ export class AppContext {
           if (
             meta &&
             !meta.reviewOf &&
+            !meta.orchestratorGroupId &&
             meta.placement === 'local' &&
             !this.bots.ofProject(meta.projectId)
           ) {
@@ -935,9 +946,10 @@ export class AppContext {
         }
       },
       onTurnFinished: threadId => {
-        void this.snapshots?.request(threadId);
-        // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
         const meta = store.thread(threadId);
+        if (meta && !meta.orchestratorGroupId)
+          void this.snapshots?.request(threadId);
+        // The setup thread's first turn getting to the end means the machine is ready for every later cloud thread.
         const cloud = meta && store.project(meta.projectId)?.cloud;
         if (
           meta &&
@@ -970,6 +982,7 @@ export class AppContext {
         if (
           meta &&
           !meta.reviewOf &&
+          !meta.orchestratorGroupId &&
           meta.placement === 'local' &&
           !this.bots.ofProject(meta.projectId)
         ) {
@@ -1039,7 +1052,7 @@ export class AppContext {
         this.threadsIn(place).filter(id => this.threads.status(id) !== 'idle'),
       placeOf: threadId => {
         const t = store.thread(threadId);
-        if (!t) return undefined;
+        if (!t || t.orchestratorGroupId) return undefined;
         const {worktreeId} = t;
         const w = store.projectRepo.worktree(t.projectId, worktreeId);
 
@@ -1189,6 +1202,7 @@ export class AppContext {
     return this.store.threads
       .filter(
         t =>
+          !t.orchestratorGroupId &&
           t.projectId === place.projectId &&
           t.worktreeId === place.worktreeId &&
           (place.worktreeId !== null || t.placement === place.placement),
@@ -1211,7 +1225,7 @@ export class AppContext {
   /** The repositories a thread works in, wherever it runs. */
   threadRepos(threadId: string): Promise<LiveRepo[]> {
     const meta = this.store.thread(threadId);
-    if (!meta) return Promise.resolve([]);
+    if (!meta || meta.orchestratorGroupId) return Promise.resolve([]);
     if (this.isCloudThread(threadId))
       return this.cloud.repos(meta.projectId, threadId).catch(() => []);
 
@@ -1245,8 +1259,18 @@ export class AppContext {
       session = await this.threads.session(threadId);
       if (session.running) throw new Error('The agent is still working.');
 
+      // A group may have disappeared while the session was loading. Its archived orchestrator is history only.
+      const meta = this.store.thread(threadId);
+      if (
+        meta?.orchestratorGroupId &&
+        !this.store
+          .project(meta.projectId)
+          ?.groups?.some(g => g.id === meta.orchestratorGroupId)
+      )
+        throw new Error('This project orchestrator is no longer active.');
+
       // Picking an archived thread back up brings it back.
-      if (this.store.thread(threadId)?.archivedAt) {
+      if (meta?.archivedAt) {
         this.store.updateThread(threadId, {archivedAt: undefined});
         this.broadcastWorkspace();
       }

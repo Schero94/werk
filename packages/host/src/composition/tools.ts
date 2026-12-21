@@ -7,10 +7,12 @@ import {
   mergeProviders,
   skillsForSession,
   subagentLimits,
+  threadAppTool,
   type SubagentModelRequest,
   type ToolProvider,
 } from '@n8n-werk/core';
 import {mcpAppTool} from '@n8n-werk/mcp';
+import {APP_TOOLS} from '@n8n-werk/protocol';
 
 import type {AppContext} from '../app-context';
 import {boardToolProvider} from '../board/board-tool';
@@ -24,6 +26,7 @@ import {pageTools} from '../canvas/page';
 import {viewTools} from '../canvas/view-tools';
 import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
+import {projectOrchestratorContext} from '../issues/orchestrator-context';
 import {projectBriefTools} from '../issues/project-brief';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {
@@ -65,6 +68,66 @@ const UNATTENDED: ToolProvider = {
   ],
 };
 
+/** Keep the regular thread tool's approval flow, but don't expose arbitrary starts, messages, edits or schedules. */
+function orchestratorTools(ctx: AppContext, threadId: string): ToolProvider {
+  const host = threadStarterHost(ctx, threadId);
+  const coordination = threadAppTool(host);
+  const {parse} = coordination.spec;
+  coordination.spec = {
+    ...coordination.spec,
+    description:
+      'Plan up to five child threads on distinct branches (plan with items), start one on a fresh branch (start with title, branch and prompt), check child status (check, optionally with thread id), or message a direct child (message with thread id and message). Children can report back automatically.',
+    parse(raw) {
+      const result = parse(raw);
+      if (!result.ok) return result;
+      const {action, thread} = result.input as {
+        action: string;
+        thread?: string;
+      };
+
+      if (!host.orchestration?.())
+        return {
+          ok: false,
+          error: 'This project orchestrator is no longer active.',
+        };
+      if (action === 'plan' || action === 'start' || action === 'check')
+        return result;
+      if (
+        action === 'message' &&
+        thread &&
+        ctx.store.thread(thread.trim())?.startedBy === threadId
+      )
+        return result;
+
+      return {
+        ok: false,
+        error:
+          'Only planning, starting, checking and messaging direct children is allowed.',
+      };
+    },
+  };
+
+  return mergeProviders(askUserTools(), {
+    tools: {},
+    omitBuiltins: true,
+    deferred: [
+      {
+        name: 'werk',
+        summary: 'Coordinate child threads',
+        tools: {[APP_TOOLS.thread]: coordination},
+      },
+    ],
+    sections: [
+      {
+        slot: 'app',
+        title: 'Project status',
+        own: true,
+        refreshContext: () => projectOrchestratorContext(ctx, threadId),
+      },
+    ],
+  });
+}
+
 /**
  * The tools a thread's session gets beyond the core ones: skills, MCP servers, memory, subagents, pages, the browser
  * and the app's own (settings, worktrees, other threads).
@@ -73,6 +136,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
 
   return async (projectId, threadId, sessionSandbox, opts) => {
+    if (store.thread(threadId)?.orchestratorGroupId)
+      return orchestratorTools(ctx, threadId);
+
     // An agent review reads, runs and reports findings; it has nobody to ask and nothing to show, and keeps no memory.
     const reviewer = !!store.thread(threadId)?.reviewOf;
 
