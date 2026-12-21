@@ -206,7 +206,10 @@ export function PlaceTree({
 
   const [folds, setFolded] = usePlaceFolds(project.id);
   // Closed starts folded to its one line, so finished work stays out of the way; opening it is remembered.
-  const finishedKey = `${pl}:closed-open`;
+  const foldScope =
+    shared.groupId === 'default' ? pl : `${pl}:group:${shared.groupId}`;
+
+  const finishedKey = `${foldScope}:closed-open`;
   const finishedOpen = folds.has(finishedKey);
   const {busy, run} = git;
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
@@ -783,7 +786,7 @@ export function PlaceTree({
       onPointerDown?: (e: React.PointerEvent) => void;
     },
   ): ReactNode => {
-    const foldKey = `${pl}:issue:${issueId}`;
+    const foldKey = `${foldScope}:issue:${issueId}`;
     const folded = folds.has(foldKey);
     // Lifted in a drag, it folds to its heading, like a dragged worktree does.
     const open = !folded && !sortable.dragging;
