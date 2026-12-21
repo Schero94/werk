@@ -1,4 +1,4 @@
-import {XIcon} from 'lucide-react';
+import {PencilIcon, XIcon} from 'lucide-react';
 import {
   type ReactNode,
   useEffect,
@@ -56,6 +56,7 @@ interface Props {
   onAddComment?: (key: string, text: string) => void;
   /** Asks about the drafted lines instead of commenting; without it the draft can only comment. */
   onAsk?: (key: string, text: string) => void;
+  onEditComment?: (id: string, text: string) => void;
   onDeleteComment?: (id: string) => void;
   lineNumbers?: boolean;
   sideBySide?: boolean;
@@ -818,6 +819,7 @@ export function DiffViewer(props: Props) {
         <CommentCard
           number={number}
           comment={c}
+          onEdit={props.onEditComment}
           onDelete={() => latest.current.onDeleteComment?.(c.id)}
         />
       ),
@@ -1189,12 +1191,31 @@ function ZoneBox({
 function CommentCard({
   number,
   comment,
+  onEdit,
   onDelete,
 }: {
   number: number;
   comment: ReviewComment;
+  onEdit?: (id: string, text: string) => void;
   onDelete: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
+
+  if (editing && onEdit) {
+    return (
+      <DraftCard
+        editing
+        label={lineLabel(comment)}
+        initialText={comment.text}
+        onCancel={() => setEditing(false)}
+        onSubmit={text => {
+          onEdit(comment.id, text);
+          setEditing(false);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="w-fit min-w-[min(320px,100%)] max-w-[min(560px,100%)] overflow-hidden rounded-[14px] border border-hairline bg-surface-card">
       <div className="flex items-start gap-2.5 px-3 py-2.5">
@@ -1215,22 +1236,37 @@ function CommentCard({
             </span>
           </div>
         </div>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Delete comment"
-          title="Delete comment"
-          className="shrink-0 rounded-full text-muted-soft hover:text-error-ink"
-          onClick={onDelete}
-        >
-          <XIcon className="size-3.5" />
-        </Button>
+        <div className="flex shrink-0 gap-0.5">
+          {onEdit && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Edit comment"
+              title="Edit comment"
+              className="rounded-full text-muted-soft hover:text-ink"
+              onClick={() => setEditing(true)}
+            >
+              <PencilIcon className="size-3" />
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Delete comment"
+            title="Delete comment"
+            className="rounded-full text-muted-soft hover:text-error-ink"
+            onClick={onDelete}
+          >
+            <XIcon className="size-3.5" />
+          </Button>
+        </div>
       </div>
     </div>
   );
 }
 
 function DraftCard({
+  editing = false,
   label,
   initialText,
   onChangeText,
@@ -1240,18 +1276,23 @@ function DraftCard({
 }: {
   label: string;
   initialText: string;
-  onChangeText: (text: string) => void;
+  editing?: boolean;
+  onChangeText?: (text: string) => void;
   onCancel: () => void;
   onSubmit: (text: string) => void;
   onAsk?: (text: string) => void;
 }) {
   const [text, setText] = useState(initialText);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const focusOnMount = useRef(initialText === '');
+  const focusOnMount = useRef(editing || initialText === '');
 
   useEffect(() => {
-    if (focusOnMount.current) ref.current?.focus();
-  }, []);
+    const field = ref.current;
+    if (!focusOnMount.current || !field) return;
+    field.focus();
+    if (editing)
+      field.setSelectionRange(field.value.length, field.value.length);
+  }, [editing]);
 
   const submit = () => text.trim() && onSubmit(text.trim());
 
@@ -1260,6 +1301,7 @@ function DraftCard({
     <div className="flex flex-col gap-1 max-w-2xl rounded-lg border border-hairline bg-surface p-3 transition-[border-color] duration-(--duration-fast) ease-(--ease-out) focus-within:border-hairline-strong/30">
       <textarea
         ref={ref}
+        aria-label={editing ? 'Edit comment' : undefined}
         value={text}
         rows={2}
         placeholder={
@@ -1271,7 +1313,7 @@ function DraftCard({
         onChange={e => {
           const next = e.target.value;
           setText(next);
-          onChangeText(next);
+          onChangeText?.(next);
         }}
         onKeyDown={e => {
           if (isShortcut('submit-field', e)) submit();
@@ -1280,7 +1322,8 @@ function DraftCard({
       />
       <div className="flex items-center gap-1.5">
         <span className="type-caption text-muted-soft">
-          {shortcutHint('submit-field', '↵')} to add · Esc to cancel
+          {shortcutHint('submit-field', '↵')} to {editing ? 'save' : 'add'} ·
+          Esc to cancel
         </span>
         <Button
           variant="ghost"
@@ -1308,7 +1351,7 @@ function DraftCard({
           disabled={!text.trim()}
           onClick={submit}
         >
-          Add comment
+          {editing ? 'Save' : 'Add comment'}
         </Button>
       </div>
     </div>

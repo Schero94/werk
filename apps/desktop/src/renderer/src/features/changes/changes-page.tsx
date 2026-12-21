@@ -554,7 +554,8 @@ export function ChangesPage({
             ),
           })),
         ]}
-        onDeleteComment={id => onComments(comments.filter(c => c.id !== id))}
+        onEditComment={review.updateComment}
+        onDeleteComment={review.removeComment}
       />
     );
   }
@@ -637,6 +638,7 @@ function FileCard({
   onAddComment,
   onAsk,
   notes,
+  onEditComment,
   onDeleteComment,
 }: {
   onAsk?: (key: string, text: string) => void;
@@ -657,6 +659,7 @@ function FileCard({
   onChangeDraft: (key: string, text: string) => void;
   onCancelDraft: (key: string) => void;
   onAddComment: (key: string, text: string) => void;
+  onEditComment: ReviewApi['updateComment'];
   onDeleteComment: (id: string) => void;
 }) {
   const section = useRef<HTMLElement>(null);
@@ -818,6 +821,7 @@ function FileCard({
               onAddComment={onAddComment}
               onAsk={onAsk}
               notes={notes}
+              onEditComment={onEditComment}
               onDeleteComment={onDeleteComment}
             />
           )}
