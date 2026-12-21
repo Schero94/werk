@@ -293,7 +293,10 @@ test('named project orchestrators stay unique, checkout-free and scoped across s
       store,
       storage: fileStorage(dataDir),
       bots: {ofProject: () => undefined},
-      settings: {modelFor: () => undefined},
+      settings: {
+        featureFlag: (id: string) => id === 'projects',
+        modelFor: () => undefined,
+      },
       activate: store.setActive.bind(store),
       async drainOrchestrator() {},
       threads: {discard: (id: string) => discarded.push(id)},
@@ -382,7 +385,10 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
     store,
     storage: fileStorage(dataDir),
     bots: {ofProject: () => undefined},
-    settings: {modelFor: () => ({id: 'm'})},
+    settings: {
+      featureFlag: (id: string) => id === 'projects',
+      modelFor: () => ({id: 'm'}),
+    },
     threads: {discard() {}},
     queue: {clear() {}},
     drainOrchestrator: async () => {},

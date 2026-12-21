@@ -166,6 +166,7 @@ async function setup(
     env: {dataDir: path.join(dir, 'data')},
     gitLocks: new GitLocks(),
     settings: {
+      featureFlag: (id: string) => id === 'projects',
       policy: opts.appPolicy ?? 'auto',
       network: opts.appNetwork ?? 'git',
       models: MODELS,

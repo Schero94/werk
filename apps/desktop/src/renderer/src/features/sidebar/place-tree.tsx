@@ -191,6 +191,7 @@ export function PlaceTree({
   /** The main checkout's own group, where its draft, highlight and git activity show. */
   const ownsMain = group !== 'status';
   const boardOn = useFeatureFlag('board');
+  const projectsOn = useFeatureFlag('projects');
   const issues = useContext(ProjectIssuesContext);
   const dragProject = useContext(ProjectDrag);
   const [linkingWorktree, setLinkingWorktree] = useState<{
@@ -646,6 +647,7 @@ export function PlaceTree({
               menu={worktreeMenu({
                 project,
                 worktree: w,
+                projectsOn,
                 branch,
                 busy,
                 ws,

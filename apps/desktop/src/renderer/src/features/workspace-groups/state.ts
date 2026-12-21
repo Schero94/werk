@@ -99,6 +99,7 @@ export function restoreGroupPage(
 
 export function useGroupNavigation(
   workspace: Workspace | null | undefined,
+  enabled = true,
 ): void {
   useEffect(() => {
     const clear = () => {
@@ -135,6 +136,15 @@ export function useGroupNavigation(
   const inThread = workspace && !workspace.overview && !workspace.board;
   const id = project?.id;
   useEffect(() => {
+    if (!enabled) {
+      if (page) {
+        page = null;
+        notify();
+      }
+
+      return;
+    }
+
     if (id && inThread) {
       selectGroup(id, owner);
 
@@ -147,7 +157,7 @@ export function useGroupNavigation(
       page = null;
       notify();
     }
-  }, [id, owner, inThread, tree, workspace?.activeThreadId]);
+  }, [enabled, id, owner, inThread, tree, workspace?.activeThreadId]);
 }
 
 export async function assignWorktree(

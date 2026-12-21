@@ -6,6 +6,7 @@ import type {AppContext} from '../app-context';
 import {findSecrets} from '../secret-scan';
 import type {ThreadMeta} from '../stores/workspace/types';
 import {smallThreadModel} from '../thread-model';
+import {projectsEnabled} from './projects-flag';
 
 type Outcome = NonNullable<ProjectActivity['outcome']>;
 
@@ -108,6 +109,7 @@ export function createThreadOutcomes(
 
   function eligible(t: ThreadMeta) {
     return (
+      projectsEnabled(ctx) &&
       !ctx.env.ephemeral &&
       !t.privateTo &&
       !t.reviewOf &&

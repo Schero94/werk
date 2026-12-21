@@ -64,7 +64,11 @@ async function setup(t: TestContext) {
     store,
     env: {},
     bots: {ofProject: () => null},
-    settings: {modelFor: () => ({id: 'm', contextWindow: 1000}), policy: 'ask'},
+    settings: {
+      featureFlag: (id: string) => id === 'projects',
+      modelFor: () => ({id: 'm', contextWindow: 1000}),
+      policy: 'ask',
+    },
     runtime() {},
     broadcastWorkspace() {},
     threads: {discard() {}},

@@ -250,8 +250,8 @@ export function MobileShell({
   const showingArtifactsTab =
     toolsTabOverride === 'artifacts' && artifactList.length > 0;
 
-  const hasToolsSheet = thread?.orchestratorGroupId
-    ? panelAllowed && Boolean(orchestratorPanel)
+  const hasToolsSheet = orchestratorPanel
+    ? panelAllowed
     : (panelAllowed && shownPanelTabs.length > 0) || artifactList.length > 0;
 
   // Preserve scroll position of each root tab when navigating away & back.

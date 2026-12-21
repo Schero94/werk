@@ -10,6 +10,7 @@ import {
   ClockIcon,
   Columns3Icon,
   FolderGit2Icon,
+  GitBranchPlusIcon,
   LayoutGridIcon,
   Rows3Icon,
   SearchIcon,
@@ -79,7 +80,10 @@ import {DraftItem} from './draft-item';
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
-import {requestManageWorktrees} from './new-worktree-request';
+import {
+  requestManageWorktrees,
+  requestNewWorktree,
+} from './new-worktree-request';
 import {usePlaceFolds} from './place-folds';
 import {worktreeFinished} from './place-format';
 import {
@@ -280,7 +284,9 @@ const byRecent = (a: ThreadSummary, b: ThreadSummary) =>
   b.updatedAt - a.updatedAt;
 
 function useProjectThreads(project: Project, all: ThreadSummary[]) {
-  const group = useWorkspaceGroup(project);
+  const projectsOn = useFeatureFlag('projects');
+  const selected = useWorkspaceGroup(project);
+  const group = projectsOn ? selected : defaultGroup;
 
   return useMemo(() => {
     const threads = sidebarThreads(all, project.id);
@@ -289,12 +295,20 @@ function useProjectThreads(project: Project, all: ThreadSummary[]) {
       threads,
       signature: placesSignature(project, threads),
       group,
-      sections: [
-        project.groups?.find(g => g.id === 'default') ?? defaultGroup,
-        ...(project.groups ?? []).filter(g => g.id !== 'default'),
-      ].map(group => ({group, ...groupPlaces(project, threads, group)})),
+      sections: projectsOn
+        ? [
+            project.groups?.find(g => g.id === 'default') ?? defaultGroup,
+            ...(project.groups ?? []).filter(g => g.id !== 'default'),
+          ].map(g => ({group: g, ...groupPlaces(project, threads, g)}))
+        : [
+            {
+              group: defaultGroup,
+              visibleWorktrees: project.worktrees,
+              visibleThreads: threads,
+            },
+          ],
     };
-  }, [project, all, group]);
+  }, [project, all, group, projectsOn]);
 }
 
 /**
@@ -350,6 +364,7 @@ export const ProjectColumn = memo(function ProjectColumn({
   const [side, setSide] = useMachineSide(project.id);
   const cloudOn = useFeatureFlag('cloud');
   const boardOn = useFeatureFlag('board');
+  const projectsOn = useFeatureFlag('projects');
   // While the `cloud` flag is on, a git project's worktrees switch between this computer's and Cloud's.
   const switchable = useSwitchable(project.id);
   // Only checkouts backed by git can create worktrees. When viewing Cloud on a local host, Cloud has its own git clone
@@ -526,6 +541,14 @@ export const ProjectColumn = memo(function ProjectColumn({
                         issuesConnected={issuesConnected}
                         submenu
                       />
+                    )}
+                    {!projectsOn && canCreateWorktree && (
+                      <DropdownMenuItem
+                        onClick={() => requestNewWorktree(project.id)}
+                      >
+                        <GitBranchPlusIcon size={13} />
+                        New worktree…
+                      </DropdownMenuItem>
                     )}
                     {canManageWorktrees && (
                       <DropdownMenuItem

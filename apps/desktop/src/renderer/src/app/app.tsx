@@ -421,6 +421,7 @@ export function App() {
   const boardOn = useFeatureFlag('board');
   const voiceControlOn = useFeatureFlag('voiceControl');
   const modsOn = useFeatureFlag('mods');
+  const projectsOn = useFeatureFlag('projects');
   // A tab whose feature flag is off (e.g. Cloud, opened from an old error) shows Feature flags, where it's turned on.
   const settingsTab = tabToOpen<SettingsTabId>(
     storedSettingsTab,
@@ -828,15 +829,24 @@ export function App() {
   );
 
   const projectId = session?.projectId ?? null;
-  useGroupNavigation(workspace);
+  useGroupNavigation(workspace, projectsOn);
   const currentProject = workspace?.projects.find(p => p.id === projectId);
   const thread = workspace?.threads.find(t => t.id === session?.threadId);
-  const orchestratorGroup = thread?.orchestratorGroupId
-    ? currentProject?.groups?.find(g => g.id === thread.orchestratorGroupId)
-    : undefined;
+  const orchestratorGroup =
+    projectsOn && thread?.orchestratorGroupId
+      ? currentProject?.groups?.find(g => g.id === thread.orchestratorGroupId)
+      : undefined;
 
   const orchestratorId = orchestratorGroup ? thread?.id : undefined;
-  const groupPage = useGroupPage(currentProject?.id);
+  const rawGroupPage = useGroupPage(currentProject?.id);
+  const groupPage = projectsOn ? rawGroupPage : null;
+
+  useEffect(() => {
+    if (!projectsOn && thread?.orchestratorGroupId && currentProject) {
+      void host.newThread(currentProject.id);
+    }
+  }, [projectsOn, thread?.orchestratorGroupId, currentProject]);
+
   const overviewGroup = useWorkspaceGroup(
     groupPage ? currentProject : undefined,
   );
@@ -5924,7 +5934,7 @@ export function App() {
                   dispatch({type: 'to-thread'});
                 }}
                 readOnly={readOnlyLocal}
-                hasGit={workspaceHasGit && !thread?.orchestratorGroupId}
+                hasGit={workspaceHasGit && !orchestratorId}
                 onNewProject={() => openProject(null)}
                 onEditProject={openProject}
                 onOpenBot={openBot}
@@ -5948,7 +5958,7 @@ export function App() {
                 onOpenTerminal={target => void openArtifactsAt(target)}
                 onReviewAll={() => openPage({kind: 'changes', all: true})}
                 onOpenContext={() => openPage({kind: 'context'})}
-                artifacts={thread?.orchestratorGroupId ? undefined : artifacts}
+                artifacts={orchestratorId ? undefined : artifacts}
                 onOpenArtifact={at => setActiveTabId(openArtifactTab(at))}
                 changesCount={readOnlyLocal ? 0 : changes.length}
                 conflictsCount={
@@ -5956,9 +5966,7 @@ export function App() {
                 }
                 panelAllowed={panelAllowed && !readOnlyLocal}
                 orchestratorPanel={orchestratorPanel}
-                shownPanelTabs={
-                  thread?.orchestratorGroupId ? [] : shownPanelTabs
-                }
+                shownPanelTabs={orchestratorId ? [] : shownPanelTabs}
                 activePanelTab={activePanelTab}
                 onPanelTab={setPanelTab}
                 panels={panelContents}

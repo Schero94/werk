@@ -6,6 +6,7 @@ import type {Mount} from '@n8n-werk/sandbox';
 
 import type {AppContext} from '../app-context';
 import {type Git} from '../git/git';
+import {projectsEnabled, requireProjects} from '../issues/projects-flag';
 import {sandboxMounts, type StoredWorktree} from '../sources';
 import type {StoredProject} from '../stores/workspace-store';
 import {type PlaceMachine, requireRoots} from './place-machine';
@@ -148,7 +149,8 @@ export function threadWorktreeHost(
 
       const changes = await placeChanges(m.g, checkouts);
       const mounts = mountsFor(ctx, p, placement, w);
-      const groups = groupsOf(p);
+      const showProjects = projectsEnabled(ctx);
+      const groups = showProjects ? groupsOf(p) : [];
 
       return [
         `This thread works in ${label}${branch ? `, on ${branch}` : ''}: ${mounts
@@ -160,12 +162,16 @@ export function threadWorktreeHost(
               `Use switch to main for the ${placement === 'cloud' ? 'cloud' : 'main'} checkout.`,
             ]
           : []),
-        `Projects in workspace ${p.name}: ${groups.map(g => `${g.name} (id ${g.id})`).join(', ')}.`,
-        ...(p.worktrees ?? []).map(tree => {
-          const owner = membership(groups, tree.id);
+        ...(showProjects
+          ? [
+              `Projects in workspace ${p.name}: ${groups.map(g => `${g.name} (id ${g.id})`).join(', ')}.`,
+              ...(p.worktrees ?? []).map(tree => {
+                const owner = membership(groups, tree.id);
 
-          return `- ${nameOf(tree)} (id ${tree.id}, ${placementOf(tree)}, branches: ${branchesOf(tree).join(', ') || 'none'}${tree.id === w?.id ? ', current' : ''}) in ${owner.name} (id ${owner.id})`;
-        }),
+                return `- ${nameOf(tree)} (id ${tree.id}, ${placementOf(tree)}, branches: ${branchesOf(tree).join(', ') || 'none'}${tree.id === w?.id ? ', current' : ''}) in ${owner.name} (id ${owner.id})`;
+              }),
+            ]
+          : []),
       ].join('\n');
     },
 
@@ -173,6 +179,7 @@ export function threadWorktreeHost(
       const {p, w, placement, mainLabel, label} = here();
 
       if (input.action === 'move_to_project') {
+        requireProjects(ctx);
         const tree =
           input.worktree === undefined
             ? w
@@ -306,6 +313,7 @@ export function threadWorktreeHost(
 
     async apply(proposal) {
       if (proposal.action === 'move_to_project') {
+        requireProjects(ctx);
         await store.refresh();
         const {p} = here();
         if (p.id !== proposal.workspaceId)

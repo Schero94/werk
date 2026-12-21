@@ -30,7 +30,10 @@ function fixture() {
         refresh: async () => {},
         moveWorktreesToGroup: (...args: unknown[]) => writes.push(args),
       },
-      settings: {worktreeCopy: []},
+      settings: {
+        featureFlag: (id: string) => id === 'projects',
+        worktreeCopy: [],
+      },
       effectivePlacement: () => 'local',
       broadcastWorkspace: () => writes.push('broadcast'),
     } as unknown as AppContext,

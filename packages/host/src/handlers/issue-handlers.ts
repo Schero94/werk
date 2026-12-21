@@ -1,6 +1,7 @@
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {issueService, type IssueService} from '../issues/issue-service';
+import {requireProjects} from '../issues/projects-flag';
 
 type IssueHandlers = Pick<
   Handlers,
@@ -32,6 +33,10 @@ export function issueHandlers(
 
       return res;
     },
-    groupLinearIssues: s.groupLinearIssues,
+    groupLinearIssues(...args) {
+      requireProjects(ctx);
+
+      return s.groupLinearIssues(...args);
+    },
   };
 }

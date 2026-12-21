@@ -18,6 +18,7 @@ import {deleteThreadBlobs} from '../data/blob-sync';
 import type {Handlers} from '../dispatcher';
 import {refreshRepoIdentities, repoIdentity} from '../git/repo-identity';
 import {forgetLinearGroup} from '../issues/linear-cache';
+import {requireProjects} from '../issues/projects-flag';
 import type {WorkspaceStore} from '../stores/workspace-store';
 import {pruneThreadDrafts} from '../threads/archive-purge';
 import {threadOwnSettings} from '../threads/thread-defaults';
@@ -119,6 +120,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
   const deleting = new Set<string>();
 
   async function impact(id: string, groupId: string) {
+    requireProjects(ctx);
     if (groupId === 'default')
       throw new Error('The Default project cannot be deleted.');
     const project = store.project(id);
@@ -305,11 +307,13 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     },
 
     moveWorktreesToGroup(id, groupId, worktreeIds) {
+      requireProjects(ctx);
       if (deleting.has(id)) throw new Error('A project is being deleted.');
       store.moveWorktreesToGroup(id, groupId, worktreeIds);
       ctx.broadcastWorkspace();
     },
     openProjectOrchestrator(id, groupId) {
+      requireProjects(ctx);
       if (deleting.has(id)) throw new Error('A project is being deleted.');
       const group = store.project(id)?.groups?.find(g => g.id === groupId);
       if (!group || groupId === 'default')
@@ -344,12 +348,14 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       return thread.id;
     },
     setProjectOrchestration(id, groupId, settings) {
+      requireProjects(ctx);
       if (deleting.has(id)) throw new Error('A project is being deleted.');
       store.setProjectOrchestration(id, groupId, settings);
       ctx.broadcastWorkspace();
     },
     workspaceGroupImpact: impact,
     async deleteWorkspaceGroup(id, groupId, revision) {
+      requireProjects(ctx);
       if (deleting.has(id))
         throw new Error('Another project is being deleted.');
       deleting.add(id);
@@ -386,6 +392,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       }
     },
     saveWorkspaceGroup(id, group, mode) {
+      requireProjects(ctx);
       if (deleting.has(id)) throw new Error('A project is being deleted.');
       const groups = store.project(id)?.groups ?? [];
       const existing = groups.find(g => g.id === group.id);

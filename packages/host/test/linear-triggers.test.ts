@@ -16,7 +16,7 @@ const pr: BranchPr = {
   createdAt: 2000,
 };
 
-function setup(success = true) {
+function setup(success = true, projectsOn = true) {
   const thread: ThreadMeta = {
     id: 't',
     projectId: 'p',
@@ -38,6 +38,7 @@ function setup(success = true) {
   const calls: string[] = [];
   const ctx = {
     env: {},
+    settings: {featureFlag: (id: string) => id === 'projects' && projectsOn},
     threads: {cachedEvents: () => events},
     store: {
       threads,

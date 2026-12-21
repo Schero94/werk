@@ -3,6 +3,7 @@ import type {BranchPr} from '@n8n-werk/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import type {ThreadMeta} from '../stores/workspace/types';
 import {advanceLinearIssue} from './linear-progress';
+import {projectsEnabled} from './projects-flag';
 
 function linkedIssue(t: ThreadMeta) {
   const link = t.issue;
@@ -33,6 +34,7 @@ export function createLinearTriggers(
   const drafts = new Set<string>();
 
   function enabled(t: ThreadMeta) {
+    if (!projectsEnabled(ctx)) return false;
     const project = ctx.store.project(t.projectId);
     if (!project) return false;
     const group =
@@ -44,6 +46,7 @@ export function createLinearTriggers(
   }
 
   function trigger(t: ThreadMeta, target: 'started' | 'review') {
+    if (!projectsEnabled(ctx)) return;
     const id = linkedIssue(t);
     if (
       !id ||

@@ -5,6 +5,7 @@ import type {ProjectActivity} from '@n8n-werk/protocol/host-api/types';
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 import {projectScope} from './project-evidence';
+import {requireProjects} from './projects-flag';
 
 /** The overview can send one typed answer, never a decision about an action. */
 function directQuestion(events: readonly CoreEvent[]) {
@@ -52,6 +53,7 @@ export function projectCatchUpHandlers(
 
   return {
     async projectCatchUp(projectId, groupId, resumeId) {
+      requireProjects(ctx);
       const {visible} = projectScope(ctx, projectId, groupId);
       const rows: ProjectActivity[] = [];
       let recent = 0;
@@ -76,6 +78,7 @@ export function projectCatchUpHandlers(
     },
 
     async replyProjectQuestions(projectId, groupId, requests, text) {
+      requireProjects(ctx);
       const {visible} = projectScope(ctx, projectId, groupId);
       const members = new Set(visible.map(t => t.id));
 

@@ -43,6 +43,7 @@ import {ticketPlan, validateProjectTicket} from './issues/issue-service';
 import {projectLinear} from './issues/linear-cache';
 import {projectCatchUpHandlers} from './issues/project-catch-up';
 import {projectLauncher} from './issues/project-launch';
+import {requireProjects} from './issues/projects-flag';
 import {startCredentialCheck} from './settings-apply';
 import {SettingsStore} from './stores/settings-store';
 import {WorkspaceStore} from './stores/workspace-store';
@@ -54,17 +55,26 @@ import {worktreeService} from './worktrees/worktree-service';
 function hostHandlers(ctx: AppContext) {
   const worktrees = worktreeService(ctx);
   const threads = threadHandlers(ctx, worktrees);
+
   const projectTicketPlan: Handlers['projectTicketPlan'] = (
     projectId,
     groupId,
     mode,
-  ) => projectLinear(ctx, projectId, groupId, mode);
+  ) => {
+    requireProjects(ctx);
+
+    return projectLinear(ctx, projectId, groupId, mode);
+  };
 
   const validate: Handlers['validateProjectTicket'] = (
     projectId,
     groupId,
     id,
-  ) => validateProjectTicket(ctx, projectId, groupId, id);
+  ) => {
+    requireProjects(ctx);
+
+    return validateProjectTicket(ctx, projectId, groupId, id);
+  };
 
   return {
     ...settingsHandlers(ctx),

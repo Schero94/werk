@@ -44,6 +44,7 @@ import type {Run} from './use-git-actions';
 export function worktreeMenu({
   project,
   worktree,
+  projectsOn,
   branch,
   busy,
   ws,
@@ -61,6 +62,7 @@ export function worktreeMenu({
 }: {
   project: Project;
   worktree: Worktree;
+  projectsOn?: boolean;
   /** Its branches, as shown. */
   branch: string;
   busy: boolean;
@@ -89,10 +91,12 @@ export function worktreeMenu({
     project.groups?.find(g => g.worktreeIds.includes(worktree.id))?.id ??
     'default';
 
-  const destinations = [
-    defaultGroup,
-    ...(project.groups ?? []).filter(g => g.id !== 'default'),
-  ].filter(g => g.id !== current);
+  const destinations = projectsOn
+    ? [
+        defaultGroup,
+        ...(project.groups ?? []).filter(g => g.id !== 'default'),
+      ].filter(g => g.id !== current)
+    : [];
 
   // Bringing a Cloud worktree's work here: no push to origin, Cloud is left as it is.
   const move = placement === 'cloud' && isLocal && (

@@ -35,6 +35,7 @@ function fixture() {
       },
     },
     settings: {
+      featureFlag: (id: string) => id === 'projects',
       modelFor: () => config,
       models: [config],
       connection: () => ({config, keys: {model: 'test'}, env: {}}),

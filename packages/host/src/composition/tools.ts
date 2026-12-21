@@ -28,6 +28,7 @@ import {sandboxBrowser} from '../cloud/sandbox-browser';
 import {isPgStorage} from '../data/pg/pg-storage';
 import {projectOrchestratorContext} from '../issues/orchestrator-context';
 import {projectBriefTools} from '../issues/project-brief';
+import {projectsEnabled, requireProjects} from '../issues/projects-flag';
 import {memoryOn, projectMemoryScopes} from '../memory/long-term-memory';
 import {
   MEMORY_SQL_GUIDANCE,
@@ -136,8 +137,11 @@ export function sessionTools(ctx: AppContext): ExtraTools {
   const {store, settings, env} = ctx;
 
   return async (projectId, threadId, sessionSandbox, opts) => {
-    if (store.thread(threadId)?.orchestratorGroupId)
+    if (store.thread(threadId)?.orchestratorGroupId) {
+      requireProjects(ctx);
+
       return orchestratorTools(ctx, threadId);
+    }
 
     // An agent review reads, runs and reports findings; it has nobody to ask and nothing to show, and keeps no memory.
     const reviewer = !!store.thread(threadId)?.reviewOf;
@@ -571,7 +575,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
             },
           }),
-      ...(!isBot && !reviewer && env.appTools !== false
+      ...(!isBot && !reviewer && env.appTools !== false && projectsEnabled(ctx)
         ? [projectBriefTools(ctx, projectId, threadId)]
         : []),
       ...(memory ? [memory] : []),

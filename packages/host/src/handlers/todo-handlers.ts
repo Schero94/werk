@@ -1,5 +1,6 @@
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
+import {requireProjects} from '../issues/projects-flag';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import type {WorktreeService} from '../worktrees/worktree-service';
 
@@ -36,6 +37,7 @@ export function projectTaskStarter(
     const {store, settings, todos} = ctx;
 
     const check = () => {
+      requireProjects(ctx);
       requireTodos(ctx);
       const group = store
         .project(projectId)

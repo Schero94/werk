@@ -12,6 +12,7 @@ import type {ThreadRoutine} from '@n8n-werk/protocol/host-api/thread-routines';
 
 import type {AppContext} from '../app-context';
 import {formatQueuedBotItem} from '../bots/bot-guidance';
+import {projectsEnabled} from '../issues/projects-flag';
 import {requireRoots} from '../worktrees/place-machine';
 import {worktreePlaces} from '../worktrees/worktree-service';
 import * as wt from '../worktrees/worktrees';
@@ -188,6 +189,7 @@ export function threadStarterHost(
   const own = () => store.thread(parentId);
 
   const liveGroup = (id: string, includeArchived = false) => {
+    if (!projectsEnabled(ctx)) return;
     const t = store.thread(id);
     const groupId = t?.orchestratorGroupId;
     if (

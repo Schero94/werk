@@ -215,6 +215,8 @@ function makeMockCtx() {
     },
     settings: {
       featureFlag(id: string) {
+        if (id === 'projects') return true;
+
         return id === 'todos' ? todosEnabled : false;
       },
       modelFor() {

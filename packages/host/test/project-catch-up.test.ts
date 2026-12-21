@@ -51,6 +51,7 @@ function setup(cards: Record<string, unknown[]>) {
   ];
 
   const ctx = {
+    settings: {featureFlag: (id: string) => id === 'projects'},
     store: {
       project: () => ({
         groups: [{id: 'g', worktreeIds: ['linked']}],
@@ -193,6 +194,7 @@ it('discards superseded results and persists only the current sanitized outcome,
     cloudHidden: () => false,
     bots: {ofThread: () => false, ofProject: () => false},
     settings: {
+      featureFlag: (id: string) => id === 'projects',
       secretValues: () => ['keep-secret'],
       promptSuggestions: true,
       smallModel: {},
@@ -348,7 +350,10 @@ it('skips orchestrator threads for outcome generation but allows orchestrator-de
       },
       modelChoice: () => null,
     },
-    settings: {resolve: () => null},
+    settings: {
+      featureFlag: (id: string) => id === 'projects',
+      resolve: () => null,
+    },
   } as unknown as AppContext;
 
   const recordOutcome = createThreadOutcomes(ctx);

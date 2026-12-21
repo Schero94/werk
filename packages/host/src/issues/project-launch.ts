@@ -10,6 +10,7 @@ import type {Handlers} from '../dispatcher';
 import {threadOwnSettings} from '../threads/thread-defaults';
 import type {WorktreeService} from '../worktrees/worktree-service';
 import {parseIssueRef} from './issue-link';
+import {requireProjects} from './projects-flag';
 
 type Plan = Pick<ProjectBrief, 'projects' | 'tickets' | 'warnings'>;
 
@@ -60,6 +61,7 @@ export function projectLauncher(
   const launching = new Set<string>();
 
   return async (projectId, groupId, selected) => {
+    requireProjects(ctx);
     if (!selected.length || selected.length > 5)
       throw new Error('Select between one and five tickets.');
     const fail = (error: string) =>

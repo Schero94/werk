@@ -24,6 +24,7 @@ import type {OtherThread} from '../git/thread-commit';
 import {CloudThreadGit} from '../git/thread-git/cloud';
 import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
+import {requireProjects} from '../issues/projects-flag';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
 import {destroyThread} from '../threads/archive-purge';
@@ -163,6 +164,7 @@ export function threadHandlers(
       changed = true;
     }
 
+    requireOrchestratorProject(thread);
     if (store.claimThreadOwnership(threadId)) changed = true;
 
     if (ctx.env.cloudOnly && !thread.orchestratorGroupId) {
@@ -1211,8 +1213,9 @@ export function threadHandlers(
   }
 
   function requireOrchestratorProject(meta: ThreadMeta) {
+    if (!meta.orchestratorGroupId) return;
+    requireProjects(ctx);
     if (
-      meta.orchestratorGroupId &&
       !store
         .project(meta.projectId)
         ?.groups?.some(g => g.id === meta.orchestratorGroupId)

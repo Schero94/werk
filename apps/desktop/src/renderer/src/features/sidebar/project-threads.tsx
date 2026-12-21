@@ -165,6 +165,7 @@ export function ProjectThreads({
 
   // Cloud is behind its feature flag: off, only this computer's places show, whatever side was saved.
   const cloudOn = useFeatureFlag('cloud');
+  const projectsOn = useFeatureFlag('projects');
   const viewingCloud = cloudHome || (cloudOn && side === 'cloud');
 
   // Cloud's state is read from the project's machine, so only when the user is actually viewing Cloud (never wake
@@ -687,39 +688,43 @@ export function ProjectThreads({
       {/* Git work running in a place says so on that place's row. */}
       <ProjectIssuesContext.Provider value={issues}>
         <div aria-busy={busy}>
-          <ProjectDropZone project={project} onReveal={folders.reveal}>
-            {sections.map(section => {
-              const id = section.group.id;
-              const key = 'group:' + id;
-              const open = !folders.folds.has(key);
+          {projectsOn ? (
+            <ProjectDropZone project={project} onReveal={folders.reveal}>
+              {sections.map(section => {
+                const id = section.group.id;
+                const key = 'group:' + id;
+                const open = !folders.folds.has(key);
 
-              return (
-                <ProjectFolder
-                  key={id}
-                  project={project}
-                  section={section}
-                  active={group.id === id}
-                  orchestrating={activeThread?.orchestratorGroupId === id}
-                  onOpenThread={onOpenThread}
-                  open={open}
-                  onToggle={() => folders.setFolded(key, open)}
-                  onReveal={() => folders.reveal(id)}
-                  canCreate={canWorktree}
-                  creating={creating.some(c => c.groupId === id)}
-                >
-                  {open && renderTree(section)}
-                </ProjectFolder>
-              );
-            })}
-            <button
-              type="button"
-              onClick={() => openGroupPage(project.id, true)}
-              className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 type-small text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
-            >
-              <PlusIcon size={14} />
-              New project
-            </button>
-          </ProjectDropZone>
+                return (
+                  <ProjectFolder
+                    key={id}
+                    project={project}
+                    section={section}
+                    active={group.id === id}
+                    orchestrating={activeThread?.orchestratorGroupId === id}
+                    onOpenThread={onOpenThread}
+                    open={open}
+                    onToggle={() => folders.setFolded(key, open)}
+                    onReveal={() => folders.reveal(id)}
+                    canCreate={canWorktree}
+                    creating={creating.some(c => c.groupId === id)}
+                  >
+                    {open && renderTree(section)}
+                  </ProjectFolder>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => openGroupPage(project.id, true)}
+                className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 type-small text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
+              >
+                <PlusIcon size={14} />
+                New project
+              </button>
+            </ProjectDropZone>
+          ) : (
+            sections[0] && renderTree(sections[0])
+          )}
         </div>
       </ProjectIssuesContext.Provider>
 
