@@ -122,7 +122,13 @@ function toBinding(
     if (id) keyIds.add(id);
   }
 
-  for (const key of chord.chars ?? []) {
+  // Characters the layout types light the keys that type them. Only when it types none of the chord's characters do
+  // they fall back to where US keyboards have them: Zoom in ('=' or '+') on QWERTZ is the + key alone, not the key
+  // where US has =, which types ´ there and doesn't zoom.
+  const chars = chord.chars ?? [];
+  const typed = chars.filter(char => layoutTypes(char, layout));
+
+  for (const key of typed.length > 0 ? typed : chars) {
     const code = codeForChar(key, layout);
     const id =
       (code && eventToKeyId({key: '', code})) || eventToKeyId({key, code: ''});

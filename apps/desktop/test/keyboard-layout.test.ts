@@ -208,6 +208,10 @@ test('a character no key types without Shift falls back to where US QWERTY has i
   assert.deepEqual(lit('zoom-reset', AZERTY), ['⌘', '0']);
   assert.equal(codeForChar('+', null), 'Equal');
   assert.equal(codeForChar('Enter', AZERTY), undefined);
+  // But not when the layout types another character of the same chord.
+  assert.deepEqual(lit('zoom-in', QWERTZ), ['⌘', '+']);
+  assert.deepEqual(lit('zoom-out', QWERTZ), ['⌘', '-']);
+  assert.deepEqual(lit('zoom-out', AZERTY), ['⌘', '-']);
   // A key the ANSI map lacks (ISO's extra key) doesn't count.
   assert.equal(codeForChar('<', AZERTY), 'IntlBackslash');
 });
