@@ -885,6 +885,14 @@ export async function postPullRequestReview(
     );
   }
 
+  // The PR is at the reviewed head now, so its files are the diff the comments were written on.
+  const outside =
+    input.comments.length > 0
+      ? await commentsOutsideDiff(root, slug, input)
+      : null;
+
+  if (outside) throw new Error(outside);
+
   const payload = {
     commit_id: input.headSha,
     event: input.event,
@@ -932,6 +940,92 @@ export async function postPullRequestReview(
   } catch {
     return {};
   }
+}
+
+/** The lines of a file's PR patch on each side: the only lines GitHub takes a review comment on. */
+export function patchLines(
+  patch: string,
+): Record<'LEFT' | 'RIGHT', Set<number>> {
+  const lines = {LEFT: new Set<number>(), RIGHT: new Set<number>()};
+  let left = 0;
+  let right = 0;
+
+  for (const row of patch.split('\n')) {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
+
+    if (hunk) {
+      left = Number(hunk[1]);
+      right = Number(hunk[2]);
+    } else if (row.startsWith('+')) lines.RIGHT.add(right++);
+    else if (row.startsWith('-')) lines.LEFT.add(left++);
+    else if (row.startsWith(' ')) {
+      lines.LEFT.add(left++);
+      lines.RIGHT.add(right++);
+    }
+  }
+
+  return lines;
+}
+
+/**
+ * Why some of the review's comments can't go on the PR, naming each by file and line: they're on lines outside its
+ * diff, e.g. written on uncommitted changes. Null when every comment is on a line of the diff.
+ */
+async function commentsOutsideDiff(
+  root: string,
+  slug: string,
+  input: PostPrReviewInput,
+): Promise<string | null> {
+  const res = await runGh(root, [
+    'api',
+    '--paginate',
+    '-H',
+    'Accept: application/vnd.github+json',
+    `repos/${slug}/pulls/${input.prNumber}/files?per_page=100`,
+    '--jq',
+    '.[] | [.filename, .patch // ""] | @json',
+  ]);
+
+  if (!res.ok) {
+    const detail = res.stderr.trim() || 'gh api failed.';
+    throw new Error(
+      `Could not read PR #${input.prNumber}'s changed files from GitHub, so nothing was posted: ${detail}`,
+    );
+  }
+
+  const files = new Map(
+    res.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map(row => {
+        const [name, patch] = JSON.parse(row) as [string, string];
+
+        return [name, patchLines(patch)] as const;
+      }),
+  );
+
+  const outside = input.comments.flatMap(c => {
+    const lines = files.get(c.path)?.[c.side] ?? new Set<number>();
+    const first = c.startLine ?? c.line;
+    // Every line from first to last must be in the diff; a span longer than all of them can't be.
+    let inDiff = c.line - first < lines.size;
+    for (let n = first; inDiff && n <= c.line; n++) inDiff = lines.has(n);
+
+    return inDiff
+      ? []
+      : [`${c.path}:${c.startLine ? `${c.startLine}-` : ''}${c.line}`];
+  });
+
+  if (outside.length === 0) return null;
+  const named =
+    outside.length > 3
+      ? `${outside.slice(0, 3).join(', ')} and ${outside.length - 3} more`
+      : outside.join(', ');
+
+  return (
+    `${named} ${outside.length === 1 ? "isn't" : "aren't"} in PR #${input.prNumber}'s diff, so GitHub can't take ` +
+    `${outside.length === 1 ? 'that comment' : 'those comments'}. Nothing was posted.`
+  );
 }
 
 function parseTimestamp(value: unknown): number | undefined {

@@ -63,7 +63,12 @@ import {findingNotes} from './finding-notes';
 import {GitErrorCard} from './git-error';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
-import {askAsComment, lineLabel, type ReviewComment} from './review';
+import {
+  askAsComment,
+  githubBlocked,
+  lineLabel,
+  type ReviewComment,
+} from './review';
 import {
   getReviewSummary,
   type ReviewDraft,
@@ -423,6 +428,7 @@ export function ChangesPage({
               onSend={onSend}
               pr={scope?.pr}
               reviewedHead={scope?.headSha}
+              branchView={isBranchScope}
               defaultDestination={
                 isBranchScope && scope?.pr ? 'github' : 'agent'
               }
@@ -1157,6 +1163,8 @@ export interface ReviewMenuProps {
   pr?: BranchPr | null;
   /** The commit the reviewed diff was read at; posting to GitHub needs it. */
   reviewedHead?: string | null;
+  /** Whether the page shows the branch's commits, the only changes a PR has; uncommitted ones can't go to GitHub. */
+  branchView?: boolean;
   defaultDestination?: 'agent' | 'github';
   onPostPrReview?: (input: PostPrReviewInput) => Promise<PostPrReviewResult>;
 }
@@ -1178,6 +1186,7 @@ export function ReviewMenu({
   grouped,
   pr,
   reviewedHead,
+  branchView = false,
   defaultDestination = 'agent',
   onPostPrReview,
 }: ReviewMenuProps): ReactNode {
@@ -1218,9 +1227,13 @@ export function ReviewMenu({
 
   const fileCount = new Set(comments.map(c => c.path)).size;
   const canSendAgent = !running && (count > 0 || summary.trim() !== '');
+  const blocked = pr
+    ? githubBlocked(pr.number, branchView, reviewedHead, comments)
+    : null;
+
   const canPostGithub =
     canPostPr &&
-    Boolean(reviewedHead) &&
+    !blocked &&
     !posting &&
     (event === 'APPROVE' || comments.length > 0 || summary.trim() !== '');
 
@@ -1459,6 +1472,9 @@ export function ReviewMenu({
                   </p>
                 )}
               </div>
+            )}
+            {dest === 'github' && blocked && (
+              <p className="mx-3 mb-2 type-caption text-muted-ink">{blocked}</p>
             )}
             {postError && (
               <div className={cn(ERROR_BANNER, 'mx-3 mb-2')}>{postError}</div>

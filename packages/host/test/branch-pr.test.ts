@@ -351,7 +351,8 @@ const ghLog = join(ghDir, 'gh-calls.jsonl');
 
 /**
  * A stand-in for `gh` on PATH: it writes down each call and what was piped to it, and answers as GitHub would for
- * `acme/app`, with the pull request's head at FAKE_GH_HEAD (none when it's empty, as if GitHub couldn't be asked).
+ * `acme/app`, with the pull request's head at FAKE_GH_HEAD (none when it's empty, as if GitHub couldn't be asked) and
+ * its changed files at FAKE_GH_FILES.
  */
 writeFileSync(
   join(ghDir, 'gh.mjs'),
@@ -360,6 +361,7 @@ const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({args, stdin: readFileSync(0, 'utf8')}) + '\\n');
 if (args[0] === 'repo') process.stdout.write('acme/app\\n');
 else if (args.includes('POST')) process.stdout.write('{"html_url":"https://github.com/acme/app/pull/7#pullrequestreview-1"}');
+else if (args.some(a => a.includes('/files'))) process.stdout.write(process.env.FAKE_GH_FILES + '\\n');
 else if (process.env.FAKE_GH_HEAD) process.stdout.write(process.env.FAKE_GH_HEAD + '\\n');
 else { process.stderr.write('HTTP 502\\n'); process.exit(1); }
 `,
@@ -386,6 +388,14 @@ const posts = (calls: {args: string[]; stdin: string}[]) =>
   calls.filter(c => c.args.includes('POST'));
 
 const reviewed = 'a'.repeat(40);
+
+// PR #7 changes lines 2-4 of src/a.ts, in one hunk of lines 1-5 on both sides.
+const prFiles = JSON.stringify([
+  'src/a.ts',
+  '@@ -1,5 +1,5 @@\n a\n-b\n-c\n-d\n+B\n+C\n+D\n e',
+]);
+
+process.env.FAKE_GH_FILES = prFiles;
 
 const review = (over: Partial<PostPrReviewInput> = {}): PostPrReviewInput => ({
   prNumber: 7,
@@ -571,6 +581,36 @@ test('a comment over several lines goes to GitHub with where it starts, on its o
   assert.equal(parses(2), true);
   assert.equal(parses(4), false);
   assert.equal(parses(5), false);
+});
+
+test('refuses to post comments on lines outside the PR diff, naming them', async () => {
+  process.env.FAKE_GH_HEAD = reviewed;
+  const at = (path: string, line: number, startLine?: number) => ({
+    path,
+    line,
+    ...(startLine && {startLine}),
+    side: 'LEFT' as const,
+    body: 'x',
+  });
+
+  await assert.rejects(
+    postPullRequestReview(
+      ghDir,
+      review({
+        comments: [
+          at('src/a.ts', 5, 1),
+          at('src/a.ts', 6, 4),
+          at('src/b.ts', 1),
+        ],
+      }),
+    ),
+    {
+      message:
+        "src/a.ts:4-6, src/b.ts:1 aren't in PR #7's diff, so GitHub can't take those comments. Nothing was posted.",
+    },
+  );
+
+  assert.equal(posts(ghCalls()).length, 0);
 });
 
 test("refuses to post when the PR's current head can't be read", async () => {

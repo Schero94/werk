@@ -64,3 +64,27 @@ export function askAsComment(ask: ReviewAsk): string {
 
   return `${turns.at(-1)!.question}\n\n(What I asked while reviewing, and the answers I got:\n${log})`;
 }
+
+/** Why the review can't be posted to the PR from here, or null when it can. */
+export function githubBlocked(
+  prNumber: number,
+  branchView: boolean,
+  reviewedHead: string | null | undefined,
+  comments: ReviewComment[],
+): string | null {
+  if (!branchView) {
+    return `Uncommitted changes aren't in the PR. Switch to PR #${prNumber} to post a review there.`;
+  }
+
+  const local = comments.filter(c => c.stage !== 'branch').length;
+
+  if (local > 0) {
+    return local === 1
+      ? "1 comment is on uncommitted changes, which aren't in the PR. Remove it or send it to the agent."
+      : `${local} comments are on uncommitted changes, which aren't in the PR. Remove them or send them to the agent.`;
+  }
+
+  return reviewedHead
+    ? null
+    : "Couldn't read which commit the branch is at, so there's nothing to post the review against.";
+}
