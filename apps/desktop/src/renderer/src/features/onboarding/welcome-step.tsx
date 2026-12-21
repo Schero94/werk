@@ -74,7 +74,7 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
         <div className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-full border border-hairline-soft bg-surface/90 px-3 py-1 text-[12px] text-muted-ink shadow-[0_2px_10px_-4px_rgba(0,0,0,0.35)]">
           <span className="inline-flex items-center gap-1 font-medium text-attention-ink">
             <FlaskConicalIcon className="size-3.5 shrink-0" />
-            Experimental release
+            Research preview
           </span>
           <span aria-hidden="true" className="text-hairline-strong">
             ·
