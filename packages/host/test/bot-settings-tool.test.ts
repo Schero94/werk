@@ -599,7 +599,8 @@ test('MCP subscriptions on create and update need one-time approval with all arg
       .map(c => c.after)
       .join('');
 
-    assert.match(text, /When linear sends "board.issue.updated"/);
+    assert.match(text, /When: Linear · Board issue updated/);
+    assert.ok(!text.includes(appEvent.event));
     assert.match(text, /gathered for 10 minutes/);
     assert.ok(text.includes(when.arguments.team));
     assert.match(text, /labels: \["priority", "review"\]/);
@@ -636,6 +637,7 @@ test('MCP changes cannot hide behind a short label, a safe edit or removal under
     [],
     [{...existing, enabled: false}],
     [{...existing, id: 't2'}],
+    [{...existing, when: {...when, event: 'board_issue_updated'}}],
     [{...existing, when: {...when, account: 'a'.repeat(63) + 'b'}}],
     [{...existing, when: {...when, arguments: {team: 'project-b'}}}],
     [

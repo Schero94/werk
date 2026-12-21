@@ -29,6 +29,7 @@ import {
   type BotTriggerInput,
   TRIGGER_EVENTS,
   TriggerWhen,
+  appEventTitle,
   describeTrigger,
   gatherWords,
 } from '@n8n-werk/protocol/host-api/triggers';
@@ -445,7 +446,14 @@ function triggersText(
       }
 
       return [
-        `When ${when.name} sends ${JSON.stringify(when.event)}${gather}${off}`,
+        `When: ${appEventTitle(when)}${gather}${off}`,
+        ...(prior?.source === 'mcp' &&
+        (prior.name !== when.name || prior.event !== when.event) &&
+        appEventTitle(prior) === appEventTitle(when)
+          ? [
+              `Event changed: ${JSON.stringify(prior.name)} / ${JSON.stringify(prior.event)} → ${JSON.stringify(when.name)} / ${JSON.stringify(when.event)}`,
+            ]
+          : []),
         ...(accountChanged ? ['Account changed'] : []),
         ...(t.id ? [`Trigger: ${JSON.stringify(t.id)}`] : []),
         `Filters: ${fieldsText(when.arguments)}`,

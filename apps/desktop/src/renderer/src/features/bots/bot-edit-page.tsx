@@ -27,6 +27,7 @@ import {
   GATHER_CHOICES,
   TRIGGER_EVENTS,
   TRIGGER_SUBJECTS,
+  type LoopWhen,
   type TriggerSubject,
   gatherWords,
   subjectActions,
@@ -609,8 +610,6 @@ function lastRunText(at: number) {
 
   return 'Last ran ' + (ago === 'now' ? 'just now' : ago + ' ago');
 }
-
-type LoopWhen = Extract<BotTriggerInput['when'], {source: 'loop'}>;
 
 function LoopEventFields({
   when,

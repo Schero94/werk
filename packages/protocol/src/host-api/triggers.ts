@@ -521,6 +521,15 @@ function fieldLabel(key: string) {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
+export function appEventTitle(when: McpTriggerWhen) {
+  const name = fieldLabel(when.name);
+  const event = fieldLabel(when.event);
+
+  return event.toLowerCase().startsWith(name.toLowerCase() + ' ')
+    ? event
+    : name + ' · ' + event;
+}
+
 function appEventSummary(when: McpTriggerWhen) {
   const display = (value: unknown): string =>
     Array.isArray(value)
@@ -531,13 +540,9 @@ function appEventSummary(when: McpTriggerWhen) {
             .join(' · ')
         : String(value);
 
-  const name = fieldLabel(when.name);
-  const event = fieldLabel(when.event);
-  const heading = event.toLowerCase().startsWith(name.toLowerCase() + ' ')
-    ? event
-    : name + ' · ' + event;
-
-  return [heading, display(when.arguments)].filter(Boolean).join(' · ');
+  return [appEventTitle(when), display(when.arguments)]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 /**

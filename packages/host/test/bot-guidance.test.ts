@@ -93,7 +93,7 @@ test("a bot's context says what it can't do, so it doesn't promise it", () => {
   // No channel to the user outside the app, short of a connected app's tools.
   assert.match(limits, /Slack, phone or email/);
   assert.match(limits, /connected app/);
-  // The static Loop catalog and discovery for connected apps.
+  // The static Werk catalog and discovery for connected apps.
   for (const kind of ['daily', 'weekdays', 'weekly', 'hourly', 'once'])
     assert.match(limits, new RegExp(kind));
   assert.match(limits, /a thread finishes, a thread needs you/);
