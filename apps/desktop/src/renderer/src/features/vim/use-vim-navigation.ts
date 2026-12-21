@@ -221,6 +221,9 @@ function typedBeforeCaret(text: string): boolean {
   return end >= text.length && node.data.slice(end - text.length, end) === text;
 }
 
+/** On the root while the navigation is on; the `vim:` variant (styles/theme.css) and styles/base.css look for it. */
+const VIM_ON = 'data-vim-navigation';
+
 const DIRECTIONS: Partial<Record<VimCommand, Direction>> = {
   'pane.left': 'left',
   'pane.down': 'down',
@@ -488,6 +491,8 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     };
 
     syncMode();
+    // For styles that only apply while it's on (the `vim:` variant), such as the sidebar's focus drawn on a whole row.
+    document.documentElement.toggleAttribute(VIM_ON, true);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('keyup', syncSoon, true);
     window.addEventListener('pointerup', syncSoon, true);
@@ -496,6 +501,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     window.addEventListener('pointerdown', onPointerDown, true);
 
     return () => {
+      document.documentElement.removeAttribute(VIM_ON);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keyup', syncSoon, true);
       window.removeEventListener('pointerup', syncSoon, true);

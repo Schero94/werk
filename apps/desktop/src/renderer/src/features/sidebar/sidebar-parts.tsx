@@ -56,8 +56,9 @@ function SidebarTop({
 }
 
 /**
- * A full-width row for an app-level action: new project, settings, a settings tab. Under the keyboard it looks as a
- * thread's row does (`SidebarRow`): the pointer's fill, and the focus ring inside its edge.
+ * A full-width row for an app-level action: new project, settings, a settings tab. In Vim-style navigation, under the
+ * keyboard it looks as a thread's row does (`SidebarRow`): the pointer's fill, and the focus ring inside its edge.
+ * Without it, the button's own focus ring.
  */
 function SidebarNav({
   active,
@@ -71,8 +72,8 @@ function SidebarNav({
       {...ROW_TARGET}
       className={cn(
         'flex h-[30px] w-full cursor-pointer justify-start gap-2 rounded-(--radius-sm) border-0 px-2 text-left type-small font-medium text-body-strong transition-[background-color,color] duration-(--duration-fast) ease-(--ease-out) hover:bg-floor-hover hover:text-ink aria-expanded:bg-transparent aria-expanded:text-body-strong [&_svg]:text-muted-ink hover:[&_svg]:text-ink',
-        'focus-visible:text-ink focus-visible:ring-0 focus-visible:outline-(length:--focus-ring-width) focus-visible:outline-offset-[calc(var(--focus-ring-width)*-1)] focus-visible:outline-focus-ring focus-visible:outline-solid focus-visible:[&_svg]:text-ink',
-        !active && 'focus-visible:bg-floor-hover',
+        'vim:focus-visible:text-ink vim:focus-visible:ring-0 vim:focus-visible:outline-(length:--focus-ring-width) vim:focus-visible:outline-offset-[calc(var(--focus-ring-width)*-1)] vim:focus-visible:outline-focus-ring vim:focus-visible:outline-solid vim:focus-visible:[&_svg]:text-ink',
+        !active && 'vim:focus-visible:bg-floor-hover',
         active &&
           'selected bg-selected text-ink hover:bg-selected hover:text-ink [&_svg]:text-ink hover:[&_svg]:text-ink',
         className,
@@ -211,9 +212,10 @@ function SidebarFold({
  * worktree) is never filled, so a fill always means a thread: the selected one, or the one under the pointer or the
  * keyboard.
  *
- * The keyboard's focus is shown on the whole row rather than on the button in it (`SidebarRowMain`): the row's actions
- * and status mark sit beside that button, so a ring around it alone cuts the row in two. It's drawn inside the row,
- * because the list clips what's outside it.
+ * In Vim-style navigation, which moves the keyboard from row to row, its focus is shown on the whole row rather than on
+ * the button in it (`SidebarRowMain`): the row's actions and status mark sit beside that button, so a ring around it
+ * alone cuts the row in two. It's drawn inside the row, because the list clips what's outside it. Without Vim-style
+ * navigation the button keeps its own focus ring.
  */
 function SidebarRow({
   active,
@@ -226,12 +228,12 @@ function SidebarRow({
       data-active={active || undefined}
       className={cn(
         'group/row relative flex h-[30px] items-center rounded-(--radius-sm) text-body-strong transition-[background-color] duration-(--duration-fast) ease-(--ease-out)',
-        'has-[[data-row-main]:focus-visible]:text-ink has-[[data-row-main]:focus-visible]:outline-(length:--focus-ring-width) has-[[data-row-main]:focus-visible]:outline-offset-[calc(var(--focus-ring-width)*-1)] has-[[data-row-main]:focus-visible]:outline-focus-ring has-[[data-row-main]:focus-visible]:outline-solid',
+        'vim:has-[[data-row-main]:focus-visible]:text-ink vim:has-[[data-row-main]:focus-visible]:outline-(length:--focus-ring-width) vim:has-[[data-row-main]:focus-visible]:outline-offset-[calc(var(--focus-ring-width)*-1)] vim:has-[[data-row-main]:focus-visible]:outline-focus-ring vim:has-[[data-row-main]:focus-visible]:outline-solid',
         !header &&
           'hover:bg-floor-hover has-data-popup-open:bg-floor-hover data-active:has-data-popup-open:bg-selected',
         !header &&
           !active &&
-          'has-[[data-row-main]:focus-visible]:bg-floor-hover',
+          'vim:has-[[data-row-main]:focus-visible]:bg-floor-hover',
         active &&
           (header
             ? 'text-ink'
@@ -249,10 +251,10 @@ function SidebarRowMain({className, ...props}: ComponentProps<'button'>) {
       type="button"
       // A row the keyboard moves to in Vim-style navigation.
       {...ROW_TARGET}
-      // Its focus is drawn by the row it's in (`SidebarRow`).
+      // In Vim-style navigation its focus is drawn by the row it's in (`SidebarRow`).
       data-row-main
       className={cn(
-        'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 text-left type-small focus-visible:outline-none',
+        'flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 text-left type-small vim:focus-visible:outline-none',
         className,
       )}
       {...props}
