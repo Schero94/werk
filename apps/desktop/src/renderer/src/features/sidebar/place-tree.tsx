@@ -59,6 +59,7 @@ import {
 import {PlaceGroup} from './place-group';
 import {PlaceHeader} from './place-header';
 import {PrMark} from './pr-mark';
+import {ProjectDrag} from './project-drag';
 import {showMainPlaceHeader} from './project-places';
 import {SidebarAction, SidebarFold, SidebarFoldRow} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
@@ -197,6 +198,7 @@ export function PlaceTree({
   const ownsMain = group !== 'status';
   const boardOn = useFeatureFlag('board');
   const issues = useContext(ProjectIssuesContext);
+  const dragProject = useContext(ProjectDrag);
   const [linkingWorktree, setLinkingWorktree] = useState<{
     threadId: string;
     current: string | null;
@@ -614,7 +616,15 @@ export function PlaceTree({
                   .renameWorktree(project.id, w.id, name)
                   .catch(err => git.setNotice({error: ipcErrorMessage(err)}));
               }}
-              onDragPointerDown={sortable?.onPointerDown}
+              onDragPointerDown={
+                dragProject
+                  ? e => {
+                      // Option-drag and the keyboard shortcuts still sort within this folder.
+                      if (e.altKey) sortable?.onPointerDown?.(e);
+                      else dragProject(e, w, shared.groupId);
+                    }
+                  : sortable?.onPointerDown
+              }
               dragging={sortable?.dragging ?? false}
               {...placeOf(w.id, own)}
               status={ws}
