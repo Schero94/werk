@@ -56,6 +56,8 @@ async function launch(restart) {
         LANG: 'C.UTF-8',
         USER: process.env.USER,
         N8N_WERK_SERVER: '1',
+        TELEMETRY_DISABLED: '1',
+        WERK_TEST: '1',
         WERK_UPDATE_FEED: 'http://127.0.0.1:' + port,
         WERK_UPDATE_FIRST_CHECK_MS: '600000',
       },
