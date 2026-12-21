@@ -1867,6 +1867,8 @@ export interface ReleaseInfo {
 
 /** A built-in browser tab: it belongs to one thread, like an artifact. */
 export interface BrowserTab extends BrowserState {
+  /** Set on a failed browserNavigate response, not on subsequent tab snapshots. */
+  loadFailed?: boolean;
   /** Starts with `browser:`, so it never clashes with other tab ids. */
   id: string;
   threadId: string;

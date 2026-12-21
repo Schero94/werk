@@ -1284,17 +1284,19 @@ export function App() {
       : null,
   );
 
+  const pendingModTabs = useRef(new Map<string, Promise<void>>());
   const openModBrowserTab = useCallback(
     async (origin: string | undefined, url: unknown) => {
       if (!local) throw new Error('Browser tabs require Werk desktop.');
+      if (!origin || origin !== threadId)
+        throw new Error('Open a local thread first.');
       await openModTab(url, {
-        ...browserTabs,
-        current: () =>
-          Boolean(
-            origin &&
-            origin === activeLocalThread.current &&
-            origin === threadId,
-          ),
+        threadId: origin,
+        pending: pendingModTabs.current,
+        list: () => local.browserTabs(),
+        open: browserTabs.open,
+        close: browserTabs.close,
+        current: () => origin === activeLocalThread.current,
         select: id => {
           dispatch({type: 'leave'});
           selectTab(id);

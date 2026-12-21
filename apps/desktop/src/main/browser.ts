@@ -391,9 +391,14 @@ class BrowserTabView {
   }
 
   async navigate(input: string): Promise<BrowserTab> {
-    await this.load(toUrl(input)).catch(() => undefined);
+    try {
+      await this.load(toUrl(input));
 
-    return this.info();
+      return this.info();
+    } catch {
+      // Keep the browser's error page and signal failure without exposing the URL in an error.
+      return {...this.info(), loadFailed: true};
+    }
   }
 
   go(where: 'back' | 'forward' | 'reload' | 'stop'): BrowserTab {

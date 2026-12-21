@@ -14,6 +14,7 @@ import {notify} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {ModBoundary} from './mod-boundary';
+import {modMessageHandler} from './mod-bridge';
 import {useModUiContext} from './use-mod-ui';
 
 /** A panel or page that couldn't be drawn: what happened, and another try. */
@@ -188,60 +189,19 @@ function SandboxedModHtml({
   }, [nonce]);
 
   useEffect(() => {
-    const onMessage = (e: MessageEvent) => {
-      if (e.source !== iframeRef.current?.contentWindow) return;
-      const d = e.data as
-        | {
-            __loopModNonce?: string;
-            type?: string;
-            reqId?: number;
-            method?: string;
-            payload?: unknown;
-          }
-        | undefined;
-
-      if (!d || d.__loopModNonce !== nonce) return;
-
-      if (d.type === 'ready') {
-        pushTheme();
-
-        return;
-      }
-
-      let request: Promise<unknown>;
-      if (d.type === 'open-browser-tab') {
-        request =
-          openBrowserTab?.(threadId, d.payload) ??
-          Promise.reject(new Error('Browser unavailable.'));
-      } else if (d.type === 'rpc' && d.method) {
-        request = host.modsRpc({
-          id: modId,
-          method: d.method,
-          payload: d.payload,
-        });
-      } else return;
-
-      const reqId = d.reqId;
-      void request
-        .then(value => {
-          iframeRef.current?.contentWindow?.postMessage(
-            {__loopModNonce: nonce, type: 'rpc-res', reqId, ok: true, value},
-            '*',
-          );
-        })
-        .catch(err => {
-          iframeRef.current?.contentWindow?.postMessage(
-            {
-              __loopModNonce: nonce,
-              type: 'rpc-res',
-              reqId,
-              ok: false,
-              error: err instanceof Error ? err.message : String(err),
-            },
-            '*',
-          );
-        });
-    };
+    const onMessage = modMessageHandler({
+      frame: () => iframeRef.current?.contentWindow ?? null,
+      nonce,
+      modId,
+      ready: pushTheme,
+      rpc: (method, payload) => host.modsRpc({id: modId, method, payload}),
+      browserOpenModIds: async () =>
+        (await host.modsUiList()).browserOpenModIds,
+      openBrowserTab: async url => {
+        if (!openBrowserTab) throw new Error('Browser unavailable.');
+        await openBrowserTab(threadId, url);
+      },
+    });
 
     window.addEventListener('message', onMessage);
 
@@ -496,7 +456,7 @@ export function ModSlotRenderer({
           )
         ) : result?.kind === 'html' ? (
           <SandboxedModHtml
-            key={rendered?.threadId}
+            key={JSON.stringify([modId, rendered?.threadId])}
             threadId={rendered?.threadId}
             modId={modId}
             title={title}

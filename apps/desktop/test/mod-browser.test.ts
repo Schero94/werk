@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {modMessageHandler} from '../src/renderer/src/features/mods/mod-bridge.ts';
 import {openModTab} from '../src/renderer/src/features/mods/mod-browser.ts';
 
 const url = 'http://127.0.0.1:9876/devtools?session=1';
 
 function fixture() {
   const actions: string[] = [];
+  const tabs: {id: string; url: string; threadId: string}[] = [];
 
   return {
     actions,
-    tabs: [] as {id: string; url: string}[],
+    tabs,
+    list: async () => tabs,
+    threadId: 'one',
+    pending: new Map<string, Promise<void>>(),
     current: () => true,
     open: async () => {
       actions.push('open');
@@ -25,15 +30,21 @@ function fixture() {
     },
     navigate: async (id: string, href: string) => {
       actions.push(id + ' ' + href);
+
+      return {url: href};
     },
   };
 }
 
 test('a mod opens a local tool, then focuses its exact URL without reloading it', async () => {
   const browser = fixture();
-  browser.tabs.push({id: 'other', url: url + '2'});
+  browser.tabs.push(
+    {id: 'other', url: url + '2', threadId: 'one'},
+    {id: 'another-thread', url, threadId: 'two'},
+  );
+
   await openModTab(url, browser);
-  browser.tabs.push({id: 'new', url});
+  browser.tabs.push({id: 'new', url, threadId: 'one'});
   await openModTab(url, browser);
   assert.deepEqual(browser.actions, [
     'open',
@@ -69,4 +80,153 @@ test('a thread change during tab creation discards the blank tab', async () => {
   browser.current = () => !browser.actions.length;
   await assert.rejects(openModTab(url, browser), /thread changed/);
   assert.deepEqual(browser.actions, ['open', 'close new']);
+});
+
+test('concurrent opens share one navigation per thread and normalized URL', async () => {
+  const browser = fixture();
+  await Promise.all([
+    openModTab(url, browser),
+    openModTab(url.replace('/devtools', '/./devtools'), {...browser}),
+  ]);
+
+  assert.deepEqual(browser.actions, ['open', 'select new', 'new ' + url]);
+});
+
+test('different threads and different URLs do not share pending requests', async () => {
+  const browser = fixture();
+  await Promise.all([
+    openModTab(url, browser),
+    openModTab(url, {...browser, threadId: 'two'}),
+    openModTab(url + '2', browser),
+  ]);
+
+  assert.equal(browser.actions.filter(action => action === 'open').length, 3);
+  assert.equal(browser.pending.size, 0);
+});
+
+test('all waiters see a failed navigation and the next request can retry', async () => {
+  const browser = fixture();
+  const failing = {...browser, navigate: async () => ({url, loadFailed: true})};
+  await Promise.all(
+    [openModTab(url, failing), openModTab(url, failing)].map(request =>
+      assert.rejects(request, /Could not load/),
+    ),
+  );
+
+  assert.deepEqual(browser.actions, ['open', 'select new', 'close new']);
+  await openModTab(url, browser);
+  assert.equal(browser.actions.at(-1), 'new ' + url);
+});
+
+test('switching threads during the tab lookup prevents focus and creation', async () => {
+  const browser = fixture();
+
+  browser.list = async () => {
+    browser.current = () => false;
+
+    return [{threadId: 'one', id: 'old', url}];
+  };
+
+  await assert.rejects(openModTab(url, browser), /thread changed/);
+  assert.deepEqual(browser.actions, []);
+});
+
+test('a failed load does not close a tab now showing a different page', async () => {
+  const browser = fixture();
+  browser.navigate = async () => ({
+    url: 'http://localhost/other',
+    loadFailed: true,
+  });
+
+  await assert.rejects(openModTab(url, browser), /Could not load/);
+  assert.deepEqual(browser.actions, ['open', 'select new']);
+});
+
+function panel() {
+  const replies: unknown[] = [];
+  const frame = {
+    postMessage: (reply: unknown) => replies.push(reply),
+  } as unknown as Window;
+
+  const browser = fixture();
+  const bridge = {
+    frame: () => frame,
+    nonce: 'test',
+    modId: 'tools',
+    ready: () => {},
+    browserOpenModIds: async () => ['tools'],
+    openBrowserTab: (input: unknown) => openModTab(input, browser),
+    rpc: async (method: string, payload: unknown) => ({method, payload}),
+  };
+
+  const handle = modMessageHandler(bridge);
+  const send = (data: object = {}, source: Window | null = frame) =>
+    handle({
+      source,
+      data: {
+        __loopModNonce: 'test',
+        type: 'open-browser-tab',
+        reqId: 7,
+        payload: url,
+        ...data,
+      },
+    } as MessageEvent);
+
+  return {send, browser, replies, bridge};
+}
+
+const reply = {__loopModNonce: 'test', type: 'rpc-res', reqId: 7};
+
+test('the bridge authenticates the frame and rechecks the host grant for every message', async () => {
+  const {send, browser, replies, bridge} = panel();
+  await send({__loopModNonce: 'stale'});
+  await send({}, null);
+  assert.deepEqual(replies, []);
+  assert.deepEqual(browser.actions, []);
+  await send();
+  assert.deepEqual(replies, [{...reply, ok: true, value: undefined}]);
+  bridge.browserOpenModIds = async () => ['another'];
+  await send({modId: 'another', permissions: ['browser.open']});
+  assert.deepEqual(replies.at(-1), {
+    ...reply,
+    ok: false,
+    error: 'This mod requires the "browser.open" permission.',
+  });
+
+  assert.deepEqual(browser.actions, ['open', 'select new', 'new ' + url]);
+});
+
+test('browser rejection returns to its request and does not interfere with RPC', async () => {
+  const {send, browser, replies, bridge} = panel();
+
+  browser.navigate = async () => {
+    throw new Error('navigation rejected');
+  };
+
+  await send();
+  assert.deepEqual(replies, [
+    {...reply, ok: false, error: 'navigation rejected'},
+  ]);
+
+  assert.equal(browser.pending.size, 0);
+  bridge.browserOpenModIds = async () => [];
+  await send({type: 'rpc', reqId: 8, method: 'echo', payload: 'hello'});
+  assert.deepEqual(replies.at(-1), {
+    ...reply,
+    reqId: 8,
+    ok: true,
+    value: {method: 'echo', payload: 'hello'},
+  });
+
+  bridge.rpc = async () => {
+    throw new Error('failed RPC');
+  };
+
+  await send({type: 'rpc', reqId: 9, method: 'echo'});
+  assert.deepEqual(replies.at(-1), {
+    ...reply,
+    reqId: 9,
+    ok: false,
+    error: 'failed RPC',
+  });
 });

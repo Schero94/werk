@@ -1,8 +1,13 @@
 interface ModBrowser {
-  tabs: readonly {id: string; url: string}[];
+  threadId: string;
+  pending: Map<string, Promise<void>>;
+  list(): Promise<readonly {id: string; url: string; threadId: string}[]>;
   open(): Promise<string | null>;
   close(id: string): void;
-  navigate(id: string, url: string): Promise<unknown>;
+  navigate(
+    id: string,
+    url: string,
+  ): Promise<{url: string; loadFailed?: boolean}>;
   select(id: string): void;
   current(): boolean;
 }
@@ -26,8 +31,28 @@ export async function openModTab(
   }
 
   if (!browser.current()) throw new Error('Open a local thread first.');
-  // A reload would detach a running debugger and lose its session state.
-  const existing = browser.tabs.find(tab => tab.url === url.href);
+  const key = JSON.stringify([browser.threadId, url.href]);
+  const pending = browser.pending.get(key);
+  if (pending) return pending;
+
+  const opening = focusOrOpen(url.href, browser);
+  browser.pending.set(key, opening);
+
+  try {
+    await opening;
+  } finally {
+    browser.pending.delete(key);
+  }
+}
+
+async function focusOrOpen(href: string, browser: ModBrowser) {
+  // The renderer snapshot can lag behind a just-completed navigation.
+  const tabs = await browser.list();
+  if (!browser.current()) throw new Error('The active thread changed.');
+  const existing = tabs.find(
+    tab => tab.threadId === browser.threadId && tab.url === href,
+  );
+
   if (existing) return browser.select(existing.id);
   const id = await browser.open();
   if (!id) throw new Error('Could not create a browser tab.');
@@ -38,5 +63,11 @@ export async function openModTab(
   }
 
   browser.select(id);
-  await browser.navigate(id, url.href);
+  const result = await browser.navigate(id, href);
+
+  if (result.loadFailed) {
+    // Don't close a tab the user has already navigated elsewhere.
+    if (!result.url || result.url === href) browser.close(id);
+    throw new Error('Could not load the local tool.');
+  }
 }
