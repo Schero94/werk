@@ -350,13 +350,15 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
         const active = store.activeThreadId;
         const archived = store.deleteWorkspaceGroup(id, groupId);
 
-        for (const threadId of archived) {
-          ctx.queue.clear(threadId);
-          ctx.threads.discard(threadId);
-        }
-
+        for (const threadId of archived) ctx.queue.clear(threadId);
         if (active && archived.includes(active)) ctx.activate(id, null);
         else ctx.broadcastWorkspace();
+
+        await Promise.all(
+          archived.map(threadId => ctx.drainOrchestrator(threadId)),
+        );
+
+        for (const threadId of archived) ctx.threads.discard(threadId);
         await store.flush();
         await forgetLinearGroup(ctx, id, groupId).catch(err =>
           console.warn(

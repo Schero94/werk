@@ -236,6 +236,8 @@ export class AppContext {
   readonly promptSuggestions: PromptSuggestions;
   /** Notifications for what bots need or did while the user wasn't looking. */
   readonly botNotices: BotNotices;
+  /** Includes startup and final lease release, even when the session isn't running yet or anymore. */
+  private readonly orchestratorTurns = new Map<string, Promise<void>>();
   /** Active turn write-lease heartbeat timers keyed by thread id. */
   private readonly turnLeases = new Map<
     string,
@@ -1023,6 +1025,7 @@ export class AppContext {
         setImmediate(() => {
           const meta = store.thread(threadId);
           if (!meta || this.threads.running(threadId)) return;
+          if (meta.orchestratorGroupId && meta.archivedAt) return;
           const wasActive = store.activeThreadId === threadId;
           this.threads.discard(threadId);
           this.queue.clear(threadId);
@@ -1233,10 +1236,55 @@ export class AppContext {
   }
 
   /** Starts a turn in the thread with a message whose attachments are already saved with it. */
-  async startTurn(
+  async startTurn(threadId: string, message: OutgoingMessage): Promise<void> {
+    const meta = this.store.thread(threadId);
+
+    if (meta?.orchestratorGroupId) {
+      // Don't let a queued restart even acquire a lease while deletion drains the previous turn.
+      if (
+        !this.store
+          .project(meta.projectId)
+          ?.groups?.some(g => g.id === meta.orchestratorGroupId)
+      )
+        throw new Error('This project orchestrator is no longer active.');
+      const previous = this.orchestratorTurns.get(threadId);
+
+      if (previous) {
+        if (this.threads.running(threadId))
+          throw new Error('The agent is still working.');
+        await previous;
+
+        return this.startTurn(threadId, message);
+      }
+    }
+
+    const starting = this.beginTurn(threadId, message);
+
+    if (meta?.orchestratorGroupId) {
+      const done = starting
+        .then(({finished}) => finished)
+        .catch(() => {}) // Startup failures go to the caller below.
+        .finally(() => {
+          this.orchestratorTurns.delete(threadId);
+        });
+
+      this.orchestratorTurns.set(threadId, done);
+    }
+
+    await starting;
+  }
+
+  /** The group has gone: keep the session registered until turn.finished and its writes have landed. */
+  async drainOrchestrator(threadId: string): Promise<void> {
+    this.threads.liveSession(threadId)?.cancel();
+    await this.orchestratorTurns.get(threadId);
+    await this.threads.flush(threadId);
+  }
+
+  private async beginTurn(
     threadId: string,
     {text, attachments, intent, external, edited, firstTurn}: OutgoingMessage,
-  ): Promise<void> {
+  ) {
     if (this.threads.running(threadId)) {
       throw new Error('The agent is still working.');
     }
@@ -1282,8 +1330,10 @@ export class AppContext {
     const existingTimer = this.turnLeases.get(threadId);
     if (existingTimer) clearInterval(existingTimer);
 
+    let renewal: Promise<void> | undefined;
     const renewTimer = setInterval(() => {
-      void this.store
+      if (renewal) return;
+      renewal = this.store
         .acquireThreadLease(threadId, TURN_LEASE_TTL_MS)
         .then(stillHeld => {
           if (!stillHeld) {
@@ -1297,7 +1347,10 @@ export class AppContext {
             void this.threads.liveSession(threadId)?.cancel();
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          renewal = undefined;
+        });
     }, TURN_LEASE_RENEW_MS);
 
     renewTimer.unref?.();
@@ -1306,7 +1359,7 @@ export class AppContext {
     const turnToken = ++this.nextTurnToken;
     this.pendingTurnTokens.set(threadId, turnToken);
 
-    withUsage(
+    const finished = withUsage(
       {
         threadId,
         observer: createTelemetryAiObserver(this.telemetry),
@@ -1340,8 +1393,11 @@ export class AppContext {
         }
 
         this.cleanupTurnToolCalls(turnToken);
-        void this.releaseTurnLease(threadId);
+
+        return this.releaseTurnLease(threadId, renewal);
       });
+
+    return {finished};
   }
 
   private cleanupTurnToolCalls(turnToken: number): void {
@@ -1353,7 +1409,10 @@ export class AppContext {
   }
 
   /** Releases this host's write lease and stops its renewal heartbeat for `threadId`. */
-  private async releaseTurnLease(threadId: string): Promise<void> {
+  private async releaseTurnLease(
+    threadId: string,
+    renewal?: Promise<void>,
+  ): Promise<void> {
     const timer = this.turnLeases.get(threadId);
 
     if (timer) {
@@ -1361,6 +1420,7 @@ export class AppContext {
       this.turnLeases.delete(threadId);
     }
 
+    if (renewal) await renewal;
     await this.store.releaseThreadLease(threadId).catch(() => {});
   }
 

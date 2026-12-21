@@ -295,6 +295,7 @@ test('named project orchestrators stay unique, checkout-free and scoped across s
       bots: {ofProject: () => undefined},
       settings: {modelFor: () => undefined},
       activate: store.setActive.bind(store),
+      async drainOrchestrator() {},
       threads: {discard: (id: string) => discarded.push(id)},
       queue: {clear: (id: string) => cleared.push(id)},
       broadcastWorkspace() {},

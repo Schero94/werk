@@ -78,6 +78,7 @@ interface LiveThread {
   fresh?: boolean;
   /** Periodic lease-renewal timer while a turn is running. */
   leaseTimer?: ReturnType<typeof setInterval>;
+  renewal?: Promise<void>;
   /** High-water mark for event sequence numbers after an in-place rewind so new events never reuse dropped seqs. */
   minNextSeq?: number;
   /** Keep a new turn from overtaking a transcript-only write. */
@@ -1525,9 +1526,10 @@ export class ThreadRegistry {
     t.writeQueue = t.writeQueue.then(acquire, acquire);
 
     t.leaseTimer = setInterval(() => {
-      void this.deps.store
-        .acquireThreadLease(threadId, LEASE_TTL_MS)
-        .catch(() => undefined);
+      if (!t.renewal)
+        t.renewal = acquire().finally(() => {
+          t.renewal = undefined;
+        });
     }, LEASE_RENEW_MS);
 
     t.leaseTimer.unref?.();
@@ -1539,8 +1541,13 @@ export class ThreadRegistry {
       t.leaseTimer = undefined;
     }
 
-    const release = () =>
-      this.deps.store.releaseThreadLease(threadId).catch(() => undefined);
+    // An in-flight heartbeat must not reacquire the lease after release.
+    const renewal = t.renewal;
+
+    const release = async () => {
+      if (renewal) await renewal;
+      await this.deps.store.releaseThreadLease(threadId).catch(() => undefined);
+    };
 
     t.writeQueue = t.writeQueue.then(release, release);
   }
