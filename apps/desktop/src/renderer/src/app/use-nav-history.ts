@@ -14,6 +14,8 @@ export interface NavLocation {
   thread: string | null;
   /** The project whose Overview is open, with no thread. */
   overview: string | null;
+  /** Details within Overview; null for the workspace overview itself. */
+  groupId: string | null;
   /** The project whose Board is open, with no thread. */
   board: string | null;
   view: View;
@@ -59,6 +61,7 @@ function visible(l: NavLocation): string {
   return JSON.stringify({
     thread: l.thread,
     overview: l.overview,
+    groupId: l.groupId,
     board: l.board,
     ...page,
   });

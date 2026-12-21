@@ -227,9 +227,11 @@ import type {
 import {newGroupThread} from '@/features/workspace-groups/new-thread';
 import {SHOW_PROJECT_PRS} from '@/features/workspace-groups/project-prs';
 import {
+  restoreGroupPage,
   selectedGroup,
   useGroupNavigation,
   useGroupPage,
+  useWorkspaceGroup,
 } from '@/features/workspace-groups/state';
 import {archiveThreads, useArchiveWorkspace} from '@/lib/archive';
 import {threadCost} from '@/lib/cost';
@@ -823,6 +825,10 @@ export function App() {
   useGroupNavigation(workspace);
   const currentProject = workspace?.projects.find(p => p.id === projectId);
   const groupPage = useGroupPage(currentProject?.id);
+  const overviewGroup = useWorkspaceGroup(
+    groupPage ? currentProject : undefined,
+  );
+
   const details =
     workspace?.overview && !session?.threadId && !groupPage?.create
       ? groupPage
@@ -1624,6 +1630,7 @@ export function App() {
         workspace?.overview && !session?.threadId
           ? (workspace.activeProjectId ?? null)
           : null,
+      groupId: overviewOpen && groupPage ? overviewGroup.id : null,
       board:
         boardOn && workspace?.board && !session?.threadId
           ? (workspace.activeProjectId ?? null)
@@ -1647,7 +1654,13 @@ export function App() {
       return (
         (isHubPage(l) ||
           (l.overview
-            ? (workspace?.projects.some(p => p.id === l.overview) ?? false)
+            ? (workspace?.projects.some(
+                p =>
+                  p.id === l.overview &&
+                  (!l.groupId ||
+                    l.groupId === 'default' ||
+                    p.groups?.some(g => g.id === l.groupId)),
+              ) ?? false)
             : l.board
               ? boardOn &&
                 (workspace?.projects.some(p => p.id === l.board) ?? false)
@@ -1664,6 +1677,7 @@ export function App() {
       );
     },
     (l: NavLocation) => {
+      if (l.overview && !isHubPage(l)) restoreGroupPage(l.overview, l.groupId);
       setSettingsTab(l.settingsTab as SettingsTabId);
       setSettingsProvider(l.settingsProvider);
       setMemoryView(l.memoryView as MemoryView);

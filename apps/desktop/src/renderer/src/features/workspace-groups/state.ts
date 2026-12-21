@@ -63,13 +63,10 @@ export function selectedGroup(project: Project): WorkspaceGroup {
   return project.groups?.find(g => g.id === id) ?? defaultGroup;
 }
 
-export function useWorkspaceGroup(project: Project): WorkspaceGroup {
-  const id = useSyncExternalStore(
-    subscribe,
-    () => choices()[project.id] ?? 'default',
+export function useWorkspaceGroup(project?: Project): WorkspaceGroup {
+  return useSyncExternalStore(subscribe, () =>
+    project ? selectedGroup(project) : defaultGroup,
   );
-
-  return project.groups?.find(g => g.id === id) ?? defaultGroup;
 }
 
 // Project details are a subpage of the workspace overview, not a second checkout or a thread.
@@ -84,6 +81,16 @@ export function useGroupPage(projectId?: string): typeof page {
 export function openGroupPage(projectId: string, create = false): void {
   void host.openOverview(projectId);
   page = {projectId, create};
+  notify();
+}
+
+/** History has already opened the workspace overview, or is moving within it. */
+export function restoreGroupPage(
+  projectId: string,
+  groupId: string | null,
+): void {
+  if (groupId) selectGroup(projectId, groupId);
+  page = groupId ? {projectId, create: false} : null;
   notify();
 }
 
