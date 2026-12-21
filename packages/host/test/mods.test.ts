@@ -13,17 +13,24 @@ import {join} from 'node:path';
 import {afterEach, test} from 'node:test';
 
 import {parseSkill} from '@n8n-werk/core';
+import {Session} from '@n8n-werk/core';
 import type {CoreEvent} from '@n8n-werk/protocol';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 
+import {createAutoGate} from '../src/auto-gate.ts';
+import {botGate} from '../src/bots/bot-gate.ts';
 import {botContext} from '../src/bots/bot-guidance.ts';
 import type {StoredBot} from '../src/bots/bots.ts';
+import {sessionTools} from '../src/composition/tools.ts';
 import {fileStorage} from '../src/data/file-storage.ts';
 import {modHandlers} from '../src/handlers/mod-handlers.ts';
+import {createHost} from '../src/index.ts';
 import {KeyCipher} from '../src/key-cipher.ts';
 import {ModManager, type WorkspaceModRoot} from '../src/mods/mod-manager.ts';
 import {ModStore} from '../src/mods/mod-store.ts';
 import {modAppTool} from '../src/mods/mod-tool.ts';
 import type {ModBotInfo, ModDeliverMessage} from '../src/mods/types.ts';
+import {testEnv} from './host-env.ts';
 
 const tempDirs: string[] = [];
 
@@ -1135,4 +1142,705 @@ test('enforces declared permissions, re-reviews edited workspace mods, and suppo
   assert.equal(guarded.status, 'needs-review');
 
   await h.manager.stop();
+});
+
+test('werk_mods scopes bots to list/rpc and gates mutating actions by policy', async () => {
+  const h = await createHarness();
+  const modDir = join(h.userDir, 'dashboard');
+  mkdirSync(modDir, {recursive: true});
+  writeFileSync(
+    join(modDir, 'mod.json'),
+    JSON.stringify({
+      id: 'dashboard',
+      name: 'Dashboard',
+      description: 'Briefing dashboard.',
+      host: 'host.mjs',
+      permissions: [],
+    }),
+  );
+
+  writeFileSync(
+    join(modDir, 'host.mjs'),
+    `export default {
+      onStart(ctx) {
+        ctx.rpc.handle('push_briefing', payload => ({accepted: true, summary: payload.summary}));
+      },
+    };`,
+  );
+
+  await h.manager.start();
+
+  const botTool = modAppTool(h.manager, {bot: true});
+  const regularTool = modAppTool(h.manager);
+  const runCtx = {} as Parameters<typeof botTool.run>[1];
+  const policyCtx = (policy: 'read-only' | 'ask' | 'auto' | 'yolo') =>
+    ({policy}) as Parameters<NonNullable<typeof botTool.policy.approval>>[1];
+
+  // Bot schema accepts list and rpc, and rejects reload/enable/disable.
+  assert.equal(botTool.spec.parse({action: 'list'}).ok, true);
+  assert.equal(
+    botTool.spec.parse({
+      action: 'rpc',
+      id: 'dashboard',
+      method: 'push_briefing',
+      payload: {summary: 'Morning update'},
+    }).ok,
+    true,
+  );
+
+  for (const action of ['reload', 'enable', 'disable'] as const) {
+    assert.equal(botTool.spec.parse({action, id: 'dashboard'}).ok, false);
+    const direct = await botTool.run({action, id: 'dashboard'}, runCtx);
+    assert.equal(direct.ok, false);
+    assert.match(direct.output, /Bots may only list mods and invoke mod RPC/i);
+  }
+
+  // list and rpc are allowed without approval under all policies (including read-only).
+  for (const policy of ['read-only', 'ask', 'auto', 'yolo'] as const) {
+    assert.equal(
+      await botTool.policy.approval?.({action: 'list'}, policyCtx(policy)),
+      null,
+    );
+
+    assert.equal(
+      await botTool.policy.approval?.(
+        {action: 'rpc', id: 'dashboard', method: 'push_briefing', payload: {}},
+        policyCtx(policy),
+      ),
+      null,
+    );
+
+    assert.equal(
+      await regularTool.policy.approval?.({action: 'list'}, policyCtx(policy)),
+      null,
+    );
+
+    assert.equal(
+      await regularTool.policy.approval?.(
+        {action: 'rpc', id: 'dashboard', method: 'push_briefing', payload: {}},
+        policyCtx(policy),
+      ),
+      null,
+    );
+  }
+
+  // Regular thread mutating mod actions are denied under read-only, asked under ask, allowed under auto/yolo.
+  for (const action of ['reload', 'enable', 'disable'] as const) {
+    const roGate = await regularTool.policy.approval?.(
+      {action, id: 'dashboard'},
+      policyCtx('read-only'),
+    );
+
+    assert.equal(roGate?.decision, 'deny');
+
+    const askGate = await regularTool.policy.approval?.(
+      {action, id: 'dashboard'},
+      policyCtx('ask'),
+    );
+
+    assert.equal(askGate?.decision, 'ask');
+
+    assert.equal(
+      await regularTool.policy.approval?.(
+        {action, id: 'dashboard'},
+        policyCtx('auto'),
+      ),
+      null,
+    );
+
+    assert.equal(
+      await regularTool.policy.approval?.(
+        {action, id: 'dashboard'},
+        policyCtx('yolo'),
+      ),
+      null,
+    );
+  }
+
+  // Bot can list mods and call push_briefing RPC.
+  const listed = await botTool.run({action: 'list'}, runCtx);
+  assert.equal(listed.ok, true);
+  assert.match(listed.output, /dashboard/);
+
+  const pushed = await botTool.run(
+    {
+      action: 'rpc',
+      id: 'dashboard',
+      method: 'push_briefing',
+      payload: {summary: 'All clear'},
+    },
+    runCtx,
+  );
+
+  assert.equal(pushed.ok, true);
+  assert.deepEqual(JSON.parse(pushed.output), {
+    accepted: true,
+    summary: 'All clear',
+  });
+
+  await h.manager.stop();
+});
+
+test('bot sessions expose werk_mods in the werk namespace for list and rpc under read-only policy', async () => {
+  const dir = makeTempDir();
+  const dataDir = join(dir, 'data');
+
+  const host = await createHost({
+    env: {
+      ...testEnv(dataDir),
+      globalSkills: false,
+    },
+    loadCatalog: false,
+  });
+
+  try {
+    const ctx = host.context;
+    const credentialId = ctx.settings.addCredential(
+      {
+        name: 'Test',
+        providerId: 'custom',
+        adapter: 'anthropic',
+        baseURL: 'https://provider.test/v1',
+        apiKey: 'test-key',
+      },
+      [],
+    );
+
+    ctx.settings.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Test',
+          modelId: 'test-model',
+          credentialId,
+          contextWindow: 8000,
+          reasoning: [],
+        },
+      ],
+      {},
+    );
+
+    const modDir = join(ctx.mods.view().userDir, 'dashboard');
+    mkdirSync(modDir, {recursive: true});
+    writeFileSync(
+      join(modDir, 'mod.json'),
+      JSON.stringify({
+        id: 'dashboard',
+        name: 'Dashboard',
+        description: 'Briefing dashboard.',
+        host: 'host.mjs',
+        permissions: [],
+      }),
+    );
+
+    writeFileSync(
+      join(modDir, 'host.mjs'),
+      `export default {
+        onStart(ctx) {
+          ctx.rpc.handle('push_briefing', payload => ({ok: true, received: payload}));
+        },
+      };`,
+    );
+
+    await ctx.mods.start();
+
+    const bot = ctx.bots.save(null, {
+      name: 'Dashboard Sync',
+      job: 'Gather briefing and push to dashboard mod.',
+      mcpServers: [],
+      access: {},
+      policy: 'read-only',
+      routines: [],
+    });
+
+    // When mods feature flag is off, werk_mods is not exposed.
+    await ctx.settings.update({featureFlags: {mods: false}});
+    const providerOff = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const werkOff = providerOff.deferred?.find(ns => ns.name === 'werk');
+    assert.ok(werkOff);
+    assert.equal(werkOff.tools.werk_mods, undefined);
+
+    // When mods feature flag is on, bot gets werk_mods in the werk namespace.
+    await ctx.settings.update({featureFlags: {mods: true}});
+    const providerOn = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const werkOn = providerOn.deferred?.find(ns => ns.name === 'werk');
+    assert.ok(werkOn);
+    assert.match(werkOn.summary ?? '', /calling mod RPC methods/);
+
+    const werkMods = werkOn.tools.werk_mods;
+    assert.ok(werkMods, 'bot werk namespace should include werk_mods');
+    assert.equal(werkMods.spec.parse({action: 'reload'}).ok, false);
+    assert.equal(
+      await werkMods.policy.approval?.(
+        {action: 'rpc', id: 'dashboard', method: 'push_briefing', payload: {}},
+        {policy: 'read-only'} as Parameters<
+          NonNullable<typeof werkMods.policy.approval>
+        >[1],
+      ),
+      null,
+    );
+
+    const payload = {
+      summary: 'Today looks busy',
+      calendar: [],
+      linear: [],
+      slack: [],
+      gmail: [],
+    };
+
+    const rpcResult = await werkMods.run(
+      {
+        action: 'rpc',
+        id: 'dashboard',
+        method: 'push_briefing',
+        payload,
+      },
+      {} as Parameters<typeof werkMods.run>[1],
+    );
+
+    assert.equal(rpcResult.ok, true);
+    assert.deepEqual(JSON.parse(rpcResult.output), {
+      ok: true,
+      received: payload,
+    });
+  } finally {
+    await host.dispose();
+  }
+});
+
+test('end-to-end bot and regular sessions execute werk_mods via call_tool, run_script, repair, and policy gates', async () => {
+  const dir = makeTempDir();
+  const dataDir = join(dir, 'data');
+  const workspaceDir = join(dir, 'workspace');
+  mkdirSync(workspaceDir, {recursive: true});
+
+  const usage = {
+    inputTokens: {total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0},
+    outputTokens: {total: 5, text: 5, reasoning: 0},
+  };
+
+  const toolCall = (toolName: string, input: object, toolCallId: string) => ({
+    type: 'tool-call',
+    toolCallId,
+    toolName,
+    input: JSON.stringify(input),
+  });
+
+  const finish = (unified: string) => ({
+    type: 'finish',
+    usage,
+    finishReason: {unified, raw: unified},
+  });
+
+  const textChunks = (id: string, delta: string) => [
+    {type: 'text-start', id},
+    {type: 'text-delta', id, delta},
+    {type: 'text-end', id},
+  ];
+
+  const fakeModel = (replies: unknown[][]) => {
+    let next = 0;
+    const seenPrompts: unknown[] = [];
+
+    return {
+      specificationVersion: 'v4',
+      provider: 'fake',
+      modelId: 'fake',
+      supportedUrls: {},
+      seenPrompts,
+      async doGenerate() {
+        throw new Error('unused');
+      },
+      async doStream(opts: {prompt: unknown}) {
+        seenPrompts.push(opts.prompt);
+        const chunks = replies[next++] ?? [
+          ...textChunks('t-end', 'done'),
+          finish('stop'),
+        ];
+
+        return {
+          stream: new ReadableStream({
+            start(c) {
+              for (const chunk of chunks) c.enqueue(chunk);
+              c.close();
+            },
+          }),
+        };
+      },
+    };
+  };
+
+  const host = await createHost({
+    env: {...testEnv(dataDir), globalSkills: false},
+    loadCatalog: false,
+  });
+
+  try {
+    const ctx = host.context;
+    const credentialId = ctx.settings.addCredential(
+      {
+        name: 'Test',
+        providerId: 'custom',
+        adapter: 'anthropic',
+        baseURL: 'https://provider.test/v1',
+        apiKey: 'test-key',
+      },
+      [],
+    );
+
+    ctx.settings.addModels(
+      [
+        {
+          kind: 'custom',
+          name: 'Test',
+          modelId: 'test-model',
+          credentialId,
+          contextWindow: 8000,
+          reasoning: [],
+        },
+      ],
+      {},
+    );
+
+    await ctx.settings.update({featureFlags: {mods: true, scriptMode: true}});
+
+    const modDir = join(ctx.mods.view().userDir, 'dashboard');
+    mkdirSync(modDir, {recursive: true});
+    writeFileSync(
+      join(modDir, 'mod.json'),
+      JSON.stringify({
+        id: 'dashboard',
+        name: 'Dashboard',
+        description: 'Briefing dashboard.',
+        host: 'host.mjs',
+        permissions: ['bots.prompt'],
+      }),
+    );
+
+    writeFileSync(
+      join(modDir, 'host.mjs'),
+      `export default {
+        onStart(ctx) {
+          ctx.extendBotPrompt(bot =>
+            bot.name === 'Dashboard Sync'
+              ? 'Push briefings to dashboard via werk_mods action "rpc" with id "dashboard" and method "push_briefing".'
+              : undefined,
+          );
+          ctx.rpc.handle('push_briefing', payload => {
+            ctx.storage.set('latest', payload);
+            ctx.emit('briefing-updated', payload);
+            return {accepted: true, summary: payload?.summary ?? null};
+          });
+          ctx.rpc.handle('get_state', () => ({
+            latest: ctx.storage.get('latest') ?? null,
+          }));
+          ctx.rpc.handle('throw_err', () => {
+            throw new Error('boom from mod');
+          });
+        },
+      };`,
+    );
+
+    const disDir = join(ctx.mods.view().userDir, 'disabled-mod');
+    mkdirSync(disDir, {recursive: true});
+    writeFileSync(
+      join(disDir, 'mod.json'),
+      JSON.stringify({
+        id: 'disabled-mod',
+        name: 'Disabled Mod',
+        description: 'Off.',
+        host: 'host.mjs',
+        permissions: [],
+      }),
+    );
+
+    writeFileSync(join(disDir, 'host.mjs'), 'export default {onStart() {}};');
+
+    await ctx.mods.start();
+    await ctx.mods.setEnabled('disabled-mod', false);
+
+    const bot = ctx.bots.save(null, {
+      name: 'Dashboard Sync',
+      job: 'Gather briefing and push to dashboard mod.',
+      mcpServers: [],
+      access: {werk: 'read'},
+      policy: 'read-only',
+      routines: [],
+    });
+
+    const botProvider = await sessionTools(ctx)(bot.projectId, bot.threadId);
+    const botModel = fakeModel([
+      [
+        toolCall('find_tools', {namespace: 'werk', tools: ['werk_mods']}, 'c1'),
+        toolCall(
+          'call_tool',
+          {namespace: 'werk', tool: 'werk_mods', arguments: {action: 'list'}},
+          'c2',
+        ),
+        toolCall(
+          'call_tool',
+          {
+            namespace: 'werk',
+            tool: 'werk_mods',
+            arguments: {
+              action: 'rpc',
+              id: 'dashboard',
+              method: 'push_briefing',
+              payload: {summary: 'Morning E2E'},
+            },
+          },
+          'c3',
+        ),
+        toolCall(
+          'call_tool',
+          {namespace: 'werk', tool: 'werk_mods', arguments: {action: 'reload'}},
+          'c4',
+        ),
+        toolCall(
+          'call_tool',
+          {
+            namespace: 'loop',
+            tool: 'loop_mods',
+            arguments: {action: 'list', id: 'dashboard'},
+          },
+          'c5',
+        ),
+        toolCall(
+          'werk_mods',
+          {action: 'rpc', id: 'dashboard', method: 'get_state'},
+          'c6',
+        ),
+        finish('tool-calls'),
+      ],
+      [
+        toolCall(
+          'run_script',
+          {
+            title: 'Call werk_mods from run_script',
+            code: `
+              const state = await call('werk', 'werk_mods', {
+                action: 'rpc',
+                id: 'dashboard',
+                method: 'get_state',
+              });
+              const listed = await werk.werk_mods({action: 'list', id: 'dashboard'});
+              let reloadErr = null;
+              try {
+                await call('werk', 'werk_mods', {action: 'reload'});
+              } catch (e) {
+                reloadErr = e.message;
+              }
+              return {state, hasDashboard: String(listed).includes('dashboard'), reloadErr};
+            `,
+          },
+          'c7',
+        ),
+        finish('tool-calls'),
+      ],
+      [...textChunks('t1', 'Briefing pushed.'), finish('stop')],
+    ]);
+
+    const botEvents: CoreEvent[] = [];
+    let botAsked = false;
+    const sandbox = new LocalSandbox({root: workspaceDir, isolation: 'none'});
+    const botSession = new Session({
+      model: botModel as never,
+      sandbox,
+      policy: 'read-only',
+      loadTools: async () => botProvider,
+      middleware: [botGate(ctx, () => ctx.bots.ofThread(bot.threadId))],
+      onEvent: ev => botEvents.push(ev),
+      askApproval: async () => {
+        botAsked = true;
+
+        return {approved: false};
+      },
+    });
+
+    await botSession.handle({
+      type: 'session.message',
+      text: 'Run morning briefing',
+    });
+
+    assert.equal(botAsked, false);
+
+    const firstPrompt = JSON.stringify(botModel.seenPrompts[0] ?? '');
+    assert.match(firstPrompt, /werk_mods/);
+    assert.match(
+      firstPrompt,
+      /listing installed mods and calling mod RPC methods/,
+    );
+
+    assert.match(firstPrompt, /Push briefings to dashboard via werk_mods/);
+
+    const byId = new Map(
+      botEvents
+        .filter(
+          (ev): ev is Extract<CoreEvent, {type: 'tool.finished'}> =>
+            ev.type === 'tool.finished',
+        )
+        .map(ev => [ev.callId, ev]),
+    );
+
+    // c1: find_tools returns bot-scoped schema (list + rpc only)
+    assert.equal(byId.get('c1')?.ok, true);
+    assert.ok((byId.get('c1')?.output ?? '').includes('"enum":["list","rpc"]'));
+    assert.doesNotMatch(byId.get('c1')?.output ?? '', /"reload"/);
+
+    // c2 & c3: list and push_briefing RPC succeed under read-only
+    assert.equal(byId.get('c2')?.ok, true);
+    assert.match(byId.get('c2')?.output ?? '', /push_briefing/);
+    assert.equal(byId.get('c3')?.ok, true);
+    assert.deepEqual(JSON.parse(byId.get('c3')?.output ?? '{}'), {
+      accepted: true,
+      summary: 'Morning E2E',
+    });
+
+    // c4: reload rejected by bot schema
+    assert.equal(byId.get('c4')?.ok, false);
+    assert.match(
+      byId.get('c4')?.output ?? '',
+      /Invalid arguments for werk_mods/,
+    );
+
+    // c5: legacy loop_mods alias + filtered list summary
+    assert.equal(byId.get('c5')?.ok, true);
+    assert.equal(byId.get('c5')?.summary, 'dashboard: active');
+
+    // c6: direct werk_mods call auto-repaired into call_tool
+    assert.equal(byId.get('c6')?.ok, true);
+    assert.deepEqual(JSON.parse(byId.get('c6')?.output ?? '{}'), {
+      latest: {summary: 'Morning E2E'},
+    });
+
+    // c7: run_script calls werk_mods via call() and werk.werk_mods() under read-only
+    assert.equal(byId.get('c7')?.ok, true);
+    const scriptOut = JSON.parse(byId.get('c7')?.output ?? '{}');
+    assert.deepEqual(scriptOut.result.state, {
+      latest: {summary: 'Morning E2E'},
+    });
+
+    assert.equal(scriptOut.result.hasDashboard, true);
+    assert.match(scriptOut.result.reloadErr ?? '', /Invalid arguments/);
+
+    // Regular thread under 'ask' policy: rpc runs without prompt, reload asks approval
+    const project = ctx.store.createProject({
+      name: 'TestProj',
+      sources: [{kind: 'folder', path: workspaceDir}],
+    });
+
+    const thread = ctx.store.createThread(project.id, 'Regular thread');
+    const regProvider = await sessionTools(ctx)(project.id, thread.id);
+    const regModel = fakeModel([
+      [
+        toolCall(
+          'call_tool',
+          {
+            namespace: 'werk',
+            tool: 'werk_mods',
+            arguments: {action: 'rpc', id: 'dashboard', method: 'get_state'},
+          },
+          'r1',
+        ),
+        toolCall(
+          'call_tool',
+          {
+            namespace: 'werk',
+            tool: 'werk_mods',
+            arguments: {action: 'reload', id: 'dashboard'},
+          },
+          'r2',
+        ),
+        finish('tool-calls'),
+      ],
+      [...textChunks('rt1', 'Done.'), finish('stop')],
+    ]);
+
+    const regApprovals: unknown[] = [];
+    const regEvents: CoreEvent[] = [];
+    const regSession = new Session({
+      model: regModel as never,
+      sandbox,
+      policy: 'ask',
+      loadTools: async () => regProvider,
+      middleware: [createAutoGate({resolveSmall: () => null})],
+      onEvent: ev => regEvents.push(ev),
+      askApproval: async req => {
+        regApprovals.push(req);
+
+        return {approved: true, action: req.action};
+      },
+    });
+
+    await regSession.handle({
+      type: 'session.message',
+      text: 'Reload dashboard',
+    });
+
+    assert.equal(regApprovals.length, 1);
+    assert.deepEqual(regApprovals[0], {
+      decision: 'ask',
+      action: {
+        kind: 'mcp',
+        server: 'werk',
+        tool: 'werk_mods',
+        input: {action: 'reload', id: 'dashboard'},
+        summary: 'reload mod "dashboard"',
+      },
+    });
+
+    // Actionable RPC diagnostics for disabled, missing, unknown method, thrown error, and paused
+    const botTool = botProvider.deferred?.find(n => n.name === 'werk')?.tools
+      .werk_mods;
+
+    assert.ok(botTool);
+    const runCtx = {} as Parameters<typeof botTool.run>[1];
+
+    const errDisabled = await botTool.run(
+      {action: 'rpc', id: 'disabled-mod', method: 'foo'},
+      runCtx,
+    );
+
+    assert.equal(errDisabled.ok, false);
+    assert.match(errDisabled.output, /is disabled/i);
+
+    const errMissing = await botTool.run(
+      {action: 'rpc', id: 'nope', method: 'foo'},
+      runCtx,
+    );
+
+    assert.equal(errMissing.ok, false);
+    assert.match(errMissing.output, /was not found/i);
+
+    const errMethod = await botTool.run(
+      {action: 'rpc', id: 'dashboard', method: 'nope'},
+      runCtx,
+    );
+
+    assert.equal(errMethod.ok, false);
+    assert.match(
+      errMethod.output,
+      /Available: get_state, push_briefing, throw_err/,
+    );
+
+    const errThrow = await botTool.run(
+      {action: 'rpc', id: 'dashboard', method: 'throw_err'},
+      runCtx,
+    );
+
+    assert.equal(errThrow.ok, false);
+    assert.match(errThrow.output, /boom from mod/);
+
+    await ctx.mods.setPaused(true);
+    const errPaused = await botTool.run(
+      {action: 'rpc', id: 'dashboard', method: 'get_state'},
+      runCtx,
+    );
+
+    assert.equal(errPaused.ok, false);
+    assert.match(errPaused.output, /currently paused/i);
+    await ctx.mods.setPaused(false);
+  } finally {
+    await host.dispose();
+  }
 });

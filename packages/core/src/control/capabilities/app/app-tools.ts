@@ -141,7 +141,11 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       ? ['sending and moving threads on the workspace board']
       : []),
     ...(opts.mods
-      ? ['inspecting, reloading on demand, toggling, and testing mods']
+      ? [
+          opts.threadsReportBack
+            ? 'listing installed mods and calling mod RPC methods'
+            : 'inspecting, reloading on demand, toggling, and testing mods',
+        ]
       : []),
   ];
 
