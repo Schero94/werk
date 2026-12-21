@@ -241,4 +241,168 @@ describe('feedbackHandlers', () => {
     assert.equal(receipt.reason, 'invalid_configuration');
     assert.match(receipt.message ?? '', /HTTPS/);
   });
+
+  it('builds an anonymized diagnostic report for preview and omits PII', async () => {
+    const ctx = {
+      env: {desktop: true, app: {version: '0.12.0', electron: '35.0.0'}},
+      settings: {
+        policy: 'auto',
+        network: 'git',
+        credentials: [
+          {
+            id: 'c1',
+            name: 'My Secret Key',
+            providerId: 'anthropic',
+            adapter: 'anthropic',
+          },
+        ],
+        models: [{id: 'claude-sonnet'}],
+      },
+      mcp: {
+        view: () => ({
+          servers: [
+            {
+              name: 'private-server',
+              config: {url: 'https://secret.example.com/mcp'},
+              state: 'connected',
+              tools: [{name: 'tool1'}],
+            },
+          ],
+          secrets: [],
+          problems: [],
+        }),
+      },
+      store: {projects: [{id: 'p1'}], threads: [{id: 't1'}, {id: 't2'}]},
+    } as unknown as AppContext;
+
+    const handlers = feedbackHandlers(ctx, {});
+    const report = await handlers.previewFeedbackReport();
+    const serialized = JSON.stringify(report);
+
+    assert.equal(report.appVersion, '0.12.0');
+    assert.equal(report.electronVersion, '35.0.0');
+    assert.equal(report.source, 'desktop');
+    assert.equal(report.modelsEnabledCount, 1);
+    assert.equal(report.projectsCount, 1);
+    assert.equal(report.threadsCount, 2);
+    assert.deepEqual(report.providers, [
+      {providerId: 'anthropic', adapter: 'anthropic'},
+    ]);
+
+    assert.deepEqual(report.mcpServers, [
+      {transport: 'http', state: 'connected', toolCount: 1},
+    ]);
+
+    assert.equal(serialized.includes('My Secret Key'), false);
+    assert.equal(serialized.includes('private-server'), false);
+    assert.equal(serialized.includes('secret.example.com'), false);
+    assert.equal(report.activeThreadTrace, null);
+    assert.equal(report.startupLogTail, null);
+  });
+
+  it('includes scrubbed active-thread trace events and omits user prose and secrets', async () => {
+    const ctx = {
+      env: {
+        desktop: true,
+        homeDir: '/Users/alice',
+        app: {version: '0.12.0'},
+      },
+      settings: {
+        policy: 'auto',
+        network: 'git',
+        credentials: [],
+        models: [],
+        secretValues: () => ['super-secret-api-token-12345'],
+      },
+      mcp: {
+        view: () => ({servers: [], secrets: [], problems: []}),
+        secretValues: () => [],
+      },
+      store: {
+        projects: [],
+        threads: [{id: 't1'}],
+        activeThreadId: 't1',
+        thread: () => ({id: 't1', modelId: 'claude-sonnet'}),
+        threadSources: async () => ({
+          saved: {
+            events: [
+              {type: 'user.message', text: 'Private prompt content'},
+              {type: 'tool.started', tool: 'mcp__acme-private__payroll_lookup'},
+              {
+                type: 'tool.error',
+                tool: 'run_command',
+                error:
+                  'Failed for alice@example.com at /Users/alice/code with token super-secret-api-token-12345',
+              },
+            ],
+          },
+          journal: [
+            {
+              events: [{type: 'tool.finished', tool: 'run_command', ok: true}],
+            },
+          ],
+        }),
+      },
+    } as unknown as AppContext;
+
+    const handlers = feedbackHandlers(ctx, {});
+    const report = await handlers.previewFeedbackReport();
+    const serialized = JSON.stringify(report);
+
+    assert.ok(report.activeThreadTrace);
+    assert.equal(report.activeThreadTrace.modelId, 'claude-sonnet');
+    assert.equal(report.activeThreadTrace.eventCount, 4);
+    assert.equal(report.activeThreadTrace.recentEvents.length, 3);
+    assert.equal(
+      report.activeThreadTrace.recentEvents[0]?.type,
+      'tool.started',
+    );
+
+    assert.equal(report.activeThreadTrace.recentEvents[0]?.tool, 'mcp');
+
+    assert.equal(report.activeThreadTrace.recentEvents[1]?.type, 'tool.error');
+    assert.equal(
+      report.activeThreadTrace.recentEvents[2]?.type,
+      'tool.finished',
+    );
+
+    assert.equal(report.redactedSecretsCount > 0, true);
+    assert.equal(serialized.includes('Private prompt content'), false);
+    assert.equal(serialized.includes('super-secret-api-token-12345'), false);
+    assert.equal(serialized.includes('/Users/alice'), false);
+    assert.equal(serialized.includes('alice@example.com'), false);
+    assert.equal(serialized.includes('acme-private'), false);
+    assert.equal(serialized.includes('payroll_lookup'), false);
+    assert.ok(report.reportId);
+
+    // Verify wire envelope encodes report as a base64 FeedbackFile with sha256.
+    const env = makeEnvelope({report});
+    assert.ok(env.report);
+    assert.equal(env.report.name, 'werk-diagnostic-report.json');
+    assert.equal(env.report.mimeType, 'application/json');
+    const decoded = Buffer.from(env.report.data, 'base64').toString('utf8');
+    assert.equal(
+      env.report.sha256,
+      createHash('sha256').update(decoded, 'utf8').digest('hex'),
+    );
+
+    assert.equal(decoded.includes('reportId'), false);
+  });
+
+  it('rejects submissions when a reviewed reportId has expired or been evicted', async () => {
+    const ctx = {env: {app: {version: '0.12.0'}}} as AppContext;
+    const handlers = feedbackHandlers(ctx, {});
+
+    const receipt = await handlers.submitFeedback({
+      category: 'bug',
+      feedback: 'Test expired snapshot',
+      submissionId: SAMPLE_ID,
+      includeReport: true,
+      reportId: '11111111-2222-4333-8444-555555555555',
+    });
+
+    assert.equal(receipt.submissionId, SAMPLE_ID);
+    assert.equal(receipt.status, 'rejected');
+    assert.equal(receipt.reason, 'report_expired');
+  });
 });

@@ -19,7 +19,6 @@ import {
   McpServerName,
   type McpServerStatus,
   type McpView,
-  MCP_SIGN_IN_FILE_CONTACT,
   mcpCatalogInfo,
   mcpSecretRefs,
 } from '@n8n-werk/protocol';
@@ -687,7 +686,7 @@ function formatCatalog(
 ): string {
   const lines = catalog.entries.map(e => {
     const setup = e.client
-      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : `the card first asks for the n8n sign-in file (${MCP_SIGN_IN_FILE_CONTACT.label.toLowerCase()} for it)`}`
+      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : `the card first asks for the n8n sign-in file`}`
       : e.auth === 'oauth'
         ? e.tokenAuth
           ? `the card asks for ${e.secrets.map(s => s.label).join(', ')} and signs in with OAuth by default; choose the MCP token tab to use an access token instead`

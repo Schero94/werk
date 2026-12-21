@@ -27,6 +27,7 @@ import {
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {cn} from '@/lib/utils';
 
+import {N8nOnlyBadge, N8nOnlyNotice} from './n8n-only';
 import {SecretFields} from './secret-fields';
 import {saveSecrets} from './secrets';
 import {
@@ -35,7 +36,7 @@ import {
   type ServerRowActions,
   type Tone,
 } from './server-status';
-import type {SignInFile} from './sign-in-clients';
+import {isN8nOnlyClient, type SignInFile} from './sign-in-clients';
 import {SignInFileField} from './sign-in-file';
 import {ToolList} from './tool-list';
 
@@ -140,9 +141,9 @@ export function ServerRow({
   idleHint?: string;
   className?: string;
 }) {
-  const [open, setOpen] = useState<'tools' | 'details' | 'sign-in-file' | null>(
-    null,
-  );
+  const [open, setOpen] = useState<
+    'tools' | 'details' | 'sign-in-file' | 'n8n-only' | null
+  >(null);
 
   const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [savingSecrets, setSavingSecrets] = useState(false);
@@ -168,8 +169,9 @@ export function ServerRow({
     }
   };
 
-  const toggleOpen = (what: 'tools' | 'details' | 'sign-in-file') =>
-    setOpen(o => (o === what ? null : what));
+  const toggleOpen = (
+    what: 'tools' | 'details' | 'sign-in-file' | 'n8n-only',
+  ) => setOpen(o => (o === what ? null : what));
 
   const described = describe(s);
   // A missing token is something for the user to do, not a failure.
@@ -199,7 +201,12 @@ export function ServerRow({
             label: open === 'sign-in-file' ? 'Cancel' : 'Sign in',
             run: () => toggleOpen('sign-in-file'),
           }
-        : {label: 'Sign in', run: actions.signIn}
+        : isN8nOnlyClient(s.client)
+          ? {
+              label: open === 'n8n-only' ? 'Cancel' : 'Sign in',
+              run: () => toggleOpen('n8n-only'),
+            }
+          : {label: 'Sign in', run: actions.signIn}
       : s.state === 'error' && !needsSecrets
         ? {label: 'Try again', run: actions.restart}
         : null;
@@ -211,9 +218,12 @@ export function ServerRow({
       <ItemMain>
         <ServerTile server={s} off={off} className="size-8" />
         <ItemText>
-          <ItemName className={cn('font-medium', off && 'text-muted-ink')}>
-            {title ?? s.name}
-          </ItemName>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ItemName className={cn('font-medium', off && 'text-muted-ink')}>
+              {title ?? s.name}
+            </ItemName>
+            {isN8nOnlyClient(s.client) && <N8nOnlyBadge client={s.client} />}
+          </div>
           <span className="flex min-w-0 items-center gap-1.5 type-caption text-muted-ink [--text-caption-size:11px]">
             {subtitle && <span className="truncate">{subtitle}</span>}
             {s.state === 'error' && s.error && !needsSecrets && (
@@ -397,6 +407,22 @@ export function ServerRow({
                   setOpen(null);
                   actions.signIn();
                 },
+              }}
+            />
+          </div>
+        )}
+
+      {open === 'n8n-only' &&
+        !missingClient &&
+        isN8nOnlyClient(s.client) &&
+        !readOnly && (
+          <div className="ml-11">
+            <N8nOnlyNotice
+              client={s.client}
+              actionLabel="Continue to sign in"
+              onAction={() => {
+                setOpen(null);
+                actions.signIn();
               }}
             />
           </div>

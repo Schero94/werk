@@ -417,6 +417,7 @@ test('group deletion drains an orchestrator waiting for approval before discardi
       },
     },
     orchestratorTurns: new Map(),
+    startingTurns: new Set<string>(),
     turnLeases: new Map(),
     pendingTurnTokens: new Map(),
     activeTurns: new Map(),

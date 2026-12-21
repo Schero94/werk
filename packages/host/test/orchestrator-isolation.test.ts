@@ -109,6 +109,7 @@ test('deleting the group during session startup prevents unarchive and releases 
   const ctx = {
     __proto__: AppContext.prototype,
     orchestratorTurns: new Map(),
+    startingTurns: new Set<string>(),
     threads: {
       running: () => false,
       session: async () => {

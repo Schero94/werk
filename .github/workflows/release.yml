@@ -1,8 +1,8 @@
 name: Release
 
 # Manually trigger a release of the cloud server (GCP Cloud Run) and signed/notarized
-# macOS desktop app, Linux AppImage and CLI tarball (published to n8n-io/werk-releases), then commit the
-# version bump back to main.
+# macOS desktop app, Linux AppImage and CLI tarball (published to n8n-io/werk and mirrored to
+# n8n-io/werk-releases during the updater migration), then commit the version bump back to main.
 on:
   workflow_dispatch:
     inputs:
@@ -69,7 +69,8 @@ jobs:
         env:
           TARGET: ${{ inputs.target || 'all' }}
           RELEASE_VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ inputs.target != 'cloud' && secrets.RELEASES_REPO_TOKEN || '' }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASES_REPO_TOKEN: ${{ inputs.target != 'cloud' && secrets.RELEASES_REPO_TOKEN || '' }}
         run: node scripts/prepare-release.mjs
 
   cloud:
@@ -142,7 +143,8 @@ jobs:
         env:
           WERK_STAGE_DIR: ${{ runner.temp }}/desktop-mac
           WERK_PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -170,6 +172,8 @@ jobs:
       needs.linux.result == 'success' && needs.mac.result == 'success' &&
       (inputs.target == 'desktop' || inputs.target == 'mac' || needs.cloud.result == 'success')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - *fresh-dispatch
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -179,14 +183,21 @@ jobs:
       - name: Publish both desktop builds and the CLI together
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
           cp "n8n-Werk-$VERSION-linux-x86_64.AppImage" n8n-Werk-linux-x86_64.AppImage
-          gh release create "v$VERSION" --repo n8n-io/werk-releases --latest \
-            --title "n8n Werk $VERSION" --notes-file notes.md \
-            "n8n-Werk-$VERSION-mac.dmg" n8n-Werk-mac.dmg Loop-mac.dmg "n8n-Werk-$VERSION-mac.zip" \
-            "n8n-Werk-$VERSION-mac.zip.blockmap" latest-mac.yml "werk-cli-$VERSION.tgz" "loop-cli-$VERSION.tgz" \
+          ASSETS=(
+            "n8n-Werk-$VERSION-mac.dmg" n8n-Werk-mac.dmg Loop-mac.dmg
+            "n8n-Werk-$VERSION-mac.zip" "n8n-Werk-$VERSION-mac.zip.blockmap" latest-mac.yml
+            "werk-cli-$VERSION.tgz" "loop-cli-$VERSION.tgz"
             "n8n-Werk-$VERSION-linux-x86_64.AppImage" n8n-Werk-linux-x86_64.AppImage latest-linux.yml
+          )
+          GH_TOKEN="$GITHUB_TOKEN" gh release create "v$VERSION" --repo n8n-io/werk --target "$GITHUB_SHA" --latest \
+            --title "n8n Werk $VERSION" --notes-file notes.md "${ASSETS[@]}"
+          # Bridge mirror so existing installs (<= v0.1.93, including loop-releases redirects) auto-update onto n8n-io/werk.
+          GH_TOKEN="$RELEASES_REPO_TOKEN" gh release create "v$VERSION" --repo n8n-io/werk-releases --latest \
+            --title "n8n Werk $VERSION" --notes-file notes.md "${ASSETS[@]}"
 
   commit-version:
     needs: [prepare, cloud, publish]
