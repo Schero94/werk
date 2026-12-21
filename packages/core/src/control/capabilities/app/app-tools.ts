@@ -118,7 +118,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Werk. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. In a thread with Full access (the yolo policy) that isn't a bot's, every change here runs without a card, whatever a tool's description says, except where the user enters a key, signs in or fixes a server. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
+  const body = `You run inside n8n Werk. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. In a thread with Full access (the yolo policy) that isn't doing a bot's work, every change here runs without a card, whatever a tool's description says, except where the user enters a key, signs in, fixes a server or lets saved credentials go somewhere new. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
 
   const summaryParts = [
     ...(opts.mcp ? ['connecting and managing MCP servers'] : []),

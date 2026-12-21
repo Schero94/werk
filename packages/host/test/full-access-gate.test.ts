@@ -9,16 +9,34 @@ type Ctx = Parameters<typeof fullAccessGate>[0];
 
 const bot = {id: 'b1', threadId: 'bot-thread', projectId: 'bot-place'};
 
-const threads: Record<string, {startedBy?: string; privateTo?: string}> = {
+const threads: Record<
+  string,
+  {
+    projectId?: string;
+    startedBy?: string;
+    privateTo?: string;
+    fromBot?: boolean;
+  }
+> = {
   mine: {},
   child: {startedBy: 'mine'},
-  'bot-thread': {},
+  'bot-thread': {projectId: 'bot-place'},
   'bot-private': {privateTo: 'b1'},
   'bot-visible': {startedBy: 'bot-thread'},
+  'bot-nested': {fromBot: true},
 };
 
+let turns: (string | undefined)[] = [];
+
 const ctx = {
-  store: {thread: (id: string) => threads[id]},
+  store: {thread: (id: string) => ({projectId: 'p1', ...threads[id]})},
+  threads: {
+    cachedEvents: () =>
+      turns.map(kind => ({
+        type: 'turn.started',
+        ...(kind && {intent: {kind}}),
+      })),
+  },
   bots: {
     all: () => [bot],
     ofProject: (id: string) => (id === bot.projectId ? bot : undefined),
@@ -31,8 +49,7 @@ const decide = async (
   policy: ApprovalPolicy,
   gate: object = {},
 ) => {
-  const projectId = threadId === bot.threadId ? bot.projectId : 'p1';
-  const result = await fullAccessGate(ctx, projectId, threadId).gate!(
+  const result = await fullAccessGate(ctx, threadId).gate!(
     {policy} as never,
     {decision: 'ask', action: {kind: 'app'}, ...gate} as never,
   );
@@ -58,9 +75,26 @@ test('Full access keeps cards the user has to fill in, other kinds of cards, and
 });
 
 test('bots and the threads they start keep asking with Full access', async () => {
-  for (const id of ['bot-thread', 'bot-private', 'bot-visible']) {
+  for (const id of ['bot-thread', 'bot-private', 'bot-visible', 'bot-nested']) {
     assert.equal(await decide(id, 'yolo'), 'ask', id);
     // What already ran without a card still does.
     assert.equal(await decide(id, 'yolo', {decision: 'allow'}), 'allow', id);
+  }
+});
+
+test("a task a bot sends to the user's own thread asks, until the user takes over", async t => {
+  t.after(() => (turns = []));
+
+  for (const [kinds, decision] of [
+    [[undefined, 'task'], 'ask'],
+    [['task', 'resume'], 'ask'],
+    [['task', undefined, 'routine'], 'ask'],
+    [[undefined, 'board'], 'ask'],
+    [['task', undefined], 'allow'],
+    [['task', undefined, 'resume'], 'allow'],
+    [[undefined, 'routine'], 'allow'],
+  ] as const) {
+    turns = [...kinds];
+    assert.equal(await decide('mine', 'yolo'), decision, kinds.join());
   }
 });

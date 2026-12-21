@@ -684,7 +684,7 @@ export class AppContext {
       middleware: (projectId, threadId) => {
         const list = [
           autoGate(this, projectId, threadId),
-          fullAccessGate(this, projectId, threadId),
+          fullAccessGate(this, threadId),
         ];
 
         const owner = () => botForThread(this, projectId, threadId);
