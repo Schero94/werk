@@ -321,6 +321,15 @@ test('j k typed quickly leaves the composer and takes the j back; slower, both a
   assert.deepEqual(slow.at(-1), {kind: 'none', take: false});
   assert.equal(typedOut(slow, 'j k'), 'jk');
 
+  // The window is short: k right at its edge still leaves, and at an unhurried typing pace both letters are text.
+  const edge = press('j k', COMPOSER, {typing: true, gap: TYPED_RUN_MS});
+  assert.equal(edge.at(-1)?.kind, 'run');
+  assert.ok(TYPED_RUN_MS <= 150);
+  assert.equal(
+    typedOut(press('j k', COMPOSER, {typing: true, gap: 180}), 'j k'),
+    'jk',
+  );
+
   // A `j` that ends a run may start the next one.
   const twice = press('j j k', COMPOSER, {typing: true});
   assert.equal(twice.at(-1)?.kind, 'run');

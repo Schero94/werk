@@ -96,9 +96,10 @@ export type VimKeymap = Readonly<Record<VimCommand, VimBinding>>;
 
 /**
  * How quickly the keys of a run typed in a field (`j k` in the composer) must follow each other, in ms. Slower than
- * that they're just the letters.
+ * that they're just the letters. Kept short, so only the two keys pressed together as one gesture leave the composer
+ * and the same letters typed at a writing pace stay text.
  */
-export const TYPED_RUN_MS = 200;
+export const TYPED_RUN_MS = 150;
 
 /** Whether a key types something in a field: a character, or a space. */
 const isTypedKey = (token: string): boolean =>
