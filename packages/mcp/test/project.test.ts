@@ -38,7 +38,9 @@ function writeJson(file: string, data: unknown) {
   writeFileSync(file, JSON.stringify(data));
 }
 
-function setup(opts: {secrets?: SecretStore; findIcons?: boolean} = {}) {
+function setup(
+  opts: {secrets?: SecretStore; findIcons?: boolean; autoStart?: boolean} = {},
+) {
   const base = mkdtempSync(path.join(tmpdir(), 'loop-project-mcp-'));
   const dirs = [path.join(base, 'one'), path.join(base, 'two')];
   for (const dir of dirs) mkdirSync(dir);
@@ -49,6 +51,7 @@ function setup(opts: {secrets?: SecretStore; findIcons?: boolean} = {}) {
     trust,
     secrets: opts.secrets,
     findIcons: opts.findIcons,
+    autoStart: opts.autoStart,
   });
 
   const project: McpProject = {
@@ -381,6 +384,38 @@ test('closing one worktree leaves another worktree connected', async () => {
 
   assert.equal(service.server('local', project)?.state, 'idle');
   assert.equal(service.server('local', other)?.state, 'connected');
+});
+
+test('draft folder approval trusts config without launching before the workspace is saved', async () => {
+  const marker = path.join(
+    mkdtempSync(path.join(tmpdir(), 'loop-draft-mcp-')),
+    'ran',
+  );
+
+  const {service, project, projectFile} = setup({autoStart: true});
+  project.preview = true;
+  writeJson(projectFile(), {
+    mcpServers: {
+      local: {
+        command: process.execPath,
+        args: [
+          '-e',
+          `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'ran'); import(${JSON.stringify(fixture)})`,
+        ],
+      },
+    },
+  });
+
+  await trustCurrent(service, project);
+  assert.equal(service.server('local', project)?.state, 'idle');
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual(await service.connections(undefined, project), []);
+  assert.equal(existsSync(marker), false);
+
+  const saved = {...project, preview: false};
+  await service.connections(undefined, saved);
+  assert.equal(service.server('local', saved)?.state, 'connected');
+  assert.equal(existsSync(marker), true);
 });
 
 test('global mutations with a project never rewrite repository config', async () => {

@@ -34,10 +34,13 @@ const commandLine = (s: McpServerStatus) =>
 /** The global and repository MCP servers available in one workspace's main checkout. */
 export function WorkspaceMcpSection({
   projectId,
+  projectDirs,
 }: {
   projectId: string;
+  /** Unsaved folders, when the workspace form is being edited. */
+  projectDirs?: readonly string[];
 }): ReactElement | null {
-  const {view, error, send, run} = useMcpView({projectId});
+  const {view, error, send, run} = useMcpView({projectId, projectDirs});
   const [editing, setEditing] = useState<McpServerStatus | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -93,8 +96,9 @@ export function WorkspaceMcpSection({
             MCP servers <SettingsCount>{view.servers.length}</SettingsCount>
           </SettingsGroupTitle>
           <SettingsGroupHint>
-            Global connections and repository .mcp.json servers available in
-            this workspace. Repository configs are read-only here.
+            {projectDirs
+              ? 'Global connections and repository .mcp.json servers from the selected folders. Repository servers start after you save.'
+              : 'Global connections and repository .mcp.json servers available in this workspace. Repository configs are read-only here.'}
           </SettingsGroupHint>
         </div>
         {view.untrustedFiles.length > 0 && (
@@ -135,6 +139,7 @@ export function WorkspaceMcpSection({
               description={`${s.scope === 'project' ? 'Repository' : 'Global'} · ${commandLine(s)}`}
               actions={actions(s)}
               canSaveSecrets={false}
+              readOnly={Boolean(projectDirs)}
             />
           ))
         )}

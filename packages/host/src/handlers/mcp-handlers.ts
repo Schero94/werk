@@ -1,3 +1,5 @@
+import path from 'node:path';
+
 import type {AppContext} from '../app-context';
 import type {Handlers} from '../dispatcher';
 
@@ -23,11 +25,26 @@ export function mcpHandlers(
     },
     async mcp(req) {
       const mcp = service();
-      const project = req.projectId
-        ? ctx.projectAt(req.projectId, req.worktreeId)
-        : undefined;
+      const draft =
+        (req.type === 'mcp.list' || req.type === 'mcp.trust') && req.projectDirs
+          ? {
+              id: req.projectId ?? 'draft',
+              dirs: req.projectDirs.map(dir => path.resolve(dir)),
+              preview: true as const,
+            }
+          : undefined;
 
-      if (req.projectId && !project) throw new Error('Project not found.');
+      if (draft && req.worktreeId)
+        throw new Error('Draft folders do not belong to a worktree.');
+
+      const project = draft
+        ? draft
+        : req.projectId
+          ? ctx.projectAt(req.projectId, req.worktreeId)
+          : undefined;
+
+      if (req.projectId && !draft && !project)
+        throw new Error('Project not found.');
 
       // Every session is rebuilt, so it picks up changed global or repository tools with its next message.
       const invalidate = () => ctx.threads.invalidateAll();

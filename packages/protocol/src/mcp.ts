@@ -280,9 +280,30 @@ const checkout = {
 
 const target = {...checkout, name: McpServerName};
 
+/** Unsaved folders selected in the workspace form. Repository servers can be reviewed, but not launched yet. */
+const draft = {
+  projectDirs: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1)
+        .max(4096)
+        .refine(
+          p =>
+            p.startsWith('/') ||
+            /^[A-Za-z]:[\\/]/.test(p) ||
+            p.startsWith('\\\\'),
+          'A project folder needs an absolute path.',
+        ),
+    )
+    .max(100)
+    .optional(),
+};
+
 /** Requests any client (desktop, mobile) sends to the host that runs the agent. */
 export const McpRequest = z.discriminatedUnion('type', [
-  z.object({type: z.literal('mcp.list'), ...checkout}),
+  z.object({type: z.literal('mcp.list'), ...checkout, ...draft}),
   /** Adds the server, or replaces it if one with this name exists. */
   z.object({type: z.literal('mcp.save'), ...target, config: McpServerConfig}),
   z.object({type: z.literal('mcp.remove'), ...target}),
@@ -304,6 +325,7 @@ export const McpRequest = z.discriminatedUnion('type', [
     type: z.literal('mcp.trust'),
     projectId: z.string(),
     worktreeId: z.string().optional(),
+    ...draft,
     files: z.array(McpUntrustedFile).min(1).max(50),
   }),
   /** Saves a secret for `${NAME}` values, or deletes it when `value` is null. */

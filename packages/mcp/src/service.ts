@@ -98,6 +98,8 @@ export interface McpProject {
   id: string;
   dirs: readonly string[];
   worktreeId?: string;
+  /** Unsaved workspace folders: config may be reviewed and trusted, but servers never launch. */
+  preview?: boolean;
 }
 
 export interface McpServiceOptions {
@@ -459,7 +461,7 @@ export class McpService {
         return;
 
       case 'mcp.cancelSignIn':
-        this.cancelSignIn(req.name);
+        this.cancelSignIn(req.name, project);
 
         return;
 
@@ -529,6 +531,7 @@ export class McpService {
     const plan = this.plan(null, this.files(null)).find(
       p => p.server.name === name,
     );
+
     const url = plan?.launch?.config.url;
     if (!plan?.launch || !url) return;
     const grant = hasAuthHeader(plan.launch.config)
@@ -865,8 +868,8 @@ export class McpService {
   }
 
   /** Stops a sign-in waiting for the browser or the server, so the server shows as needing one again. */
-  cancelSignIn(name: string): void {
-    const plan = this.planFor(name);
+  cancelSignIn(name: string, project: McpProject | null = null): void {
+    const plan = this.planFor(name, project);
     const state = this.signIns.get(plan.key);
     if (!state?.pending) return;
 
@@ -981,7 +984,8 @@ export class McpService {
         .map(k => this.manager.close(k)),
     );
 
-    if (start) {
+    // Approving a draft workspace trusts its files for later; it never starts a server before the workspace exists.
+    if (start && !project?.preview) {
       for (const p of plans) {
         if (!p.launch) continue;
         if (only && !only.includes(p.server.name)) continue;

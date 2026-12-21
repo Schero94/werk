@@ -15,6 +15,7 @@ function setup() {
   };
 
   const calls: Array<{req: McpRequest; project?: McpProject}> = [];
+  const views: (McpProject | undefined)[] = [];
   let invalidations = 0;
   const view = {projectId: project.id} as McpView;
   const ctx = {
@@ -31,7 +32,7 @@ function setup() {
       },
       signIn: async () => {},
       view: (scoped?: McpProject) => {
-        assert.equal(scoped, project);
+        views.push(scoped);
 
         return view;
       },
@@ -41,6 +42,7 @@ function setup() {
   return {
     project,
     calls,
+    views,
     view,
     invalidations: () => invalidations,
     handlers: mcpHandlers(ctx as unknown as AppContext),
@@ -59,6 +61,31 @@ test('MCP handlers resolve the exact worktree and invalidate sessions after trus
   assert.equal(await handlers.mcp(req), view);
   assert.deepEqual(calls, [{req, project}]);
   assert.equal(invalidations(), 1);
+});
+
+test('MCP handlers scope draft folders without launching into a saved checkout', async () => {
+  const {calls, views, handlers} = setup();
+  const req: McpRequest = {
+    type: 'mcp.list',
+    projectId: 'draft',
+    projectDirs: ['/new-workspace'],
+  };
+
+  await handlers.mcp(req);
+
+  const draft = {
+    id: 'draft',
+    dirs: ['/new-workspace'],
+    preview: true,
+  };
+
+  assert.deepEqual(calls, [{req, project: draft}]);
+  assert.deepEqual(views, [draft]);
+
+  await assert.rejects(
+    async () => handlers.mcp({...req, worktreeId: 'w1'}),
+    /Draft folders/,
+  );
 });
 
 test('MCP handlers reject a project checkout that does not exist', async () => {

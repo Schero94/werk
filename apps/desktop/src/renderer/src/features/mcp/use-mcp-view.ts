@@ -7,6 +7,8 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 export interface McpCheckout {
   projectId?: string;
   worktreeId?: string;
+  /** Unsaved folders in the workspace form; their servers are previewed without launching. */
+  projectDirs?: readonly string[];
 }
 
 // Kept across mounts so pages render their server list on the first frame. Each project checkout has its own view.
@@ -19,8 +21,8 @@ const cachedViews = new Map<string, McpView>();
  * whenever a server enters `authorizing` with an `authorizationUrl`, the browser opens it in a new tab once per URL.
  */
 export function useMcpView(checkout: McpCheckout = {}) {
-  const {projectId, worktreeId} = checkout;
-  const scopeKey = `${projectId ?? ''}:${worktreeId ?? ''}`;
+  const {projectId, worktreeId, projectDirs} = checkout;
+  const scopeKey = `${projectId ?? ''}:${worktreeId ?? ''}:${JSON.stringify(projectDirs ?? [])}`;
   const [current, setCurrent] = useState<{
     scopeKey: string;
     view: McpView | null;
@@ -59,9 +61,13 @@ export function useMcpView(checkout: McpCheckout = {}) {
           ...req,
           ...(projectId ? {projectId} : {}),
           ...(worktreeId ? {worktreeId} : {}),
+          ...((req.type === 'mcp.list' || req.type === 'mcp.trust') &&
+          projectDirs
+            ? {projectDirs}
+            : {}),
         } as McpRequest),
       ),
-    [projectId, worktreeId, updateView],
+    [projectId, worktreeId, projectDirs, updateView],
   );
 
   /** Sends a request, showing its error instead of throwing; resolves whether it worked. */

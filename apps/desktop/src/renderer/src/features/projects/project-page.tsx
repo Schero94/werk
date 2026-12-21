@@ -15,7 +15,7 @@ import {
   HardDriveIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
-import {type FormEvent, useEffect, useState} from 'react';
+import {type FormEvent, useEffect, useMemo, useState} from 'react';
 
 import {
   ChevronDownIcon,
@@ -201,6 +201,17 @@ export function ProjectPage({
   const onLaptop = !!local();
   const firstFolder = drafts.find(d => d.input.kind === 'folder');
   const folderCount = drafts.filter(d => d.input.kind === 'folder').length;
+  const draftDirs = useMemo(
+    () =>
+      drafts.flatMap(d => (d.input.kind === 'folder' ? [d.input.path] : [])),
+    [drafts],
+  );
+
+  const savedDirs = (project?.sources ?? []).flatMap(s =>
+    s.kind === 'folder' ? [s.path] : [],
+  );
+
+  const dirsChanged = draftDirs.join('\0') !== savedDirs.join('\0');
   const hasKnownGit = Boolean(
     project &&
     (project.worktrees.length > 0 ||
@@ -378,6 +389,10 @@ export function ProjectPage({
                 }
               />
             </SettingsGroup>
+
+            {draftDirs.length > 0 && (
+              <WorkspaceMcpSection projectId="draft" projectDirs={draftDirs} />
+            )}
 
             {error && (
               <Alert variant="destructive">
@@ -582,7 +597,10 @@ export function ProjectPage({
             </SettingsCard>
           </SettingsGroup>
 
-          <WorkspaceMcpSection projectId={project.id} />
+          <WorkspaceMcpSection
+            projectId={project.id}
+            projectDirs={dirsChanged ? draftDirs : undefined}
+          />
 
           {error && (
             <Alert variant="destructive">
