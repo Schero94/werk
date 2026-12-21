@@ -166,3 +166,29 @@ export function setAskDraft(key: string, text: string): void {
   if (text) askDrafts.set(key, text);
   else askDrafts.delete(key);
 }
+
+/** Edits outlive a diff editor, but never change the pending comment until Save.
+ * Only opening and closing an editor needs to re-render the review. */
+export function createCommentEdits(refresh: () => void) {
+  const edits = new Map<string, string>();
+
+  return {
+    get: (id: string) => edits.get(id),
+    start(comment: Pick<ReviewComment, 'id' | 'text'>) {
+      if (edits.has(comment.id)) return;
+      edits.set(comment.id, comment.text);
+      refresh();
+    },
+    change(id: string, text: string) {
+      if (edits.has(id)) edits.set(id, text);
+    },
+    cancel(id: string) {
+      if (edits.delete(id)) refresh();
+    },
+    retain(comments: Pick<ReviewComment, 'id'>[]) {
+      for (const id of edits.keys()) {
+        if (!comments.some(c => c.id === id)) edits.delete(id);
+      }
+    },
+  };
+}

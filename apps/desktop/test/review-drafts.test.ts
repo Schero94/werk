@@ -142,3 +142,25 @@ test('comments on the same lines of different Git comparisons keep separate draf
     ],
   );
 });
+
+test('inline edits survive reopening without changing the pending comment', async () => {
+  const {createCommentEdits} = await load();
+  let refreshes = 0;
+  const edits = createCommentEdits(() => refreshes++);
+  const original = {id: 'a', text: 'original'};
+  edits.start(original);
+  edits.change('a', 'revised');
+  edits.start(original);
+  assert.equal(edits.get('a'), 'revised');
+  assert.equal(original.text, 'original');
+  assert.equal(refreshes, 1);
+
+  edits.start({id: 'b', text: 'another'});
+  edits.change('b', '');
+  edits.retain([{id: 'b'}]);
+  assert.equal(edits.get('a'), undefined);
+  assert.equal(edits.get('b'), '');
+  edits.cancel('b');
+  edits.change('b', 'late input');
+  assert.equal(edits.get('b'), undefined);
+});

@@ -27,6 +27,7 @@ import type {ReviewComment} from './review';
 import {
   type Draft,
   type ReviewDraft,
+  createCommentEdits,
   getReviewDrafts,
   removeReviewDraft,
   startReviewDraft,
@@ -50,6 +51,7 @@ export interface ReviewApi {
   addComment(key: string, text: string): void;
   /** New comments in it get the time they were made, for their place in the thread's tray. */
   setComments: (comments: ReviewComment[]) => void;
+  commentEdits: ReturnType<typeof createCommentEdits>;
   updateComment: (id: string, text: string) => void;
   removeComment: (id: string) => void;
   /** Quotes and comments on the thread itself, waiting to go out with the diff comments. */
@@ -128,6 +130,10 @@ export function useReview(
   // All mounted tabs share the same drafts. Typing stays local to the editor.
   const [, refreshDrafts] = useState(0);
 
+  const [commentEdits] = useState(() =>
+    createCommentEdits(() => refreshDrafts(n => n + 1)),
+  );
+
   const cancelDraft = (key: string) => {
     removeReviewDraft(threadId, key);
     refreshDrafts(n => n + 1);
@@ -184,6 +190,11 @@ export function useReview(
 
   const [asking, setAsking] = useState<Set<string>>(() => new Set());
   const review = state.threadId === threadId ? state.review : EMPTY_REVIEW;
+  // Comments may also disappear when the review is sent or cleared from the tray.
+  useEffect(() => {
+    commentEdits.retain(review.comments);
+  }, [commentEdits, review.comments]);
+
   const latest = useRef(review);
   const current = useRef(threadId);
   useLayoutEffect(() => {
@@ -493,11 +504,14 @@ export function useReview(
           ),
         };
       }),
-    updateComment: (id, text) =>
+    commentEdits,
+    updateComment: (id, text) => {
+      commentEdits.cancel(id);
       update(r => ({
         ...r,
         comments: r.comments.map(c => (c.id === id ? {...c, text} : c)),
-      })),
+      }));
+    },
     removeComment: id =>
       update(r => ({...r, comments: r.comments.filter(c => c.id !== id)})),
     quotes: review.quotes,

@@ -24,6 +24,7 @@ import './diff-viewer.css';
 import {languageFor, monaco} from './monaco';
 import {lineLabel, type ReviewComment} from './review';
 import type {Draft, ReviewDraft} from './review-drafts';
+import type {ReviewApi} from './use-review';
 
 export type {Draft};
 
@@ -56,6 +57,7 @@ interface Props {
   onAddComment?: (key: string, text: string) => void;
   /** Asks about the drafted lines instead of commenting; without it the draft can only comment. */
   onAsk?: (key: string, text: string) => void;
+  commentEdits?: ReviewApi['commentEdits'];
   onEditComment?: (id: string, text: string) => void;
   onDeleteComment?: (id: string) => void;
   lineNumbers?: boolean;
@@ -819,6 +821,7 @@ export function DiffViewer(props: Props) {
         <CommentCard
           number={number}
           comment={c}
+          edits={props.commentEdits}
           onEdit={props.onEditComment}
           onDelete={() => latest.current.onDeleteComment?.(c.id)}
         />
@@ -1191,27 +1194,27 @@ function ZoneBox({
 function CommentCard({
   number,
   comment,
+  edits,
   onEdit,
   onDelete,
 }: {
   number: number;
   comment: ReviewComment;
+  edits?: ReviewApi['commentEdits'];
   onEdit?: (id: string, text: string) => void;
   onDelete: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const edit = edits?.get(comment.id);
 
-  if (editing && onEdit) {
+  if (edit !== undefined && edits && onEdit) {
     return (
       <DraftCard
         editing
         label={lineLabel(comment)}
-        initialText={comment.text}
-        onCancel={() => setEditing(false)}
-        onSubmit={text => {
-          onEdit(comment.id, text);
-          setEditing(false);
-        }}
+        initialText={edit}
+        onChangeText={text => edits.change(comment.id, text)}
+        onCancel={() => edits.cancel(comment.id)}
+        onSubmit={text => onEdit(comment.id, text)}
       />
     );
   }
@@ -1237,14 +1240,14 @@ function CommentCard({
           </div>
         </div>
         <div className="flex shrink-0 gap-0.5">
-          {onEdit && (
+          {edits && onEdit && (
             <Button
               variant="ghost"
               size="icon-xs"
               aria-label="Edit comment"
               title="Edit comment"
               className="rounded-full text-muted-soft hover:text-ink"
-              onClick={() => setEditing(true)}
+              onClick={() => edits.start(comment)}
             >
               <PencilIcon className="size-3" />
             </Button>
@@ -1277,7 +1280,7 @@ function DraftCard({
   label: string;
   initialText: string;
   editing?: boolean;
-  onChangeText?: (text: string) => void;
+  onChangeText: (text: string) => void;
   onCancel: () => void;
   onSubmit: (text: string) => void;
   onAsk?: (text: string) => void;
@@ -1313,7 +1316,7 @@ function DraftCard({
         onChange={e => {
           const next = e.target.value;
           setText(next);
-          onChangeText?.(next);
+          onChangeText(next);
         }}
         onKeyDown={e => {
           if (isShortcut('submit-field', e)) submit();
