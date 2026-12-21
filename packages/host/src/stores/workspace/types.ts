@@ -90,6 +90,8 @@ export interface ThreadMeta {
   automationId?: string;
   /** The thread whose agent started it, when one did. */
   startedBy?: string;
+  /** A bot's work led to it, directly or through other threads, so Full access still asks before app changes. */
+  fromBot?: boolean;
   /** The bot that started it for its own use: hidden from the user's lists until they send it a message. */
   privateTo?: string;
   /** The thread whose changes it reviews, when it's an agent review: hidden from lists, opened from that thread. */
@@ -136,6 +138,7 @@ export type ThreadRunOptions = Pick<
   | 'orchestratorGroupId'
   | 'automationId'
   | 'startedBy'
+  | 'fromBot'
   | 'privateTo'
   | 'reviewOf'
   | 'policy'

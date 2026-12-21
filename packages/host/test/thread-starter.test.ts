@@ -201,6 +201,7 @@ async function setup(
     },
     attention: {markUnread: () => false},
     bots: {
+      all: () => bots,
       ofThread: (id: string) => bots.find(b => b.threadId === id),
       ofProject: (id: string) => bots.find(b => b.projectId === id),
     },
@@ -213,6 +214,7 @@ async function setup(
     threads: {
       status: () => 'idle',
       peekEvents: async (id: string) => events.get(id) ?? [],
+      cachedEvents: (id: string) => events.get(id) ?? [],
       discard: () => {},
     },
   } as unknown as AppContext;
@@ -749,6 +751,35 @@ test('a non-bot thread still passes its own permissions to threads it starts', a
   await host.start({domain: 'thread', ...plan});
   assert.equal(store.thread(plan.threadId)!.policy, 'ask');
   assert.equal(store.thread(plan.threadId)!.network, 'off');
+});
+
+test("a thread started during a bot's work remembers it, even detached in another project", async () => {
+  const {host, store, parent, events, docs} = await setup();
+
+  const start = async (title: string) => {
+    const plan = await host.plan({title, prompt: 'p', project: docs.name});
+    await host.start({domain: 'thread', ...plan});
+
+    return store.thread(plan.threadId)!;
+  };
+
+  assert.equal((await start('Mine')).fromBot, undefined);
+
+  events.set(parent.id, [
+    {
+      type: 'turn.started',
+      intent: {kind: 'task', fromId: 'bot-mira', fromName: 'Mira'},
+    } as CoreEvent,
+  ]);
+
+  const child = await start('For Mira');
+  assert.equal(child.startedBy, undefined);
+  assert.equal(child.fromBot, true);
+
+  // And so do the ones a thread like that starts.
+  events.clear();
+  store.updateThread(parent.id, {privateTo: 'bot-mira'});
+  assert.equal((await start('Nested')).fromBot, true);
 });
 
 test('planUpdate and update rename and archive/unarchive a thread', async () => {

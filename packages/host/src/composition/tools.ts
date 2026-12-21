@@ -380,6 +380,39 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           )
         : undefined;
 
+    const appProvider =
+      headless || env.appTools === false || !ctx.mcpService
+        ? {tools: {}}
+        : appTools({
+            mcp: mcpAppTool({service: ctx.mcpService, onChanged, follows}),
+            settings: {host: ctx.settingsHost, threadId},
+            worktree: threadWorktreeHost(ctx, threadId),
+            // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
+            // bot's conversation stays in its own place.
+            ...(!ctx.bots.ofThread(threadId) && {
+              project: threadProjectHost(ctx, threadId),
+            }),
+            threads: threadStarterHost(ctx, threadId),
+            ...(settings.featureFlag('mods') && {
+              mods: modAppTool(ctx.mods, {bot: isBot}),
+            }),
+            ...(!isBot && {
+              bots: botSettings.tools.werk_bots,
+              ...(boardTool && {board: boardTool.tools.werk_board}),
+            }),
+            // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
+            // run while nobody watches, and the thread asks the user itself before anything risky.
+            ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),
+            projects: projectsEnabled(ctx),
+            // Read on each call, so a change applies at once.
+            autoApprove: {
+              worktree: () =>
+                settings.autoWorktrees || Boolean(ctx.bots.ofThread(threadId)),
+              threads: () =>
+                settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
+            },
+          });
+
     // The same subagents, skills, services and script mode the CLI gets (see core's harnessTools).
     const harness = await harnessTools({
       subagents: {
@@ -413,6 +446,9 @@ export function sessionTools(ctx: AppContext): ExtraTools {
           ...(memNamespace ? [memNamespace] : []),
         ],
       },
+      ...(appProvider.deferred?.length
+        ? {scriptNamespaces: appProvider.deferred}
+        : {}),
       scriptMode,
     });
 
@@ -547,35 +583,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
               }),
             ]
           : []),
-      env.appTools === false || !ctx.mcpService
-        ? {tools: {}}
-        : appTools({
-            mcp: mcpAppTool({service: ctx.mcpService, onChanged, follows}),
-            settings: {host: ctx.settingsHost, threadId},
-            worktree: threadWorktreeHost(ctx, threadId),
-            // Offering a project change waits on a card, which nobody answers while a bot works through a routine; and a
-            // bot's conversation stays in its own place.
-            ...(!ctx.bots.ofThread(threadId) && {
-              project: threadProjectHost(ctx, threadId),
-            }),
-            threads: threadStarterHost(ctx, threadId),
-            ...(!isBot && {
-              bots: botSettings.tools.werk_bots,
-              ...(boardTool && {board: boardTool.tools.werk_board}),
-              ...(settings.featureFlag('mods') && {mods: modAppTool(ctx.mods)}),
-            }),
-            // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
-            // run while nobody watches, and the thread asks the user itself before anything risky.
-            ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),
-            projects: projectsEnabled(ctx),
-            // Read on each call, so a change applies at once.
-            autoApprove: {
-              worktree: () =>
-                settings.autoWorktrees || Boolean(ctx.bots.ofThread(threadId)),
-              threads: () =>
-                settings.autoThreads || Boolean(ctx.bots.ofThread(threadId)),
-            },
-          }),
+      appProvider,
       ...(!isBot && !reviewer && env.appTools !== false && projectsEnabled(ctx)
         ? [projectBriefTools(ctx, projectId, threadId)]
         : []),

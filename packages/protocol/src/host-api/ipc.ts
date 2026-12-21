@@ -1622,6 +1622,8 @@ export const invokes = {
   modsList: returns<ModsView>()(none),
   /** Rescans mod folders on disk and returns the updated mods view. */
   modsRefresh: returns<ModsView>()(none),
+  /** Re-reads a broken mod from disk and starts it again. */
+  modsRetry: returns<ModsView>()(z.tuple([ModId])),
   /** Turns a mod on or off. */
   modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
   /** Approves a workspace mod (and optionally enables it). */

@@ -329,6 +329,7 @@ export const invokeChannels = {
   voiceRequestMicPermission: 'voice:request-mic-permission',
   modsList: 'mods:list',
   modsRefresh: 'mods:refresh',
+  modsRetry: 'mods:retry',
   modsSetEnabled: 'mods:set-enabled',
   modsApprove: 'mods:approve',
   modsSetGroup: 'mods:set-group',

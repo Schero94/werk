@@ -429,7 +429,7 @@ export function threadWorktreeHost(
             );
         } else if (proposal.changes.length) {
           notes.push(
-            `${proposal.changes.length} uncommitted file${proposal.changes.length === 1 ? '' : 's'} stayed in ${label}, as the user chose; they are not in the new folder.`,
+            `${proposal.changes.length} uncommitted file${proposal.changes.length === 1 ? '' : 's'} stayed in ${label}; they are not in the new folder.`,
           );
         }
 

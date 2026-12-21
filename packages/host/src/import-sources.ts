@@ -31,6 +31,8 @@ interface FoundProject {
   from: ImportAppId[];
   /** The folder is a project's source already. */
   existing: boolean;
+  /** Unix ms timestamp of the latest local activity. */
+  lastActiveAt?: number;
 }
 
 interface FoundSkill {
@@ -174,7 +176,7 @@ function toConfig(
       command: text(entry.command),
       args: list(entry.args),
       env: strings(entry.env),
-      url: text(entry.url),
+      url: text(entry.url) ?? text(entry.serverUrl) ?? text(entry.httpUrl),
       headers: strings(entry.headers),
       disabled: entry.disabled === true ? true : undefined,
     };
@@ -275,8 +277,8 @@ export function liftSecrets(
   };
 }
 
-/** The folders a `file://` workspace was opened on, from Cursor's (VS Code's) per-workspace records. */
-function cursorWorkspaces(storage: string): string[] {
+/** The folders a `file://` workspace was opened on, from a VS Code-style `workspaceStorage` folder. */
+function vscodeWorkspaces(storage: string): string[] {
   let entries: string[];
 
   try {
@@ -301,14 +303,62 @@ function cursorWorkspaces(storage: string): string[] {
   });
 }
 
-/** Where Cursor keeps its user data, as VS Code does on each platform. */
-function cursorUserData(home: string, platform: NodeJS.Platform): string {
+/** Where an Electron/VS Code-style desktop app keeps its user data on each platform. */
+function appUserData(
+  home: string,
+  platform: NodeJS.Platform,
+  product: string,
+): string {
   if (platform === 'darwin')
-    return path.join(home, 'Library', 'Application Support', 'Cursor');
+    return path.join(home, 'Library', 'Application Support', product);
   if (platform === 'win32')
-    return path.join(home, 'AppData', 'Roaming', 'Cursor');
+    return path.join(home, 'AppData', 'Roaming', product);
 
-  return path.join(home, '.config', 'Cursor');
+  return path.join(home, '.config', product);
+}
+
+/** Merges MCP server maps from VS Code's user config, `~/.vscode/mcp.json`, Cline, and Roo Code. */
+function readVscodeServers(home: string, vscodeData: string): Json {
+  const sources: Array<[string, 'servers' | 'mcpServers']> = [
+    [path.join(vscodeData, 'User', 'mcp.json'), 'servers'],
+    [path.join(home, '.vscode', 'mcp.json'), 'servers'],
+    [path.join(home, '.vscode', 'mcp.json'), 'mcpServers'],
+    [
+      path.join(
+        vscodeData,
+        'User',
+        'globalStorage',
+        'saoudrizwan.claude-dev',
+        'settings',
+        'cline_mcp_settings.json',
+      ),
+      'mcpServers',
+    ],
+    [
+      path.join(
+        vscodeData,
+        'User',
+        'globalStorage',
+        'rooveterinaryinc.roo-cline',
+        'settings',
+        'mcp_settings.json',
+      ),
+      'mcpServers',
+    ],
+  ];
+
+  const merged: Json = {};
+
+  for (const [file, key] of sources) {
+    const map = readObject(file, parseJsonc)?.[key];
+    if (!isObject(map)) continue;
+
+    for (const [name, entry] of Object.entries(map)) {
+      if (!Object.hasOwn(merged, name)) merged[name] = entry;
+    }
+  }
+
+  return merged;
 }
 
 interface SqliteModule {
@@ -404,10 +454,106 @@ function opencodeProjects(dataDir: string): string[] {
 
 const APP_NAMES: Record<ImportAppId, string> = {
   'claude-code': 'Claude Code',
+  'claude-desktop': 'Claude Desktop',
   codex: 'Codex',
   cursor: 'Cursor',
+  vscode: 'VS Code',
+  windsurf: 'Windsurf',
+  kiro: 'Kiro',
+  'gemini-cli': 'Gemini CLI',
   opencode: 'opencode',
 };
+
+function readStandardServers(file: string): Json {
+  const servers = readObject(file)?.mcpServers;
+
+  return isObject(servers) ? servers : {};
+}
+
+function readVscodeFork(
+  home: string,
+  platform: NodeJS.Platform,
+  opts: {
+    id: ImportAppId;
+    product: string;
+    configDir: string;
+    mcpFile: string;
+    requireConfigDir?: boolean;
+  },
+): [ImportAppId, AppSetup] | undefined {
+  const userData = appUserData(home, platform, opts.product);
+  const installed = opts.requireConfigDir
+    ? exists(opts.configDir)
+    : exists(opts.configDir) || exists(userData);
+
+  if (!installed) return undefined;
+
+  return [
+    opts.id,
+    {
+      servers: readStandardServers(opts.mcpFile),
+      dialect: 'standard',
+      projects: vscodeWorkspaces(
+        path.join(userData, 'User', 'workspaceStorage'),
+      ),
+      skillDirs: [path.join(opts.configDir, 'skills')],
+    },
+  ];
+}
+
+function readEditorApps(
+  home: string,
+  platform: NodeJS.Platform,
+): [ImportAppId, AppSetup][] {
+  const at = (...parts: string[]) => path.join(home, ...parts);
+  const apps: [ImportAppId, AppSetup][] = [];
+
+  const cursor = readVscodeFork(home, platform, {
+    id: 'cursor',
+    product: 'Cursor',
+    configDir: at('.cursor'),
+    mcpFile: at('.cursor', 'mcp.json'),
+    requireConfigDir: true,
+  });
+
+  if (cursor) apps.push(cursor);
+
+  const vscodeData = appUserData(home, platform, 'Code');
+
+  if (exists(vscodeData) || exists(at('.vscode'))) {
+    apps.push([
+      'vscode',
+      {
+        servers: readVscodeServers(home, vscodeData),
+        dialect: 'standard',
+        projects: vscodeWorkspaces(
+          path.join(vscodeData, 'User', 'workspaceStorage'),
+        ),
+        skillDirs: [at('.vscode', 'skills')],
+      },
+    ]);
+  }
+
+  const windsurf = readVscodeFork(home, platform, {
+    id: 'windsurf',
+    product: 'Windsurf',
+    configDir: at('.codeium', 'windsurf'),
+    mcpFile: at('.codeium', 'windsurf', 'mcp_config.json'),
+  });
+
+  if (windsurf) apps.push(windsurf);
+
+  const kiro = readVscodeFork(home, platform, {
+    id: 'kiro',
+    product: 'Kiro',
+    configDir: at('.kiro'),
+    mcpFile: at('.kiro', 'settings', 'mcp.json'),
+  });
+
+  if (kiro) apps.push(kiro);
+
+  return apps;
+}
 
 /** Each agent's setup when it is installed, in the order shown. */
 function readApps(
@@ -433,6 +579,24 @@ function readApps(
       },
     ]);
 
+  // Claude Desktop: official user-wide MCP server config.
+  const claudeDesktopConfig = path.join(
+    appUserData(home, platform, 'Claude'),
+    'claude_desktop_config.json',
+  );
+
+  if (exists(claudeDesktopConfig)) {
+    apps.push([
+      'claude-desktop',
+      {
+        servers: readStandardServers(claudeDesktopConfig),
+        dialect: 'standard',
+        projects: [],
+        skillDirs: [],
+      },
+    ]);
+  }
+
   // Codex, CLI and desktop app alike.
   if (exists(at('.codex'))) {
     const config = readObject(at('.codex', 'config.toml'), parseToml);
@@ -450,18 +614,19 @@ function readApps(
     ]);
   }
 
-  if (exists(at('.cursor'))) {
-    const config = readObject(at('.cursor', 'mcp.json'));
+  apps.push(...readEditorApps(home, platform));
 
+  const geminiSettings = at('.gemini', 'settings.json');
+  const geminiSkills = at('.gemini', 'skills');
+
+  if (exists(geminiSettings) || exists(geminiSkills)) {
     apps.push([
-      'cursor',
+      'gemini-cli',
       {
-        servers: isObject(config?.mcpServers) ? config.mcpServers : {},
+        servers: readStandardServers(geminiSettings),
         dialect: 'standard',
-        projects: cursorWorkspaces(
-          path.join(cursorUserData(home, platform), 'User', 'workspaceStorage'),
-        ),
-        skillDirs: [at('.cursor', 'skills')],
+        projects: [],
+        skillDirs: [geminiSkills],
       },
     ]);
   }
@@ -508,31 +673,188 @@ const inside = (child: string, parent: string) => {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 };
 
-/**
- * Whether a folder an agent was opened on is a project worth offering. Agents record every folder they ever ran in, so
- * most are not: worktrees and config under dot-folders, folders inside `node_modules`, temporary folders, and the home
- * folder itself.
- */
-function isProjectFolder(folder: string, home: string): boolean {
-  if (folder === home || folder === path.parse(folder).root) return false;
-  if (inside(home, folder)) return false;
+/** Rejects paths that are never user projects even before git resolution (home, root, node_modules, temp dirs). */
+function isIgnoredPath(folder: string, home: string): boolean {
+  if (folder === home || folder === path.parse(folder).root) return true;
+  if (inside(home, folder)) return true;
 
   const parts = (
     inside(folder, home) ? path.relative(home, folder) : folder
   ).split(path.sep);
 
-  if (parts.includes('node_modules')) return false;
-  // Inside the home folder, dot-folders hold tools' own data; elsewhere the path is taken as it is.
-  if (inside(folder, home) && parts.some(p => p.startsWith('.'))) return false;
+  if (parts.includes('node_modules')) return true;
 
   const temporary = [tmpdir(), '/tmp', '/private/tmp', '/var/folders'].flatMap(
     t => [t, realFolder(t) ?? t],
   );
 
   // A home folder that is itself temporary (a test's, a container's) has its projects there too.
-  return !temporary.some(
+  return temporary.some(
     t => !inside(home, t) && (folder === t || inside(folder, t)),
   );
+}
+
+/**
+ * Whether a resolved folder is a project worth offering. Inside the home folder, dot-folders hold tools' own data;
+ * linked worktrees inside dot-folders are resolved to their main repo before this check.
+ */
+function isProjectFolder(folder: string, home: string): boolean {
+  if (isIgnoredPath(folder, home)) return false;
+
+  const parts = (
+    inside(folder, home) ? path.relative(home, folder) : folder
+  ).split(path.sep);
+
+  return !(inside(folder, home) && parts.some(p => p.startsWith('.')));
+}
+
+interface ResolvedProject {
+  root: string;
+  isRepo: boolean;
+  gitDir?: string;
+  worktreeGitDir?: string;
+}
+
+/**
+ * Walks up from `folder` (stopping before `home` or filesystem root) to find an enclosing `.git`.
+ * - Subdirectories inside a repo collapse to the repo root.
+ * - Linked worktrees (`.git` file whose gitdir has a `commondir`) collapse to their main repo root when non-bare.
+ * - Submodules (`.git` file without `commondir`) stay at their own root.
+ */
+function resolveGitProject(folder: string, home: string): ResolvedProject {
+  const fsRoot = path.parse(folder).root;
+  let dir = folder;
+
+  while (dir !== home && dir !== fsRoot) {
+    const dotGit = path.join(dir, '.git');
+    const st = exists(dotGit);
+
+    if (st) {
+      if (st.isDirectory()) return {root: dir, isRepo: true, gitDir: dotGit};
+
+      if (st.isFile()) {
+        const to = /^gitdir:\s*(.+?)\s*$/m.exec(read(dotGit) ?? '')?.[1];
+
+        if (to) {
+          const own = path.resolve(dir, to);
+          const commonRef = read(path.join(own, 'commondir'))?.trim();
+
+          if (commonRef) {
+            const common = realFolder(path.resolve(own, commonRef));
+
+            if (
+              common &&
+              path.basename(common) === '.git' &&
+              !/^\s*bare\s*=\s*true\b/im.test(
+                read(path.join(common, 'config')) ?? '',
+              )
+            ) {
+              const mainRoot = realFolder(path.dirname(common));
+
+              if (mainRoot)
+                return {
+                  root: mainRoot,
+                  isRepo: true,
+                  gitDir: common,
+                  worktreeGitDir: own,
+                };
+            }
+          }
+
+          return {root: dir, isRepo: true, gitDir: own};
+        }
+      }
+    }
+
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+
+  return {root: folder, isRepo: false};
+}
+
+/** Latest mtime (ms) across the folder and its git metadata files, so active repos & worktrees sort first. */
+function activityTime(
+  folder: string,
+  gitDirs: (string | undefined)[],
+): number | undefined {
+  let latest = exists(folder)?.mtimeMs ?? 0;
+
+  for (const gitDir of gitDirs) {
+    if (!gitDir) continue;
+
+    for (const rel of [
+      'index',
+      'HEAD',
+      'FETCH_HEAD',
+      path.join('logs', 'HEAD'),
+    ]) {
+      const mtime = exists(path.join(gitDir, rel))?.mtimeMs;
+      if (mtime && mtime > latest) latest = mtime;
+    }
+  }
+
+  return latest > 0 ? Math.round(latest) : undefined;
+}
+
+/** Timestamps within a minute of each other (e.g. folders created together) fall through to app count and name. */
+const ACTIVITY_TIE_MS = 60 * 1000;
+
+type ScannedProject = FoundProject & {isRepo: boolean};
+
+/** Resolves one raw folder from an agent and merges it into `projects` under its canonical root. */
+function collectProject(
+  projects: Map<string, ScannedProject>,
+  folder: string,
+  app: ImportAppId,
+  realHome: string,
+  haveFolders: ReadonlySet<string>,
+): void {
+  const real = path.isAbsolute(folder) ? realFolder(folder) : undefined;
+  if (!real || isIgnoredPath(real, realHome)) return;
+
+  const resolved = resolveGitProject(real, realHome);
+  if (!isProjectFolder(resolved.root, realHome)) return;
+
+  const activeAt = activityTime(resolved.root, [
+    resolved.gitDir,
+    resolved.worktreeGitDir,
+  ]);
+
+  const found = projects.get(resolved.root);
+
+  if (!found) {
+    projects.set(resolved.root, {
+      path: resolved.root,
+      from: [app],
+      existing: haveFolders.has(resolved.root),
+      isRepo: resolved.isRepo,
+      ...(activeAt !== undefined && {lastActiveAt: activeAt}),
+    });
+
+    return;
+  }
+
+  if (!found.from.includes(app)) found.from.push(app);
+  if (resolved.isRepo) found.isRepo = true;
+
+  if (
+    activeAt !== undefined &&
+    (found.lastActiveAt === undefined || activeAt > found.lastActiveAt)
+  )
+    found.lastActiveAt = activeAt;
+}
+
+/** Orders projects newest-first in fixed 1-minute buckets for strict weak ordering; ties fall through to app count, then name. */
+function compareProjects(a: FoundProject, b: FoundProject): number {
+  const bucketA = Math.floor((a.lastActiveAt ?? 0) / ACTIVITY_TIE_MS);
+  const bucketB = Math.floor((b.lastActiveAt ?? 0) / ACTIVITY_TIE_MS);
+  if (bucketA !== bucketB) return bucketB - bucketA;
+
+  if (a.from.length !== b.from.length) return b.from.length - a.from.length;
+
+  return byName({name: path.basename(a.path)}, {name: path.basename(b.path)});
 }
 
 const byName = (a: {name: string}, b: {name: string}) =>
@@ -551,10 +873,19 @@ export function findSetups(
   const apps = readApps(home, platform);
 
   const haveServers = new Set(existing.servers.map(n => n.toLowerCase()));
-  const haveFolders = new Set(existing.folders.map(f => realFolder(f) ?? f));
+  const haveFolders = new Set<string>();
+
+  for (const folder of existing.folders) {
+    const real = realFolder(folder) ?? folder;
+    haveFolders.add(real);
+
+    if (path.isAbsolute(real)) {
+      haveFolders.add(resolveGitProject(real, realHome).root);
+    }
+  }
 
   const servers = new Map<string, FoundServer>();
-  const projects = new Map<string, FoundProject>();
+  const projects = new Map<string, ScannedProject>();
   const skills = new Map<string, FoundSkill>();
   const globalSkills = path.join(home, '.agents', 'skills');
 
@@ -576,19 +907,8 @@ export function findSetups(
         });
     }
 
-    for (const folder of setup.projects) {
-      const real = path.isAbsolute(folder) ? realFolder(folder) : undefined;
-      if (!real || !isProjectFolder(real, realHome)) continue;
-      const found = projects.get(real);
-
-      if (!found)
-        projects.set(real, {
-          path: real,
-          from: [app],
-          existing: haveFolders.has(real),
-        });
-      else if (!found.from.includes(app)) found.from.push(app);
-    }
+    for (const folder of setup.projects)
+      collectProject(projects, folder, app, realHome, haveFolders);
 
     for (const dir of setup.skillDirs) {
       let entries: string[];
@@ -618,21 +938,19 @@ export function findSetups(
     }
   }
 
-  // A folder holding other projects (a `~/Projects` someone opened once) is a container, not a project.
+  // A non-repo folder holding other projects (a `~/Projects` someone opened once) is a container, not a project.
   const folders = [...projects.keys()];
   const leaves = [...projects.values()].filter(
-    p => !folders.some(other => inside(other, p.path)),
+    p => p.isRepo || !folders.some(other => inside(other, p.path)),
   );
 
   return {
     apps: apps.map(([id]) => ({id, name: APP_NAMES[id]})),
     servers: [...servers.values()].sort(byName),
-    // The ones most agents know come first: they are the ones in use.
-    projects: leaves.sort(
-      (a, b) =>
-        b.from.length - a.from.length ||
-        byName({name: path.basename(a.path)}, {name: path.basename(b.path)}),
-    ),
+    // Most recently active repos first, then ones most agents know, then name.
+    projects: leaves
+      .sort(compareProjects)
+      .map(({isRepo: _, ...project}) => project),
     skills: [...skills.values()].sort(byName),
   };
 }

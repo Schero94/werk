@@ -95,7 +95,7 @@ const DESCRIPTION = `Moves this thread into a git worktree, so its work happens 
 - show: where this thread works now, its branch, and the project's worktrees. Runs right away.
 - create: makes a worktree on a new branch (or an existing one with existing) and moves this thread into it.
 - switch: moves this thread to another worktree, or back to the main checkout with to: 'main'.
-create and switch are shown to the user as a card, unless they chose to allow moves without asking; you get the outcome once they answer. If there are uncommitted changes, the card always asks the user whether to bring them; don't decide that for them.
+create and switch are shown to the user as a card, unless they chose to allow moves without asking; you get the outcome once they answer. A card asks whether to bring uncommitted changes; without one they stay where they are, so tell the user. Only if they ask you to bring them, git stash them (with -u for new files) before the move and apply the stash after.
 After a move, every path and command in this thread is in the new folder, right away and in later turns. Paths you used before the move into the old folder are refused; use the new ones the result gives.`;
 
 const PROJECTS_DESCRIPTION = `Organizes worktrees into projects or moves this thread into a git worktree, so its work happens on its own branch in its own folder and the user's checkout stays as it is. Never run git worktree add yourself: the app doesn't know about worktrees made that way, and the sandbox blocks them.
@@ -103,11 +103,11 @@ const PROJECTS_DESCRIPTION = `Organizes worktrees into projects or moves this th
 - move_to_project: move a whole worktree between projects in this workspace. Use show first; ask the user if ambiguous. Pass worktree and to. Only membership changes: no Git, file, or thread moves. Never use switch or werk_workspace for this.
 - create: makes a worktree on a new branch (or an existing one with existing) and moves this thread into it.
 - switch: moves this thread to another worktree, or back to the main checkout with to: 'main'.
-All changes are shown to the user as a card, unless they chose to allow moves without asking; you get the outcome once they answer. For create and switch, if there are uncommitted changes, the card always asks the user whether to bring them; don't decide that for them.
+All changes are shown to the user as a card, unless they chose to allow moves without asking; you get the outcome once they answer. For create and switch, a card asks whether to bring uncommitted changes; without one they stay where they are, so tell the user. Only if they ask you to bring them, git stash them (with -u for new files) before the move and apply the stash after.
 After create or switch, every path and command in this thread is in the new folder, right away and in later turns. Paths you used before the move into the old folder are refused; use the new ones the result gives.`;
 
 export interface WorktreeToolOptions {
-  /** Whether the user lets moves run without a card. Moves that would leave uncommitted changes behind always ask. */
+  /** Whether the user lets moves run without a card. Uncommitted changes then stay where they are. */
   autoApprove?: () => boolean;
   /** Whether workspace projects are on. Off, the agent is offered no moves between them. */
   projects?: boolean;
@@ -127,9 +127,7 @@ export function worktreeAppTool(
     },
     description: opts.projects ? PROJECTS_DESCRIPTION : DESCRIPTION,
     schema: opts.projects ? Input : InputWithoutProjects,
-    autoApprove: p =>
-      (p.action === 'move_to_project' || p.changes.length === 0) &&
-      Boolean(opts.autoApprove?.()),
+    autoApprove: () => Boolean(opts.autoApprove?.()),
     async propose(input) {
       if (input.action === 'show') return null;
       if (

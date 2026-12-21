@@ -5,9 +5,13 @@ import type {ImportScan} from '@n8n-werk/protocol/host-api/imports';
 
 import {
   allChosen,
+  appBreakdown,
   appsWithItems,
   chosenItems,
+  defaultSkippedProjects,
+  nextSkippedProjects,
   emptyChoices,
+  formatRelativeActivity,
   hasNewItems,
   importSummary,
   kindPreview,
@@ -167,4 +171,88 @@ test('titles, previews and the summary read naturally', () => {
     importSummary({connections: 0, projects: 0, skills: 0, problems: []}),
     undefined,
   );
+});
+
+test('defaultSkippedProjects pre-selects up to 5 new projects and leaves older ones unchecked', () => {
+  const many: ImportScan = {
+    ...scan,
+    projects: [
+      {
+        id: '/p/existing',
+        name: 'existing',
+        from: ['claude-code'],
+        path: '/p/existing',
+        existing: true,
+      },
+      ...Array.from({length: 8}, (_, i) => ({
+        id: `/p/repo-${i + 1}`,
+        name: `repo-${i + 1}`,
+        from: ['claude-code' as const],
+        path: `/p/repo-${i + 1}`,
+      })),
+    ],
+  };
+
+  const skipped = defaultSkippedProjects(many, new Set(['claude-code']));
+  assert.deepEqual([...skipped], ['/p/repo-6', '/p/repo-7', '/p/repo-8']);
+
+  // Fewer than or equal to 5 fresh projects selects all of them.
+  const few: ImportScan = {...many, projects: many.projects.slice(0, 6)};
+  assert.equal(defaultSkippedProjects(few, new Set(['claude-code'])).size, 0);
+});
+
+test('formatRelativeActivity formats timestamps into short labels', () => {
+  const now = Date.UTC(2026, 11, 21, 12, 0, 0);
+  const day = 24 * 60 * 60 * 1000;
+
+  assert.equal(formatRelativeActivity(undefined, now), undefined);
+  assert.equal(formatRelativeActivity(now - 2 * 60 * 60 * 1000, now), 'today');
+  assert.equal(formatRelativeActivity(now - 5 * day, now), '5d ago');
+  assert.equal(formatRelativeActivity(now - 65 * day, now), '2mo ago');
+  assert.equal(formatRelativeActivity(now - 400 * day, now), '1y ago');
+});
+
+test('appBreakdown summarizes new items per app and falls back when all are already added', () => {
+  assert.equal(appBreakdown(scan, 'claude-code'), '1 connection · 1 workspace');
+  assert.equal(appBreakdown(scan, 'cursor'), '3 connections · 1 skill');
+
+  const alreadyAdded: ImportScan = {
+    ...scan,
+    connections: [{id: 'hex', name: 'hex', from: ['opencode'], existing: true}],
+  };
+
+  assert.equal(appBreakdown(alreadyAdded, 'opencode'), 'Already in n8n Werk');
+});
+
+test('nextSkippedProjects keeps explicit choices and caps newly exposed projects', () => {
+  const multiApp: ImportScan = {
+    ...scan,
+    projects: [
+      {id: '/p/a1', name: 'a1', from: ['claude-code'], path: '/p/a1'},
+      {id: '/p/a2', name: 'a2', from: ['claude-code'], path: '/p/a2'},
+      ...Array.from({length: 8}, (_, i) => ({
+        id: `/p/b${i + 1}`,
+        name: `b${i + 1}`,
+        from: ['cursor' as const],
+        path: `/p/b${i + 1}`,
+      })),
+    ],
+  };
+
+  // User explicitly reviewed a1 (kept) and a2 (unchecked), then turns on cursor with 8 projects.
+  const skipped = nextSkippedProjects(
+    multiApp,
+    new Set(['claude-code', 'cursor']),
+    new Set(['/p/a2']),
+    new Set(['/p/a1', '/p/a2']),
+  );
+
+  // a1 stays selected (1) + 4 from cursor (b1..b4) = 5 total; a2 and b5..b8 are skipped.
+  assert.deepEqual([...skipped].sort(), [
+    '/p/a2',
+    '/p/b5',
+    '/p/b6',
+    '/p/b7',
+    '/p/b8',
+  ]);
 });

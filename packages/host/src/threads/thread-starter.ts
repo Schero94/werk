@@ -12,6 +12,7 @@ import type {ThreadRoutine} from '@n8n-werk/protocol/host-api/thread-routines';
 
 import type {AppContext} from '../app-context';
 import {formatQueuedBotItem} from '../bots/bot-guidance';
+import {isBotWork} from '../full-access-gate';
 import {projectsEnabled} from '../issues/projects-flag';
 import {requireRoots} from '../worktrees/place-machine';
 import {worktreePlaces} from '../worktrees/worktree-service';
@@ -608,6 +609,7 @@ export function threadStarterHost(
             }),
             id: p.threadId,
             ...(linked && {startedBy: parentId}),
+            ...(isBotWork(ctx, parentId) && {fromBot: true}),
             // A bot's thread for its own use stays out of the user's lists; one they asked for shows like theirs.
             ...(bot &&
               p.private && {

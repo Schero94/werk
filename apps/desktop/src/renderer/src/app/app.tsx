@@ -6462,6 +6462,7 @@ export function App() {
                           onToggle={enabled =>
                             mods.setEnabled(selectedMod.id, enabled)
                           }
+                          onRetry={() => mods.retry(selectedMod.id)}
                           onApprove={() => mods.approve(selectedMod.id, true)}
                           onChangeGroup={groupId =>
                             mods.setGroup(selectedMod.id, groupId)
@@ -6475,7 +6476,6 @@ export function App() {
                             mods.selectMod(null, false);
                           }}
                           onAskLoop={askLoopAboutMod}
-                          onClose={() => mods.setInspectorOpen(false)}
                         />
                       </PanelAside>
                     )}

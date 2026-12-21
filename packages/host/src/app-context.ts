@@ -67,6 +67,7 @@ import {watchThreadAt} from './dir-watch';
 import type {HostEnv} from './env';
 import type {HostEvents} from './events';
 import {CheckoutWatch, FileWatch} from './file-watch';
+import {fullAccessGate} from './full-access-gate';
 import {GitLocks} from './git/git-locks';
 import {GitQueue, type GitPlace} from './git/git-queue';
 import {localThreadRepos} from './git/thread-repos';
@@ -693,7 +694,10 @@ export class AppContext {
         };
       },
       middleware: (projectId, threadId) => {
-        const list = [autoGate(this, projectId, threadId)];
+        const list = [
+          autoGate(this, projectId, threadId),
+          fullAccessGate(this, threadId),
+        ];
 
         const owner = () => botForThread(this, projectId, threadId);
         if (owner()) list.push(botGate(this, owner));
