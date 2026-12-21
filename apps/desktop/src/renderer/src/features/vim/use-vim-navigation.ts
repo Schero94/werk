@@ -193,17 +193,22 @@ function scroll(by: 'line' | 'half' | 'page' | 'end', sign: 1 | -1): boolean {
   return true;
 }
 
+/**
+ * Moves the keyboard to another row of the sidebar. Only the rows it steps over are measured, from the one it's on,
+ * so a key held down in a long list doesn't lay out every row on each move.
+ */
 function moveRow(to: 1 | -1 | 'first' | 'last'): boolean {
-  const rows = [
-    ...(sidebarEl()?.querySelectorAll<HTMLElement>(ROW) ?? []),
-  ].filter(shown);
+  const rows = [...(sidebarEl()?.querySelectorAll<HTMLElement>(ROW) ?? [])];
+  const current = document.activeElement?.closest<HTMLElement>(ROW);
+  const at = current ? rows.indexOf(current) : -1;
+  let index = at + (to === 1 || to === -1 ? to : 0);
+  let step = to === -1 ? -1 : 1;
+  if (to === 'last') [index, step] = [rows.length - 1, -1];
+  else if (to === 'first' || at === -1) [index, step] = [0, 1];
 
-  const at = rows.findIndex(row => row.contains(document.activeElement));
-  let index = rows.length - 1;
-  if (to === 'first') index = 0;
-  else if (to !== 'last') index = Math.min(index, Math.max(0, at + to));
-
-  const next = rows[index];
+  while (rows[index] && !shown(rows[index])) index += step;
+  // Past either end, the keyboard stays on the row it's on.
+  const next = rows[index] ?? (shown(current) ? current : undefined);
   next?.focus();
 
   return Boolean(next);
