@@ -60,7 +60,14 @@ export function latestThreadIn(
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
+    if (
+      t.orchestratorGroupId ||
+      t.archivedAt ||
+      t.automationId ||
+      t.reviewOf ||
+      t.privateTo
+    )
+      continue;
     if (
       !samePlace(
         {
@@ -230,6 +237,7 @@ export async function returnToPlace(
 
   if (
     thread &&
+    !thread.orchestratorGroupId &&
     !thread.archivedAt &&
     samePlace(
       {

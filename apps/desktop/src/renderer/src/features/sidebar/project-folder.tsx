@@ -8,6 +8,7 @@ import {
   InfoIcon,
   PlusIcon,
   Trash2Icon,
+  WorkflowIcon,
 } from 'lucide-react';
 import {type ReactNode, useState} from 'react';
 
@@ -21,6 +22,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {DeleteProject} from '@/features/workspace-groups/delete-project';
 import {openGroupPage, selectGroup} from '@/features/workspace-groups/state';
+import {host} from '@/lib/host';
+import {ipcErrorMessage} from '@/lib/ipc-error';
+import {showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {requestNewWorktree} from './new-worktree-request';
@@ -35,6 +39,8 @@ export function ProjectFolder({
   project,
   section,
   active,
+  orchestrating,
+  onOpenThread,
   open,
   onToggle,
   onReveal,
@@ -45,6 +51,8 @@ export function ProjectFolder({
   project: Project;
   section: FolderSection;
   active: boolean;
+  orchestrating: boolean;
+  onOpenThread?: () => void;
   open: boolean;
   onToggle: () => void;
   onReveal: () => void;
@@ -55,6 +63,18 @@ export function ProjectFolder({
   const [deleting, setDeleting] = useState(false);
   const {group, visibleWorktrees, visibleThreads} = section;
   const count = visibleWorktrees.length;
+  const waiting = visibleThreads.filter(t => t.status === 'waiting').length;
+
+  const openOrchestrator = () => {
+    onOpenThread?.();
+    void host.openProjectOrchestrator(project.id, group.id).catch(err => {
+      showNotice({
+        tone: 'error',
+        title: "Couldn't open the orchestrator",
+        lines: [ipcErrorMessage(err)],
+      });
+    });
+  };
 
   const details = () => {
     onReveal();
@@ -160,6 +180,31 @@ export function ProjectFolder({
         hidden={!open}
         className="ml-3 border-l border-hairline-soft pl-1"
       >
+        {open && group.id !== 'default' && (
+          <button
+            type="button"
+            data-thread-row=""
+            aria-current={orchestrating ? 'page' : undefined}
+            onClick={openOrchestrator}
+            className={cn(
+              'flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 type-small font-medium',
+              orchestrating
+                ? 'bg-floor-hover text-ink'
+                : 'text-body-strong hover:bg-floor-hover hover:text-ink',
+            )}
+          >
+            <WorkflowIcon size={14} />
+            Orchestrator
+            {waiting > 0 && (
+              <span
+                className="ml-auto rounded-full bg-attention-ring px-1.5 type-caption tabular-nums text-attention-ink"
+                title="Threads waiting for input"
+              >
+                {waiting}
+              </span>
+            )}
+          </button>
+        )}
         {count === 0 && group.id !== 'default' && !creating && canCreate && (
           <button
             type="button"

@@ -37,6 +37,7 @@ import {viewState} from '@/lib/view-state';
 
 import {findResumeUpdate, groupQuestions} from './catch-up-rows';
 import {lastThreadKey, visitKey} from './state';
+import {useActivity} from './use-activity';
 import {useProjectPrData} from './use-project-pr-data';
 
 interface Props {
@@ -64,55 +65,6 @@ interface Ask {
 const openThread = (id: string) => void host.openThread(id);
 const count = (n: number, word: string) =>
   n + ' ' + word + (n === 1 ? '' : 's');
-
-function useActivity(
-  projectId: string,
-  groupId: string,
-  threads: ThreadSummary[],
-  open: boolean,
-  resumeId?: string,
-) {
-  const [rows, setRows] = useState<ProjectActivity[]>([]);
-  const [error, setError] = useState('');
-  const [retry, setRetry] = useState(0);
-  const signature = threads
-    .map(t => [t.id, t.status, t.updatedAt].join(':'))
-    .join('|');
-
-  useEffect(() => {
-    if (!open) return;
-    const off = host.onProjectCatchUpChanged(({threadId}) => {
-      if (signature.includes(threadId + ':')) setRetry(n => n + 1);
-    });
-
-    let active = true;
-    const timer = setTimeout(() => {
-      void host
-        .projectCatchUp(projectId, groupId, resumeId)
-        .then(items => {
-          if (active) {
-            setRows(items);
-            setError('');
-          }
-        })
-        .catch(err => {
-          if (active) setError(ipcErrorMessage(err));
-        });
-    }, 100);
-
-    return () => {
-      off();
-      clearTimeout(timer);
-      active = false;
-    };
-  }, [projectId, groupId, signature, retry, open, resumeId]);
-
-  return {
-    byId: new Map(rows.map(r => [r.threadId, r])),
-    error,
-    reload: () => setRetry(n => n + 1),
-  };
-}
 
 function duplicates(values: string[]) {
   const seen = new Set<string>();

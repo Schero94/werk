@@ -20,6 +20,7 @@ export const sidebarThreads = (
     t =>
       t.projectId === projectId &&
       !t.archivedAt &&
+      !t.orchestratorGroupId &&
       !t.automationId &&
       !t.reviewOf &&
       !t.privateTo,
@@ -111,6 +112,7 @@ export const isPlainProject = (
 ): boolean =>
   status?.git !== true &&
   project.worktrees.length === 0 &&
+  !project.groups?.some(g => g.id !== 'default') &&
   !hasProjectCloudGit(project);
 
 /** Whether a place tree's main checkout needs its own collapsible header row. Without git or worktrees, the top machine switch already names Local vs Cloud. */

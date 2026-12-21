@@ -81,6 +81,7 @@ export function usePlace(
     const open = workspace.threads.find(t => t.id === activeThreadId);
     if (
       !open ||
+      open.orchestratorGroupId ||
       open.archivedAt ||
       open.automationId ||
       open.reviewOf ||
@@ -99,17 +100,18 @@ export function usePlace(
   }, [workspace]);
 
   // Git changes waiting in the open thread's place, and the threads there (and in any other place a job waits on).
+  const checkoutProjectId = thread?.orchestratorGroupId ? null : projectId;
   const gitJobs = useMemo(
     () =>
       (workspace?.gitJobs ?? []).filter(
         j =>
-          j.projectId === projectId &&
+          j.projectId === checkoutProjectId &&
           ((j.worktreeId === worktreeId &&
             (worktreeId !== null || j.placement === placement)) ||
             (j.also?.includes(worktreeId) &&
               (worktreeId !== null || j.placement === placement))),
       ),
-    [workspace?.gitJobs, projectId, worktreeId, placement],
+    [workspace?.gitJobs, checkoutProjectId, worktreeId, placement],
   );
 
   const gitThreads = useMemo(() => {
@@ -124,6 +126,7 @@ export function usePlace(
     return (workspace?.threads ?? []).filter(
       t =>
         t.projectId === projectId &&
+        !t.orchestratorGroupId &&
         ids.has(t.worktreeId ?? null) &&
         (t.worktreeId !== null || t.placement === placement),
     );
@@ -132,7 +135,7 @@ export function usePlace(
 
   // Another non-archived thread actively running or waiting for input in the same checkout.
   const activeOtherThread = useMemo(() => {
-    if (!projectId) return null;
+    if (!checkoutProjectId) return null;
 
     return (
       (workspace?.threads ?? []).find(
@@ -140,12 +143,13 @@ export function usePlace(
           t.id !== threadId &&
           t.archivedAt === null &&
           t.status !== 'idle' &&
-          t.projectId === projectId &&
+          !t.orchestratorGroupId &&
+          t.projectId === checkoutProjectId &&
           (t.worktreeId ?? null) === worktreeId &&
           (worktreeId !== null || t.placement === placement),
       ) ?? null
     );
-  }, [workspace?.threads, threadId, projectId, worktreeId, placement]);
+  }, [workspace?.threads, threadId, checkoutProjectId, worktreeId, placement]);
 
   // One object per checkout, so effects keyed on it run when it changes, not on every render.
   const place = useMemo(
@@ -153,7 +157,7 @@ export function usePlace(
     [projectId, worktreeId, placement],
   );
 
-  const validProjectId = project?.id ?? null;
+  const validProjectId = project ? checkoutProjectId : null;
   const conflictPlace = useMemo(
     () =>
       validProjectId && !localOnCloud

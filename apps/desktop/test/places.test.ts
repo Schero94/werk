@@ -13,6 +13,7 @@ import {
   groupThreadWorktree,
   isPlainProject,
   showMainPlaceHeader,
+  sidebarThreads,
 } from '../src/renderer/src/features/sidebar/project-places.ts';
 import {
   latestThreadIn,
@@ -42,6 +43,18 @@ const t = (
   interrupted: false,
   failed: false,
   ...extra,
+});
+
+test('a project orchestrator is not a main checkout conversation', () => {
+  const main = t('main', 1);
+  const orchestrator = t('orchestrator', 2, {orchestratorGroupId: 'group'});
+  const threads = [main, orchestrator];
+
+  assert.deepEqual(sidebarThreads(threads, 'p'), [main]);
+  assert.equal(
+    latestThreadIn(threads, {projectId: 'p', worktreeId: null}),
+    main,
+  );
 });
 
 test('the latest thread is the newest one the sidebar lists there', () => {

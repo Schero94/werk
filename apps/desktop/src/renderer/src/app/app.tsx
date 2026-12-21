@@ -225,6 +225,7 @@ import type {
   VoicePendingApproval,
 } from '@/features/voice/voice-types';
 import {newGroupThread} from '@/features/workspace-groups/new-thread';
+import {OrchestratorPanel} from '@/features/workspace-groups/orchestrator-panel';
 import {SHOW_PROJECT_PRS} from '@/features/workspace-groups/project-prs';
 import {
   restoreGroupPage,
@@ -825,6 +826,12 @@ export function App() {
   const projectId = session?.projectId ?? null;
   useGroupNavigation(workspace);
   const currentProject = workspace?.projects.find(p => p.id === projectId);
+  const thread = workspace?.threads.find(t => t.id === session?.threadId);
+  const orchestratorGroup = thread?.orchestratorGroupId
+    ? currentProject?.groups?.find(g => g.id === thread.orchestratorGroupId)
+    : undefined;
+
+  const orchestratorId = orchestratorGroup ? thread?.id : undefined;
   const groupPage = useGroupPage(currentProject?.id);
   const overviewGroup = useWorkspaceGroup(
     groupPage ? currentProject : undefined,
@@ -838,9 +845,16 @@ export function App() {
   // Project details have their own panel so visiting them never changes the thread's saved tab or visibility.
   const detailsVisibility = useState(true);
   const detailsSelection = useState<PanelTab>('pulls');
+  const orchestratorVisibility = useState(true);
   const [panelOpen, setPanelOpen] = details
     ? detailsVisibility
-    : threadVisibility;
+    : orchestratorId
+      ? orchestratorVisibility
+      : threadVisibility;
+
+  useEffect(() => {
+    if (orchestratorId) setPanelOpen(true);
+  }, [orchestratorId, setPanelOpen]);
 
   const [panelTab, setPanelTab] = details ? detailsSelection : threadSelection;
 
@@ -1476,13 +1490,20 @@ export function App() {
   const draftProjectId = threadId ? null : session?.projectId;
   const gitAt = useMemo<Checkout | null>(
     () =>
-      readOnlyLocal
+      readOnlyLocal || orchestratorId
         ? null
         : (threadId ??
           (draftProjectId && !cloudHere
             ? {projectId: draftProjectId, worktreeId: placeWorktreeId}
             : null)),
-    [readOnlyLocal, threadId, draftProjectId, cloudHere, placeWorktreeId],
+    [
+      readOnlyLocal,
+      orchestratorId,
+      threadId,
+      draftProjectId,
+      cloudHere,
+      placeWorktreeId,
+    ],
   );
 
   const git = useGitState(gitAt, allChanges, transcript.running, warnShared);
@@ -2167,7 +2188,6 @@ export function App() {
   const projectTab = editor?.tab ?? 'general';
 
   const project = currentProject;
-  const thread = workspace.threads.find(t => t.id === session.threadId);
   const ready = Boolean(project && !session.error);
   // Usage, like settings, overlays the current view, so closing it returns to where the user was.
   const showingUsage = front?.kind === 'usage';
@@ -2284,7 +2304,7 @@ export function App() {
     )
       return 'cloud-setup';
 
-    return hasItems ? 'transcript' : 'new-thread';
+    return hasItems || orchestratorId ? 'transcript' : 'new-thread';
   })();
 
   const {threadsByProject, botThreads} = threadLists;
@@ -2800,15 +2820,16 @@ export function App() {
     ? project?.worktrees.find(w => w.id === placeWorktreeId)
     : undefined;
 
-  const placeStep = !place
-    ? null
-    : placeWorktree
-      ? {kind: 'worktree' as const, label: placeWorktree.name}
-      : placement === 'cloud'
-        ? {kind: 'cloud' as const, label: checkoutGit?.branch ?? 'Cloud'}
-        : checkoutGit?.git && checkoutGit.branch
-          ? {kind: 'branch' as const, label: checkoutGit.branch}
-          : null;
+  const placeStep =
+    !place || orchestratorId
+      ? null
+      : placeWorktree
+        ? {kind: 'worktree' as const, label: placeWorktree.name}
+        : placement === 'cloud'
+          ? {kind: 'cloud' as const, label: checkoutGit?.branch ?? 'Cloud'}
+          : checkoutGit?.git && checkoutGit.branch
+            ? {kind: 'branch' as const, label: checkoutGit.branch}
+            : null;
 
   const openProject = (next: Project | null, tab: ProjectTabId = 'general') =>
     dispatch({
@@ -2894,7 +2915,8 @@ export function App() {
     },
     panel: action => {
       // Not in a bot's conversation, which has no files panel.
-      if (!panelAllowed) return false;
+      if (!panelAllowed || (orchestratorId && action !== 'toggle'))
+        return false;
       if (
         action !== 'toggle' &&
         action !== 'search' &&
@@ -2944,7 +2966,7 @@ export function App() {
   };
 
   const workspaceLine =
-    project && !openBotOf ? (
+    project && !openBotOf && !orchestratorId ? (
       <WorkspaceLine
         project={project}
         sourceNames={sourceNames}
@@ -2985,6 +3007,7 @@ export function App() {
   const conflictBlocked = Boolean(
     !readOnlyLocal &&
     !openBotOf &&
+    !orchestratorId &&
     conflicts.active &&
     conflicts.state &&
     place,
@@ -3069,9 +3092,15 @@ export function App() {
           projectId: session.projectId,
           threadId: session.threadId,
         }}
-        placeholder={openBotOf ? `Message ${openBotOf.name}…` : undefined}
+        placeholder={
+          orchestratorId
+            ? 'Message the orchestrator…'
+            : openBotOf
+              ? `Message ${openBotOf.name}…`
+              : undefined
+        }
         // A bot's conversation is a chat: the box only says who it goes to. Its model and policy are in its settings.
-        sameHint={Boolean(openBotOf)}
+        sameHint={Boolean(openBotOf || orchestratorId)}
         bot={Boolean(openBotOf)}
         disabled={!ready}
         running={transcript.running}
@@ -3079,7 +3108,7 @@ export function App() {
         whileRunning={settings?.messageWhileRunning}
         sending={sending}
         suggestion={
-          settings?.promptSuggestions === false
+          orchestratorId || settings?.promptSuggestions === false
             ? null
             : session.promptSuggestion
         }
@@ -3178,7 +3207,8 @@ export function App() {
                   onAction={(id, action) => void actOnQueued(id, action)}
                   onSetBotQueuePaused={paused => void setBotQueuePaused(paused)}
                 />
-                {placeWorktreeId === null &&
+                {!orchestratorId &&
+                  placeWorktreeId === null &&
                   !readOnlyLocal &&
                   currentProject && (
                     <StaleBranchTab
@@ -3202,24 +3232,26 @@ export function App() {
                       onRefresh={checkoutGit?.reload}
                     />
                   )}
-                <ChangesBar
-                  // A commit queued behind one thread's run mustn't go off in another thread.
-                  key={session.threadId ?? 'new'}
-                  changes={changes}
-                  diffs={diffs}
-                  git={git}
-                  running={transcript.running}
-                  onOpen={openChanges}
-                  // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
-                  onAskAgent={({text, intent}) => void askAgent(text, intent)}
-                  agentCommitAsked={
-                    agentCommitAsked !== null &&
-                    agentCommitAsked === session.threadId
-                  }
-                  onAgentCommitSeen={() => setAgentCommitAsked(null)}
-                  onCommitted={() => closePage('changes')}
-                  threadId={session.threadId}
-                />
+                {!orchestratorId && (
+                  <ChangesBar
+                    // A commit queued behind one thread's run mustn't go off in another thread.
+                    key={session.threadId ?? 'new'}
+                    changes={changes}
+                    diffs={diffs}
+                    git={git}
+                    running={transcript.running}
+                    onOpen={openChanges}
+                    // Staging comes first, so another thread may be open by the time the request goes: it's this one's.
+                    onAskAgent={({text, intent}) => void askAgent(text, intent)}
+                    agentCommitAsked={
+                      agentCommitAsked !== null &&
+                      agentCommitAsked === session.threadId
+                    }
+                    onAgentCommitSeen={() => setAgentCommitAsked(null)}
+                    onCommitted={() => closePage('changes')}
+                    threadId={session.threadId}
+                  />
+                )}
               </>
             )}
             {contextOpen && session.contextWindow ? (
@@ -5731,7 +5763,7 @@ export function App() {
             project &&
             !session.error &&
             !isArchived &&
-            (hasItems || opening) &&
+            (hasItems || opening || orchestratorId) &&
             (readOnlyLocal ? (
               <ComposerDock bot={false} className="pb-4 max-md:pb-3">
                 <div className="flex items-center gap-2.5 rounded-xl border border-hairline-soft bg-surface-soft/70 px-3.5 py-2.5 text-muted">
@@ -6068,13 +6100,15 @@ export function App() {
                           covered={chatCovered || threadPages.length > 0}
                           onConversation={toChat}
                           // A bot keeps its one conversation: no new thread beside it, and it can't be archived.
-                          onNewThread={openBotOf ? undefined : newThread}
+                          onNewThread={
+                            openBotOf || orchestratorId ? undefined : newThread
+                          }
                           boardStages={
-                            !boardOn || openBotOf || !project
+                            !boardOn || openBotOf || orchestratorId || !project
                               ? undefined
                               : projectBoardStages(project.board)
                           }
-                          archivable={!openBotOf}
+                          archivable={!openBotOf && !orchestratorId}
                           archivedAt={archivedAt}
                           // A bot's reminders are its routines, shown with the bot.
                           schedules={
@@ -6412,17 +6446,31 @@ export function App() {
                         />
                       </PanelAside>
                     )}
-                    {panelOpen && panelAllowed && (
-                      <RightPanel
-                        tab={activePanelTab}
-                        shown={shownPanelTabs}
-                        dock={panelDock}
-                        size={panelSize}
-                        header={rightPanelHeader}
-                        tabs={rightPanelTabs}
-                        panels={panelContents}
-                      />
-                    )}
+                    {panelOpen &&
+                      panelAllowed &&
+                      (orchestratorGroup && project && thread ? (
+                        <PanelAside dock={panelDock} size={panelSize}>
+                          <OrchestratorPanel
+                            items={transcript.items}
+                            todos={todos}
+                            key={thread.id}
+                            project={project}
+                            group={orchestratorGroup}
+                            thread={thread}
+                            workspace={workspace}
+                          />
+                        </PanelAside>
+                      ) : (
+                        <RightPanel
+                          tab={activePanelTab}
+                          shown={shownPanelTabs}
+                          dock={panelDock}
+                          size={panelSize}
+                          header={rightPanelHeader}
+                          tabs={rightPanelTabs}
+                          panels={panelContents}
+                        />
+                      ))}
                   </div>
                 </div>
               </div>

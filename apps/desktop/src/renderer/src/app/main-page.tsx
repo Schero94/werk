@@ -539,6 +539,7 @@ export function MainPage(props: Props): ReactNode {
               threads={workspace.threads.filter(
                 t =>
                   t.projectId === project.id &&
+                  !t.orchestratorGroupId &&
                   !t.automationId &&
                   !t.reviewOf &&
                   !t.privateTo,
@@ -662,7 +663,9 @@ export function MainPage(props: Props): ReactNode {
             threads={workspace.threads.filter(t =>
               worktreeId
                 ? t.worktreeId === worktreeId
-                : !t.worktreeId && (t.placement ?? 'local') === placement,
+                : !t.orchestratorGroupId &&
+                  !t.worktreeId &&
+                  (t.placement ?? 'local') === placement,
             )}
             onOpenThread={id => void host.openThread(id)}
             onOpenMcpSettings={() => nav.openSettings('mcp')}
@@ -837,7 +840,10 @@ function Transcript({
           }}
           // A bot keeps one conversation, so it can't be forked into a second; read-only local threads can't mutate.
           onFork={
-            session.threadId && !bot && !readOnly
+            session.threadId &&
+            !bot &&
+            !thread?.orchestratorGroupId &&
+            !readOnly
               ? turns => void fork(turns)
               : undefined
           }

@@ -254,12 +254,18 @@ export function ProjectThreads({
   }, [outsideOn, project.id, signature, tracked]);
 
   // Opening a thread (or starting one) on the other machine brings its side into view, so it's never hidden.
-  const activeSide: Placement | null = active
-    ? (workspace.threads.find(t => t.id === workspace.activeThreadId)
-        ?.placement ??
-      (workspace.activeThreadId === null ? workspace.activePlacement : null) ??
-      'local')
-    : null;
+  const activeThread = active
+    ? workspace.threads.find(t => t.id === workspace.activeThreadId)
+    : undefined;
+
+  const activeSide: Placement | null =
+    active && !activeThread?.orchestratorGroupId
+      ? (activeThread?.placement ??
+        (workspace.activeThreadId === null
+          ? workspace.activePlacement
+          : null) ??
+        'local')
+      : null;
 
   useEffect(() => {
     if (activeSide) setSide(activeSide === 'cloud' ? 'cloud' : 'local');
@@ -516,17 +522,19 @@ export function ProjectThreads({
 
   const reveal = folders?.reveal;
   const activeThreadId = active ? workspace.activeThreadId : null;
-  const owner = sections.find(section => {
-    if (activeThreadId)
-      return section.visibleThreads.some(
-        thread => thread.id === activeThreadId,
-      );
-    if (!activePlace) return false;
-    if (activePlace === 'local' || activePlace === 'cloud')
-      return section.group.id === 'default';
+  const owner =
+    activeThread?.orchestratorGroupId ??
+    sections.find(section => {
+      if (activeThreadId)
+        return section.visibleThreads.some(
+          thread => thread.id === activeThreadId,
+        );
+      if (!activePlace) return false;
+      if (activePlace === 'local' || activePlace === 'cloud')
+        return section.group.id === 'default';
 
-    return section.visibleWorktrees.some(w => w.id === activePlace);
-  })?.group.id;
+      return section.visibleWorktrees.some(w => w.id === activePlace);
+    })?.group.id;
 
   useEffect(() => {
     if (owner) reveal?.(owner);
@@ -691,6 +699,8 @@ export function ProjectThreads({
                   project={project}
                   section={section}
                   active={group.id === id}
+                  orchestrating={activeThread?.orchestratorGroupId === id}
+                  onOpenThread={onOpenThread}
                   open={open}
                   onToggle={() => folders.setFolded(key, open)}
                   onReveal={() => folders.reveal(id)}
