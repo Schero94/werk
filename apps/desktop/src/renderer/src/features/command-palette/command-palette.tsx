@@ -152,12 +152,35 @@ export function CommandPalette({
   // Whether the palette is still open, read when its search takes focus back: while it closes, a row's run may have
   // given focus to something of its own (the file tree's name field).
   const isOpen = useRef(open);
+  const lastFocused = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     if (open && !isOpen.current) {
       telemetry.track('command_palette_used', {mode: 'commands'});
     }
 
     isOpen.current = open;
+  }, [open]);
+
+  // Remember the last focused control outside the palette while it is closed, so closing it returns focus there.
+  useEffect(() => {
+    if (open) return;
+
+    const remember = (el: Element | null) => {
+      if (
+        el instanceof HTMLElement &&
+        el !== document.body &&
+        !el.closest('[data-command-palette]')
+      ) {
+        lastFocused.current = el;
+      }
+    };
+
+    remember(document.activeElement);
+    const onFocusIn = (e: FocusEvent) => remember(e.target as Element | null);
+    document.addEventListener('focusin', onFocusIn, true);
+
+    return () => document.removeEventListener('focusin', onFocusIn, true);
   }, [open]);
 
   // Where each level of the stack was left: its search, the row that was opened and how far the list was scrolled,
@@ -453,8 +476,18 @@ export function CommandPalette({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
         aria-label="Command palette"
+        data-command-palette=""
         flush
         showCloseButton={false}
+        finalFocus={() => {
+          const prev = lastFocused.current;
+          if (prev?.isConnected) return prev;
+
+          return (
+            document.querySelector<HTMLElement>('[data-composer-input]') ??
+            false
+          );
+        }}
         overlayClassName={paletteOverlayClass}
         className={paletteContentClass}
         onKeyDown={onKeyDown}
