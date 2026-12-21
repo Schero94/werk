@@ -13,7 +13,6 @@ import type {DurableCandidate} from './long-term.ts';
 import {turnStarts} from './marks.ts';
 import {
   CHILD_SYSTEMS,
-  notesShare,
   OBSERVER_CONTEXT_TAIL_TOKENS,
   OBSERVER_SYSTEM,
   OBSERVER_SYSTEM_NO_DURABLE,
@@ -41,6 +40,8 @@ const KEEP_SHARE = 1 / 3;
  * and a log still too long is rewritten again at the next observation, its oldest part for the second time.
  */
 const REFLECT_SHARES = [0.2, 0.7] as const;
+/** A rewrite longer than this share of its part failed: paying for it again and again would hardly shorten the log. */
+const REFLECT_MOST_KEPT = 0.95;
 
 /**
  * Most of the log one Reflector call rewrites. A bigger log is shortened a part at a time, oldest first, one part per
@@ -317,13 +318,24 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
 
     const parsed = parseOutput(result.text);
 
-    // Only the observations join the log; the reply's other sections don't count towards its size.
-    const tokens = parsed.observations
-      ? Math.round(
-          textTokens(result.text, outputTokens, outputTokenDetails) *
-            notesShare(result.text),
-        )
-      : 0;
+    // Only the observations join the log; compute share from the parsed sections (excluding
+    // wrapper tags) and floor at the character-based estimate so tracked tokens can never drift low.
+    const obsChars = parsed.observations.length;
+    const otherChars =
+      (parsed.currentTask?.length ?? 0) +
+      (parsed.suggestedResponse?.length ?? 0) +
+      (parsed.workingSet?.length ?? 0) +
+      parsed.durable.reduce((sum, item) => sum + item.text.length, 0);
+
+    const share =
+      obsChars + otherChars > 0 ? obsChars / (obsChars + otherChars) : 0;
+
+    const tokens = groundedTokens(
+      parsed.observations,
+      Math.round(
+        textTokens(result.text, outputTokens, outputTokenDetails) * share,
+      ),
+    );
 
     return {...parsed, tokens};
   };
@@ -335,12 +347,17 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
   let reflectError: string | undefined;
   const {reflectToTokens} = input;
 
-  const due = (memory: Memory) =>
-    reflectAboveTokens !== undefined &&
-    (memory.tokens > reflectAboveTokens ||
-      (memory.reflecting !== undefined &&
-        input.continueReflecting !== false &&
-        (reflectToTokens === undefined || memory.tokens > reflectToTokens)));
+  const due = (memory: Memory) => {
+    const tokens = groundedTokens(memory.observations, memory.tokens);
+
+    return (
+      reflectAboveTokens !== undefined &&
+      (tokens > reflectAboveTokens ||
+        (memory.reflecting !== undefined &&
+          input.continueReflecting !== false &&
+          (reflectToTokens === undefined || tokens > reflectToTokens)))
+    );
+  };
 
   /**
    * The log with its next part rewritten shorter when it's over its size or a round of shortening is under way, else as
@@ -456,7 +473,7 @@ export async function observe(input: ObserveInput): Promise<ObserveResult> {
   if (
     memory.reflecting !== undefined &&
     reflectToTokens !== undefined &&
-    memory.tokens <= reflectToTokens
+    groundedTokens(memory.observations, memory.tokens) <= reflectToTokens
   ) {
     const {reflecting: _, ...rest} = memory;
     memory = rest;
@@ -495,7 +512,8 @@ async function reflect(
       `The memory model writes at most ${maxOutput} tokens a reply, thinking included: too few to rewrite its log`,
     );
   const text = memory.observations;
-  const perChar = memory.tokens / Math.max(1, text.length);
+  const trackedTokens = groundedTokens(text, memory.tokens);
+  const perChar = trackedTokens / Math.max(1, text.length);
   const size = (block: string) => block.length * perChar;
   // What this round has rewritten already; not where a block ends, the log was changed some other way: start over.
   const done =
@@ -558,7 +576,10 @@ async function reflect(
   // Shorter by its text, not by token counts: a log counted by another model's tokenizer would make a rewrite look
   // longer than it is (Haiku 5.5 counts about 40% more than 4.5 did for the same text). One that isn't is a failure,
   // so the next observations rest instead of paying for the same rewrite again.
-  if (!reflection.observations || reflection.observations.length >= part.length)
+  if (
+    !reflection.observations ||
+    reflection.observations.length > part.length * REFLECT_MOST_KEPT
+  )
     throw new Error(
       `The Reflector's rewrite wasn't shorter than the ${partTokens} tokens it rewrote`,
     );
@@ -569,10 +590,13 @@ async function reflect(
     : reflection.observations;
 
   const observations = after ? `${rewritten}\n\n${after}` : rewritten;
-  const tokens = Math.round(
-    earlierTokens +
-      reflectionTokens +
-      (memory.tokens - earlierTokens - partTokens),
+  const tokens = groundedTokens(
+    observations,
+    Math.round(
+      earlierTokens +
+        reflectionTokens +
+        (trackedTokens - earlierTokens - partTokens),
+    ),
   );
 
   // Over when all but the newest observations are rewritten, or the log is down to its size.
@@ -632,6 +656,11 @@ function textTokens(
     : estimate(text.length);
 }
 
+/** Floors a reported token count at the character-based estimate so tracked tokens can never drift low. */
+function groundedTokens(observations: string, reported: number): number {
+  return observations ? Math.max(estimate(observations.length), reported) : 0;
+}
+
 /** The new observations after the old ones; the newest hints, or the previous ones where there are none. */
 function append(previous: Memory | undefined, observed: Memory): Memory {
   if (!previous) return observed;
@@ -643,7 +672,10 @@ function append(previous: Memory | undefined, observed: Memory): Memory {
     {
       ...observed,
       observations,
-      tokens: previous.tokens + (observed.observations ? observed.tokens : 0),
+      tokens: groundedTokens(
+        observations,
+        previous.tokens + (observed.observations ? observed.tokens : 0),
+      ),
       // A round of shortening under way goes on from where it got to: new observations only join its end.
       ...(previous.reflecting !== undefined && {
         reflecting: previous.reflecting,

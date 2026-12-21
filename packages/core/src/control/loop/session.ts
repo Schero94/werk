@@ -813,7 +813,7 @@ export class Session {
       /** Consecutive steps where every tool call was rejected by the SDK (e.g. unrepairable JSON). */
       let invalidSteps = 0;
       let retryHint: string | undefined;
-      /** One-shot in-turn recovery when the provider reports context overflow despite our budget estimate. */
+      /** Whether this step already recovered from a context overflow the provider reported despite our estimate. */
       let overflowRecovered = false;
       let rerouteNotified = false;
       const readLoop =
@@ -906,6 +906,7 @@ export class Session {
           this.writing = false;
         }
 
+        overflowRecovered = false;
         this.checkpoint();
 
         const requestedModelId =
