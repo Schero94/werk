@@ -166,12 +166,13 @@ test('a keymap.json that is not a file is refused without being read', t => {
 /** A home folder of the test's own, in place of the user's for as long as the test runs. */
 function ownHome(t: {after(fn: () => void): void}): string {
   const home = mkdtempSync(join(tmpdir(), 'keymap-home-'));
-  const before = process.env.N8N_LOOP_HOME;
-  process.env.N8N_LOOP_HOME = home;
+  // The name the home is read by first, so one set around the test can't win over it.
+  const before = process.env.N8N_WERK_HOME;
+  process.env.N8N_WERK_HOME = home;
 
   t.after(() => {
-    if (before === undefined) delete process.env.N8N_LOOP_HOME;
-    else process.env.N8N_LOOP_HOME = before;
+    if (before === undefined) delete process.env.N8N_WERK_HOME;
+    else process.env.N8N_WERK_HOME = before;
   });
 
   return home;
@@ -301,8 +302,13 @@ test('a keymap made by hand in a folder that was not there, or was thrown away, 
     assert.deepEqual((await handlers.keymap()).ops, []);
 
     const change = new Promise<void>(resolve => (saved = resolve));
-    writeFileSync(join(home, 'keymap.json'), '{"unmap": ["H"]}');
-    await change;
+    // Saved again until it's seen: a watch just made can miss the first save on macOS.
+    const save = () =>
+      writeFileSync(join(home, 'keymap.json'), '{"unmap": ["H"]}');
+
+    save();
+    const again = setInterval(save, 200);
+    await change.finally(() => clearInterval(again));
     assert.deepEqual((await handlers.keymap()).ops, [{op: 'unmap', keys: 'H'}]);
     rmSync(home, {recursive: true});
   }
