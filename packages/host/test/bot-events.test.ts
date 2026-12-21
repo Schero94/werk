@@ -12,19 +12,19 @@ import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 
-import {eventsFixture} from '@n8n-loop/mcp/test/events-fixture';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
-import type {McpTriggerWhen} from '@n8n-loop/protocol/host-api/triggers';
-import {LocalSandbox} from '@n8n-loop/sandbox';
+import {eventsFixture} from '@n8n-werk/mcp/test/events-fixture';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
+import type {McpTriggerWhen} from '@n8n-werk/protocol/host-api/triggers';
+import {LocalSandbox} from '@n8n-werk/sandbox';
 import {MockLanguageModelV4} from 'ai/test';
 
 import {createHost, type Host} from '../src/index.ts';
 import {testEnv} from './host-env.ts';
 
-async function until(check: () => boolean) {
+async function until(check: () => boolean | Promise<boolean>) {
   const deadline = Date.now() + 7000;
 
-  while (!check()) {
+  while (!(await check())) {
     assert.ok(Date.now() < deadline, 'Timed out: ' + check);
     await wait(15);
   }
@@ -207,7 +207,7 @@ test('approved app trigger survives a full queue, offline replay and a crash aft
   const chat = ctx.store.createThread(project.id, 'Teach Shelf');
   const {name, job, triggers} = s.input();
   s.calls.push({
-    toolName: 'loop_bots',
+    toolName: 'werk_bots',
     input: {action: 'create', name, job, apps: ['example'], triggers},
   });
 
@@ -640,11 +640,14 @@ test('expired cursor without a read reports missed coverage, resumes live and st
   await s.host.dispose();
   fx.gap();
   await s.boot();
-  await until(() => !!inbox()?.coverage);
-  assert.match(
-    (await s.host.handlers.listBots()).bots[0]!.triggers![0]!.health!,
-    /Incomplete coverage/,
+  // The file can be visible before the store publishes the new health to listBots.
+  await until(async () =>
+    (await s.host.handlers.listBots()).bots[0]!.triggers![0]!.health!.includes(
+      'Incomplete coverage',
+    ),
   );
+
+  assert.match(inbox()!.coverage!, /Incomplete coverage/);
 
   fx.emit(book, 'live');
   await until(() => inbox()?.fired === 1);

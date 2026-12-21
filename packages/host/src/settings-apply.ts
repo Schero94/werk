@@ -11,8 +11,8 @@ import {
   minimalReasoning,
   resolveModel,
   testModelConnection,
-} from '@n8n-loop/core';
-import type {SettingsRequest} from '@n8n-loop/protocol';
+} from '@n8n-werk/core';
+import type {SettingsRequest} from '@n8n-werk/protocol';
 
 import type {AppContext} from './app-context';
 import {propagateBotPolicy} from './composition/bots';
@@ -116,6 +116,7 @@ export function applySettings(
 
       ctx.telemetry?.track('provider_connected', {
         provider: req.credential.providerId,
+        billing: 'api',
         source,
       });
 

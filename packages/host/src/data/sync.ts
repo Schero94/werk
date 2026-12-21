@@ -14,7 +14,11 @@ import {
   walkBlobFiles,
 } from './blob-sync';
 import {DOCUMENT_NAMES, LOG_PREFIXES} from './copy-storage';
-import {mergeProjectRecord, preserveProjectPaths} from './host-bindings';
+import {
+  dedupeProjectSources,
+  mergeProjectRecord,
+  preserveProjectPaths,
+} from './host-bindings';
 import type {Storage} from './storage';
 
 /** Target raw JSON size per chunked thread batch (keeps gzipped payloads well under Cloud Run's 32 MiB cap). */
@@ -53,7 +57,7 @@ export interface SyncManifest {
   tombstones?: Record<string, Record<string, number>>;
 }
 
-/** Portable workspace metadata (records, documents, logs — no thread histories or blobs). */
+/** Portable workspace metadata (records, documents, logs - no thread histories or blobs). */
 export interface SyncMeta {
   version: 1;
   collections: Record<string, unknown[]>;
@@ -336,6 +340,8 @@ function mergeSettingsJson(
     'subagentModelId',
     'observerModelId',
     'decisionModelId',
+    'voiceModelId',
+    'voiceName',
   ] as const) {
     const prev = merged[field];
     const next = incoming[field];
@@ -384,6 +390,8 @@ function mergeSettingsJson(
       k === 'subagentModelId' ||
       k === 'observerModelId' ||
       k === 'decisionModelId' ||
+      k === 'voiceModelId' ||
+      k === 'voiceName' ||
       k === 'featureFlags'
     ) {
       continue;
@@ -691,6 +699,42 @@ export async function buildSyncManifest(
     : {version: 1, threads, blobs, recordCounts};
 }
 
+/** Transforms every encrypted secret value in `mod-secrets.json` (`{[modId]: {[key]: value}}`). */
+export function transformModSecretsJson(
+  text: string,
+  fn: (value: string) => string,
+): string {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return text;
+    }
+
+    const next: Record<string, Record<string, string>> = {};
+
+    for (const [modId, entries] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!entries || typeof entries !== 'object' || Array.isArray(entries)) {
+        continue;
+      }
+
+      const mapped: Record<string, string> = {};
+
+      for (const [k, v] of Object.entries(entries as Record<string, unknown>)) {
+        if (typeof v === 'string') mapped[k] = fn(v);
+      }
+
+      next[modId] = mapped;
+    }
+
+    return JSON.stringify(next, null, 2);
+  } catch {
+    return text;
+  }
+}
+
 /** Exports workspace collections, documents, and logs without thread histories or blobs. */
 export async function exportSyncMeta(
   source: Storage,
@@ -718,7 +762,11 @@ export async function exportSyncMeta(
     documents[name] =
       name === 'auth.json' && decrypt
         ? transformAuthJson(text, v => unwrapPlain(decrypt.decrypt(v) ?? v))
-        : text;
+        : name === 'mod-secrets.json' && decrypt
+          ? transformModSecretsJson(text, v =>
+              unwrapPlain(decrypt.decrypt(v) ?? v),
+            )
+          : text;
   }
 
   const logStreams = new Set<string>();
@@ -805,7 +853,12 @@ export async function importSyncMeta(
             continue;
           }
 
-          toPut.push(rec);
+          toPut.push(
+            kind === 'projects'
+              ? dedupeProjectSources(rec as never).project
+              : rec,
+          );
+
           addedIds.push(rec.id);
         } else if (kind === 'projects') {
           const merged = mergeProjectRecord(rec as never, prev as never);
@@ -833,7 +886,11 @@ export async function importSyncMeta(
     const text =
       name === 'auth.json' && encrypt
         ? transformAuthJson(rawText, v => encrypt.encrypt(unwrapPlain(v)))
-        : rawText;
+        : name === 'mod-secrets.json' && encrypt
+          ? transformModSecretsJson(rawText, v =>
+              encrypt.encrypt(unwrapPlain(v)),
+            )
+          : rawText;
 
     if (mode === 'merge') {
       const existing = await target.documents.read(name);

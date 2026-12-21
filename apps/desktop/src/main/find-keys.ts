@@ -1,7 +1,9 @@
+import {type KeyPress, matchesShortcut} from '../shared/shortcuts';
+
 /** What a key press means to find: open the bar, go to the next or previous match, or close it. */
 export type FindKey = 'open' | 'next' | 'previous' | 'close';
 
-/** The parts of Electron's `Input` that find looks at. */
+/** The parts of Electron's `Input` that main's shortcuts look at, here and in window-keys.ts. */
 export interface KeyInput {
   type: string;
   key: string;
@@ -12,17 +14,28 @@ export interface KeyInput {
   shift: boolean;
 }
 
+/** Main's `before-input-event` input as a key press the shortcut table matches. */
+export function fromElectronInput(input: KeyInput): KeyPress {
+  return {
+    key: input.key,
+    code: input.code,
+    metaKey: input.meta,
+    ctrlKey: input.control,
+    altKey: input.alt,
+    shiftKey: input.shift,
+  };
+}
+
 /** Cmd+F, Cmd+G and Cmd+Shift+G on macOS (Ctrl elsewhere), and Esc; null for any other key. */
 export function findKey(input: KeyInput, platform: string): FindKey | null {
   if (input.type !== 'keyDown') return null;
   if (input.key === 'Escape' && !input.meta && !input.control && !input.alt)
     return 'close';
-  const mod = platform === 'darwin' ? input.meta : input.control;
-  const other = platform === 'darwin' ? input.control : input.meta;
-  if (!mod || other || input.alt) return null;
-  const key = input.key.toLowerCase();
-  if (key === 'f' && !input.shift) return 'open';
-  if (key === 'g') return input.shift ? 'previous' : 'next';
+  const press = fromElectronInput(input);
+  const env = {mac: platform === 'darwin', local: true};
+  if (matchesShortcut('find', press, env)) return 'open';
+  if (matchesShortcut('find-next', press, env)) return 'next';
+  if (matchesShortcut('find-prev', press, env)) return 'previous';
 
   return null;
 }

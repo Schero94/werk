@@ -16,7 +16,17 @@ export {
   memoryTools,
   type ThreadSearchHit,
 } from './control/capabilities/app/memory-tool.ts';
-export {historyTool} from './control/capabilities/history-tool.ts';
+export {
+  createHistoryApi,
+  type HistoryAccess,
+  type HistoryListResult,
+  type HistoryScriptApi,
+  type HistorySearchHit,
+  type HistoryStepSummary,
+  type HistoryToolCallRecord,
+  historyTool,
+  type ThreadHistoryReader,
+} from './control/capabilities/history-tool.ts';
 export type {
   OtherPlace,
   ProjectHost,
@@ -90,6 +100,8 @@ export {
 } from './intelligence/models/subscriptions/chatgpt-oauth.ts';
 export {
   type ClaudeCliAuth,
+  ClaudeCliError,
+  type ClaudeCliSessionInfo,
   type ClaudePickerModel,
   claudeChildEnv,
   claudeCliAuthSchema,
@@ -99,6 +111,7 @@ export {
   claudeSignIn,
   createClaudeCodeFetch,
   discoverClaudeSubscriptionModels,
+  inspectClaudeCliSession,
   parseClaudeCliAuth,
   resolveClaudeCli,
 } from './intelligence/models/subscriptions/claude-cli.ts';
@@ -229,6 +242,14 @@ export {
   trackedCall,
 } from './intelligence/memory/index.ts';
 export {type Middleware, tokenBudget} from './control/loop/middleware.ts';
+export {
+  appendCommitTrailers,
+  assistedByTrailer,
+  coAuthoredByTrailer,
+  COMMIT_ATTRIBUTION_EMAIL,
+  CommitAttributionTracker,
+  formatAttributionLabel,
+} from './intelligence/context/commit-attribution.ts';
 export {Session, type SessionOptions} from './control/loop/session.ts';
 export {REVIEW_PROFILE} from './control/review-profile.ts';
 export type {AgentRole} from './intelligence/context/system-prompt.ts';

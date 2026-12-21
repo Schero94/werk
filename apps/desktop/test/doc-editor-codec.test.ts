@@ -107,6 +107,49 @@ test('parses inline code containing markdown characters without mis-parsing them
   });
 });
 
+test('keeps spaces outside bold markers when serializing', () => {
+  const doc = {
+    type: 'doc',
+    content: [
+      {
+        type: 'paragraph',
+        content: [
+          {type: 'text', text: 'Any model. ', marks: [{type: 'bold'}]},
+          {type: 'text', text: 'Anthropic, OpenAI'},
+        ],
+      },
+    ],
+  };
+
+  assert.equal(
+    serializeDocToMarkdown(doc),
+    '**Any model.** Anthropic, OpenAI\n',
+  );
+});
+
+test('does not bold text whose closing marker follows a space, like GitHub', () => {
+  const nodes = parseInlineMarkdown('**Any model. **Anthropic');
+  assert.deepEqual(nodes, [{type: 'text', text: '**Any model. **Anthropic'}]);
+  assert.deepEqual(parseInlineMarkdown('** not bold**'), [
+    {type: 'text', text: '** not bold**'},
+  ]);
+});
+
+test('round-trips inline <sub>, <sup>, and <kbd> marks and ignores them inside code', () => {
+  const md = [
+    '<sub>Apple Silicon · macOS 12 or later</sub>',
+    '',
+    'H<sub>2</sub>O, 2<sup>10</sup>, and press <kbd>⌘K</kbd>.',
+    '',
+    'Literal `<sub>not a tag</sub>` stays code.',
+    '',
+  ].join('\n');
+
+  const doc = parseMarkdownToDoc(md);
+  assert.equal(doc.content?.[0]?.content?.[0]?.marks?.[0]?.type, 'subscript');
+  assert.equal(serializeDocToMarkdown(doc), md);
+});
+
 test('parses the repository README.md cleanly and round-trips all major sections', () => {
   const readme = readFileSync(
     resolve(import.meta.dirname, '../../../README.md'),

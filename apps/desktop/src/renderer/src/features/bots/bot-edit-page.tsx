@@ -2,7 +2,7 @@ import {
   type ApprovalPolicy,
   describeRule,
   type PermissionRule,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {
   BROWSER_APP,
   type Bot,
@@ -14,13 +14,13 @@ import {
   accessIn,
   randomBotFace,
   randomBotShape,
-} from '@n8n-loop/protocol/host-api/bots';
+} from '@n8n-werk/protocol/host-api/bots';
 import {
   describeSchedule,
   type Schedule,
   nextRunAt,
   onceScheduleAt,
-} from '@n8n-loop/protocol/host-api/schedule';
+} from '@n8n-werk/protocol/host-api/schedule';
 import {
   describeTrigger,
   type BotTriggerInput,
@@ -37,7 +37,7 @@ import {
   type TriggerFieldSpec,
   leadField,
   triggerEventSpec,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 import {
   GlobeIcon,
   PlayIcon,
@@ -532,7 +532,7 @@ const ANY = '';
 
 /**
  * One of an event's fields as a picker: anything, or one value. A trigger the bot set up itself may hold several
- * values; they read joined with "or" until one is picked here. Projects read as a place: "in rokura".
+ * values; they read joined with "or" until one is picked here. Projects read as a place: "in loop".
  */
 function FieldPicker({
   field,
@@ -932,7 +932,7 @@ export function BotEditPage({
   existing: Bot | undefined;
   /** The other bots, so a new bot starts on a colour and shape they use least. */
   taken: Taken;
-  /** What a new bot starts from: the draft Loop proposed from the user's description. */
+  /** What a new bot starts from: the draft n8n Werk proposed from the user's description. */
   start?: BotInput;
   onSave: (input: BotInput) => Promise<void>;
   onDelete: (bot: Bot) => void;
@@ -1212,7 +1212,7 @@ export function BotEditPage({
 
         <SettingsSection
           title="Automations"
-          hint="Runs while Loop is open. When you return, Loop checks for missed events where the app supports it."
+          hint="Runs while n8n Werk is open. When you return, it checks for missed events where the app supports it."
         >
           <SettingsCard>
             {!d.routines.length && !d.triggers.length && (

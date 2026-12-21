@@ -1,11 +1,11 @@
-import {API_ROUTES} from '@n8n-loop/protocol/constants';
+import {API_ROUTES} from '@n8n-werk/protocol/constants';
 import {
   createTelemetryClient,
   NoopTelemetryAdapter,
   resolveBrowserTelemetryConfig,
   type TelemetryClient,
-} from '@n8n-loop/telemetry';
-import {createPostHogBrowserAdapter} from '@n8n-loop/telemetry/posthog-browser';
+} from '@n8n-werk/telemetry';
+import {createPostHogBrowserAdapter} from '@n8n-werk/telemetry/posthog-browser';
 import {useEffect, useRef, useState} from 'react';
 
 import {useAccountStatus} from '@/lib/account';
@@ -33,7 +33,9 @@ const config = resolveBrowserTelemetryConfig({
     ? !import.meta.env.DEV
     : Boolean(host.isPackaged) && isReleaseBuild,
   env: {
-    VITE_TELEMETRY_DISABLED: viteEnv.VITE_TELEMETRY_DISABLED,
+    VITE_TELEMETRY_DISABLED: host.telemetryDisabled
+      ? '1'
+      : viteEnv.VITE_TELEMETRY_DISABLED,
     VITE_POSTHOG_ENABLE_IN_DEV: viteEnv.VITE_POSTHOG_ENABLE_IN_DEV,
     VITE_POSTHOG_KEY: viteEnv.VITE_POSTHOG_KEY,
     VITE_POSTHOG_HOST: viteEnv.VITE_POSTHOG_HOST,

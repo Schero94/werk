@@ -8,7 +8,7 @@ import {
   DEFAULT_SMALL_MODELS,
   type Catalog,
   snapshotCatalog,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 
 import {SettingsStore} from '../src/stores/settings-store.ts';
 import {autoSmallModelConfig} from '../src/thread-model.ts';
@@ -59,7 +59,7 @@ test('autoSmallModelConfig falls back when DEFAULT_SMALL_MODELS is unavailable o
     },
   };
 
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-thread-model-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-thread-model-'));
 
   try {
     const settings = await SettingsStore.open(testEnv(tmp));
@@ -162,7 +162,7 @@ test('autoSmallModelConfig falls back when DEFAULT_SMALL_MODELS is not on a Chat
     },
   };
 
-  const tmp = mkdtempSync(path.join(tmpdir(), 'rokura-thread-model-gpt-'));
+  const tmp = mkdtempSync(path.join(tmpdir(), 'loop-thread-model-gpt-'));
 
   try {
     const settings = await SettingsStore.open(testEnv(tmp));

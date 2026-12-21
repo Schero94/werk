@@ -260,7 +260,7 @@ export function turnErrorMessage(err: unknown): string {
   if (timing?.firstResponseTimeoutMs !== undefined) {
     const tries = retries > 1 ? ` (tried ${retries} times)` : '';
 
-    return `The model provider did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded — try again or switch models.`;
+    return `The model provider did not respond within ${duration(timing.firstResponseTimeoutMs)}${tries}. The model may be overloaded - try again or switch models.`;
   }
 
   const chain = causes(err);

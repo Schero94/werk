@@ -208,6 +208,44 @@
   background: color-mix(in srgb, var(--color-surface-card) 55%, transparent);
 }
 
+.loop-doc-editor .ProseMirror sub {
+  font-size: 0.8em;
+  vertical-align: sub;
+  line-height: 0;
+}
+
+.loop-doc-editor .ProseMirror p > sub:only-child {
+  font-size: 0.85em;
+  vertical-align: baseline;
+  line-height: inherit;
+  color: var(--color-muted-soft);
+}
+
+.loop-doc-editor .ProseMirror sup {
+  font-size: 0.75em;
+  vertical-align: super;
+  line-height: 0;
+}
+
+.loop-doc-editor .ProseMirror kbd {
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+  padding: 0.08em 0.36em;
+  border-radius: 5px;
+  border: 1px solid var(--color-hairline);
+  border-bottom-width: 2px;
+  background: var(--color-surface-card);
+  color: var(--color-ink);
+}
+
+.loop-doc-editor .ProseMirror .loop-raw-html-body > :first-child {
+  margin-top: 0;
+}
+
+.loop-doc-editor .ProseMirror .loop-raw-html-body > :last-child {
+  margin-bottom: 0;
+}
+
 .loop-doc-editor .ProseMirror p.is-editor-empty:first-child::before,
 .loop-doc-editor .ProseMirror p.is-empty::before {
   content: attr(data-placeholder);

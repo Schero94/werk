@@ -1,4 +1,4 @@
-import type {CoreEventInput, Usage} from '@n8n-loop/protocol';
+import type {CoreEventInput, Usage} from '@n8n-werk/protocol';
 import {type ModelMessage, streamText} from 'ai';
 
 import {
@@ -350,6 +350,7 @@ export async function runModelStep(
                   : {}),
                 ...(cost ? {cost: cost.total} : {}),
                 ...(cost?.estimated ? {costEstimated: true} : {}),
+                ...(subKind ? {subscription: true} : {}),
               },
             });
           }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {AppProposal, type CoreEvent} from '@n8n-loop/protocol';
-import type {BotInput} from '@n8n-loop/protocol/host-api/bots';
+import {AppProposal, type CoreEvent} from '@n8n-werk/protocol';
+import type {BotInput} from '@n8n-werk/protocol/host-api/bots';
 
 import {
   botSettingsTools,
@@ -72,7 +72,7 @@ function world(
     ...(now && {now}),
   };
 
-  const tool = botSettingsTools(deps).tools.loop_bots!;
+  const tool = botSettingsTools(deps).tools.werk_bots!;
   const ctx = {signal: new AbortController().signal} as never;
 
   const approval = async (input: object) => tool.policy.approval?.(input, ctx);
@@ -691,7 +691,7 @@ test('adding a trigger preserves the existing subscription and rejects stale or 
   assert.equal(w.saved.length, 1);
 });
 
-test('an unrelated stale approval cannot restore app subscriptions; Loop-only edits retain normal policy', async () => {
+test('an unrelated stale approval cannot restore app subscriptions; Werk-only edits retain normal policy', async () => {
   const me = bot('a', 'Helper', {
     mcpServers: ['linear'],
     triggers: [stored],
@@ -726,7 +726,7 @@ test('an unrelated stale approval cannot restore app subscriptions; Loop-only ed
   );
 });
 
-test('loop_bots supports one-off routines by date/time or inMinutes and rejects past times', async () => {
+test('werk_bots supports one-off routines by date/time or inMinutes and rejects past times', async () => {
   const clock = new Date(2026, 2, 10, 14, 10, 30).getTime();
   const w = world(
     bot('a', 'Bro Bot', {policy: 'auto'}),

@@ -1,4 +1,4 @@
-import type {McpService} from '@n8n-loop/mcp';
+import type {McpService} from '@n8n-werk/mcp';
 
 import type {JsonDoc} from './data/json-doc';
 

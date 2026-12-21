@@ -17,7 +17,7 @@ import type {
   ModelPrice,
   UsageFeature,
   UsageRecord,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 
 import type {ModelConfig} from '../model-config.ts';
 import {addCallUsage, addCosts, callUsage, priceCall} from './price.ts';
@@ -85,7 +85,7 @@ export interface UsageTags {
   parentSpanId?: string;
   /** Keep metering and timings, but never send private prompts, replies or raw errors to AI observers. */
   privateContent?: boolean;
-  /** True when the call is covered by a subscription plan (Claude / ChatGPT), so no API spend is recorded. */
+  /** True when the call is covered by a subscription plan (Claude / ChatGPT): priced at the model's API rates, and marked as a plan call. */
   subscription?: boolean;
   /** Per-scope AI call observer (overrides process-wide observer for multi-tenant hosts). */
   observer?: AiCallObserver;
@@ -128,7 +128,7 @@ export function usageTags(): UsageTags {
 }
 
 /** Where the meter leaves a call's usage and cost on its result, for callers that show them. */
-const KEY = 'n8n-loop';
+const KEY = 'n8n-werk';
 
 export interface Metered {
   usage: CallUsage | null;
@@ -393,24 +393,12 @@ function record(
   if (!sink) return {usage, cost: null};
   let price: ModelPrice | null = null;
 
-  if (!tags.subscription) {
-    try {
-      price = sink.priceOf(config);
-    } catch {}
-  }
+  // Plan calls are priced at the model's API rates too, so what they would have cost is known; `subscription` marks them.
+  try {
+    price = sink.priceOf(config);
+  } catch {}
 
-  const cost = usage
-    ? tags.subscription
-      ? {
-          input: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          output: 0,
-          total: 0,
-          estimated: false,
-        }
-      : priceCall(usage, price)
-    : null;
+  const cost = usage ? priceCall(usage, price) : null;
 
   try {
     sink.record({
@@ -429,6 +417,7 @@ function record(
       usage,
       price,
       cost,
+      ...(tags.subscription ? {subscription: true} : {}),
     });
   } catch (err) {
     console.warn(`Couldn't record a model call: ${(err as Error).message}`);

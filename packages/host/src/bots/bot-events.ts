@@ -1,15 +1,15 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 
-import {checkRules, decideMcp, fail, type Middleware} from '@n8n-loop/core';
-import type {BeforeCall, McpService} from '@n8n-loop/mcp';
-import {rulesForProject, type CoreEvent} from '@n8n-loop/protocol';
-import {accessIn, type Bot} from '@n8n-loop/protocol/host-api/bots';
+import {checkRules, decideMcp, fail, type Middleware} from '@n8n-werk/core';
+import type {BeforeCall, McpService} from '@n8n-werk/mcp';
+import {rulesForProject, type CoreEvent} from '@n8n-werk/protocol';
+import {accessIn, type Bot} from '@n8n-werk/protocol/host-api/bots';
 import {
   MAX_GATHERED,
   type BotTrigger,
   type McpTriggerWhen,
-} from '@n8n-loop/protocol/host-api/triggers';
+} from '@n8n-werk/protocol/host-api/triggers';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';

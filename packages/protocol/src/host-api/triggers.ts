@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {McpFollow, McpSnapshot} from '../mcp.ts';
 import {Id} from './inputs.ts';
 
-/** Static sources handled by the Loop trigger hub. MCP subscriptions use the app's own event catalog. */
+/** Static sources handled by the Werk trigger hub. MCP subscriptions use the app's own event catalog. */
 export const TRIGGER_SOURCES = ['loop'] as const;
 export const TriggerSource = z.enum(TRIGGER_SOURCES);
 export type TriggerSource = z.infer<typeof TriggerSource>;
@@ -541,7 +541,7 @@ function appEventSummary(when: McpTriggerWhen) {
 }
 
 /**
- * A trigger in a line, e.g. "When a thread fails · rokura"; `project` names a project by id.
+ * A trigger in a line, e.g. "When a thread fails · loop"; `project` names a project by id.
  */
 export function describeTrigger(
   when: TriggerWhen,

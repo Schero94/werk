@@ -12,9 +12,9 @@ import {
   resolveMemoryModel as resolveHarnessMemoryModel,
   resolveModel,
   type UsageTags,
-} from '@n8n-loop/core';
-import {allowedFolders, type PermissionRule} from '@n8n-loop/protocol';
-import type {Sandbox, SandboxFactory} from '@n8n-loop/sandbox';
+} from '@n8n-werk/core';
+import {allowedFolders, type PermissionRule} from '@n8n-werk/protocol';
+import type {Sandbox, SandboxFactory} from '@n8n-werk/sandbox';
 
 import {CloudSetupError, type CloudThreads} from './cloud/cloud';
 import {sourceProblem, worktreeProblem} from './sources';
@@ -45,6 +45,8 @@ export function resolveRuntime(
   extraRules: readonly PermissionRule[] = [],
   /** A bot's own scratch folder on this host; bots run locally here rather than in a project cloud machine. */
   botDir?: string,
+  /** Extra folders mounted read-only in a local Linux sandbox, e.g. learned skills. */
+  readOnly: readonly string[] = [],
 ) {
   const project = store.project(projectId);
   if (!project) throw new ProjectError('Project not found.');
@@ -81,6 +83,7 @@ export function resolveRuntime(
       extraRules,
       botDir,
       Boolean(cloud?.only),
+      readOnly,
     );
 
   const thread = threadId ? store.thread(threadId) : undefined;
@@ -135,7 +138,7 @@ export function resolveRuntime(
 }
 
 /** A thread's own effort when its model offers it (a bot's conversation keeps one), else the model's setting. */
-function threadEffort(
+export function threadEffort(
   config: ModelConfig,
   own: string | undefined,
 ): string | null {
@@ -159,6 +162,7 @@ function localSandbox(
   extraRules: readonly PermissionRule[] = [],
   botDir?: string,
   cloudOnly = false,
+  readOnly: readonly string[] = [],
 ): Sandbox {
   let mounts: {name: string; path: string}[];
 
@@ -174,9 +178,11 @@ function localSandbox(
       .mounts(project.id, threadId)
       .filter(m => m.path && existsSync(m.path));
 
-    mounts = valid.some(m => m.path === botDir)
+    const botName = basename(botDir) || 'bot';
+
+    mounts = valid.some(m => m.path === botDir || m.name === botName)
       ? valid
-      : [...valid, {name: basename(botDir) || 'bot', path: botDir}];
+      : [...valid, {name: botName, path: botDir}];
   } else {
     const problem = project.sources.map(sourceProblem).find(Boolean);
     if (problem)
@@ -222,6 +228,7 @@ function localSandbox(
     mounts,
     allowNetwork: network,
     isolation: settings.sandbox ? 'auto' : 'none',
+    readOnly,
   });
 
   // Folders outside the project the user always allows are open from the start, so shell commands can write there too.
@@ -336,6 +343,7 @@ export function resolveSubagentModel(
     return {
       model,
       modelName: config.name,
+      effort,
       providerOptions,
       modelHarness,
       contextWindow: subagentWindow(settings, thread, config),
@@ -401,6 +409,7 @@ export function resolveRequestedSubagentModel(
   return {
     model,
     modelName: choice.model.name,
+    effort: threadEffort(connected, choice.effort),
     providerOptions,
     modelHarness,
     contextWindow:

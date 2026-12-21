@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {host} from '@/lib/host';
+import {isShortcut} from '@/lib/shortcuts';
 
 import {BlockGutter} from './block-gutter';
 import {BubbleBar} from './bubble-bar';
@@ -26,8 +27,11 @@ import {
   DocEditorContext,
   FrontmatterNode,
   HtmlCommentNode,
+  KbdMark,
   MarkdownKeymap,
   RawHtmlNode,
+  SubscriptMark,
+  SuperscriptMark,
   WorkspaceImageNode,
 } from './extensions';
 import {parseMarkdownToDoc, serializeDocToMarkdown} from './markdown-codec';
@@ -66,6 +70,7 @@ function readFileAsBase64(file: File): Promise<string> {
 
     reader.onerror = () =>
       reject(reader.error ?? new Error('Failed to read image'));
+
     reader.readAsDataURL(file);
   });
 }
@@ -158,6 +163,9 @@ export function DocEditor({
       TableKit.configure({
         table: {resizable: false},
       }),
+      SubscriptMark,
+      SuperscriptMark,
+      KbdMark,
       WorkspaceImageNode,
       FrontmatterNode,
       HtmlCommentNode,
@@ -175,10 +183,7 @@ export function DocEditor({
     autofocus: autoFocus ? 'end' : false,
     editorProps: {
       handleKeyDown: (_view, event) => {
-        if (
-          (event.metaKey || event.ctrlKey) &&
-          event.key.toLowerCase() === 's'
-        ) {
+        if (isShortcut('save-file', event)) {
           event.preventDefault();
           onSave();
 
@@ -193,6 +198,7 @@ export function DocEditor({
         const imageItem = Array.from(items).find(item =>
           item.type.startsWith('image/'),
         );
+
         if (!imageItem) return false;
         const file = imageItem.getAsFile();
         if (!file) return false;
@@ -204,6 +210,7 @@ export function DocEditor({
             src: res.src,
             alt: res.alt,
           });
+
           if (!node) return;
           view.dispatch(state.tr.replaceSelectionWith(node).scrollIntoView());
         });
@@ -217,12 +224,14 @@ export function DocEditor({
         const imageFile = Array.from(files).find(f =>
           f.type.startsWith('image/'),
         );
+
         if (!imageFile) return false;
         event.preventDefault();
         const dropPos = view.posAtCoords({
           left: event.clientX,
           top: event.clientY,
         })?.pos;
+
         void uploadAndInsertImage(imageFile, dropPos).then(res => {
           if (!res) return;
           const {state} = view;
@@ -230,6 +239,7 @@ export function DocEditor({
             src: res.src,
             alt: res.alt,
           });
+
           if (!node) return;
           const pos = res.insertPos ?? state.selection.from;
           view.dispatch(state.tr.insert(pos, node).scrollIntoView());
@@ -290,6 +300,7 @@ export function DocEditor({
         '\n',
         '\0',
       );
+
       const match = /(?:^|\s)\/([^\s]*)$/.exec(textBefore);
 
       if (!match) {

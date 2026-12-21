@@ -360,7 +360,7 @@ async function exchangeTokens(
     (requireScope || token.scope !== undefined) &&
     !(token.scope ?? '').split(/\s+/).includes(PLAN_SCOPE)
   ) {
-    throw new Error('Allow n8n Loop to use your ChatGPT plan, then try again.');
+    throw new Error('Allow n8n Werk to use your ChatGPT plan, then try again.');
   }
 
   return token;
@@ -372,8 +372,8 @@ function callbackHtml(ok: boolean): {
 } {
   const title = ok ? 'Connected to ChatGPT' : 'ChatGPT sign-in failed';
   const detail = ok
-    ? 'You can close this tab and return to n8n Loop.'
-    : 'Close this tab and try again from n8n Loop.';
+    ? 'You can close this tab and return to n8n Werk.'
+    : 'Close this tab and try again from n8n Werk.';
 
   return {
     headers: {
@@ -387,7 +387,7 @@ function callbackHtml(ok: boolean): {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${title} — n8n Loop</title>
+<title>${title} - n8n Werk</title>
 <style>
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f1115; color: #f3f4f6; display: grid; place-items: center; min-height: 100vh; }
   .card { max-width: 400px; padding: 28px 32px; border-radius: 12px; background: #181b21; border: 1px solid #2a2f3a; text-align: center; }
@@ -694,7 +694,7 @@ export async function chatgptSignIn(input: {
           }
         : params.clientId
           ? {}
-          : {agent_name_hint: 'n8n Loop'}),
+          : {agent_name_hint: 'n8n Werk'}),
       ext_agent_host_id: `urn:uuid:${hostUuid}`,
       response_type: 'code',
       redirect_uri: expected.href,
@@ -1129,6 +1129,17 @@ function normalizeResponsesObject(value: unknown): unknown {
   return obj;
 }
 
+const MAX_PROMPT_CACHE_KEY_LENGTH = 64;
+
+function boundPromptCacheKey(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+
+  return trimmed.length <= MAX_PROMPT_CACHE_KEY_LENGTH
+    ? trimmed
+    : `pck_${createHash('sha256').update(trimmed).digest('hex').slice(0, 48)}`;
+}
+
 function stripPromptCacheBreakpoints(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(stripPromptCacheBreakpoints);
@@ -1198,11 +1209,15 @@ export function createChatGptFetch(options: {
 
           wantsStream = merged.stream === true;
 
-          if (
-            typeof merged.prompt_cache_key === 'string' &&
-            merged.prompt_cache_key.length > 0
-          ) {
-            promptCacheKey = merged.prompt_cache_key;
+          if (typeof merged.prompt_cache_key === 'string') {
+            const bounded = boundPromptCacheKey(merged.prompt_cache_key);
+
+            if (bounded) {
+              merged.prompt_cache_key = bounded;
+              promptCacheKey = bounded;
+            } else {
+              delete merged.prompt_cache_key;
+            }
           }
 
           delete merged.max_output_tokens;
@@ -1240,12 +1255,16 @@ export function createChatGptFetch(options: {
       headers.set('Authorization', `Bearer ${token}`);
 
       if (promptCacheKey) {
-        if (!headers.has('session_id')) {
-          headers.set('session_id', promptCacheKey);
+        if (!headers.has('session-id')) {
+          headers.set('session-id', promptCacheKey);
         }
 
-        if (!headers.has('conversation_id')) {
-          headers.set('conversation_id', promptCacheKey);
+        if (!headers.has('thread-id')) {
+          headers.set('thread-id', promptCacheKey);
+        }
+
+        if (!headers.has('x-client-request-id')) {
+          headers.set('x-client-request-id', promptCacheKey);
         }
       }
 

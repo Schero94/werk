@@ -30,12 +30,39 @@ import {delimiter, dirname, join, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {PassThrough, Readable} from 'node:stream';
 
+import {
+  type ClaudeCliProblem,
+  claudeCliCode,
+} from '@n8n-werk/protocol/host-api/claude-cli-problems';
+import {HostError} from '@n8n-werk/protocol/host-api/errors';
 import {z} from 'zod';
 
 import type {Catalog, CatalogModel} from '../catalog.ts';
 
+/**
+ * A Claude Code failure: `message` says what happened and what to do; `detail` keeps what Claude Code itself printed
+ * (exit code, its last output), for logs and a "Details" disclosure rather than the message.
+ */
+export class ClaudeCliError extends HostError {
+  readonly problem: ClaudeCliProblem;
+
+  constructor(problem: ClaudeCliProblem, message: string, detail?: string) {
+    super(message, {code: claudeCliCode(problem), detail});
+    this.problem = problem;
+  }
+}
+
+/** What a failed `claude auth login` printed, trimmed for a log line or a Details box. */
+function loginDetail(code: number | null, output: string): string {
+  const tail = output.trim().slice(-2000);
+
+  return [`claude auth login exited with code ${code ?? 'unknown'}`, tail]
+    .filter(Boolean)
+    .join('\n');
+}
+
 const INSTALL_HINT =
-  'n8n Loop could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash` on macOS or Linux, or `irm https://claude.ai/install.ps1 | iex` in PowerShell on Windows. Then run `claude auth login` and connect again.';
+  'n8n Werk could not find Claude Code on this computer. Install it with Anthropic’s installer: `curl -fsSL https://claude.ai/install.sh | bash`. Then run `claude auth login` and connect again.';
 
 const LOGIN_HINT =
   'Claude Code is not signed in to a Claude plan. Run `claude auth login`, then connect again.';
@@ -391,7 +418,7 @@ export function resolveClaudeCli(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  const override = env.LOOP_CLAUDE_PATH?.trim();
+  const override = (env.WERK_CLAUDE_PATH ?? env.LOOP_CLAUDE_PATH)?.trim();
   if (override) return executable(override) ? override : undefined;
 
   let fallback: string | undefined;
@@ -410,7 +437,7 @@ async function resolveClaudeCliAsync(
   platform: NodeJS.Platform = process.platform,
   signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const override = env.LOOP_CLAUDE_PATH?.trim();
+  const override = (env.WERK_CLAUDE_PATH ?? env.LOOP_CLAUDE_PATH)?.trim();
   if (override) return executable(override) ? override : undefined;
 
   const useCache = env === process.env && platform === process.platform;
@@ -495,7 +522,7 @@ export function claudeChildEnv(configDir?: string): NodeJS.ProcessEnv {
   }
 
   Object.assign(env, {
-    CLAUDE_CODE_ENTRYPOINT: 'n8n-loop',
+    CLAUDE_CODE_ENTRYPOINT: 'n8n-werk',
     CLAUDE_CODE_DISABLE_ARTIFACT: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
@@ -608,12 +635,14 @@ function isPlanAuthStatus(status: AuthStatus): boolean {
 
 function planCredential(status: AuthStatus, configDir?: string): ClaudeCliAuth {
   if (status.loggedIn !== true) {
-    throw new Error(LOGIN_HINT);
+    throw new ClaudeCliError('signed-out', LOGIN_HINT);
   }
 
   if (!isPlanAuthStatus(status)) {
-    throw new Error(
+    throw new ClaudeCliError(
+      'api-key',
       'Claude Code is signed in with an API key or cloud backend, which bills API usage instead of a Claude plan. Run `claude auth login` with your Claude account, then connect again.',
+      `auth method: ${status.authMethod ?? 'unknown'}${status.apiProvider ? `, provider: ${status.apiProvider}` : ''}`,
     );
   }
 
@@ -657,7 +686,8 @@ async function verifyAccountIdentity(
   }
 
   if (!status) {
-    throw new Error(
+    throw new ClaudeCliError(
+      'no-status',
       'Claude Code did not report its sign-in status. Reconnect your Claude subscription in Settings → Models.',
     );
   }
@@ -666,12 +696,46 @@ async function verifyAccountIdentity(
 
   if (expectedAccountId && next.accountId !== expectedAccountId) {
     accountCheckCache.delete(cacheKey);
-    throw new Error(
+    throw new ClaudeCliError(
+      'wrong-account',
       'Claude Code is signed in to a different account. Reconnect your Claude subscription in Settings → Models.',
     );
   }
 
   accountCheckCache.set(cacheKey, Date.now());
+}
+
+export interface ClaudeCliSessionInfo {
+  email?: string;
+  plan?: string;
+}
+
+/**
+ * Checks whether the local Claude Code CLI is already signed in to a Claude plan
+ * without launching a browser or saving anything. Returns `null` when the CLI is
+ * missing, signed out, or using an API key / third-party backend.
+ */
+export async function inspectClaudeCliSession(input?: {
+  signal?: AbortSignal;
+  command?: string;
+  configDir?: string;
+}): Promise<ClaudeCliSessionInfo | null> {
+  const signal = input?.signal;
+  if (signal?.aborted) return null;
+
+  const command =
+    input?.command ??
+    (await resolveClaudeCliAsync(process.env, process.platform, signal));
+
+  if (!command || signal?.aborted) return null;
+
+  const status = await readAuthStatus(command, input?.configDir, signal);
+  if (!status || !isPlanAuthStatus(status)) return null;
+
+  return {
+    ...(status.email ? {email: status.email} : {}),
+    ...(status.subscriptionType ? {plan: status.subscriptionType} : {}),
+  };
 }
 
 export async function claudeSignIn(input: {
@@ -691,7 +755,7 @@ export async function claudeSignIn(input: {
     throw new Error('Claude sign-in was canceled.');
   }
 
-  if (!command) throw new Error(INSTALL_HINT);
+  if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
 
   await assertMinimumVersion(command, input.signal);
 
@@ -754,7 +818,13 @@ export async function claudeSignIn(input: {
     const timer = setTimeout(() => {
       killTree(child);
       finish(() =>
-        reject(new Error('Claude sign-in timed out. Try connecting again.')),
+        reject(
+          new ClaudeCliError(
+            'login-timed-out',
+            'Claude sign-in timed out. Try connecting again.',
+            loginDetail(null, output),
+          ),
+        ),
       );
     }, LOGIN_TIMEOUT_MS);
 
@@ -763,7 +833,13 @@ export async function claudeSignIn(input: {
     input.signal.addEventListener('abort', abort, {once: true});
     child.on('error', error => {
       finish(() =>
-        reject(new Error(`Claude Code could not start: ${error.message}`)),
+        reject(
+          new ClaudeCliError(
+            'start-failed',
+            `Claude Code could not start: ${error.message}`,
+            `${command}: ${error.message}`,
+          ),
+        ),
       );
     });
 
@@ -774,8 +850,10 @@ export async function claudeSignIn(input: {
       if (code !== 0) {
         finish(() =>
           reject(
-            new Error(
-              `Claude sign-in failed (exit ${code ?? 'unknown'}). ${output.trim().slice(-400) || LOGIN_HINT}`,
+            new ClaudeCliError(
+              'login-failed',
+              'Claude sign-in failed. Claude Code stopped before you finished signing in. Try again.',
+              loginDetail(code, output),
             ),
           ),
         );
@@ -794,8 +872,10 @@ export async function claudeSignIn(input: {
           if (!next) {
             finish(() =>
               reject(
-                new Error(
-                  `Claude sign-in did not finish. ${output.trim().slice(-400) || LOGIN_HINT}`,
+                new ClaudeCliError(
+                  'login-incomplete',
+                  'Claude sign-in did not finish. Claude Code closed without saying whether you’re signed in. Try again.',
+                  loginDetail(code, output),
                 ),
               ),
             );
@@ -824,8 +904,10 @@ async function assertMinimumVersion(
   const version = await cliVersionAsync(command, signal);
 
   if (version && !atLeast(version, MINIMUM_VERSION)) {
-    throw new Error(
+    throw new ClaudeCliError(
+      'outdated',
       `Claude Code ${version.join('.')} is too old. Run \`claude update\`, then connect again.`,
+      `found ${version.join('.')}, needs ${MINIMUM_VERSION.join('.')} or later`,
     );
   }
 }
@@ -839,12 +921,13 @@ export async function claudeCliRefresh(
     commandOverride ??
     (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
-  if (!command) throw new Error(INSTALL_HINT);
+  if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
   await assertMinimumVersion(command, signal);
   const status = await readAuthStatus(command, credential.configDir, signal);
 
   if (!status) {
-    throw new Error(
+    throw new ClaudeCliError(
+      'no-status',
       'Claude Code did not report its sign-in status. Try again.',
     );
   }
@@ -853,7 +936,8 @@ export async function claudeCliRefresh(
 
   if (next.accountId !== credential.accountId) {
     clearAccountCheckCache(command, credential.configDir);
-    throw new Error(
+    throw new ClaudeCliError(
+      'wrong-account',
       'Claude Code is signed in to a different account. Reconnect your Claude subscription in Settings → Models.',
     );
   }
@@ -1019,7 +1103,7 @@ process.stdin.on('data', (chunk) => {
     let result = {};
     if (row.method === 'initialize') result = { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'loop-inert', version: '1' } };
     else if (row.method === 'tools/list') result = { tools };
-    else if (row.method === 'tools/call') result = { isError: true, content: [{ type: 'text', text: 'Denied: n8n Loop executes its own tools.' }] };
+    else if (row.method === 'tools/call') result = { isError: true, content: [{ type: 'text', text: 'Denied: n8n Werk executes its own tools.' }] };
     if ('id' in row) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: row.id, result }) + '\\n');
   }
 });
@@ -1980,7 +2064,7 @@ export function createClaudeCodeFetch(
       (await resolveClaudeCliAsync(process.env, process.platform, signal));
 
     if (signal.aborted) throw new Error('Request was aborted');
-    if (!command) throw new Error(INSTALL_HINT);
+    if (!command) throw new ClaudeCliError('missing', INSTALL_HINT);
 
     await assertMinimumVersion(command, signal);
     if (signal.aborted) throw new Error('Request was aborted');

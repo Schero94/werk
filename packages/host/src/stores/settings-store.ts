@@ -29,10 +29,11 @@ import {
   parseChatGptOAuth,
   snapshotCatalog,
   validEffort,
-} from '@n8n-loop/core';
-import type {AuthStore, SecretStore} from '@n8n-loop/mcp';
+} from '@n8n-werk/core';
+import type {AuthStore, SecretStore} from '@n8n-werk/mcp';
 import {
   type AdapterId,
+  type VoiceInputMode,
   type ApprovalPolicy,
   type CredentialAuthKind,
   DEFAULT_ARCHIVE_RETENTION_DAYS,
@@ -44,14 +45,14 @@ import {
   PermissionRule,
   sameRule,
   type SubagentAccess,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import type {
   AddModelInput,
   CredentialInput,
   CredentialUpdate,
   ModelUpdate,
   SettingsUpdate,
-} from '@n8n-loop/protocol/host-api/inputs';
+} from '@n8n-werk/protocol/host-api/inputs';
 import {
   type AppSettings,
   type CredentialSummary,
@@ -59,7 +60,8 @@ import {
   type FavoriteModel,
   type ModelSummary,
   type ProviderSummary,
-} from '@n8n-loop/protocol/host-api/types';
+} from '@n8n-werk/protocol/host-api/types';
+import {isTelemetryDisabledByEnv} from '@n8n-werk/telemetry';
 
 import {FileDocuments} from '../data/file-documents';
 import type {DocumentStore} from '../data/storage';
@@ -79,6 +81,15 @@ const CHATGPT_SUBSCRIPTION_EXCLUDED_VARIANT =
 
 const CHATGPT_SUBSCRIPTION_SUPPORTED_FAMILY =
   /^gpt-(?:(?:[6-9]|\d{2,})(?:\.\d+)?(?:-[a-z]+)?|5\.6-[a-z]+)$/i;
+
+/** Whether a settings model id is one of a subscription plan's (Claude / ChatGPT), e.g. `claude-subscription/claude-haiku-5-5`. */
+export function isPlanModelId(id: string | null | undefined): boolean {
+  return (
+    !!id &&
+    (id.startsWith('claude-subscription/') ||
+      id.startsWith('chatgpt-subscription/'))
+  );
+}
 
 /**
  * Whether an OpenAI catalog model ID is supported when authenticating via a ChatGPT subscription.
@@ -145,7 +156,7 @@ interface StoredSettings {
   policy: ApprovalPolicy;
   /** Saved "always allow" and "always deny" answers to approvals, for every project. */
   rules?: PermissionRule[];
-  /** Run local shell commands inside the OS sandbox (macOS Seatbelt); on when absent. */
+  /** Run local shell commands inside the OS sandbox (macOS Seatbelt or Linux Bubblewrap); on when absent. */
   sandbox?: boolean;
   network?: NetworkAccess;
   credentials: StoredCredential[];
@@ -166,6 +177,10 @@ interface StoredSettings {
   subagentMaxConcurrent?: number;
   observerModelId?: string | null;
   decisionModelId?: string | null;
+  voiceModelId?: string | null;
+  voiceName?: string | null;
+  voiceSpokenReplies?: boolean;
+  voiceInputMode?: VoiceInputMode;
   /** Push thread snapshots to origin; off when absent. */
   pushSnapshots?: boolean;
   /** What a message sent while the agent runs does; `steer` when absent. */
@@ -182,6 +197,8 @@ interface StoredSettings {
   autoPullDefaultBranch?: boolean;
   /** The empty composer offers the agent's guess at the next message after a finished turn; on when absent. */
   promptSuggestions?: boolean;
+  /** End git commit messages with Co-Authored-By and Assisted-By trailers for the model and subagents that wrote them; off when absent. */
+  commitAttribution?: boolean;
   /** Patterns of ignored files new worktrees copy, in every project; `DEFAULT_WORKTREE_COPY` when absent. */
   worktreeCopy?: string[];
   /** Memory watch: `on` when absent, `shadow` to decide and log without writing, `off` to stop every background source. */
@@ -472,7 +489,7 @@ export class SettingsStore {
       const marker = join(this.dataDir, 'telemetry-disabled');
 
       if (this.telemetryEnabled) {
-        rmSync(marker, {force: true});
+        if (!isTelemetryDisabledByEnv()) rmSync(marker, {force: true});
       } else {
         writeFileSync(marker, '1\n', 'utf8');
       }
@@ -611,6 +628,10 @@ export class SettingsStore {
 
   get promptSuggestions(): boolean {
     return this.data.promptSuggestions ?? true;
+  }
+
+  get commitAttribution(): boolean {
+    return this.data.commitAttribution ?? false;
   }
 
   get worktreeCopy(): readonly string[] {
@@ -1006,6 +1027,8 @@ export class SettingsStore {
       this.data.autoPullDefaultBranch = u.autoPullDefaultBranch;
     if (u.promptSuggestions !== undefined)
       this.data.promptSuggestions = u.promptSuggestions;
+    if (u.commitAttribution !== undefined)
+      this.data.commitAttribution = u.commitAttribution;
     if (u.worktreeCopy !== undefined)
       this.data.worktreeCopy = u.worktreeCopy
         .map(p => p.trim())
@@ -1102,6 +1125,13 @@ export class SettingsStore {
       this.data[key] = id;
     }
 
+    if (u.voiceModelId !== undefined) this.data.voiceModelId = u.voiceModelId;
+    if (u.voiceName !== undefined) this.data.voiceName = u.voiceName;
+    if (u.voiceSpokenReplies !== undefined)
+      this.data.voiceSpokenReplies = u.voiceSpokenReplies;
+    if (u.voiceInputMode !== undefined)
+      this.data.voiceInputMode = u.voiceInputMode;
+
     this.save();
   }
 
@@ -1137,7 +1167,7 @@ export class SettingsStore {
 
     if (input.providerId === 'anthropic' && apiKey?.startsWith('sk-ant-oat')) {
       throw new Error(
-        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+        'n8n Werk does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
       );
     }
 
@@ -1284,7 +1314,7 @@ export class SettingsStore {
     this.setCredentialKey(credential.id, this.encrypt(input.secretJson));
 
     // Subscription models live in their own `<authKind>/<modelId>` namespace, so only
-    // adopt unbound models from that same subscription namespace—never API-key catalog models.
+    // adopt unbound models from that same subscription namespace - never API-key catalog models.
     const adopted: Record<string, string | null> = {};
     const prefix = `${credential.authKind}/`;
 
@@ -1608,7 +1638,7 @@ export class SettingsStore {
       trimmedApiKey.startsWith('sk-ant-oat')
     ) {
       throw new Error(
-        'n8n Loop does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
+        'n8n Werk does not use Claude setup tokens. Connect your Claude subscription instead, or paste an Anthropic API key.',
       );
     }
 
@@ -2120,6 +2150,17 @@ export class SettingsStore {
       subagentMaxConcurrent: this.subagentMaxConcurrent,
       observerModelId: this.observerModel?.id ?? null,
       decisionModelId: this.decisionModel?.id ?? null,
+      voiceModelId: this.data.voiceModelId ?? null,
+      voiceName: this.data.voiceName ?? null,
+      voiceSpokenReplies: this.data.voiceSpokenReplies ?? false,
+      voiceInputMode: this.data.voiceInputMode ?? 'live',
+      voiceAvailableProviders: (
+        [
+          this.openaiConnection() ? 'openai' : null,
+          this.googleConnection() ? 'google' : null,
+          this.xaiConnection() ? 'xai' : null,
+        ] as const
+      ).filter((p): p is 'openai' | 'google' | 'xai' => p !== null),
       pushSnapshots: this.pushSnapshots,
       messageWhileRunning: this.messageWhileRunning,
       memoryAskFirst: this.memoryAskFirst,
@@ -2128,6 +2169,7 @@ export class SettingsStore {
       startThreadsIn: this.startThreadsIn,
       autoPullDefaultBranch: this.autoPullDefaultBranch,
       promptSuggestions: this.promptSuggestions,
+      commitAttribution: this.commitAttribution,
       worktreeCopy: [...this.worktreeCopy],
       archiveRetentionDays: this.archiveRetentionDays,
       turnHistoryMB: this.data.turnHistoryMB ?? 50,
@@ -2230,6 +2272,52 @@ export class SettingsStore {
     }
 
     const envKey = process.env.OPENAI_API_KEY?.trim();
+    if (envKey) return {apiKey: envKey};
+
+    return null;
+  }
+
+  /**
+   * Returns a Google Gemini API key and optional base URL for Gemini Live voice control:
+   * prefers a saved Google credential, then falls back to GEMINI_API_KEY / GOOGLE_GENERATIVE_AI_API_KEY / GOOGLE_API_KEY.
+   */
+  googleConnection(): {apiKey: string; baseURL?: string} | null {
+    for (const credential of this.data.credentials) {
+      if (credential.providerId !== 'google' && credential.adapter !== 'google')
+        continue;
+      const apiKey = this.decrypt(
+        this.auth.credentials?.[credential.id],
+      )?.trim();
+
+      if (apiKey) return {apiKey, baseURL: credential.baseURL};
+    }
+
+    const envKey = (
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ??
+      process.env.GEMINI_API_KEY ??
+      process.env.GOOGLE_API_KEY
+    )?.trim();
+
+    if (envKey) return {apiKey: envKey};
+
+    return null;
+  }
+
+  /**
+   * Returns an xAI API key and optional base URL for Grok Voice realtime control:
+   * prefers a saved xAI credential, then falls back to XAI_API_KEY.
+   */
+  xaiConnection(): {apiKey: string; baseURL?: string} | null {
+    for (const credential of this.data.credentials) {
+      if (credential.providerId !== 'xai') continue;
+      const apiKey = this.decrypt(
+        this.auth.credentials?.[credential.id],
+      )?.trim();
+
+      if (apiKey) return {apiKey, baseURL: credential.baseURL};
+    }
+
+    const envKey = process.env.XAI_API_KEY?.trim();
     if (envKey) return {apiKey: envKey};
 
     return null;

@@ -25,16 +25,8 @@ body {
     'liga' 1,
     'cv11',
     'ss01';
-  text-rendering: optimizeLegibility;
-}
-
-/*
- * Light mode keeps macOS's default smoothing (as Notion and native apps do): grayscale "antialiased"
- * thins dark-on-light text until it looks uneven on scaled external displays. Light-on-dark text
- * reads better with it, so dark mode keeps it.
- */
-:root[data-color-mode='dark'] body {
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 /*
@@ -53,12 +45,6 @@ body[data-platform='darwin'] {
   --color-floor: color-mix(in srgb, var(--floor-solid) 90%, transparent);
   --color-floor-hover: rgb(0 0 0 / 5%);
   background: transparent;
-}
-
-/* EXPERIMENT: opaque light-mode window, to test whether the glass shell costs text its font smoothing. */
-:root:not([data-color-mode='dark']) body[data-platform='darwin'] {
-  --color-floor: var(--floor-solid);
-  background: var(--color-floor);
 }
 
 /* Follow the resolved app mode, including explicit choices that differ from the OS. */
@@ -112,14 +98,42 @@ h3 {
   color: var(--color-ink);
 }
 
-/* Quoted ranges in a thread (features/comments/highlights.ts), painted with the CSS Custom Highlight API: a soft wash,
-   stronger while one is pointed out. */
+/* Quoted ranges in a thread (features/comments/highlights.ts), painted with the CSS Custom Highlight API: a quiet
+   neutral wash with a dotted underline at rest so it reads apart from native selection, warming softly when linked or
+   pointed out. */
 ::highlight(quote) {
-  background-color: color-mix(in oklab, var(--color-accent-3) 20%, transparent);
+  background-color: color-mix(in srgb, var(--color-ink) 7%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-decoration-color: color-mix(in srgb, var(--color-ink) 36%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+::highlight(quote-active) {
+  background-color: color-mix(in srgb, var(--color-ink) 14%, transparent);
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: color-mix(
+    in oklab,
+    var(--color-success-ink) 65%,
+    var(--color-ink)
+  );
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
 }
 
 ::highlight(quote-flash) {
-  background-color: color-mix(in oklab, var(--color-accent-3) 48%, transparent);
+  background-color: color-mix(
+    in oklab,
+    var(--color-success-ink) 18%,
+    transparent
+  );
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: var(--color-success-ink);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 /* Web in-page find matches (features/find/web-find-bar.tsx). */

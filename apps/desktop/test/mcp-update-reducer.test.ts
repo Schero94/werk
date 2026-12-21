@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {CoreEvent} from '@n8n-loop/protocol';
+import {CoreEvent} from '@n8n-werk/protocol';
 
 import {
   emptyTranscript,
@@ -42,21 +42,21 @@ test('mcp.update produces an info notice marked mcpUpdate and dedupes by key', (
       seq: 1,
       type: 'mcp.update',
       key: 'k1',
-      message: 'fixture · Conveyor run 123 — Question: Which branch?',
+      message: 'fixture · Conveyor run 123 - Question: Which branch?',
     },
     {
       sessionId: 's1',
       seq: 2,
       type: 'mcp.update',
       key: 'k1',
-      message: 'fixture · Conveyor run 123 — Question: Which branch?',
+      message: 'fixture · Conveyor run 123 - Question: Which branch?',
     },
     {
       sessionId: 's1',
       seq: 3,
       type: 'mcp.update',
       key: 'k2',
-      message: 'fixture · Conveyor run 124 — Completed: ok',
+      message: 'fixture · Conveyor run 124 - Completed: ok',
     },
   ]);
 

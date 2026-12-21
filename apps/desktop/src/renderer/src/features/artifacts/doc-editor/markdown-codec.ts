@@ -29,6 +29,25 @@ export function parseInlineMarkdown(input: string): JSONContent[] {
     nodes.push(node);
   };
 
+  // Like CommonMark, emphasis must hug its text: an opening run can't be followed
+  // by whitespace and a closing run can't follow it, so `**Bold. **Text` stays plain
+  // text here just as it does on GitHub.
+  const opensAt = (len: number) => {
+    const next = input[i + len];
+
+    return next !== undefined && !/\s/.test(next);
+  };
+
+  const closeOf = (delim: string, from: number) => {
+    let end = input.indexOf(delim, from);
+
+    while (end !== -1 && /\s/.test(input[end - 1]!)) {
+      end = input.indexOf(delim, end + 1);
+    }
+
+    return end;
+  };
+
   while (i < input.length) {
     // Escaped character
     if (
@@ -48,6 +67,38 @@ export function parseInlineMarkdown(input: string): JSONContent[] {
       nodes.push({type: 'hardBreak'});
       i += br[0].length;
       continue;
+    }
+
+    // Inline HTML marks (<sub>, <sup>, <kbd>)
+    if (input[i] === '<') {
+      const inlineTag = /^<(sub|sup|kbd)>([\s\S]*?)<\/\1>/i.exec(
+        input.slice(i),
+      );
+
+      if (inlineTag) {
+        const tagMap: Record<string, string> = {
+          sub: 'subscript',
+          sup: 'superscript',
+          kbd: 'kbd',
+        };
+
+        const markType = tagMap[(inlineTag[1] ?? '').toLowerCase()] ?? 'kbd';
+        const inner = parseInlineMarkdown(inlineTag[2] ?? '');
+
+        for (const child of inner) {
+          if (child.type === 'text') {
+            pushText(child.text ?? '', [
+              ...(child.marks ?? []),
+              {type: markType},
+            ]);
+          } else {
+            nodes.push(child);
+          }
+        }
+
+        i += inlineTag[0].length;
+        continue;
+      }
     }
 
     // Hard break via two trailing spaces + newline, or plain newline inside paragraph
@@ -122,8 +173,8 @@ export function parseInlineMarkdown(input: string): JSONContent[] {
     }
 
     // Bold + italic ***text***
-    if (input.startsWith('***', i)) {
-      const end = input.indexOf('***', i + 3);
+    if (input.startsWith('***', i) && opensAt(3)) {
+      const end = closeOf('***', i + 3);
 
       if (end !== -1 && end > i + 3) {
         const inner = parseInlineMarkdown(input.slice(i + 3, end));
@@ -146,9 +197,12 @@ export function parseInlineMarkdown(input: string): JSONContent[] {
     }
 
     // Bold **text** or __text__
-    if (input.startsWith('**', i) || input.startsWith('__', i)) {
+    if (
+      (input.startsWith('**', i) || input.startsWith('__', i)) &&
+      opensAt(2)
+    ) {
       const delim = input.slice(i, i + 2);
-      const end = input.indexOf(delim, i + 2);
+      const end = closeOf(delim, i + 2);
 
       if (end !== -1 && end > i + 2) {
         const inner = parseInlineMarkdown(input.slice(i + 2, end));
@@ -170,8 +224,8 @@ export function parseInlineMarkdown(input: string): JSONContent[] {
     }
 
     // Strikethrough ~~text~~
-    if (input.startsWith('~~', i)) {
-      const end = input.indexOf('~~', i + 2);
+    if (input.startsWith('~~', i) && opensAt(2)) {
+      const end = closeOf('~~', i + 2);
 
       if (end !== -1 && end > i + 2) {
         const inner = parseInlineMarkdown(input.slice(i + 2, end));
@@ -601,7 +655,7 @@ export function parseMarkdownToDoc(markdown: string): JSONContent {
       continue;
     }
 
-    // Lists (bullet, ordered, task — including nested)
+    // Lists (bullet, ordered, task, including nested)
     if (parseListLine(line)) {
       const entries: ListEntry[] = [];
 
@@ -678,6 +732,18 @@ function serializeInline(nodes?: JSONContent[]): string {
       const marks = node.marks ?? [];
       const hasCode = marks.some(m => m.type === 'code');
 
+      // Keep surrounding spaces outside the markers: `**Bold. **` isn't bold in
+      // CommonMark (GitHub prints the asterisks), but `**Bold.** ` is.
+      let lead = '';
+      let trail = '';
+
+      if (!hasCode && marks.length > 0) {
+        lead = /^\s*/.exec(out)![0];
+        if (lead.length === out.length) return out;
+        trail = /\s*$/.exec(out)![0];
+        out = out.slice(lead.length, out.length - trail.length);
+      }
+
       if (hasCode) {
         const fence = out.includes('`') ? '``' : '`';
         const pad = out.startsWith('`') || out.endsWith('`') ? ' ' : '';
@@ -690,13 +756,16 @@ function serializeInline(nodes?: JSONContent[]): string {
         if (m.type === 'bold') out = `**${out}**`;
         else if (m.type === 'italic') out = `*${out}*`;
         else if (m.type === 'strike') out = `~~${out}~~`;
+        else if (m.type === 'subscript') out = `<sub>${out}</sub>`;
+        else if (m.type === 'superscript') out = `<sup>${out}</sup>`;
+        else if (m.type === 'kbd') out = `<kbd>${out}</kbd>`;
         else if (m.type === 'link') {
           const href = String(m.attrs?.href ?? '');
           out = `[${out}](${href})`;
         }
       }
 
-      return out;
+      return lead + out + trail;
     })
     .join('');
 }
