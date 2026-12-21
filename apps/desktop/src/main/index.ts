@@ -665,9 +665,9 @@ app.whenReady().then(async () => {
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) window.open();
-    // A test instance's hidden window comes out when the user clicks its Dock icon.
-    else if (hiddenWindow) window.show();
+    // A test instance's hidden window comes out when the user clicks its Dock icon. show() opens a closed window too.
+    if (hiddenWindow) window.show();
+    else if (BrowserWindow.getAllWindows().length === 0) window.open();
   });
 });
 
