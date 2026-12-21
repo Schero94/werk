@@ -24,6 +24,7 @@ import {
   matchKeys,
   NO_RUN,
   readKey,
+  takeKey,
   TYPED_RUN_MS,
 } from '../src/renderer/src/features/vim/keys.ts';
 import {neighbour} from '../src/renderer/src/features/vim/panes.ts';
@@ -657,4 +658,20 @@ test('the region a key is pressed in is read from the element and its ancestors,
   assert.equal(regionOf(within('"panel"')), 'panel');
   assert.equal(regionOf(within('"transcript"')), 'transcript');
   assert.equal(regionOf(plain), null);
+});
+
+test("a key taken for a command reaches none of the window's other listeners", () => {
+  // As on the window: Vim's listener and find's, both in the capture phase on the same target.
+  const window = new EventTarget();
+  const heard: string[] = [];
+
+  window.addEventListener('keydown', e => takeKey(e), true);
+  window.addEventListener('keydown', () => heard.push('find'), true);
+  window.addEventListener('keydown', () => heard.push('page'));
+
+  const e = new Event('keydown', {cancelable: true});
+  window.dispatchEvent(e);
+
+  assert.deepEqual(heard, []);
+  assert.equal(e.defaultPrevented, true);
 });

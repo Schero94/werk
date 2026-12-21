@@ -33,4 +33,6 @@ export const NAV = {
   active: '[data-active]',
   paneContent: '[data-pane-content]',
   pane: (id: string) => `[data-pane-content="${CSS.escape(id)}"]`,
+  /** A menu open over the window (`components/app-context-menu.tsx` leaves the keyboard where it was). */
+  openMenu: '[role="menu"]',
 } as const;

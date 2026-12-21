@@ -16,7 +16,14 @@ import {
   type VimMode,
 } from './contexts';
 import {hintsFor} from './hints';
-import {isAppChord, type KeyRun, keyToken, NO_RUN, readKey} from './keys';
+import {
+  isAppChord,
+  type KeyRun,
+  keyToken,
+  NO_RUN,
+  readKey,
+  takeKey,
+} from './keys';
 import {refreshModeSlot} from './mode-slot';
 import {NAV} from './nav-targets';
 import {type Direction, type NavLayout, neighbour} from './panes';
@@ -374,17 +381,14 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       return false;
     };
 
-    const take = (e: KeyboardEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-    };
-
     const onKey = (e: KeyboardEvent) => {
       // A key an input method is still composing with, or the one that ends it (code 229, without isComposing).
       if (e.isComposing || e.keyCode === 229) return;
 
-      // A key one of the app's shortcuts took. It ends a run under way: what the shortcut opens has keys of its own.
-      if (e.defaultPrevented) {
+      // A key one of the app's shortcuts took, or one for a menu open over the window, whose keys are its own even
+      // where it left the keyboard behind it (the app's context menu). It ends a run under way: what the shortcut
+      // opens has keys of its own.
+      if (e.defaultPrevented || document.querySelector(NAV.openMenu)) {
         endRun();
 
         return;
@@ -407,7 +411,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       );
 
       if (step.kind === 'pending') {
-        if (step.take) take(e);
+        if (step.take) takeKey(e);
         setRun(step.run, contexts);
 
         return;
@@ -417,7 +421,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
 
       if (step.kind === 'none') {
         // A run of keys that leads nowhere is dropped whole, its last key with it.
-        if (step.take) take(e);
+        if (step.take) takeKey(e);
 
         return;
       }
@@ -426,7 +430,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
         // The run's characters were typed as they came (`j` of `j k`): take them back, unless the caret has moved
         // since, when they're the user's text and the last key is typed after them.
         if (!typedBeforeCaret(step.untype)) return;
-        take(e);
+        takeKey(e);
         // The composer follows edits through its input events, which this sends as a key press would.
         for (let i = 0; i < step.untype.length; i += 1)
           document.execCommand('delete');
@@ -438,7 +442,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
         }
       } else if (step.completes) {
         // The last key of a run that was taken as it came (`C-q a b`) is never typed, whatever the command does.
-        take(e);
+        takeKey(e);
 
         if (step.command === 'mode.normal') {
           toNormal();
@@ -456,7 +460,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
         return;
       }
 
-      if (runCommand(step.command, region)) take(e);
+      if (runCommand(step.command, region)) takeKey(e);
     };
 
     const onFocusIn = (e: FocusEvent) => {

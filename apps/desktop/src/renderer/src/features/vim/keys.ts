@@ -74,6 +74,18 @@ export function keyToken(e: KeyLike): string | null {
 }
 
 /**
+ * Takes a key for a command: the page does nothing with it, and no other listener sees it. That includes the app's
+ * other listeners on the window in the capture phase, such as find's on Ctrl+F, which `stopPropagation` alone leaves
+ * to run, as they sit on the same target.
+ */
+export function takeKey(
+  e: Pick<Event, 'preventDefault' | 'stopImmediatePropagation'>,
+): void {
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}
+
+/**
  * Whether a Ctrl or Alt chord is one of the app's shortcuts where it runs, e.g. Ctrl+F for find off a Mac, or Alt+W
  * to close a tab on the web. Those are the app's, never taken for a command, wherever their own listener sits.
  */
