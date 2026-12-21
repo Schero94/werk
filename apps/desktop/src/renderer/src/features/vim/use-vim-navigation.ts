@@ -6,6 +6,7 @@ import {focusComposerIn} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
 import {local} from '@/lib/host';
 import {IS_MAC} from '@/lib/platform';
+import {isShortcutsCaptureActive} from '@/lib/shortcuts-capture';
 
 import {
   contextsFor,
@@ -16,14 +17,7 @@ import {
   type VimMode,
 } from './contexts';
 import {hintsFor} from './hints';
-import {
-  isAppChord,
-  type KeyRun,
-  keyToken,
-  NO_RUN,
-  readKey,
-  takeKey,
-} from './keys';
+import {gateKey, type KeyRun, keyToken, NO_RUN, readKey, takeKey} from './keys';
 import {refreshModeSlot} from './mode-slot';
 import {NAV} from './nav-targets';
 import {type Direction, type NavLayout, neighbour} from './panes';
@@ -382,21 +376,21 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     };
 
     const onKey = (e: KeyboardEvent) => {
-      // A key an input method is still composing with, or the one that ends it (code 229, without isComposing).
-      if (e.isComposing || e.keyCode === 229) return;
+      const gate = gateKey(e, {
+        mac: IS_MAC,
+        local: Boolean(local()),
+        recording: isShortcutsCaptureActive(),
+        menuOpen: Boolean(document.querySelector(NAV.openMenu)),
+      });
 
-      // A key one of the app's shortcuts took, or one for a menu open over the window, whose keys are its own even
-      // where it left the keyboard behind it (the app's context menu). It ends a run under way: what the shortcut
-      // opens has keys of its own.
-      if (e.defaultPrevented || document.querySelector(NAV.openMenu)) {
-        endRun();
+      if (gate !== 'read') {
+        if (gate === 'theirs') endRun();
 
         return;
       }
 
       const token = keyToken(e);
-      if (!token || isAppChord(e, {mac: IS_MAC, local: Boolean(local())}))
-        return;
+      if (!token) return;
       const target = e.target instanceof Element ? e.target : null;
       const region = regionOf(target);
       const contexts = contextsFor(target, region);

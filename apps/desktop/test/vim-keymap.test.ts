@@ -17,6 +17,7 @@ import {
 import {hintsFor} from '../src/renderer/src/features/vim/hints.ts';
 import {applyKeymapOps} from '../src/renderer/src/features/vim/keymap.ts';
 import {
+  gateKey,
   isAppChord,
   keyToken,
   type KeyRun,
@@ -674,4 +675,40 @@ test("a key taken for a command reaches none of the window's other listeners", (
 
   assert.deepEqual(heard, []);
   assert.equal(e.defaultPrevented, true);
+});
+
+test('Vim mode leaves keys to Settings → Shortcuts while it records them, and to an open menu', () => {
+  const press = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
+    ...key(k),
+    isComposing: false,
+    keyCode: 0,
+    defaultPrevented: false,
+    ...mods,
+  });
+
+  const env = {mac: true, local: true, recording: false, menuOpen: false};
+
+  for (const k of [':', 'H', 'L', ' ', 'j']) {
+    assert.equal(gateKey(press(k), env), 'read', k);
+    assert.equal(gateKey(press(k), {...env, recording: true}), 'theirs', k);
+    assert.equal(gateKey(press(k), {...env, menuOpen: true}), 'theirs', k);
+  }
+
+  // Recording takes even a key an input method is composing with.
+  assert.equal(
+    gateKey(press('j', {isComposing: true}), {...env, recording: true}),
+    'theirs',
+  );
+
+  assert.equal(gateKey(press('j', {isComposing: true}), env), 'leave');
+  assert.equal(gateKey({...press('j'), keyCode: 229}, env), 'leave');
+  assert.equal(gateKey({...press('j'), defaultPrevented: true}, env), 'theirs');
+  assert.equal(gateKey(press('Shift'), env), 'leave');
+  assert.equal(gateKey(press('n', {metaKey: true}), env), 'leave');
+  assert.equal(
+    gateKey(press('f', {ctrlKey: true}), {...env, mac: false}),
+    'leave',
+  );
+
+  assert.equal(gateKey(press('f', {ctrlKey: true}), env), 'read');
 });
