@@ -257,10 +257,17 @@ const Paths = z.array(z.string().min(1).max(4096)).max(10_000);
 
 /**
  * When the desktop app stops the computer from going to sleep on its own: never, while an agent is working (a turn is
- * running in some thread), or for as long as the app runs. The screen still turns off and locks either way.
+ * running in some thread), or for as long as the app runs.
  */
 export const KeepAwakeMode = z.enum(['off', 'agents', 'always']);
 export type KeepAwakeMode = z.infer<typeof KeepAwakeMode>;
+
+/** Partial update to the computer's keep-awake settings. */
+export const KeepAwakeUpdate = z.object({
+  mode: KeepAwakeMode.optional(),
+  keepDisplay: z.boolean().optional(),
+});
+export type KeepAwakeUpdate = z.infer<typeof KeepAwakeUpdate>;
 
 /** macOS / OS microphone permission status for realtime voice control. */
 export type VoiceMicStatus =
@@ -1287,8 +1294,10 @@ export const invokes = {
   openFullDiskAccessSettings: returns()(none),
   /** When this computer is kept from sleeping, and whether it is right now. */
   keepAwake: returns<KeepAwakeState>()(none),
-  /** Chooses when this computer is kept from sleeping; saved on this computer only. */
-  setKeepAwake: returns<KeepAwakeState>()(z.tuple([KeepAwakeMode])),
+  /** Chooses when this computer is kept from sleeping (and whether to keep the screen on); saved on this computer only. */
+  setKeepAwake: returns<KeepAwakeState>()(
+    z.tuple([z.union([KeepAwakeMode, KeepAwakeUpdate])]),
+  ),
   /** TCP ports in LISTEN state on this machine, for the checkout's Ports tab. */
   listPorts: returns<ListeningPort[]>()(z.tuple([Place])),
   /** Sends SIGTERM to a port's process; refused unless the host still sees it listening and owned by the place. */
@@ -1704,6 +1713,8 @@ export interface UpdateState {
 /** When the desktop app keeps this computer from sleeping (`KeepAwakeMode`), and whether it's doing so now. */
 export interface KeepAwakeState {
   mode: KeepAwakeMode;
+  /** Also keep the screen from turning off and locking while awake. */
+  keepDisplay: boolean;
   /** Kept awake right now: the mode is `always`, or it's `agents` and an agent is working. */
   active: boolean;
 }

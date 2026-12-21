@@ -1,6 +1,7 @@
 import type {
   KeepAwakeMode,
   KeepAwakeState,
+  KeepAwakeUpdate,
 } from '@n8n-werk/protocol/host-api/ipc';
 import {ActivityIcon, MoonIcon, SunIcon} from 'lucide-react';
 import {createElement, type ReactElement, useSyncExternalStore} from 'react';
@@ -95,10 +96,10 @@ export function useKeepAwake(): KeepAwakeState | null {
   return useSyncExternalStore(subscribe, snapshot);
 }
 
-export function setKeepAwake(mode: KeepAwakeMode): void {
+export function setKeepAwake(update: KeepAwakeMode | KeepAwakeUpdate): void {
   const writeId = ++latestWrite;
   void local()
-    ?.setKeepAwake(mode)
+    ?.setKeepAwake(update)
     .then(next => {
       if (writeId === latestWrite) apply(next);
     })
