@@ -395,7 +395,10 @@ class BrowserTabView {
       await this.load(toUrl(input));
 
       return this.info();
-    } catch {
+    } catch (error) {
+      // The wait expired, but Electron is still navigating. Keep the tab open.
+      if (error instanceof BrowserWaitTimeout) return this.info();
+
       // Keep the browser's error page and signal failure without exposing the URL in an error.
       return {...this.info(), loadFailed: true};
     }
@@ -1179,13 +1182,18 @@ class BrowserTabView {
   }
 }
 
+class BrowserWaitTimeout extends Error {}
+
 function withTimeout<T>(promise: Promise<T>, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
 
   return Promise.race([
     promise,
     new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(message)), LOAD_TIMEOUT_MS);
+      timer = setTimeout(
+        () => reject(new BrowserWaitTimeout(message)),
+        LOAD_TIMEOUT_MS,
+      );
     }),
   ]).finally(() => clearTimeout(timer));
 }
