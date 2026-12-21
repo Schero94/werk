@@ -171,16 +171,27 @@ export function setAskDraft(key: string, text: string): void {
  * Only opening and closing an editor needs to re-render the review. */
 export function createCommentEdits(refresh: () => void) {
   const edits = new Map<string, string>();
+  const listeners = new Set<() => void>();
 
   return {
     get: (id: string) => edits.get(id),
+    // Only mounted editors need keystrokes, not the entire review.
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     start(comment: Pick<ReviewComment, 'id' | 'text'>) {
       if (edits.has(comment.id)) return;
       edits.set(comment.id, comment.text);
       refresh();
     },
     change(id: string, text: string) {
-      if (edits.has(id)) edits.set(id, text);
+      if (!edits.has(id)) return;
+      edits.set(id, text);
+      for (const listener of listeners) listener();
     },
     cancel(id: string) {
       if (edits.delete(id)) refresh();

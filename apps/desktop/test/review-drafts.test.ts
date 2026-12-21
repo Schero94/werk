@@ -164,3 +164,20 @@ test('inline edits survive reopening without changing the pending comment', asyn
   edits.change('b', 'late input');
   assert.equal(edits.get('b'), undefined);
 });
+
+test('mounted diff views share revisions without refreshing the whole review', async () => {
+  const {createCommentEdits} = await load();
+  let refreshes = 0;
+  const edits = createCommentEdits(() => refreshes++);
+  edits.start({id: 'a', text: 'original'});
+  const staged: (string | undefined)[] = [];
+  const unstaged: (string | undefined)[] = [];
+  const close = edits.subscribe(() => staged.push(edits.get('a')));
+  edits.subscribe(() => unstaged.push(edits.get('a')));
+  edits.change('a', 'revision');
+  close();
+  edits.change('a', '');
+  assert.deepEqual(staged, ['revision']);
+  assert.deepEqual(unstaged, ['revision', '']);
+  assert.equal(refreshes, 1);
+});

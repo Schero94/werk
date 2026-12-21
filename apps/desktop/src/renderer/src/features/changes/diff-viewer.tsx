@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 
@@ -839,7 +840,7 @@ export function DiffViewer(props: Props) {
       node: (
         <DraftCard
           label={lineLabel(d)}
-          initialText={d.text}
+          value={d.text}
           onChangeText={text => latest.current.onChangeDraft?.(d.key, text)}
           onCancel={() => latest.current.onCancelDraft?.(d.key)}
           onSubmit={text => latest.current.onAddComment?.(d.key, text)}
@@ -1204,19 +1205,8 @@ function CommentCard({
   onEdit?: (id: string, text: string) => void;
   onDelete: () => void;
 }) {
-  const edit = edits?.get(comment.id);
-
-  if (edit !== undefined && edits && onEdit) {
-    return (
-      <DraftCard
-        editing
-        label={lineLabel(comment)}
-        initialText={edit}
-        onChangeText={text => edits.change(comment.id, text)}
-        onCancel={() => edits.cancel(comment.id)}
-        onSubmit={text => onEdit(comment.id, text)}
-      />
-    );
+  if (edits && onEdit && edits.get(comment.id) !== undefined) {
+    return <CommentEditor comment={comment} edits={edits} onEdit={onEdit} />;
   }
 
   return (
@@ -1268,26 +1258,52 @@ function CommentCard({
   );
 }
 
+function CommentEditor({
+  comment,
+  edits,
+  onEdit,
+}: {
+  comment: ReviewComment;
+  edits: ReviewApi['commentEdits'];
+  onEdit: (id: string, text: string) => void;
+}) {
+  const {id} = comment;
+  const text = useSyncExternalStore(edits.subscribe, () => edits.get(id));
+  if (text === undefined) return null;
+
+  return (
+    <DraftCard
+      editing
+      label={lineLabel(comment)}
+      value={text}
+      onChangeText={next => edits.change(id, next)}
+      onCancel={() => edits.cancel(id)}
+      onSubmit={next => onEdit(id, next)}
+    />
+  );
+}
+
 function DraftCard({
-  editing = false,
+  editing,
   label,
-  initialText,
+  value,
   onChangeText,
   onCancel,
   onSubmit,
   onAsk,
 }: {
   label: string;
-  initialText: string;
+  value: string;
   editing?: boolean;
   onChangeText: (text: string) => void;
   onCancel: () => void;
   onSubmit: (text: string) => void;
   onAsk?: (text: string) => void;
 }) {
-  const [text, setText] = useState(initialText);
+  const [draft, setDraft] = useState(value);
+  const text = editing ? value : draft;
   const ref = useRef<HTMLTextAreaElement>(null);
-  const focusOnMount = useRef(editing || initialText === '');
+  const focusOnMount = useRef(!!editing || value === '');
 
   useEffect(() => {
     const field = ref.current;
@@ -1315,7 +1331,7 @@ function DraftCard({
         className="block max-h-[240px] min-h-[44px] w-full resize-none overflow-y-auto bg-transparent text-ink outline-none placeholder:text-muted-soft [field-sizing:content]"
         onChange={e => {
           const next = e.target.value;
-          setText(next);
+          if (!editing) setDraft(next);
           onChangeText(next);
         }}
         onKeyDown={e => {
