@@ -388,9 +388,9 @@ test('keys that work while typing must start with Ctrl, or be a run of character
   ]);
 
   assert.deepEqual(problems, [
-    "map(';', 'pane.left'): ';' is typed in text fields; start it with Ctrl, like 'C-;'",
-    "map('q', 'mode.normal'): 'q' would stop being typed in the composer; use Ctrl, or a run of characters like 'j k'",
-    "map('j Enter', 'mode.normal'): 'j Enter' would stop being typed in the composer; use Ctrl, or a run of characters like 'j k'",
+    'map ";": ";" is typed in text fields; start it with Ctrl, like "C-;"',
+    'map "q": "q" would stop being typed in the composer; use Ctrl, or a run of characters like "j k"',
+    'map "j Enter": "j Enter" would stop being typed in the composer; use Ctrl, or a run of characters like "j k"',
   ]);
 
   assert.deepEqual(keymap['pane.left'].keys, ['C-h', 'C-w h']);
@@ -514,8 +514,8 @@ test('calls are applied in order, and one naming no command is skipped and said'
   assert.equal(type('x', TRANSCRIPT, keymap), 'none');
 
   assert.deepEqual(problems, [
-    "map('x', 'thread.nxt'): no such command",
-    "unmap('L', 'nope'): no such command",
+    'map "x": no such command "thread.nxt"',
+    'unmap "L": no such command "nope"',
   ]);
 });
 

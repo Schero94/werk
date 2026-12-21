@@ -23,10 +23,10 @@ function keysProblem(keys: string, when: VimContext): string | null {
   if (!isTypedKey(tokens[0] ?? '')) return null;
 
   if (when === 'anywhere')
-    return `'${tokens[0]}' is typed in text fields; start it with Ctrl, like 'C-${tokens[0]}'`;
+    return `"${tokens[0]}" is typed in text fields; start it with Ctrl, like "C-${tokens[0]}"`;
 
   if (when === 'composer' && (tokens.length < 2 || !tokens.every(isTypedKey)))
-    return `'${keys}' would stop being typed in the composer; use Ctrl, or a run of characters like 'j k'`;
+    return `"${keys}" would stop being typed in the composer; use Ctrl, or a run of characters like "j k"`;
 
   return null;
 }
@@ -38,7 +38,8 @@ const isCommand = (id: string): id is VimCommand =>
  * The default keymap after the user's `keymap.json`, its changes applied in order. `map` gives a command more keys and
  * takes them from whatever else they ran in the same place, so the new meaning is the only one there (`j` in the
  * sidebar stays the sidebar's when `j` on the transcript is given away). `unmap` takes keys from one command, or from
- * every command. A call naming a command there isn't is skipped, and said in `problems`.
+ * every command. A change naming a command there isn't is skipped, and said in `problems` as the file has it:
+ * `map "x": ...`.
  */
 export function applyKeymapOps(ops: readonly KeymapOp[]): {
   keymap: VimKeymap;
@@ -63,7 +64,7 @@ export function applyKeymapOps(ops: readonly KeymapOp[]): {
     }
 
     if (!isCommand(command)) {
-      problems.push(`${op}('${keys}', '${command}'): no such command`);
+      problems.push(`${op} "${keys}": no such command "${command}"`);
       continue;
     }
 
@@ -76,7 +77,7 @@ export function applyKeymapOps(ops: readonly KeymapOp[]): {
     const problem = keysProblem(keys, when);
 
     if (problem) {
-      problems.push(`map('${keys}', '${command}'): ${problem}`);
+      problems.push(`map "${keys}": ${problem}`);
       continue;
     }
 
