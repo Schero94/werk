@@ -5579,6 +5579,7 @@ export function App() {
                           />
                         ) : undefined,
                       pr: branchPr,
+                      headSha: branchLog?.head ?? null,
                       onPostPrReview:
                         session.threadId && !readOnlyLocal
                           ? input => host.postPrReview(session.threadId!, input)

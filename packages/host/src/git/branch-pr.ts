@@ -734,8 +734,11 @@ export async function inspectPullRequest(
   }
 }
 
+const shortSha = (sha: string) => sha.slice(0, 7);
+
 /**
- * Posts a GitHub pull request review (summary + inline comments) using `gh api`.
+ * Posts a GitHub pull request review (summary + inline comments) using `gh api`, against the commit it was written
+ * for: when the PR's head has moved since, nobody reviewed what it points at now, so nothing is posted.
  */
 export async function postPullRequestReview(
   root: string,
@@ -757,7 +760,34 @@ export async function postPullRequestReview(
   }
 
   const slug = slugRes.stdout.trim();
+  // Asked now rather than taken from the lookup cache: a push since the diff was read would otherwise be approved too.
+  const headRes = await runGh(root, [
+    'api',
+    '-H',
+    'Accept: application/vnd.github+json',
+    `repos/${slug}/pulls/${input.prNumber}`,
+    '--jq',
+    '.head.sha',
+  ]);
+
+  const liveHead = headRes.stdout.trim().toLowerCase();
+
+  if (!headRes.ok || !liveHead) {
+    const detail = headRes.stderr.trim() || 'gh api failed.';
+    throw new Error(
+      `Could not read PR #${input.prNumber}'s current head from GitHub, so nothing was posted: ${detail}`,
+    );
+  }
+
+  if (liveHead !== input.headSha) {
+    throw new Error(
+      `This PR moved since the review: reviewed ${shortSha(input.headSha)}, now ${shortSha(liveHead)}. ` +
+        'Nothing was posted; update the checkout and review the new commits first.',
+    );
+  }
+
   const payload = {
+    commit_id: input.headSha,
     event: input.event,
     ...(input.body.trim() && {body: input.body}),
     ...(input.comments.length > 0 && {

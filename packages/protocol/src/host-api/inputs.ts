@@ -313,8 +313,16 @@ export const DiffScopeInput = z.strictObject({
 });
 export type DiffScopeInput = z.infer<typeof DiffScopeInput>;
 
+/** A full commit SHA as git prints it: SHA-1, or SHA-256 in repositories that use it. */
+const CommitSha = z
+  .string()
+  .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, 'Not a commit SHA.');
+
 export const PostPrReviewInput = z.strictObject({
   prNumber: z.number().int().min(1),
+  /** The PR head the reviewed diff was read at. Posting refuses when the PR has moved on since, and GitHub anchors the
+   * review and its comments to this commit. */
+  headSha: CommitSha,
   event: z.enum(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']),
   body: z.string().max(50_000),
   comments: z

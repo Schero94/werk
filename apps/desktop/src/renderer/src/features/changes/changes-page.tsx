@@ -115,6 +115,8 @@ export interface ChangesScopeProps {
   baseLabel?: string;
   basePicker?: ReactNode;
   pr?: BranchPr | null;
+  /** The commit the branch was read at, which the page reviews; a GitHub review is posted against it. */
+  headSha?: string | null;
   onPostPrReview?: (input: PostPrReviewInput) => Promise<PostPrReviewResult>;
 }
 
@@ -420,6 +422,7 @@ export function ChangesPage({
               running={running}
               onSend={onSend}
               pr={scope?.pr}
+              reviewedHead={scope?.headSha}
               defaultDestination={
                 isBranchScope && scope?.pr ? 'github' : 'agent'
               }
@@ -1152,6 +1155,8 @@ export interface ReviewMenuProps {
   onSelect: (comment: ReviewComment) => void;
   grouped?: boolean;
   pr?: BranchPr | null;
+  /** The commit the reviewed diff was read at; posting to GitHub needs it. */
+  reviewedHead?: string | null;
   defaultDestination?: 'agent' | 'github';
   onPostPrReview?: (input: PostPrReviewInput) => Promise<PostPrReviewResult>;
 }
@@ -1172,6 +1177,7 @@ export function ReviewMenu({
   onSelect,
   grouped,
   pr,
+  reviewedHead,
   defaultDestination = 'agent',
   onPostPrReview,
 }: ReviewMenuProps): ReactNode {
@@ -1203,6 +1209,7 @@ export function ReviewMenu({
   const canSendAgent = !running && (count > 0 || summary.trim() !== '');
   const canPostGithub =
     canPostPr &&
+    Boolean(reviewedHead) &&
     !posting &&
     (event === 'APPROVE' || comments.length > 0 || summary.trim() !== '');
 
@@ -1210,11 +1217,12 @@ export function ReviewMenu({
 
   const submit = () => {
     if (dest === 'github') {
-      if (!canPostGithub || !pr || !onPostPrReview) return;
+      if (!canPostGithub || !pr || !reviewedHead || !onPostPrReview) return;
       setPosting(true);
       setPostError(null);
       void onPostPrReview({
         prNumber: pr.number,
+        headSha: reviewedHead,
         event,
         body: summary.trim(),
         comments: comments.map(c => ({

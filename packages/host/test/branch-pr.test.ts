@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {delimiter, join} from 'node:path';
 import {test} from 'node:test';
 
-import {failedAnswer, parsePr, prMatchesCheckout} from '../src/git/branch-pr';
+import {PostPrReviewInput} from '@n8n-werk/protocol/host-api/inputs';
+
+import {
+  failedAnswer,
+  parsePr,
+  postPullRequestReview,
+  prMatchesCheckout,
+} from '../src/git/branch-pr';
 
 const pr = (fields: Record<string, unknown>): string =>
   JSON.stringify({
@@ -324,4 +342,113 @@ test('a failed gh pr view means no PR only when gh says so; anything else could 
     failedAnswer('API rate limit exceeded for user ID 1.\n'),
     undefined,
   );
+});
+
+const ghDir = realpathSync(mkdtempSync(join(tmpdir(), 'loop-pr-review-')));
+const ghLog = join(ghDir, 'gh-calls.jsonl');
+
+/**
+ * A stand-in for `gh` on PATH: it writes down each call and what was piped to it, and answers as GitHub would for
+ * `acme/app`, with the pull request's head at FAKE_GH_HEAD (none when it's empty, as if GitHub couldn't be asked).
+ */
+writeFileSync(
+  join(ghDir, 'gh.mjs'),
+  `import {appendFileSync, readFileSync} from 'node:fs';
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(ghLog)}, JSON.stringify({args, stdin: readFileSync(0, 'utf8')}) + '\\n');
+if (args[0] === 'repo') process.stdout.write('acme/app\\n');
+else if (args.includes('POST')) process.stdout.write('{"html_url":"https://github.com/acme/app/pull/7#pullrequestreview-1"}');
+else if (process.env.FAKE_GH_HEAD) process.stdout.write(process.env.FAKE_GH_HEAD + '\\n');
+else { process.stderr.write('HTTP 502\\n'); process.exit(1); }
+`,
+);
+
+writeFileSync(
+  join(ghDir, 'gh'),
+  `#!/bin/sh\nexec "${process.execPath}" "${join(ghDir, 'gh.mjs')}" "$@"\n`,
+);
+
+chmodSync(join(ghDir, 'gh'), 0o755);
+process.env.PATH = `${ghDir}${delimiter}${process.env.PATH}`;
+
+/** The `gh` calls made since the last read, and clears them. */
+function ghCalls(): {args: string[]; stdin: string}[] {
+  if (!existsSync(ghLog)) return [];
+  const lines = readFileSync(ghLog, 'utf8').trim().split('\n');
+  rmSync(ghLog);
+
+  return lines.map(l => JSON.parse(l) as {args: string[]; stdin: string});
+}
+
+const posts = (calls: {args: string[]; stdin: string}[]) =>
+  calls.filter(c => c.args.includes('POST'));
+
+const reviewed = 'a'.repeat(40);
+
+const review = (over: Partial<PostPrReviewInput> = {}): PostPrReviewInput => ({
+  prNumber: 7,
+  headSha: reviewed,
+  event: 'COMMENT',
+  body: 'Looks good',
+  comments: [{path: 'src/a.ts', line: 3, side: 'RIGHT', body: 'nit'}],
+  ...over,
+});
+
+test('posts a review against the commit it was written for when the PR has not moved', async () => {
+  process.env.FAKE_GH_HEAD = reviewed;
+  const res = await postPullRequestReview(ghDir, review());
+  const [post, ...more] = posts(ghCalls());
+
+  assert.equal(more.length, 0);
+  assert.ok(post);
+  assert.ok(post.args.includes('repos/acme/app/pulls/7/reviews'));
+  assert.deepEqual(JSON.parse(post.stdin), {
+    commit_id: reviewed,
+    event: 'COMMENT',
+    body: 'Looks good',
+    comments: [{path: 'src/a.ts', line: 3, side: 'RIGHT', body: 'nit'}],
+  });
+
+  assert.equal(
+    res.url,
+    'https://github.com/acme/app/pull/7#pullrequestreview-1',
+  );
+});
+
+test('refuses to post, approval included, when the PR moved since the review', async () => {
+  process.env.FAKE_GH_HEAD = 'b'.repeat(40);
+
+  await assert.rejects(
+    postPullRequestReview(ghDir, review({event: 'APPROVE'})),
+    {
+      message:
+        /^This PR moved since the review: reviewed aaaaaaa, now bbbbbbb\./,
+    },
+  );
+
+  const calls = ghCalls();
+  assert.ok(calls.some(c => c.args.includes('repos/acme/app/pulls/7')));
+  assert.equal(posts(calls).length, 0);
+});
+
+test("refuses to post when the PR's current head can't be read", async () => {
+  process.env.FAKE_GH_HEAD = '';
+
+  await assert.rejects(postPullRequestReview(ghDir, review()), {
+    message: /current head.*nothing was posted/,
+  });
+
+  assert.equal(posts(ghCalls()).length, 0);
+});
+
+test('a review without the full commit it was written for is rejected', () => {
+  const {headSha: _, ...noHead} = review();
+
+  assert.equal(PostPrReviewInput.safeParse(noHead).success, false);
+  assert.equal(
+    PostPrReviewInput.safeParse(review({headSha: 'aaaaaaa'})).success,
+    false,
+  );
+
+  assert.equal(PostPrReviewInput.safeParse(review()).success, true);
 });
