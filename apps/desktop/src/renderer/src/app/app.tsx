@@ -145,6 +145,7 @@ import {
   ModComposerBanner,
   ModRightSidebar,
   ModUiContext,
+  openModTab,
   useModNotices,
   useMods,
   useModUi,
@@ -1275,6 +1276,38 @@ export function App() {
       await local.browserNavigate(id, url);
     },
     [local, openBrowserTab, openInSplit, openBesideChat, selectTab],
+  );
+
+  const activeLocalThread = useLatest(
+    local && !cloudHere && workspace?.activeThreadId === threadId
+      ? threadId
+      : null,
+  );
+
+  const openModBrowserTab = useCallback(
+    async (origin: string | undefined, url: unknown) => {
+      if (!local) throw new Error('Browser tabs require Werk desktop.');
+      await openModTab(url, {
+        ...browserTabs,
+        current: () =>
+          Boolean(
+            origin &&
+            origin === activeLocalThread.current &&
+            origin === threadId,
+          ),
+        select: id => {
+          dispatch({type: 'leave'});
+          selectTab(id);
+        },
+        navigate: (id, href) => local.browserNavigate(id, href),
+      });
+    },
+    [activeLocalThread, browserTabs, dispatch, local, selectTab, threadId],
+  );
+
+  const modUiValue = useMemo(
+    () => ({...modUi, openBrowserTab: openModBrowserTab}),
+    [modUi, openModBrowserTab],
   );
 
   const front = frontCover(view);
@@ -6611,7 +6644,7 @@ export function App() {
   );
 
   return (
-    <ModUiContext.Provider value={modUi}>
+    <ModUiContext.Provider value={modUiValue}>
       <McpIconsContext.Provider value={mcpIcons}>
         <Navigation params={navigation} historyRef={navHistoryRef}>
           {shell}

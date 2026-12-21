@@ -130,12 +130,14 @@ function collectThemeVars(): {
 }
 
 function SandboxedModHtml({
+  threadId,
   modId,
   title,
   url,
   html,
   className,
 }: {
+  threadId?: string;
   modId: string;
   title: string;
   url?: string;
@@ -143,7 +145,7 @@ function SandboxedModHtml({
   className?: string;
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const {subscribeEvent} = useModUiContext();
+  const {subscribeEvent, openBrowserTab} = useModUiContext();
   const [nonce] = useState(() => {
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
@@ -206,11 +208,21 @@ function SandboxedModHtml({
         return;
       }
 
-      if (d.type !== 'rpc' || !d.method) return;
+      let request: Promise<unknown>;
+      if (d.type === 'open-browser-tab') {
+        request =
+          openBrowserTab?.(threadId, d.payload) ??
+          Promise.reject(new Error('Browser unavailable.'));
+      } else if (d.type === 'rpc' && d.method) {
+        request = host.modsRpc({
+          id: modId,
+          method: d.method,
+          payload: d.payload,
+        });
+      } else return;
 
       const reqId = d.reqId;
-      void host
-        .modsRpc({id: modId, method: d.method, payload: d.payload})
+      void request
         .then(value => {
           iframeRef.current?.contentWindow?.postMessage(
             {__loopModNonce: nonce, type: 'rpc-res', reqId, ok: true, value},
@@ -256,7 +268,7 @@ function SandboxedModHtml({
       offEvt();
       mo.disconnect();
     };
-  }, [modId, nonce, subscribeEvent, pushTheme]);
+  }, [modId, nonce, subscribeEvent, pushTheme, threadId, openBrowserTab]);
 
   return (
     <iframe
@@ -291,7 +303,12 @@ export function ModSlotRenderer({
   className?: string;
 }) {
   const {subscribeEvent, revision} = useModUiContext();
-  const [result, setResult] = useState<ModUiRenderResult | null>(null);
+  const [rendered, setRendered] = useState<{
+    result: ModUiRenderResult;
+    threadId?: string;
+  } | null>(null);
+
+  const result = rendered?.result;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -325,7 +342,10 @@ export function ModSlotRenderer({
 
     return () => {
       if (request !== requestRef.current) return;
-      if (outcome.next) setResult(outcome.next);
+      if (outcome.next) {
+        setRendered({result: outcome.next, threadId: stableContext.threadId});
+      }
+
       setError(outcome.error);
       setLoading(false);
     };
@@ -476,6 +496,8 @@ export function ModSlotRenderer({
           )
         ) : result?.kind === 'html' ? (
           <SandboxedModHtml
+            key={rendered?.threadId}
+            threadId={rendered?.threadId}
             modId={modId}
             title={title}
             url={result.url}

@@ -334,14 +334,18 @@ function wrapModSlotHtml(rawHtml: string, context: ModRenderContext): string {
       });
     }
   });
+  function request(type, method, payload) {
+    return new Promise(function(resolve, reject) {
+      var reqId = ++seq;
+      pending.set(reqId, { resolve: resolve, reject: reject });
+      window.parent.postMessage({ __loopModNonce: NONCE, type: type, reqId: reqId, method: method, payload: payload }, '*');
+    });
+  }
   window.n8nWerkMod = {
     context: ${safeCtx},
+    openBrowserTab: function(url) { return request('open-browser-tab', null, url); },
     rpc: function(method, payload) {
-      return new Promise(function(resolve, reject) {
-        var reqId = ++seq;
-        pending.set(reqId, { resolve: resolve, reject: reject });
-        window.parent.postMessage({ __loopModNonce: NONCE, type: 'rpc', reqId: reqId, method: method, payload: payload }, '*');
-      });
+      return request('rpc', method, payload);
     },
     onEvent: function(fn) {
       listeners.add(fn);

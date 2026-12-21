@@ -145,6 +145,7 @@ export default {
   - n8n Werk injects `window.n8nWerkMod` (with `window.n8nLoopMod` kept as a legacy alias) with:
     - `window.n8nWerkMod.context` (`{projectId, threadId, workspacePath, branch}`)
     - `await window.n8nWerkMod.rpc(method, payload)`
+    - `await window.n8nWerkMod.openBrowserTab(url)` on a user action opens or focuses an HTTP(S) loopback URL in the current local desktop thread. Credentials in URLs are rejected. Catch errors and feature-detect the method on older versions.
     - `window.n8nWerkMod.onEvent((event, data) => { ... })`
   - Style using n8n Werk's injected CSS variables so light and dark themes work automatically: `--color-canvas`, `--color-floor`, `--color-surface`, `--color-surface-soft`, `--color-ink`, `--color-muted`, `--color-muted-ink`, `--color-muted-soft`, `--color-hairline`, `--color-hairline-soft`, `--color-primary`, `--color-on-primary`, `--color-accent`, `--color-accent-ink`, `--color-success-ink`, `--color-success-soft`, `--color-warning-ink`, `--color-warning-soft`, `--color-error-ink`, `--color-error-soft`, `--font-sans`, `--font-mono`. Never hardcode light-only or dark-only colours.
 

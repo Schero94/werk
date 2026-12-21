@@ -875,6 +875,7 @@ test('registers UI slots (panel, rail, command, thread badge/menu, status pills)
 
   assert.equal(htmlRes.kind, 'html');
   assert.match(htmlRes.html, /tmux sidebar/);
+  assert.match(htmlRes.html, /openBrowserTab: function/);
 
   const toggled = (await manager.callRpc('rig-panel', 'toggle', undefined)) as {
     running: boolean;
