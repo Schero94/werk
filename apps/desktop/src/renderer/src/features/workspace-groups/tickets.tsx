@@ -230,78 +230,102 @@ function TicketList({
         </p>
       ))}
       <div className="divide-y divide-hairline-soft">
-        {visible.map(t => {
-          const {issue, state, reason, blockers} = t;
-          const {label, icon: Icon, tone} = states[state];
-          const thread = threads.find(x => x.issue?.id === issue.id);
-
-          return (
-            <div key={issue.id} className="flex items-center gap-3 px-1 py-2.5">
-              <Icon size={15} className={tone} />
-              <a
-                id={'brief-' + issue.id}
-                href={issue.url}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Open ${issue.id} in Linear`}
-                title="Open in Linear"
-                className="inline-flex shrink-0 items-center gap-1 type-caption text-muted-ink hover:text-ink hover:underline"
-              >
-                {issue.id}
-                <ExternalLink size={12} />
-              </a>
-              <span
-                className="min-w-0 flex-1 truncate font-medium"
-                title={issue.title}
-              >
-                {issue.title}
-              </span>
-              <span
-                className="max-w-[35%] truncate type-caption text-muted-ink"
-                title={reason}
-              >
-                {state === 'blocked' ? reason : label}
-              </span>
-              {filter === 'blocked' &&
-                blockers.map(
-                  id =>
-                    tickets.some(x => x.issue.id === id) && (
-                      <Button
-                        key={id}
-                        size="xs"
-                        variant="outline"
-                        onClick={() => show(id)}
-                      >
-                        View {id}
-                      </Button>
-                    ),
-                )}
-              {thread && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => void host.openThread(thread.id)}
-                >
-                  Open thread
-                </Button>
-              )}
-              {state === 'ready' && !thread && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => onStart(issue)}
-                >
-                  Start work
-                </Button>
-              )}
-            </div>
-          );
-        })}
+        {visible.map(t => (
+          <TicketRow
+            key={t.issue.id}
+            anchor={'brief-' + t.issue.id}
+            issue={t.issue}
+            ticket={t}
+            thread={threads.find(x => x.issue?.id === t.issue.id)?.id}
+            onStart={onStart}
+            blockerLinks={
+              filter === 'blocked' &&
+              t.blockers.map(
+                id =>
+                  tickets.some(x => x.issue.id === id) && (
+                    <Button
+                      key={id}
+                      size="xs"
+                      variant="outline"
+                      onClick={() => show(id)}
+                    >
+                      View {id}
+                    </Button>
+                  ),
+              )
+            }
+          />
+        ))}
         {!visible.length && !checking && (
           <p className="py-3 text-muted-ink">No tickets to show.</p>
         )}
       </div>
     </section>
+  );
+}
+
+export function TicketRow({
+  issue,
+  ticket,
+  thread,
+  onStart,
+  anchor,
+  blockerLinks,
+  children,
+}: {
+  issue: ProjectTicket['issue'];
+  ticket?: ProjectTicket;
+  thread?: string;
+  onStart: (issue: ProjectTicket['issue']) => void;
+  anchor?: string;
+  blockerLinks?: ReactNode;
+  children?: ReactNode;
+}): ReactNode {
+  const state = ticket?.state ?? 'unknown';
+  const reason = ticket?.reason;
+  const {label, icon: Icon, tone} = states[state];
+
+  return (
+    <div className="flex items-center gap-3 px-1 py-2.5">
+      <Icon size={15} className={tone} />
+      <a
+        id={anchor}
+        href={issue.url}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`Open ${issue.id} in Linear`}
+        title="Open in Linear"
+        className="inline-flex shrink-0 items-center gap-1 type-caption text-muted-ink hover:text-ink hover:underline"
+      >
+        {issue.id}
+        <ExternalLink size={12} />
+      </a>
+      <span className="min-w-0 flex-1 truncate font-medium" title={issue.title}>
+        {issue.title}
+      </span>
+      <span
+        className="max-w-[35%] truncate type-caption text-muted-ink"
+        title={reason}
+      >
+        {state === 'blocked' ? reason : label}
+      </span>
+      {blockerLinks}
+      {thread && (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => void host.openThread(thread)}
+        >
+          Open thread
+        </Button>
+      )}
+      {state === 'ready' && !thread && (
+        <Button size="xs" variant="outline" onClick={() => onStart(issue)}>
+          Start work
+        </Button>
+      )}
+      {children}
+    </div>
   );
 }
 

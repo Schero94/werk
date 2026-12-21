@@ -7,9 +7,7 @@ import {
   Check,
   RefreshCw,
   ChevronDown,
-  ChevronRight,
   Ellipsis,
-  GitBranch,
   Link2,
   Plus,
   Search,
@@ -36,7 +34,6 @@ import {
 import {Input} from '@/components/ui/input';
 import {Switch} from '@/components/ui/switch';
 import {statusKind} from '@/features/issues/issue-link';
-import {IssueChip, StatusIcon} from '@/features/issues/linear';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
@@ -45,6 +42,7 @@ import {viewState} from '@/lib/view-state';
 import {type LinearData, type Link} from './linear-data';
 import {LinkDrawer, ProjectMark} from './linear-drawer';
 import {currentIssueId} from './linear-links';
+import {TicketRow} from './tickets';
 import type {LinearView} from './use-project-linear';
 
 interface GroupLinearProps {
@@ -314,9 +312,7 @@ function SourceList({
   const key = 'linear.' + project.id + '.' + group.id;
   const ids = [...group.linearProjectIds, DIRECT];
   // The host starts work only on tickets the plan marks ready.
-  const ready = new Set(
-    view.plan?.tickets.filter(t => t.state === 'ready').map(t => t.issue.id),
-  );
+  const tickets = new Map(view.plan?.tickets.map(t => [t.issue.id, t]));
 
   const [expanded, setExpanded] = useState<string[]>(() => {
     const last = viewState.get(key);
@@ -491,7 +487,7 @@ function SourceList({
                     key={issue.id}
                     issue={issue}
                     thread={linkedThreads.get(issue.id)}
-                    ready={ready.has(issue.id)}
+                    ticket={tickets.get(issue.id)}
                     onStart={onStart}
                   >
                     {manual && (
@@ -511,92 +507,6 @@ function SourceList({
           </section>
         );
       })}
-    </div>
-  );
-}
-
-function TicketRow({
-  issue,
-  thread,
-  ready,
-  onStart,
-  children,
-}: {
-  issue: LinearIssue;
-  thread?: string;
-  ready: boolean;
-  onStart: (issue: LinearIssue) => void;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const kind = statusKind(issue.status);
-
-  return (
-    <div>
-      <div className="flex items-center gap-2 rounded-md px-2 hover:bg-floor-hover">
-        <button
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left"
-        >
-          <StatusIcon status={issue.status} size={14} />
-          <span className="font-mono text-[11px] text-muted-ink">
-            {issue.id}
-          </span>
-          <span
-            className={
-              open
-                ? 'min-w-0 flex-1 font-medium wrap-anywhere'
-                : 'min-w-0 flex-1 truncate font-medium'
-            }
-            title={issue.title}
-          >
-            {issue.title}
-          </span>
-          {thread && <GitBranch size={14} className="text-muted-ink" />}
-          <span
-            className={
-              'w-20 truncate text-right type-caption ' +
-              (kind === 'blocked' ? 'text-warning-ink' : 'text-muted-ink')
-            }
-          >
-            {issue.status.name}
-          </span>
-          <ChevronRight size={13} className={open ? 'rotate-90' : ''} />
-        </button>
-        {children}
-      </div>
-      {open && (
-        <div className="ml-9 mr-2 space-y-2 pb-3">
-          {(issue.assignee || issue.priority) && (
-            <p className="type-caption text-muted-ink">
-              {[issue.assignee, issue.priority].filter(Boolean).join(' · ')}
-            </p>
-          )}
-          <div className="flex items-center justify-between gap-2">
-            <IssueChip id={issue.id} issue={issue} showStatus={false} />
-            {thread ? (
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => void host.openThread(thread)}
-              >
-                Open thread
-              </Button>
-            ) : (
-              ready && (
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => onStart(issue)}
-                >
-                  Start work
-                </Button>
-              )
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
