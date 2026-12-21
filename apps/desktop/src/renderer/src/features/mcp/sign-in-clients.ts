@@ -18,6 +18,15 @@ export function signInFileOf(
   };
 }
 
+export type N8nOnlyClient = 'google' | 'slack';
+
+/** Built-in OAuth clients whose apps are not yet verified/published for external users. */
+export function isN8nOnlyClient(
+  client: McpSignInClient | undefined,
+): client is N8nOnlyClient {
+  return client === 'google' || client === 'slack';
+}
+
 /** What signing in looks like for a server with a client from the file. */
 export function signInNote(client: McpSignInClient, name: string): string {
   return client === 'google'

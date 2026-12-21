@@ -1,17 +1,21 @@
 import {
   type FeedbackCategory,
+  type FeedbackDiagnosticReport,
   type FeedbackReceipt,
   MAX_FEEDBACK_CHARS,
 } from '@n8n-werk/protocol/host-api/feedback';
 import {
   BugIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  ChevronDownIcon,
   CircleAlertIcon,
-  ExternalLinkIcon,
   LifeBuoyIcon,
   LightbulbIcon,
+  MessageCircleIcon,
+  SendIcon,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import {SpinnerIcon} from '@/components/icons';
 import {Alert, AlertDescription} from '@/components/ui/alert';
@@ -24,11 +28,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
-import {notify} from '@/lib/notify';
 import {isShortcut, shortcutHint} from '@/lib/shortcuts';
 import {cn} from '@/lib/utils';
 
@@ -38,45 +40,37 @@ interface CategoryMeta {
   id: FeedbackCategory;
   label: string;
   icon: typeof BugIcon;
-  title: string;
-  description: string;
-  prompt: string;
   placeholder: string;
-  submitLabel: string;
 }
 
 const CATEGORY_META: Record<FeedbackCategory, CategoryMeta> = {
   bug: {
     id: 'bug',
-    label: 'Report a bug',
+    label: 'Bug',
     icon: BugIcon,
-    title: 'Report a bug',
-    description:
-      'Tell us what went wrong. Your app version and platform are included automatically—never prompts, code, or secrets.',
-    prompt: 'What went wrong?',
-    placeholder:
-      'Describe what happened, what you expected, and how to reproduce it…',
-    submitLabel: 'Send bug report',
+    placeholder: 'What were you trying to do? What happened instead?',
   },
   idea: {
     id: 'idea',
-    label: 'Suggest an idea',
+    label: 'Idea',
     icon: LightbulbIcon,
-    title: 'Suggest an idea',
-    description:
-      'Share a feature request or workflow improvement. Your app version and platform are included automatically.',
-    prompt: 'What would you like to see?',
-    placeholder: 'Describe your idea and how it would help your workflow…',
-    submitLabel: 'Send idea',
+    placeholder: 'What would you like to see? How would it help your workflow?',
+  },
+  other: {
+    id: 'other',
+    label: 'Other',
+    icon: MessageCircleIcon,
+    placeholder: 'Share anything else on your mind…',
   },
 };
 
 const CATEGORIES: readonly CategoryMeta[] = [
   CATEGORY_META.bug,
   CATEGORY_META.idea,
+  CATEGORY_META.other,
 ];
 
-/** Global dialog for reporting a bug or suggesting an idea via the configured n8n feedback webhook. */
+/** Global dialog for reporting a bug, suggesting an idea, or sending other feedback via the n8n feedback webhook. */
 export function FeedbackDialog({
   onReportProblem,
 }: {
@@ -90,7 +84,6 @@ export function FeedbackDialog({
       {open && (
         <FeedbackForm
           key={nonce}
-          nonce={nonce}
           initialCategory={category}
           onReportProblem={onReportProblem}
         />
@@ -100,16 +93,20 @@ export function FeedbackDialog({
 }
 
 function FeedbackForm({
-  nonce,
   initialCategory,
   onReportProblem,
 }: {
-  nonce: number;
   initialCategory: FeedbackCategory;
   onReportProblem?: () => void;
 }) {
   const [category, setCategory] = useState<FeedbackCategory>(initialCategory);
   const [text, setText] = useState('');
+  const [includeReport, setIncludeReport] = useState(true);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reportPreview, setReportPreview] =
+    useState<FeedbackDiagnosticReport | null>(null);
+
+  const [reportError, setReportError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<FeedbackReceipt | null>(null);
@@ -118,6 +115,27 @@ function FeedbackForm({
 
   const meta = CATEGORY_META[category];
   const trimmed = text.trim();
+
+  useEffect(() => {
+    if (!reviewOpen || reportPreview || reportError) return;
+    let active = true;
+
+    void host.previewFeedbackReport().then(
+      report => {
+        if (active) {
+          setReportPreview(report);
+          submissionIdRef.current = null;
+        }
+      },
+      err => {
+        if (active) setReportError(ipcErrorMessage(err));
+      },
+    );
+
+    return () => {
+      active = false;
+    };
+  }, [reviewOpen, reportPreview, reportError]);
 
   const updateCategory = (next: FeedbackCategory) => {
     if (next === category) return;
@@ -132,39 +150,53 @@ function FeedbackForm({
     submissionIdRef.current = null;
   };
 
+  const updateIncludeReport = (next: boolean) => {
+    setIncludeReport(next);
+    submissionIdRef.current = null;
+  };
+
   const submit = async () => {
     if (!trimmed || submitting) return;
     setSubmitting(true);
     setError(null);
 
-    if (!submissionIdRef.current) {
-      submissionIdRef.current = crypto.randomUUID();
-    }
-
     try {
+      let reportId = reportPreview?.reportId;
+
+      // Pin one diagnostic snapshot before sending so retries without edits send the exact same report and payloadHash.
+      if (includeReport && !reportId) {
+        const snapshot = await host.previewFeedbackReport();
+        setReportPreview(snapshot);
+        setReportError(null);
+        reportId = snapshot.reportId;
+        submissionIdRef.current = null;
+      }
+
+      if (!submissionIdRef.current) {
+        submissionIdRef.current = crypto.randomUUID();
+      }
+
       const result = await host.submitFeedback({
         category,
         feedback: trimmed,
         submissionId: submissionIdRef.current,
+        includeReport,
+        ...(includeReport && reportId ? {reportId} : {}),
       });
 
       if (result.status === 'submitted' || result.status === 'partial') {
-        if (result.issueUrl) {
-          setReceipt(result);
-        } else {
-          notify(
-            category === 'bug'
-              ? 'Bug report sent — thank you!'
-              : 'Idea sent — thank you!',
-          );
-
-          closeFeedback(nonce);
-        }
+        setReceipt(result);
 
         return;
       }
 
       if (result.status === 'rejected') {
+        if (result.reason === 'report_expired') {
+          setReportPreview(null);
+          setReportError(null);
+          submissionIdRef.current = null;
+        }
+
         setError(
           result.message ??
             'The feedback service rejected this submission. Please try again.',
@@ -190,25 +222,17 @@ function FeedbackForm({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CheckCircle2Icon className="size-4 text-[#2f7346] dark:text-[#3c8f55]" />
-            {category === 'bug' ? 'Bug report sent' : 'Idea sent'}
+            {category === 'bug'
+              ? 'Bug report sent'
+              : category === 'idea'
+                ? 'Idea sent'
+                : 'Feedback sent'}
           </DialogTitle>
           <DialogDescription>
             {receipt.message ??
               'Thanks for the feedback — it has been logged for the team.'}
           </DialogDescription>
         </DialogHeader>
-
-        {receipt.issueUrl && (
-          <a
-            href={receipt.issueUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center justify-between gap-2 rounded-(--radius-control) border border-hairline-soft bg-surface-card px-3 py-2 type-small text-ink transition-colors hover:bg-floor-hover"
-          >
-            <span className="truncate font-medium">{receipt.issueUrl}</span>
-            <ExternalLinkIcon className="size-3.5 shrink-0 text-muted-ink" />
-          </a>
-        )}
 
         <DialogFooter>
           <Button size="sm" onClick={() => closeFeedback()}>
@@ -229,14 +253,13 @@ function FeedbackForm({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{meta.title}</DialogTitle>
-          <DialogDescription>{meta.description}</DialogDescription>
+          <DialogTitle>Send feedback</DialogTitle>
         </DialogHeader>
 
         <div
           role="tablist"
           aria-label="Feedback type"
-          className="grid grid-cols-2 gap-1 rounded-(--radius-control) border border-hairline-soft bg-floor p-1"
+          className="flex flex-wrap items-center gap-2"
         >
           {CATEGORIES.map(item => {
             const selected = item.id === category;
@@ -250,59 +273,162 @@ function FeedbackForm({
                 aria-selected={selected}
                 onClick={() => updateCategory(item.id)}
                 className={cn(
-                  'flex h-7 cursor-pointer items-center justify-center gap-1.5 rounded-[6px] type-small font-medium transition-[background-color,color,box-shadow] duration-(--duration-fast)',
+                  'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 type-small font-medium transition-[background-color,border-color,color] duration-(--duration-fast)',
                   selected
-                    ? 'bg-surface text-ink shadow-(--shadow-card-edge)'
-                    : 'text-muted-ink hover:text-ink',
+                    ? 'border-cta/40 bg-cta/10 text-cta'
+                    : 'border-hairline bg-surface text-muted-ink hover:border-line hover:text-ink',
                 )}
               >
-                <Icon size={13} />
+                <Icon size={14} />
                 {item.label}
               </button>
             );
           })}
         </div>
 
-        <div className="grid gap-1.5">
-          <Label
-            htmlFor="feedback-message"
-            className="type-caption font-medium text-muted-ink"
-          >
-            {meta.prompt}
-          </Label>
-          <Textarea
-            id="feedback-message"
-            rows={5}
-            autoFocus
-            maxLength={MAX_FEEDBACK_CHARS}
-            placeholder={meta.placeholder}
-            value={text}
-            onChange={e => updateText(e.target.value)}
-            onKeyDown={e => {
-              if (isShortcut('submit-field', e)) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-          />
-        </div>
+        <Textarea
+          id="feedback-message"
+          aria-label="Feedback message"
+          rows={5}
+          autoFocus
+          maxLength={MAX_FEEDBACK_CHARS}
+          placeholder={meta.placeholder}
+          value={text}
+          onChange={e => updateText(e.target.value)}
+          onKeyDown={e => {
+            if (isShortcut('submit-field', e)) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+        />
 
-        {category === 'bug' && onReportProblem && (
-          <div className="flex items-center justify-between gap-2 rounded-(--radius-control) border border-hairline-soft bg-surface-card px-2.5 py-2 type-caption text-muted-ink">
-            <span>Need to share full thread logs instead?</span>
+        <div className="grid gap-2">
+          <div className="flex items-start justify-between gap-3">
+            <label className="flex cursor-pointer items-start gap-2.5 select-none">
+              <input
+                type="checkbox"
+                checked={includeReport}
+                onChange={e => updateIncludeReport(e.target.checked)}
+                className="peer sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50',
+                  includeReport
+                    ? 'border-cta bg-cta text-cta-ink'
+                    : 'border-line bg-surface text-transparent',
+                )}
+              >
+                <CheckIcon size={11} strokeWidth={3} />
+              </span>
+              <span className="grid gap-0.5">
+                <span className="type-small font-medium text-ink">
+                  Include diagnostic report
+                </span>
+                <span className="type-caption text-muted-ink">
+                  Data is anonymized before sending.
+                </span>
+              </span>
+            </label>
+
             <button
               type="button"
+              aria-expanded={reviewOpen}
               onClick={() => {
-                closeFeedback();
-                onReportProblem();
+                setReviewOpen(open => {
+                  const next = !open;
+                  if (next) setReportError(null);
+
+                  return next;
+                });
               }}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-ink hover:underline"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 type-small text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
             >
-              <LifeBuoyIcon size={12} />
-              Export problem report…
+              <span>Review</span>
+              <ChevronDownIcon
+                size={14}
+                className={cn(
+                  'transition-transform duration-(--duration-fast)',
+                  reviewOpen && 'rotate-180',
+                )}
+              />
             </button>
           </div>
-        )}
+
+          {reviewOpen && (
+            <div className="grid gap-2 rounded-lg border border-hairline-soft bg-surface-card p-3 type-caption">
+              {!reportPreview && !reportError && (
+                <div className="flex items-center gap-2 text-muted-ink">
+                  <SpinnerIcon size={12} />
+                  Loading diagnostic report…
+                </div>
+              )}
+
+              {reportError && (
+                <div className="text-destructive">{reportError}</div>
+              )}
+
+              {reportPreview && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-muted-ink">
+                    <span className="font-medium text-ink">
+                      Anonymized diagnostic payload
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {reportPreview.activeThreadTrace && (
+                        <span>
+                          {reportPreview.activeThreadTrace.recentEvents.length}{' '}
+                          trace events
+                        </span>
+                      )}
+                      {reportPreview.startupLogTail && <span>startup.log</span>}
+                      {reportPreview.redactedSecretsCount > 0 && (
+                        <span>
+                          {reportPreview.redactedSecretsCount} redacted
+                        </span>
+                      )}
+                      <span className="font-medium text-ink">
+                        {includeReport ? 'Included' : 'Excluded'}
+                      </span>
+                    </span>
+                  </div>
+                  <pre className="max-h-44 overflow-auto rounded-md border border-hairline-soft bg-floor p-2.5 font-mono text-[11px] leading-4 text-body">
+                    {JSON.stringify(
+                      (({reportId: _omit, ...body}) => body)(reportPreview),
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </>
+              )}
+
+              {onReportProblem && (
+                <div className="flex items-center justify-between gap-2 border-t border-hairline-soft pt-2 text-muted-ink">
+                  <span>Need to export full thread logs locally?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeFeedback();
+                      onReportProblem();
+                    }}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-ink hover:underline"
+                  >
+                    <LifeBuoyIcon size={12} />
+                    Export problem report…
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-lg border border-hairline-soft bg-attention-soft/45 px-3 py-2 type-caption text-muted-ink">
+          {includeReport
+            ? 'Sends your feedback and anonymized diagnostic report as written to n8n. Check them for private details.'
+            : 'Sends your feedback along with app version and platform to n8n. Check it for private details.'}
+        </div>
 
         {error && (
           <Alert variant="destructive">
@@ -317,12 +443,14 @@ function FeedbackForm({
             ['esc', 'Cancel'],
           ]}
         >
-          <Button variant="ghost" size="sm" onClick={() => closeFeedback()}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" disabled={!trimmed || submitting}>
-            {submitting && <SpinnerIcon size={13} />}
-            {meta.submitLabel}
+          <Button
+            type="submit"
+            size="sm"
+            disabled={!trimmed || submitting}
+            className="rounded-full bg-cta px-4 text-cta-ink hover:bg-cta/90 hover:text-cta-ink"
+          >
+            {submitting ? <SpinnerIcon size={13} /> : <SendIcon size={13} />}
+            Send feedback
           </Button>
         </DialogFooter>
       </form>
