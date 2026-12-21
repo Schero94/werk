@@ -71,6 +71,8 @@ async function inspect(repo: Checkout, managed: boolean) {
     '--no-renames',
     '--ignore-submodules=all',
     '-uall',
+    '--',
+    '.',
   );
 
   const changes = status
@@ -109,6 +111,7 @@ async function inspect(repo: Checkout, managed: boolean) {
       '-z',
       base + '...HEAD',
       '--',
+      '.',
     );
 
     changes.push(...files.split('\0', maxFiles + 1).filter(Boolean));

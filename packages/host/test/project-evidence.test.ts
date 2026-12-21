@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, realpathSync, rmSync} from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {it} from 'node:test';
@@ -87,6 +93,25 @@ it('inspects a project folder inside a larger repo, but never a parent of a mana
     const gone = join(root, 'worktrees', 'gone');
     mkdirSync(folder, {recursive: true});
     mkdirSync(gone, {recursive: true});
+    const git = (...args: string[]) =>
+      execFileSync('git', [
+        '-C',
+        root,
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        ...args,
+      ]);
+
+    git('commit', '-qm', 'base', '--allow-empty');
+    git('branch', 'main');
+    writeFileSync(join(folder, 'committed'), 'included');
+    writeFileSync(join(root, 'outside'), 'excluded');
+    git('add', '.');
+    git('commit', '-qm', 'change both');
+    writeFileSync(join(folder, 'local'), 'included');
+    writeFileSync(join(root, 'other'), 'excluded');
 
     const ctx = {
       store: {
@@ -112,6 +137,11 @@ it('inspects a project folder inside a larger repo, but never a parent of a mana
         ['w', 'feature'],
       ],
     );
+
+    assert.deepEqual(brief.worktrees[0]?.changes.slice().sort(), [
+      'packages/foo/committed',
+      'packages/foo/local',
+    ]);
 
     assert.deepEqual(brief.warnings, [
       'Some local folders could not be inspected with Git.',
