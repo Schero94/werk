@@ -2,25 +2,29 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {
-  applyKeymapOps,
   contextsFor,
-  DEFAULT_KEYMAP,
   focusKind,
-  hintsFor,
+  modeOf,
+} from '../src/renderer/src/features/vim/contexts.ts';
+import {hintsFor} from '../src/renderer/src/features/vim/hints.ts';
+import {
+  applyKeymapOps,
+  DEFAULT_KEYMAP,
   keymapStarter,
   keymapTypes,
+  type VimContext,
+  type VimKeymap,
+} from '../src/renderer/src/features/vim/keymap.ts';
+import {
   keyToken,
   type KeyRun,
   type KeyStep,
   matchKeys,
-  modeOf,
   NO_RUN,
-  neighbour,
   readKey,
   TYPED_RUN_MS,
-  type VimContext,
-  type VimKeymap,
-} from '../src/renderer/src/features/vim/keymap.ts';
+} from '../src/renderer/src/features/vim/keys.ts';
+import {neighbour} from '../src/renderer/src/features/vim/panes.ts';
 
 const key = (k: string, mods: Partial<KeyboardEvent> = {}) =>
   ({

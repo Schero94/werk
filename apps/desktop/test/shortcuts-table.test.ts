@@ -60,7 +60,7 @@ const NOT_SHORTCUTS: Record<string, string> = {
     'records user-defined terminal key bindings in Settings',
   'renderer/src/features/mods/mods-tab.tsx':
     "filter '/' steps aside for modified presses and Cmd/Ctrl+Enter submits the New mod dialog",
-  'renderer/src/features/vim/keymap.ts':
+  'renderer/src/features/vim/keys.ts':
     "names a press as a Vim key (C-x) for the user's keymap",
 };
 

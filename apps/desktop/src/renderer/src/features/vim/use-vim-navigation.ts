@@ -6,21 +6,16 @@ import {useLatest} from '@/lib/hooks';
 
 import {
   contextsFor,
-  type Direction,
   focusKind,
-  hintsFor,
-  type KeyRun,
-  keyToken,
   modeOf,
-  type NavLayout,
   type NavRegion,
-  neighbour,
-  NO_RUN,
-  readKey,
-  type VimCommand,
   type VimMode,
-} from './keymap';
+} from './contexts';
+import {hintsFor} from './hints';
+import type {VimCommand} from './keymap';
+import {type KeyRun, keyToken, NO_RUN, readKey} from './keys';
 import {refreshModeSlot} from './mode-slot';
+import {type Direction, type NavLayout, neighbour} from './panes';
 import {useUserKeymap} from './user-keymap';
 
 /** What the commands that aren't about focus or scrolling do; the app's own actions, as its shortcuts run them. */
