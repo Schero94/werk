@@ -307,16 +307,17 @@ const ExistingBranch = z
   .max(250)
   .regex(/^[^-\s]\S*$/, 'Not a branch name.');
 
-export const DiffScopeInput = z.strictObject({
-  stage: z.literal('branch'),
-  base: z.string().min(1).max(300),
-});
-export type DiffScopeInput = z.infer<typeof DiffScopeInput>;
-
 /** A full commit SHA as git prints it: SHA-1, or SHA-256 in repositories that use it. */
 const CommitSha = z
   .string()
   .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, 'Not a commit SHA.');
+
+export const DiffScopeInput = z.strictObject({
+  stage: z.literal('branch'),
+  base: z.string().min(1).max(300),
+  head: CommitSha.optional(),
+});
+export type DiffScopeInput = z.infer<typeof DiffScopeInput>;
 
 export const PostPrReviewInput = z.strictObject({
   prNumber: z.number().int().min(1),

@@ -146,6 +146,27 @@ test('getBranchLog lists the files committed on the branch, and getFileDiff show
 
   assert.deepEqual([deleted.original, deleted.modified], ['bye\n', '']);
 
+  // Read at the head the branch log saw, even after the commit is amended with the same counts.
+  const seen = git(app, 'rev-parse', 'HEAD');
+  writeFileSync(join(app, 'a.txt'), 'one\nTWO\n');
+  git(app, 'commit', '-qam', 'amended', '--amend');
+  const at = (head?: string) =>
+    host.handlers.getFileDiffs(id, ['a.txt'], {
+      stage: 'branch',
+      base: 'main',
+      ...(head && {head}),
+    });
+
+  assert.deepEqual(
+    (await at(seen)).map(d => 'modified' in d && d.modified),
+    ['one\ntwo\n'],
+  );
+
+  assert.deepEqual(
+    (await at()).map(d => 'modified' in d && d.modified),
+    ['one\nTWO\n'],
+  );
+
   // Main has nothing the branch lacks: comparing main with itself lists nothing.
   git(app, 'checkout', '-q', '--', 'a.txt');
   git(app, 'checkout', '-q', 'main');

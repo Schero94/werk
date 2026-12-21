@@ -383,18 +383,19 @@ export async function headAndIndex(
   return [head ?? '', index ?? ''];
 }
 
-/** A file's text where the branch left `base` and at HEAD, "" where git has none. */
+/** A file's text where the branch left `base` and at `head` (HEAD unless given), "" where git has none. */
 export async function forkAndHead(
   root: string,
   absolute: string,
   base: string,
+  head = 'HEAD',
 ): Promise<[string, string]> {
-  const fork = await mergeBase(root, base);
+  const fork = await mergeBase(root, base, head);
   if (!fork) throw new Error(`The branch and ${base} share no history.`);
   const rel = toRel(root, absolute);
   const [before, after] = await catFile(root, [
     `${fork}:./${rel}`,
-    `HEAD:./${rel}`,
+    `${head}:./${rel}`,
   ]);
 
   return [before ?? '', after ?? ''];
@@ -1026,9 +1027,13 @@ export async function branchLines(
   return total;
 }
 
-/** The commit where the branch left `base`; "" when they share no history. */
-export async function mergeBase(root: string, base: string): Promise<string> {
-  return (await git(root, ['merge-base', base, 'HEAD']).catch(() => '')).trim();
+/** The commit where the branch (at `head`, HEAD unless given) left `base`; "" when they share no history. */
+export async function mergeBase(
+  root: string,
+  base: string,
+  head = 'HEAD',
+): Promise<string> {
+  return (await git(root, ['merge-base', base, head]).catch(() => '')).trim();
 }
 
 /** The files committed on the branch since it left `base`, under the folder, with their lines; none when they share no history. */

@@ -409,7 +409,9 @@ export class LocalThreadGit implements ThreadGit {
       return mapLimit(paths, DIFF_CONCURRENCY, async path => {
         await nextTurn();
 
-        return this.stageDiff(path, 'branch', scope.base).catch(asError);
+        return this.stageDiff(path, 'branch', scope.base, scope.head).catch(
+          asError,
+        );
       });
     }
 
@@ -435,6 +437,7 @@ export class LocalThreadGit implements ThreadGit {
     path: string,
     stage: ChangeStage,
     base?: string,
+    head?: string,
   ): Promise<FileDiff> {
     const file = locateFile(this.folders, path);
     if (!file) throw new Error(`${path} is outside the project's folders.`);
@@ -443,7 +446,12 @@ export class LocalThreadGit implements ThreadGit {
 
     if (stage === 'branch') {
       if (!base) throw new Error('A branch diff needs a base.');
-      [original, modified] = await forkAndHead(file.root, file.absolute, base);
+      [original, modified] = await forkAndHead(
+        file.root,
+        file.absolute,
+        base,
+        head,
+      );
     } else {
       const [head, index] = await headAndIndex(file.root, file.absolute);
       const onDisk = () =>

@@ -785,6 +785,8 @@ export interface PostPrReviewResult {
 export interface DiffScope {
   stage: 'branch';
   base: string;
+  /** The commit the branch was read at, so its diffs show what a review of it will be posted against; HEAD if absent. */
+  head?: string;
 }
 
 /** A file a thread changed that another thread working in the same checkout changed too. */

@@ -1525,12 +1525,17 @@ export function App() {
   const activeReviewChanges =
     effectiveChangesScope === 'branch' ? branchChanges : pageChanges;
 
+  // Read at the head the branch log saw, the commit a GitHub review of these diffs is posted against.
   const activeDiffScope = useMemo(
     () =>
       effectiveChangesScope === 'branch' && branchLog?.base
-        ? {stage: 'branch' as const, base: branchLog.base}
+        ? {
+            stage: 'branch' as const,
+            base: branchLog.base,
+            ...(branchLog.head && {head: branchLog.head}),
+          }
         : undefined,
-    [effectiveChangesScope, branchLog?.base],
+    [effectiveChangesScope, branchLog?.base, branchLog?.head],
   );
 
   const diffs = useFileDiffs(
