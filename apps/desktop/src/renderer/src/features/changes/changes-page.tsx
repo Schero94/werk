@@ -1196,7 +1196,18 @@ export function ReviewMenu({
   );
 
   const dest: 'agent' | 'github' = canPostPr ? savedDest : 'agent';
-  const [event, setEvent] = useState<PrReviewEvent>('COMMENT');
+  // A pick holds for the PR head it was made on: another head, or the next review after posting, starts back at
+  // Comment, so an approval never carries over to code the user didn't pick it for.
+  const pickedFor = pr && reviewedHead ? `${pr.number}@${reviewedHead}` : null;
+  const [picked, setPicked] = useState<{
+    event: PrReviewEvent;
+    for: string | null;
+  }>({event: 'COMMENT', for: null});
+
+  const event = picked.for === pickedFor ? picked.event : 'COMMENT';
+  const setEvent = (next: PrReviewEvent) =>
+    setPicked({event: next, for: pickedFor});
+
   const [posting, setPosting] = useState(false);
   const [postError, setPostError] = useState<string | null>(null);
 
@@ -1236,6 +1247,7 @@ export function ReviewMenu({
         .then(res => {
           review.setComments([]);
           updateSummary('');
+          setEvent('COMMENT');
           setOpen(false);
           notify(
             res.url
