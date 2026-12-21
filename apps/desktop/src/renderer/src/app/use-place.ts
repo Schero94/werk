@@ -48,13 +48,15 @@ export function usePlace(
       ? (thread?.placement ?? 'local')
       : (workspace?.activePlacement ?? 'local');
 
-  const cloudThread = cloudOnly
-    ? thread?.placement === 'cloud'
-    : thread?.placement === 'cloud';
+  const cloudThread = thread?.placement === 'cloud';
 
   // A synced desktop thread viewed on a cloud-only host: its checkout only lives on the user's Mac.
+  // Project chats have no checkout, even when synced with a local placement.
   const localOnCloud =
-    cloudOnly && Boolean(thread) && thread?.placement !== 'cloud';
+    cloudOnly &&
+    Boolean(thread) &&
+    !thread?.orchestratorGroupId &&
+    !cloudThread;
 
   // What the open place shows now, so going back to it from another place returns here rather than to a new thread.
   // Read from the workspace alone, whose selection changes all at once, so a thread is never noted in a stale place.

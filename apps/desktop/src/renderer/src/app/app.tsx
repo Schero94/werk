@@ -1534,9 +1534,10 @@ export function App() {
     [pageAll, changes, index],
   );
 
-  const sourceControlOpen = isMobile
-    ? mobileToolsOpen && activePanelTab === 'changes'
-    : panelOpen && activePanelTab === 'changes';
+  const sourceControlOpen =
+    !orchestratorId &&
+    (isMobile ? mobileToolsOpen : panelOpen) &&
+    activePanelTab === 'changes';
 
   const changesPageOpen = view.page.kind === 'changes';
   const branchCheckoutKey = gitAt
@@ -2087,7 +2088,7 @@ export function App() {
     workspace,
     explorerKey,
     isMobile,
-    mobileToolsOpen,
+    mobileToolsOpen: mobileToolsOpen && !orchestratorId,
     activePanelTab,
     setPanelTab,
     shownPanelTabs,
@@ -5859,6 +5860,19 @@ export function App() {
   const usageTotalLabel =
     totalSpend > 0 ? `$${totalSpend.toFixed(totalSpend >= 10 ? 0 : 2)}` : null;
 
+  const orchestratorPanel =
+    orchestratorGroup && project && thread ? (
+      <OrchestratorPanel
+        items={transcript.items}
+        todos={todos}
+        key={thread.id}
+        project={project}
+        group={orchestratorGroup}
+        thread={thread}
+        workspace={workspace}
+      />
+    ) : null;
+
   const shell = (
     // Artifacts show as cards in the transcript and in their own tabs, so the whole shell sees them.
     <ArtifactsContext.Provider value={artifactsContext}>
@@ -5905,7 +5919,7 @@ export function App() {
                   dispatch({type: 'to-thread'});
                 }}
                 readOnly={readOnlyLocal}
-                hasGit={workspaceHasGit}
+                hasGit={workspaceHasGit && !thread?.orchestratorGroupId}
                 onNewProject={() => openProject(null)}
                 onEditProject={openProject}
                 onOpenBot={openBot}
@@ -5929,14 +5943,17 @@ export function App() {
                 onOpenTerminal={target => void openArtifactsAt(target)}
                 onReviewAll={() => openPage({kind: 'changes', all: true})}
                 onOpenContext={() => openPage({kind: 'context'})}
-                artifacts={artifacts}
+                artifacts={thread?.orchestratorGroupId ? undefined : artifacts}
                 onOpenArtifact={at => setActiveTabId(openArtifactTab(at))}
                 changesCount={readOnlyLocal ? 0 : changes.length}
                 conflictsCount={
                   readOnlyLocal ? 0 : conflicts.active ? conflicts.count : 0
                 }
                 panelAllowed={panelAllowed && !readOnlyLocal}
-                shownPanelTabs={shownPanelTabs}
+                orchestratorPanel={orchestratorPanel}
+                shownPanelTabs={
+                  thread?.orchestratorGroupId ? [] : shownPanelTabs
+                }
                 activePanelTab={activePanelTab}
                 onPanelTab={setPanelTab}
                 panels={panelContents}
@@ -6448,17 +6465,9 @@ export function App() {
                     )}
                     {panelOpen &&
                       panelAllowed &&
-                      (orchestratorGroup && project && thread ? (
+                      (orchestratorPanel ? (
                         <PanelAside dock={panelDock} size={panelSize}>
-                          <OrchestratorPanel
-                            items={transcript.items}
-                            todos={todos}
-                            key={thread.id}
-                            project={project}
-                            group={orchestratorGroup}
-                            thread={thread}
-                            workspace={workspace}
-                          />
+                          {orchestratorPanel}
                         </PanelAside>
                       ) : (
                         <RightPanel
