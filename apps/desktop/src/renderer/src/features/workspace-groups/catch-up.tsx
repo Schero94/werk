@@ -30,7 +30,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {Textarea} from '@/components/ui/textarea';
-import {useThreadPrs} from '@/features/sidebar/use-worktree-status';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {relativeTime, useRelativeTimeTick} from '@/lib/relative-time';
@@ -38,6 +37,7 @@ import {viewState} from '@/lib/view-state';
 
 import {findResumeUpdate, groupQuestions} from './catch-up-rows';
 import {lastThreadKey, visitKey} from './state';
+import {useProjectPrData} from './use-project-pr-data';
 
 interface Props {
   projectId: string;
@@ -146,9 +146,7 @@ function useUpdates({projectId, group, threads, trees}: Props, open: boolean) {
   }, [key, visit.firstVisit]);
 
   const last = viewState.get(lastThreadKey(projectId, group.id));
-  const prs = useThreadPrs(
-    trees.map(({id, placement}) => ({projectId, placement, worktreeId: id})),
-  );
+  const {prs} = useProjectPrData(projectId, trees);
 
   const updates: Update[] = [];
   const asks: Ask[] = [];

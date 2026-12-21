@@ -45,6 +45,7 @@ import {showNotice} from '@/lib/notify';
 
 import {CatchUp} from './catch-up';
 import {DeleteProject} from './delete-project';
+import {ProjectPRs} from './project-prs';
 import {
   assignWorktree,
   defaultGroup,
@@ -242,6 +243,7 @@ function Details({
                 threads={threads}
                 trees={trees}
               />
+              <ProjectPRs project={project} workspace={workspace} />
             </TabsContent>
             <TabsContent value="Worktrees">{worktrees}</TabsContent>
             <TabsContent value="Threads">
