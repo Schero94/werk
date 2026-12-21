@@ -30,10 +30,12 @@ import {
   type ReactNode,
   type RefObject,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import {useStoredState} from '@/app/use-stored-state';
@@ -55,6 +57,7 @@ import {AskCard} from './ask-card';
 import {OpenablePath} from './change-card';
 import {CommitWarning} from './commit-flow';
 import {DiffLayoutToggle} from './diff-layout';
+import {browserMountEnv, DiffMounts} from './diff-mounts';
 import {DiffStat, FilePath} from './diff-stat';
 import type {Draft} from './diff-viewer';
 import type {FileChange} from './file-changes';
@@ -152,6 +155,22 @@ export function ChangesPage({
 }) {
   const {comments, viewed, setComments: onComments} = review;
   const [diffLayout, setDiffLayout] = useDiffLayout();
+  const splitDiffs = diffLayout === 'split';
+  // Switching layout rebuilds every built diff, so it starts a fresh set: only the cards near the view build at once.
+  const [built, setBuilt] = useState(() => ({
+    split: splitDiffs,
+    mounts: new DiffMounts(browserMountEnv(scrollParent)),
+  }));
+
+  if (built.split !== splitDiffs) {
+    setBuilt({
+      split: splitDiffs,
+      mounts: new DiffMounts(browserMountEnv(scrollParent)),
+    });
+  }
+
+  const mounts = built.mounts;
+  useEffect(() => () => mounts.stop(), [mounts]);
   const onToggleViewed = review.toggleViewed;
   const isBranchScope = scope?.mode === 'branch';
   const showScope = Boolean(
@@ -494,7 +513,8 @@ export function ChangesPage({
         key={path}
         diff={diffs.get(path)}
         change={change}
-        sideBySide={diffLayout === 'split'}
+        sideBySide={splitDiffs}
+        mounts={mounts}
         viewed={viewed.has(path)}
         open={isOpen(path)}
         onToggleOpen={() => toggleOpen(path)}
@@ -560,14 +580,13 @@ export function ChangesPage({
   }
 }
 
-/** How far outside the scroll container a file's diff mounts ahead of scrolling. */
+/** How far outside the scroll container a file's diff builds at once if it wasn't built ahead. */
 const MOUNT_MARGIN = '1200px 0px';
-/** Further out before unmounting, so a card whose height shifts slightly on mount never oscillates at the edge. */
-const UNMOUNT_MARGIN = '2400px 0px';
 
 /**
- * Whether the element is near the scroll container's visible area while `active`. Offscreen cards unmount their
- * Monaco diff editors to cap renderer memory, keeping their measured height so scrolling never jumps.
+ * Whether the element is near the scroll container's visible area while `active`. A near card builds its Monaco
+ * diff at once; others build ahead or drop on DiffMounts' schedule, keeping their measured height so scrolling
+ * never jumps.
  *
  * Passes the nearest scrolling ancestor as `root` so `rootMargin` actually applies (with `root: null`, an inner
  * `overflow-y: auto` container clips targets to its exact box with 0px margin).
@@ -598,18 +617,52 @@ function useNearView(
       entries => {
         // Ignore callbacks while the scroll container is hidden (e.g. an inactive tab with display:none).
         if (scroller.clientHeight === 0) return;
-        const hit = entries.some(e => e.isIntersecting);
-        setNear(prev => (prev ? hit : prev || hit));
+        setNear(entries.some(e => e.isIntersecting));
       },
-      {root, rootMargin: near ? UNMOUNT_MARGIN : MOUNT_MARGIN},
+      {root, rootMargin: MOUNT_MARGIN},
     );
 
     observer.observe(el);
 
     return () => observer.disconnect();
-  }, [ref, active, near]);
+  }, [ref, active]);
 
   return active && near;
+}
+
+/**
+ * Whether the card's diff is built, while it's `active` (open with a text diff): when it's near the view or holds a
+ * draft (`pinned`), or when `mounts` built it ahead or kept it.
+ */
+function useDiffMount(
+  mounts: DiffMounts,
+  ref: RefObject<HTMLElement | null>,
+  {
+    active,
+    height,
+    near,
+    pinned,
+  }: {active: boolean; height?: number; near: boolean; pinned: boolean},
+): {built: boolean; settled: () => void} {
+  const id = useId();
+  const cost = height ?? 0;
+  const kept = useSyncExternalStore(
+    listener => mounts.subscribe(id, listener),
+    () => mounts.isBuilt(id),
+  );
+
+  useEffect(() => {
+    if (!active) return;
+
+    return () => mounts.remove(id);
+  }, [mounts, id, active]);
+
+  useEffect(() => {
+    if (active && ref.current)
+      mounts.set(id, {el: ref.current, cost, near, pinned});
+  }, [mounts, id, ref, active, cost, near, pinned]);
+
+  return {built: near || pinned || kept, settled: () => mounts.settled(id)};
 }
 
 /** Roughly the height a diff will take, from its changed lines and the context shown around them. */
@@ -638,7 +691,9 @@ function FileCard({
   onAsk,
   notes,
   onDeleteComment,
+  mounts,
 }: {
+  mounts: DiffMounts;
   onAsk?: (key: string, text: string) => void;
   notes?: ComponentProps<typeof DiffViewer>['notes'];
   /** Undefined while it loads. */
@@ -686,9 +741,18 @@ function FileCard({
     measuredHeight ??
     (hasTextDiff && diff ? placeholderHeight(change, diff) : undefined);
 
-  // Only mount Monaco when the card is near the viewport (or has an active unsaved draft); read-only comments and
-  // review findings re-render from props when scrolled back into view.
-  const showDiff = open && hasTextDiff && (near || drafts.length > 0);
+  // Monaco is built when the card is near the viewport (or has an active unsaved draft), or ahead of time while the
+  // page is idle, and stays until DiffMounts drops it to keep memory in budget; read-only comments and review
+  // findings re-render from props when it's built again.
+  const canBuild = open && hasTextDiff;
+  const {built, settled} = useDiffMount(mounts, section, {
+    active: canBuild,
+    height: expectedHeight,
+    near,
+    pinned: drafts.length > 0,
+  });
+
+  const showDiff = canBuild && built;
 
   const status = fileStatus(diff);
   const isNew = status === 'new';
@@ -805,9 +869,10 @@ function FileCard({
               modified={diff.modified}
               sideBySide={sideBySide}
               initialHeight={expectedHeight}
-              onHeightChange={h =>
-                setMeasuredHeight(prev => (prev === h ? prev : h))
-              }
+              onHeightChange={h => {
+                setMeasuredHeight(prev => (prev === h ? prev : h));
+                settled();
+              }}
               comments={comments}
               commentNumbers={commentNumbers}
               drafts={drafts}
