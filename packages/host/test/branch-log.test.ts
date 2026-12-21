@@ -81,6 +81,11 @@ test('getBranchLog with a base override compares against it instead of the defau
   assert.equal(overridden?.ahead, 1);
   assert.equal(overridden?.behind, 0);
 
+  // A saved base that's gone since still leaves the head, which a GitHub review is posted against.
+  const gone = await host.handlers.getBranchLog(id, 'origin/deleted-since');
+  assert.equal(gone?.base, 'origin/deleted-since');
+  assert.equal(gone?.head, git(app, 'rev-parse', 'HEAD'));
+
   await host.dispose(0);
 });
 

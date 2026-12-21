@@ -594,23 +594,34 @@ async function branchLog(
       const base = baseOverride ?? autoBase;
       const fork = base ? await mergeBase(root, base) : '';
 
+      // Each tip on its own: a saved base that no longer resolves would fail a joint rev-parse, losing HEAD with it.
+      const tip = (ref: string) =>
+        git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).then(
+          out => out.trim(),
+          () => '',
+        );
+
       // Labels only the branch and the base: `%D` would read every ref, and tools add thousands (1.5s on a large repo).
       // Before the first commit there's nothing to log.
-      const [{ahead, behind}, tips, out, hasUp, upstreamCounts, files] =
-        await Promise.all([
-          base
-            ? localRepos.aheadBehind(root, base, 'HEAD')
-            : {ahead: 0, behind: 0},
-          git(root, ['rev-parse', 'HEAD', ...(base ? [base] : [])]).catch(
-            () => '',
-          ),
-          git(root, ['log', `-n${LOG_LIMIT}`, LOG_FORMAT]).catch(() => ''),
-          hasUpstream(root),
-          localRepos.aheadBehind(root, '@{u}', 'HEAD').catch(() => null),
-          base ? branchFiles(root, base, fork) : [],
-        ]);
-
-      const [head, baseTip] = tips.split('\n');
+      const [
+        {ahead, behind},
+        head,
+        baseTip,
+        out,
+        hasUp,
+        upstreamCounts,
+        files,
+      ] = await Promise.all([
+        base
+          ? localRepos.aheadBehind(root, base, 'HEAD')
+          : {ahead: 0, behind: 0},
+        tip('HEAD'),
+        base ? tip(base) : '',
+        git(root, ['log', `-n${LOG_LIMIT}`, LOG_FORMAT]).catch(() => ''),
+        hasUpstream(root),
+        localRepos.aheadBehind(root, '@{u}', 'HEAD').catch(() => null),
+        base ? branchFiles(root, base, fork) : [],
+      ]);
 
       const commits = parseLog(out).map(c => {
         const refs = [
