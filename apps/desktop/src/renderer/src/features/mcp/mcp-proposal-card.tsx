@@ -23,13 +23,14 @@ import {cn} from '@/lib/utils';
 
 import {CatalogAuth} from './catalog-auth';
 import {FollowCard} from './follow-card';
+import {N8nOnlyBadge, N8nOnlyNotice} from './n8n-only';
 import {OpenMcpSettingsContext} from './open-mcp-settings';
 import {SecretFields} from './secret-fields';
 import {type SecretAsk, saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
-import {signInFileOf, signInNote} from './sign-in-clients';
+import {isN8nOnlyClient, signInFileOf, signInNote} from './sign-in-clients';
 import {SignInFileField} from './sign-in-file';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
@@ -359,6 +360,7 @@ function PendingSave({
           {existing ? 'Update' : 'Add'} {info?.name ?? draft.name}
         </span>
         <McpBadge />
+        {isN8nOnlyClient(client) && <N8nOnlyBadge client={client} />}
         <Button
           size="sm"
           variant="ghost"
@@ -409,11 +411,15 @@ function PendingSave({
             disabled={busy}
           />
         )}
-        {client && !needsFile && (
-          <p className="type-caption text-muted-ink">
-            {signInNote(client, info?.name ?? draft.name)}
-          </p>
-        )}
+        {client &&
+          !needsFile &&
+          (isN8nOnlyClient(client) ? (
+            <N8nOnlyNotice client={client} />
+          ) : (
+            <p className="type-caption text-muted-ink">
+              {signInNote(client, info?.name ?? draft.name)}
+            </p>
+          ))}
 
         {!choice &&
           asks.length > 0 &&
@@ -715,6 +721,7 @@ function PendingSignIn({
           )}
         </span>
         <McpBadge />
+        {isN8nOnlyClient(client) && <N8nOnlyBadge client={client} />}
         {aside && (
           <span
             className={cn(
@@ -767,6 +774,9 @@ function PendingSignIn({
             file={signInFileOf(view, send)}
             disabled={busy || starting}
           />
+        )}
+        {isN8nOnlyClient(client) && !needsFile && !connected && (
+          <N8nOnlyNotice client={client} />
         )}
         {asks.length > 0 && (
           <SecretFields
