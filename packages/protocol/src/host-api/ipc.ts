@@ -1044,6 +1044,8 @@ export const invokes = {
   mcp: returns<McpView>()(z.tuple([McpRequest])),
   /** Known servers to add; answers at once, and `mcpChanged` follows when registry results or logos arrive. */
   mcpCatalog: returns<McpCatalog>()(z.tuple([McpCatalogQuery])),
+  /** Claims a pending `werk://mcp/install` deep-link prefill held by main, if any. */
+  takePendingMcpInstall: returns<McpInstallRequest | null>()(none),
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
@@ -1793,10 +1795,18 @@ export interface Pushes {
   todosChanged: null;
   /** Main has an Open in Loop link waiting. The signed URL never reaches the page. */
   threadImportRequested: null;
+  /** Main has a `werk://mcp/install` deep link waiting for the MCP settings dialog. */
+  mcpInstallRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
   /** Electron's fallback context-menu event, rendered in the app's own menu style. */
   contextMenu: ContextMenuRequest;
+}
+
+/** Prefill payload from a `werk://mcp/install` (or legacy `loop://mcp/install`) deep link. */
+export interface McpInstallRequest {
+  name: string;
+  url: string;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */

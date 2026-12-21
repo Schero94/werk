@@ -183,6 +183,7 @@ export const invokeChannels = {
   abortConflicts: 'conflicts:abort',
   mcp: 'mcp:request',
   mcpCatalog: 'mcp:catalog',
+  takePendingMcpInstall: 'mcp:take-pending-install',
   skills: 'skills:list',
   openSkill: 'skills:open',
   skillSources: 'skills:sources',
@@ -404,6 +405,7 @@ export const pushChannels = {
   modsUiChanged: 'mods:ui-changed',
   modEvent: 'mods:event',
   threadImportRequested: 'thread:import-requested',
+  mcpInstallRequested: 'mcp:install-requested',
   voiceToggle: 'voice:toggle',
   contextMenu: 'window:context-menu',
 } as const;

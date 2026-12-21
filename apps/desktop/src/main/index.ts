@@ -66,6 +66,7 @@ import {findHandlers} from './ipc/find-handlers';
 import {ipcAdapter} from './ipc/register';
 import {terminalHandlers} from './ipc/terminal-handlers';
 import {KeepAwake} from './keep-awake';
+import {registerMcpInstalls, takePendingMcpInstall} from './mcp-install';
 import {handlePreviews, registerPreviewScheme} from './preview-scheme';
 import {savedFeatureFlags, serverFlag} from './server-flag';
 import {ServerProcess} from './server-process';
@@ -306,6 +307,13 @@ registerDevHubImports(app, process.argv, hasImport => {
   if (hasImport) window.push('threadImportRequested', null);
 });
 
+registerMcpInstalls(app, process.argv, () => {
+  // During startup the window will open normally and check for a pending MCP install on mount.
+  if (!appHandlers) return;
+  window.show();
+  window.push('mcpInstallRequested', null);
+});
+
 /** The local server, with the `server` flag on; it asks main for what needs Electron. */
 const server = useServer
   ? new ServerProcess(
@@ -431,6 +439,7 @@ function bootApp(): void {
     contextMenuAction: action => {
       window.runContextMenuAction(action);
     },
+    takePendingMcpInstall: () => takePendingMcpInstall(),
     ...accountHandlers(account, {
       beforeExportLocal: async () => {
         // Flush and stop the local host before opening local storage directly to export a consistent snapshot.

@@ -67,6 +67,7 @@ export const MAIN_CALLS = [
   'voiceMicStatus',
   'voiceRequestMicPermission',
   'contextMenuAction',
+  'takePendingMcpInstall',
 ] as const;
 
 export type MainCall = (typeof MAIN_CALLS)[number];
