@@ -36,19 +36,24 @@ export function copyReplySelection(event: ClipboardEvent): void {
   for (const button of box.querySelectorAll('button')) button.remove();
   if (!box.childElementCount) return;
 
-  // A clipped numbered list can start halfway through the original.
-  const first = box.querySelector('ol');
+  // A selection can clip several nested lists. Walk up its left edge, then match
+  // each starting number to the cloned lists in document order (outermost first).
+  const starts: number[] = [];
 
-  if (first) {
-    const start = range.startContainer;
-    const li = (
-      start instanceof Element ? start : start.parentElement
-    )?.closest('ol > li');
-
-    const list = li?.parentElement;
-    if (li && list instanceof HTMLOListElement)
-      first.start = list.start + Array.from(list.children).indexOf(li);
+  for (
+    let n: Node | null = range.startContainer;
+    n && n !== el;
+    n = n.parentNode
+  ) {
+    const list = n.parentElement;
+    if (n instanceof HTMLLIElement && list instanceof HTMLOListElement)
+      starts.unshift(list.start + Array.from(list.children).indexOf(n));
   }
+
+  const lists = box.querySelectorAll('ol');
+  starts.forEach((start, i) => {
+    if (lists[i]) lists[i].start = start;
+  });
 
   const text = markdown(box).replace(/^\n+|\n+$/g, '');
   if (!text) return;

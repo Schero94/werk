@@ -54,6 +54,7 @@ Then `send 'Check comments'`, wait for settle, and `click button 'Copy as Markdo
 `There are **no comments**.` should be copied, not the progress update in the folded work or the first reply.
 Send once more for boundary cases: select through the first word and space of the bold phrase (`One **bold** `),
 across the hard break (one newline, not two), and from the parent into the nested item (separate lines).
+Select from “Inner two” through “Fifth”: the outer list must start at 4, the inner at 2.
 
 Copy a fenced block on macOS (`scripts/markdown-copy.json`). This replaces the system clipboard.
 Start in a new thread:
