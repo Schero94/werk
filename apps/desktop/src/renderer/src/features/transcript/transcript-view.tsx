@@ -31,6 +31,7 @@ import {
 import type {ReactNode} from 'react';
 
 import {BOT_GUTTER, BOT_ROW, COLUMN_GUTTER} from '@/components/bot-row';
+import {CopyButton} from '@/components/copy-button';
 import {CostTag} from '@/components/cost-tag';
 import {ChevronRightIcon, ForkIcon, SpinnerIcon} from '@/components/icons';
 import {Markdown} from '@/components/markdown';
@@ -1784,11 +1785,17 @@ function TurnRowBody({
 
   const footerMemory = activityId ? null : memory;
 
-  const footer = ((seg.fork && (onFork || seg.at !== undefined)) ||
+  // The last visible reply (possibly partial after Stop), never text folded into the work block.
+  const reply = seg.fork
+    ? seg.items.findLast(item => item.kind === 'assistant')?.text
+    : undefined;
+
+  const footer = ((seg.fork && (reply || onFork || seg.at !== undefined)) ||
     footerMemory ||
     footerMarks) && (
     <TurnFooter
       inline={botWorked !== undefined}
+      reply={reply}
       at={seg.fork ? seg.at : undefined}
       memory={footerMemory}
       marks={footerMarks ? marks : undefined}
@@ -3171,7 +3178,7 @@ function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
 }
 
 /**
- * Sits under a finished reply: the fork button and when the turn finished, hidden until the turn is hovered so they
+ * Sits under a finished reply: its actions and when the turn finished, hidden until the turn is hovered so they
  * don't compete with the conversation. A turn without a work block also shows its memory marks here, which stay in
  * view: seeing them is how the user knows what the agent knows about them.
  *
@@ -3179,6 +3186,7 @@ function ContextFullNotice({text, offer}: {text: string; offer: boolean}) {
  * whether or not the fork and time are there.
  */
 function TurnFooter({
+  reply,
   at,
   onFork,
   memory,
@@ -3188,6 +3196,7 @@ function TurnFooter({
 }: {
   /** Sits in another row (a bot's "Show work" line) instead of a line of its own. */
   inline?: boolean;
+  reply?: string;
   at?: number;
   onFork?: () => void;
   memory: ReturnType<typeof memorySummary>;
@@ -3198,7 +3207,7 @@ function TurnFooter({
 }) {
   // Always-visible memory states (saving or failed) sit flush left so they don't float past invisible hover-only items.
   const memoryAlwaysVisible = Boolean(memory?.pending);
-  const hasMeta = Boolean(onFork || at !== undefined);
+  const hasMeta = Boolean(reply || onFork || at !== undefined);
 
   return (
     <div
@@ -3216,6 +3225,13 @@ function TurnFooter({
         </span>
       )}
       {onFork && <ForkButton onClick={onFork} />}
+      {reply && (
+        <CopyButton
+          text={reply}
+          label="Copy as Markdown"
+          className="-my-1 text-muted-soft group-hover/turn:opacity-100 [&_svg]:size-3"
+        />
+      )}
       {at !== undefined && (
         <time
           dateTime={new Date(at).toISOString()}
