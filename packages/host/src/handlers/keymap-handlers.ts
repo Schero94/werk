@@ -35,13 +35,15 @@ const MAX_TEXT = 200;
 
 /**
  * The folder the keymap lives in, where an editor's config would: `$XDG_CONFIG_HOME/loop`, or `~/.config/loop`.
- * `N8N_LOOP_CONFIG_HOME` moves it. A home moved with `N8N_LOOP_HOME` (tests, loopctl, the dev build's own) takes the
- * keymap with it, so a run kept apart from the user's files never reads or writes theirs.
+ * `N8N_LOOP_CONFIG_HOME` moves it. A home moved with `N8N_WERK_HOME` (or the older `N8N_LOOP_HOME`, `ROKURA_HOME`: tests,
+ * werkctl, the dev build's own) takes the keymap with it, so a run kept apart from the user's files never reads or writes
+ * theirs.
  */
 export function keymapDir(env: NodeJS.ProcessEnv = process.env): string {
   const set = env.N8N_LOOP_CONFIG_HOME?.trim();
   if (set) return set;
-  if (env.N8N_LOOP_HOME || env.ROKURA_HOME) return loopHome();
+  if (env.N8N_WERK_HOME || env.N8N_LOOP_HOME || env.ROKURA_HOME)
+    return loopHome();
   const config = env.XDG_CONFIG_HOME?.trim() || join(homedir(), '.config');
 
   return join(config, 'loop');

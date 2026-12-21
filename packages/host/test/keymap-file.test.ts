@@ -262,3 +262,16 @@ test('the keymap lives with the config, unless the home was moved', () => {
     else process.env.N8N_LOOP_HOME = before;
   }
 });
+
+test("a home moved with N8N_WERK_HOME, as werkctl moves it, takes the keymap along and leaves the user's alone", () => {
+  const home = join(tmpdir(), 'nobody-werk');
+  const before = process.env.N8N_WERK_HOME;
+  process.env.N8N_WERK_HOME = home;
+
+  try {
+    assert.equal(keymapDir({N8N_WERK_HOME: home}), home);
+  } finally {
+    if (before === undefined) delete process.env.N8N_WERK_HOME;
+    else process.env.N8N_WERK_HOME = before;
+  }
+});
