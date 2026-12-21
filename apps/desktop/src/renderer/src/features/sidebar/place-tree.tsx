@@ -17,13 +17,8 @@ import {
 } from 'lucide-react';
 import {type ReactNode, useContext, useState} from 'react';
 
-import {MoreIcon, SpinnerIcon, TrashIcon} from '@/components/icons';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
+import {SpinnerIcon} from '@/components/icons';
+import {DropdownMenuItem} from '@/components/ui/dropdown-menu';
 import {useFeatureFlag} from '@/features/feature-flags';
 import {
   groupWorktreesByIssue,
@@ -61,7 +56,6 @@ import {PlaceHeader} from './place-header';
 import {PrMark} from './pr-mark';
 import {ProjectDrag} from './project-drag';
 import {showMainPlaceHeader} from './project-places';
-import {SidebarAction, SidebarFold, SidebarFoldRow} from './sidebar-parts';
 import type {GitActions} from './use-git-actions';
 import {useProjectSort} from './use-project-sort';
 import {mainMenu, worktreeMenu} from './worktree-menu';
@@ -181,7 +175,7 @@ export function PlaceTree({
    * Drawn as one group of the list grouped by issue status, for that group's worktrees and threads: 'no-issue' (the
    * main checkout's own group), 'no-issue-folded' (folded, it keeps only what's open, like a status group) or
    * 'status'. A status group shows the main checkout only for its linked threads, without its draft, highlight or git
-   * activity (No issue shows those, once), keeps finished worktrees in place rather than under Closed, and leaves new
+   * activity (No issue shows those, once), and leaves new
    * and outside worktrees to No issue. None reorders worktrees by dragging: each group holds only some of them.
    */
   group?: 'no-issue' | 'no-issue-folded' | 'status';
@@ -192,7 +186,7 @@ export function PlaceTree({
   listed?: ReadonlySet<string>;
 }): ReactNode {
   const {project, threads, git, placeOf, openConflicts} = shared;
-  /** Drawn as part of a status group, or a folded No issue: only some places, no Closed, new or outside worktrees. */
+  /** Drawn as part of a status group, or a folded No issue: only some places, no new or outside worktrees. */
   const inStatus = group === 'status' || group === 'no-issue-folded';
   /** The main checkout's own group, where its draft, highlight and git activity show. */
   const ownsMain = group !== 'status';
@@ -205,12 +199,9 @@ export function PlaceTree({
   } | null>(null);
 
   const [folds, setFolded] = usePlaceFolds(project.id);
-  // Closed starts folded to its one line, so finished work stays out of the way; opening it is remembered.
   const foldScope =
     shared.groupId === 'default' ? pl : `${pl}:group:${shared.groupId}`;
 
-  const finishedKey = `${foldScope}:closed-open`;
-  const finishedOpen = folds.has(finishedKey);
   const {busy, run} = git;
   const main = pl === 'cloud' ? 'Cloud' : 'Local';
   const defaultBranch = status?.defaultBranch ?? null;
@@ -427,9 +418,7 @@ export function PlaceTree({
     />
   );
 
-  // Worktrees follow Local in their saved order (new ones append at the end). Merged and deleted worktrees move into
-  // a collapsible Closed section at the bottom so active work stays at the top.
-
+  // A merge changes the icon, not the worktree order or the visibility of its threads.
   const classify = (
     w: Worktree,
   ): {
@@ -539,7 +528,7 @@ export function PlaceTree({
         activeThreadId={shared.activeThreadId}
         drafting={shared.draftPlace === w.id}
         draftParentId={shared.draftParentId ?? null}
-        defaultFolded={finished !== null}
+
         forceFolded={sortable?.dragging ?? false}
         onOpenThread={shared.onOpenThread}
         header={fold => (
@@ -715,7 +704,6 @@ export function PlaceTree({
   };
 
   const [activeLimit, setActiveLimit] = useState(WORKTREE_PAGE);
-  const [finishedLimit, setFinishedLimit] = useState(WORKTREE_PAGE);
 
   const classified = shared.visibleWorktrees
     .filter(
@@ -723,17 +711,13 @@ export function PlaceTree({
     )
     .map(w => ({w, info: classify(w)}));
 
-  const activeEntries = classified.filter(
-    ({info}) => info.finished === null || inStatus,
-  );
-
-  const activeById = new Map(activeEntries.map(entry => [entry.w.id, entry]));
+  const activeById = new Map(classified.map(entry => [entry.w.id, entry]));
 
   // Worktrees showing the same issue are drawn under one heading for it, where the first of them stood. The list
   // reorders by these items: a heading drags its worktrees along as one block, kept in their order, and the worktrees
-  // under it don't drag on their own, since they can't leave it. Closed worktrees stay apart, each on its own row.
+  // under it don't drag on their own, since they can't leave it.
   const items = groupWorktreesByIssue(
-    activeEntries.map(({w}) => w),
+    classified.map(({w}) => w),
     w => issues?.worktrees[w.id] ?? null,
   );
 
@@ -946,52 +930,6 @@ export function PlaceTree({
       </>
     ) : null;
 
-  const finishedEntries = classified.filter(
-    ({info}) => info.finished !== null && !inStatus,
-  );
-
-  const shownFinishedEntries = finishedOpen
-    ? finishedEntries.length <= finishedLimit
-      ? finishedEntries
-      : finishedEntries.filter(
-          ({w, info}, index) =>
-            index < finishedLimit || isPinnedWorktree(w, info),
-        )
-    : finishedEntries.filter(({w, info}) => isPinnedWorktree(w, info));
-
-  const cleanupAllFinished = () => {
-    const dirtyCount = finishedEntries.filter(
-      ({info}) => (info.ws?.dirty ?? 0) > 0,
-    ).length;
-
-    const totalThreads = finishedEntries.reduce(
-      (sum, {info}) => sum + info.own.length,
-      0,
-    );
-
-    const threadNote = totalThreads
-      ? `Its ${totalThreads === 1 ? 'thread is' : `${totalThreads} threads are`} archived. `
-      : '';
-
-    if (
-      !confirm(
-        `Delete ${finishedEntries.length} closed ${finishedEntries.length === 1 ? 'worktree' : 'worktrees'}?\n${threadNote}Branches are deleted too, unless they have unmerged work.`,
-      )
-    )
-      return;
-    const force =
-      dirtyCount > 0 &&
-      confirm(
-        `${dirtyCount} of them ${dirtyCount === 1 ? 'has' : 'have'} uncommitted changes that will be lost. Remove those anyway?`,
-      );
-
-    for (const {w, info} of finishedEntries) {
-      const hasDirty = (info.ws?.dirty ?? 0) > 0;
-      if (hasDirty && !force) continue;
-      shared.onRemoveWorktree(w.id, pl, hasDirty);
-    }
-  };
-
   const pending = pendingCreating.map(c => (
     <div key={`creating-${c.turn}`}>
       <PlaceHeader
@@ -1042,68 +980,6 @@ export function PlaceTree({
           </span>
         </button>
       ) : null}
-      {finishedEntries.length > 0 && (
-        // The hairline stays at full strength; only what's under it fades, so it matches the sidebar's other dividers. It
-        // runs out to the column's left edge like theirs, but stops at the list's scrollbar lane on the right.
-        <div className="mt-2 -ml-2 border-t border-hairline-soft pt-1 pl-2">
-          <div className="opacity-[0.72] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none dark:opacity-[0.52] dark:hover:opacity-[0.92] dark:focus-within:opacity-[0.92]">
-            <SidebarFoldRow>
-              <SidebarFold
-                open={finishedOpen}
-                count={finishedEntries.length}
-                onClick={() => setFolded(finishedKey, !finishedOpen)}
-              >
-                Closed
-              </SidebarFold>
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <SidebarAction
-                      title="Closed worktrees actions"
-                      aria-label="Closed worktrees actions"
-                    />
-                  }
-                >
-                  <MoreIcon size={14} />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  sideOffset={6}
-                  className="min-w-44"
-                >
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={cleanupAllFinished}
-                  >
-                    <TrashIcon size={13} />
-                    Delete all
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </SidebarFoldRow>
-            {shownFinishedEntries.length > 0 && (
-              <div>
-                {shownFinishedEntries.map(({w, info}) =>
-                  renderWorktree(w, info),
-                )}
-              </div>
-            )}
-            {finishedOpen && (
-              <MoreFewer
-                more={Math.min(
-                  WORKTREE_PAGE,
-                  finishedEntries.length - shownFinishedEntries.length,
-                )}
-                fewer={finishedLimit > WORKTREE_PAGE}
-                onMore={() => setFinishedLimit(n => n + WORKTREE_PAGE)}
-                onFewer={() => setFinishedLimit(WORKTREE_PAGE)}
-                noun="worktrees"
-                className="mt-px px-2"
-              />
-            )}
-          </div>
-        </div>
-      )}
       {linkingWorktree && (
         <IssueLinkDialog
           threadId={linkingWorktree.threadId}
