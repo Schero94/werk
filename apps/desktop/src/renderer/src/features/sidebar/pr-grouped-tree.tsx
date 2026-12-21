@@ -12,7 +12,7 @@ import {type ComponentProps, type ReactNode, useMemo} from 'react';
 import {cn} from '@/lib/utils';
 
 import {groupByPr, type PrGroupKey} from './group-by-pr';
-import {usePlaceFolds} from './place-folds';
+import {folderFoldScope, usePlaceFolds} from './place-folds';
 import {PlaceTree} from './place-tree';
 import {SidebarFold, SidebarFoldRow} from './sidebar-parts';
 
@@ -119,7 +119,7 @@ export function PrGroupedTree(
   return (
     <>
       {groups.map((g, i) => {
-        const foldKey = `${pl}:pr:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
+        const foldKey = `${folderFoldScope(pl, shared.groupId)}:pr:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
         const open = g.defaultFolded ? folds.has(foldKey) : !folds.has(foldKey);
         const mainDraft = g.key === 'none' && draftPlace === pl;
         const shown = open

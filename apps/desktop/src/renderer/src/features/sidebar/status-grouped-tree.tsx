@@ -12,7 +12,7 @@ import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
-import {usePlaceFolds} from './place-folds';
+import {folderFoldScope, usePlaceFolds} from './place-folds';
 import {PlaceTree} from './place-tree';
 import {SidebarFold, SidebarFoldRow} from './sidebar-parts';
 import {ThreadGroupItems} from './thread-group-items';
@@ -82,7 +82,7 @@ export function StatusGroupedTree(
     <>
       {groups.map((g, i) => {
         // Folds are kept by place; a group's key can't be taken for one. Done and Canceled remember being opened.
-        const foldKey = `${pl}:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
+        const foldKey = `${folderFoldScope(pl, shared.groupId)}:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
         const open = g.defaultFolded ? folds.has(foldKey) : !folds.has(foldKey);
         // Folded, it still shows the place being worked in, so the open thread or draft is never hidden: No issue's
         // main checkout too, while a thread is drafted there.
