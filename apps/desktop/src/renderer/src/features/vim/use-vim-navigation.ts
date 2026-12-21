@@ -269,6 +269,15 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
 
     const endRun = () => setRun(NO_RUN, []);
 
+    /**
+     * A key for something else: what it does puts the keyboard where it wants, as Cmd+N in the new thread's composer,
+     * which a thread just opened with `H` or `L` mustn't take back for normal mode.
+     */
+    const endTheirs = () => {
+      stayNormalUntil = 0;
+      endRun();
+    };
+
     const syncMode = () => {
       const mode = modeOf(document.activeElement);
       if (mode !== state.mode) setState({mode});
@@ -384,7 +393,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       });
 
       if (gate !== 'read') {
-        if (gate === 'theirs') endRun();
+        if (gate === 'theirs') endTheirs();
 
         return;
       }
@@ -483,10 +492,18 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       looks = [0, FOCUS_SETTLE_MS].map(ms => window.setTimeout(syncMode, ms));
     };
 
-    const onPointerDown = () => {
-      stayNormalUntil = 0;
-      endRun();
-    };
+    // Cmd+W, Cmd+N, Cmd+T, Cmd+, and the tab and workspace keys never reach the page as keys on desktop: main takes
+    // them for the app and says so.
+    const api = local();
+    const offWindowKeys = api
+      ? [
+          api.onCloseKey(endTheirs),
+          api.onNewKey(endTheirs),
+          api.onNewTabKey(endTheirs),
+          api.onSettingsKey(endTheirs),
+          api.onTabKey(endTheirs),
+        ]
+      : [];
 
     syncMode();
     // For styles that only apply while it's on (the `vim:` variant), such as the sidebar's focus drawn on a whole row.
@@ -496,7 +513,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     window.addEventListener('pointerup', syncSoon, true);
     window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('focusout', syncSoon, true);
-    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('pointerdown', endTheirs, true);
 
     return () => {
       document.documentElement.removeAttribute(VIM_ON);
@@ -505,7 +522,8 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       window.removeEventListener('pointerup', syncSoon, true);
       window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('focusout', syncSoon, true);
-      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointerdown', endTheirs, true);
+      for (const off of offWindowKeys) off();
       for (const id of [...timers, ...looks]) window.clearTimeout(id);
       // Told to the indicator too, or a run under way when the keys change would stay on screen.
       setState(IDLE);

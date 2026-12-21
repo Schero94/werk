@@ -705,10 +705,38 @@ test('Vim mode leaves keys to Settings → Shortcuts while it records them, and 
   assert.equal(gateKey({...press('j'), defaultPrevented: true}, env), 'theirs');
   assert.equal(gateKey(press('Shift'), env), 'leave');
   assert.equal(gateKey(press('n', {metaKey: true}), env), 'leave');
+  assert.equal(gateKey(press('f', {ctrlKey: true}), env), 'read');
+});
+
+test("the app's own shortcuts end what Vim mode had under way, whether or not their listener ran first", () => {
+  const press = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
+    ...key(k),
+    isComposing: false,
+    keyCode: 0,
+    defaultPrevented: false,
+    ...mods,
+  });
+
+  const off = {mac: false, local: true, recording: false, menuOpen: false};
+
+  // Ctrl+F (find), Ctrl+K (palette), Ctrl+N (new thread) off a Mac, and Alt+N on the web.
+  assert.equal(gateKey(press('f', {ctrlKey: true}), off), 'theirs');
+  assert.equal(gateKey(press('k', {ctrlKey: true}), off), 'theirs');
+  assert.equal(gateKey(press('n', {ctrlKey: true}), off), 'theirs');
   assert.equal(
-    gateKey(press('f', {ctrlKey: true}), {...env, mac: false}),
-    'leave',
+    gateKey(press('n', {altKey: true, code: 'KeyN'}), {...off, local: false}),
+    'theirs',
   );
 
-  assert.equal(gateKey(press('f', {ctrlKey: true}), env), 'read');
+  // Cmd+N on a Mac, taken by a listener before Vim mode's.
+  assert.equal(
+    gateKey(press('n', {metaKey: true, defaultPrevented: true}), {
+      ...off,
+      mac: true,
+    }),
+    'theirs',
+  );
+
+  // Vim's own chords are still read.
+  assert.equal(gateKey(press('h', {altKey: true}), off), 'read');
 });

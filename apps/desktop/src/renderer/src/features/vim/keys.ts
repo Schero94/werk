@@ -97,9 +97,12 @@ export const isAppChord = (e: KeyPress, env: ShortcutEnv): boolean =>
 export type KeyGate =
   /** Reads it as one. */
   | 'read'
-  /** Leaves it as if Vim mode were off: a key an input method is composing with, a modifier alone, a chord of the app's. */
+  /** Leaves it as if Vim mode were off: a key an input method is composing with, a modifier alone, a Cmd chord. */
   | 'leave'
-  /** Leaves it to what it's for, and ends a run of keys under way: that has keys of its own. */
+  /**
+   * Leaves it to what it's for, and ends what Vim mode had under way: a run of keys, as that has keys of its own, and
+   * the stay in normal mode after opening a thread, as the keyboard is wherever that puts it.
+   */
   | 'theirs';
 
 export interface KeyGateEnv extends ShortcutEnv {
@@ -112,7 +115,7 @@ export interface KeyGateEnv extends ShortcutEnv {
 /**
  * Whether a key is Vim mode's to read. It's someone else's while Settings → Shortcuts records keys, while a menu is
  * open over the window, whose keys are its own even where it left the keyboard behind it (the app's context menu),
- * and when one of the app's shortcuts took it first.
+ * and when it's one of the app's shortcuts, whether or not its listener took it first.
  */
 export function gateKey(
   e: KeyLike &
@@ -123,8 +126,8 @@ export function gateKey(
   if (env.recording) return 'theirs';
   // A key an input method is still composing with, or the one that ends it (code 229, without isComposing).
   if (e.isComposing || e.keyCode === 229) return 'leave';
-  if (e.defaultPrevented || env.menuOpen) return 'theirs';
-  if (!keyToken(e) || isAppChord(e, env)) return 'leave';
+  if (e.defaultPrevented || env.menuOpen || isAppChord(e, env)) return 'theirs';
+  if (!keyToken(e)) return 'leave';
 
   return 'read';
 }
