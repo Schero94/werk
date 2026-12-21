@@ -103,33 +103,58 @@ function Tasks({project, group, workspace, todos}: Props): ReactNode {
   const tickets = linear.plan?.tickets ?? [];
 
   return (
-    <div className="space-y-3 p-3">
-      {tasks.map(t => (
-        <div key={t.id}>
-          {t.title}
-          <div className="type-caption text-muted-ink">
-            {t.completed ? 'Completed' : 'Open'} · {t.source}
+    <div className="space-y-1 p-2">
+      {tasks.map(t => {
+        const stateLabel =
+          t.completed || t.dismissed
+            ? 'Completed'
+            : t.linkedThreadId
+              ? 'In progress'
+              : 'Open';
+
+        const inner = (
+          <>
+            <div className="truncate">{t.title}</div>
+            <div className="type-caption text-muted-ink">
+              {stateLabel} · {t.source}
+            </div>
+          </>
+        );
+
+        return t.linkedThreadId ? (
+          <button
+            key={t.id}
+            className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-floor-hover"
+            onClick={() => void host.openThread(t.linkedThreadId!)}
+          >
+            {inner}
+          </button>
+        ) : (
+          <div key={t.id} className="px-2 py-1.5">
+            {inner}
           </div>
-        </div>
-      ))}
+        );
+      })}
       {tickets.map(t => (
-        <div key={t.issue.id}>
-          {t.issue.title}
+        <div key={t.issue.id} className="px-2 py-1.5">
+          <div className="truncate">{t.issue.title}</div>
           <div className="type-caption text-muted-ink">
             {t.issue.id} · {t.state}
           </div>
         </div>
       ))}
-      {linear.error ||
-        (!tasks.length && !tickets.length && (
-          <p className="text-muted-ink">
-            {linear.checking
-              ? 'Loading tasks…'
-              : group.taskIds?.length
-                ? 'Linked tasks unavailable.'
-                : 'No linked tasks. Add tasks on the project’s Tasks tab.'}
-          </p>
-        ))}
+      {linear.error && (
+        <p className="px-2 py-1.5 type-caption text-danger">{linear.error}</p>
+      )}
+      {!linear.error && !tasks.length && !tickets.length && (
+        <p className="p-2 text-muted-ink">
+          {linear.checking
+            ? 'Loading tasks…'
+            : group.taskIds?.length
+              ? 'Linked tasks unavailable.'
+              : 'No linked tasks. Add tasks on the project’s Tasks tab.'}
+        </p>
+      )}
     </div>
   );
 }
@@ -157,15 +182,19 @@ function Planned({items}: Pick<Props, 'items'>): ReactNode {
   if (question?.type !== 'choice' || !question.threadPlan) return null;
 
   return question.options?.map(option => (
-    <div className="flex items-start gap-2 px-3 py-2" key={option.label}>
-      <CircleDashed size={15} className="mt-0.5 text-muted-ink" />
-      <div className="min-w-0">
+    <div className="flex items-start gap-2 px-2 py-2" key={option.label}>
+      <CircleDashed size={15} className="mt-0.5 shrink-0 text-muted-ink" />
+      <div className="min-w-0 flex-1">
         <div className="truncate">{option.label.replace(/^\d+\. /, '')}</div>
         <span className="type-caption text-muted-ink">Planned</span>
-        <div className="flex items-center gap-1 type-caption text-muted-ink">
-          <GitBranch size={12} />
-          <span className="truncate">{option.description?.split(': ')[0]}</span>
-        </div>
+        {option.description?.split(': ')[0] && (
+          <div className="flex items-center gap-1 type-caption text-muted-ink">
+            <GitBranch size={12} className="shrink-0" />
+            <span className="truncate">
+              {option.description?.split(': ')[0]}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   ));
@@ -219,10 +248,10 @@ function Agents({project, group, workspace, thread, items}: Props): ReactNode {
         return (
           <button
             key={t.id}
-            className="flex w-full items-start gap-2 rounded-md px-2 py-2 text-left hover:bg-floor-hover"
+            className="group flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-2 text-left transition-colors hover:bg-floor-hover"
             onClick={() => void host.openThread(t.id)}
           >
-            <span className="mt-0.5">
+            <span className="mt-0.5 shrink-0">
               {t.status === 'waiting' ? (
                 <Clock3 className="text-amber-500" size={15} />
               ) : t.status === 'running' ? (
@@ -239,18 +268,25 @@ function Agents({project, group, workspace, thread, items}: Props): ReactNode {
                 {label}
                 {pr && ' · #' + pr.number}
               </span>
-              <span className="mt-1 flex items-center gap-1 type-caption text-muted-ink">
-                <GitBranch size={12} />
-                <span className="truncate">{tree?.repos[0]?.branch}</span>
-              </span>
+              {tree?.repos[0]?.branch && (
+                <span className="mt-1 flex items-center gap-1 type-caption text-muted-ink">
+                  <GitBranch size={12} className="shrink-0" />
+                  <span className="truncate">{tree?.repos[0]?.branch}</span>
+                </span>
+              )}
             </span>
-            <ChevronRight size={14} />
+            <ChevronRight
+              size={14}
+              className="mt-0.5 shrink-0 text-muted-soft transition-colors group-hover:text-ink"
+            />
           </button>
         );
       })}
       {children.length > 0 && (
         <div className="mt-3 space-y-2 border-t border-hairline-soft px-2 pt-4">
-          <b>Activity</b>
+          <div className="type-caption font-medium text-muted-ink">
+            Activity
+          </div>
           {children.slice(0, 5).map(t => (
             <p key={t.id} className="type-caption text-muted-ink">
               {new Date(t.updatedAt).toLocaleTimeString([], {
@@ -279,14 +315,14 @@ export function OrchestratorPanel(props: Props): ReactNode {
   const {group} = props;
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col overflow-auto type-body">
-      <div className="flex items-center justify-between gap-2 px-3 pt-2">
+    <section className="flex min-h-0 flex-1 flex-col overflow-hidden type-body">
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2 pb-1">
         <strong className="truncate">
           {settings ? 'Delegation settings' : group.name}
         </strong>
         <Button
           variant="ghost"
-          size="sm"
+          size={settings ? 'sm' : 'icon-sm'}
           aria-label={settings ? 'Done' : 'Delegation settings'}
           onClick={() => setSettings(!settings)}
         >
@@ -297,21 +333,29 @@ export function OrchestratorPanel(props: Props): ReactNode {
         <Settings {...props} />
       ) : (
         <>
-          <Tabs defaultValue="Agents" className="min-h-0">
-            <TabsList variant="line" className="mx-2">
-              {['Agents', 'Tasks', 'PRs'].map(k => (
-                <TabsTrigger key={k} value={k}>
-                  {k}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            <TabsContent value="Agents" className="overflow-auto">
+          <Tabs
+            defaultValue="Agents"
+            className="flex min-h-0 flex-1 flex-col gap-0"
+          >
+            <div className="shrink-0 border-b border-hairline-soft px-2">
+              <TabsList variant="line" className="shrink-0">
+                {['Agents', 'Tasks', 'PRs'].map(k => (
+                  <TabsTrigger key={k} value={k}>
+                    {k}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+            <TabsContent
+              value="Agents"
+              className="min-h-0 flex-1 overflow-auto"
+            >
               <Agents {...props} />
             </TabsContent>
-            <TabsContent value="Tasks" className="overflow-auto">
+            <TabsContent value="Tasks" className="min-h-0 flex-1 overflow-auto">
               <Tasks {...props} />
             </TabsContent>
-            <TabsContent value="PRs" className="overflow-auto">
+            <TabsContent value="PRs" className="min-h-0 flex-1 overflow-auto">
               <ProjectPRs
                 project={props.project}
                 workspace={props.workspace}
@@ -319,14 +363,19 @@ export function OrchestratorPanel(props: Props): ReactNode {
               />
             </TabsContent>
           </Tabs>
-          <button
-            className="m-2 flex items-center gap-2 rounded-md p-2 type-caption text-muted-ink hover:bg-floor-hover"
-            onClick={() => setSettings(true)}
-          >
-            <SlidersHorizontal size={13} />
-            Automatic replies{' '}
-            {group.orchestration?.autoReplies === false ? 'off' : 'on'}
-          </button>
+          <div className="mt-auto shrink-0 border-t border-hairline-soft p-2">
+            <button
+              type="button"
+              className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 type-caption text-muted-ink transition-colors hover:bg-floor-hover hover:text-ink"
+              onClick={() => setSettings(true)}
+            >
+              <SlidersHorizontal size={13} className="shrink-0" />
+              <span className="truncate">
+                Automatic replies{' '}
+                {group.orchestration?.autoReplies === false ? 'off' : 'on'}
+              </span>
+            </button>
+          </div>
         </>
       )}
     </section>

@@ -847,7 +847,7 @@ export function App() {
       : null;
 
   // Project details have their own panel so visiting them never changes the thread's saved tab or visibility.
-  const detailsVisibility = useState(true);
+  const detailsVisibility = useState(false);
   const detailsSelection = useState<PanelTab>('pulls');
   const orchestratorVisibility = useState(true);
   const [panelOpen, setPanelOpen] = details
@@ -865,8 +865,7 @@ export function App() {
   useEffect(() => {
     if (!details) return;
     setPanelTab('pulls');
-    setPanelOpen(true);
-  }, [details, setPanelTab, setPanelOpen]);
+  }, [details, setPanelTab]);
 
   // The skills the open thread's agent sees: in a worktree, the project's skills folders are the worktree's copies.
   const {view: skillsView} = useSkills(
@@ -3146,6 +3145,7 @@ export function App() {
               session={session}
               onSettings={setSettings}
               openModelSignal={modelPickerTick}
+              hideNetwork={Boolean(orchestratorId)}
               onAddModel={() => {
                 setSettingsTab('models');
                 openSettings();

@@ -297,3 +297,65 @@ it('puts the previous outcome back when the turn that replaced it is withdrawn',
   await registry.flush();
   await store.flush();
 });
+
+it('skips orchestrator threads for outcome generation but allows orchestrator-delegated children', async () => {
+  const ran: string[] = [];
+  const threads = [
+    {
+      id: 'orch',
+      projectId: 'p',
+      orchestratorGroupId: 'g',
+      title: 'Payments orchestrator',
+      updatedAt: 1,
+    },
+    {
+      id: 'child',
+      projectId: 'p',
+      worktreeId: 'w',
+      startedBy: 'orch',
+      title: 'Retry worker',
+      updatedAt: 2,
+    },
+    {
+      id: 'sub-child',
+      projectId: 'p',
+      worktreeId: 'w',
+      startedBy: 'child',
+      title: 'Sub-task',
+      updatedAt: 3,
+    },
+  ];
+
+  const ctx = {
+    env: {ephemeral: false},
+    cloudHidden: () => false,
+    store: {
+      hostId: 'h',
+      threads,
+      thread: (id: string) => threads.find(t => t.id === id),
+      project: () => ({id: 'p'}),
+      refresh: () => {},
+      updateThread: () => {},
+    },
+    bots: {ofThread: () => undefined, ofProject: () => undefined},
+    broadcastWorkspace: () => {},
+    threads: {
+      status: () => 'idle',
+      peekEvents: async (id: string) => {
+        ran.push(id);
+
+        return [{type: 'turn.started'}, {type: 'turn.finished'}];
+      },
+      modelChoice: () => null,
+    },
+    settings: {resolve: () => null},
+  } as unknown as AppContext;
+
+  const recordOutcome = createThreadOutcomes(ctx);
+  recordOutcome('orch');
+  recordOutcome('child');
+  recordOutcome('sub-child');
+  await setImmediate();
+  await setImmediate();
+  assert.deepEqual(ran, ['child']);
+});

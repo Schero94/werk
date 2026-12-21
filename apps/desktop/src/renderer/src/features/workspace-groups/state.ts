@@ -72,7 +72,8 @@ export function useWorkspaceGroup(project?: Project): WorkspaceGroup {
 }
 
 // Project details are a subpage of the workspace overview, not a second checkout or a thread.
-let page: {projectId: string; create: boolean} | null = null;
+let pageSeq = 0;
+let page: {projectId: string; create: boolean; seq: number} | null = null;
 
 export function useGroupPage(projectId?: string): typeof page {
   return useSyncExternalStore(subscribe, () =>
@@ -82,7 +83,7 @@ export function useGroupPage(projectId?: string): typeof page {
 
 export function openGroupPage(projectId: string, create = false): void {
   void host.openOverview(projectId);
-  page = {projectId, create};
+  page = {projectId, create, seq: ++pageSeq};
   notify();
 }
 
@@ -92,7 +93,7 @@ export function restoreGroupPage(
   groupId: string | null,
 ): void {
   if (groupId) selectGroup(projectId, groupId);
-  page = groupId ? {projectId, create: false} : null;
+  page = groupId ? {projectId, create: false, seq: ++pageSeq} : null;
   notify();
 }
 

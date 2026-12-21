@@ -134,9 +134,7 @@ function List({
   return (
     <section
       data-prview={side ? 'panel' : 'overview'}
-      className={
-        side ? 'min-h-0 min-w-0 flex-1 overflow-auto px-3 py-3' : 'pt-2'
-      }
+      className={side ? 'min-h-0 min-w-0 flex-1 overflow-auto px-3 py-3' : ''}
     >
       {side && (
         <div className="mb-3 flex items-center gap-1.5 type-caption text-muted-ink">
@@ -205,7 +203,9 @@ function List({
           <span
             className={cn(
               'flex items-center type-caption text-muted-ink',
-              side ? 'mt-1 flex-wrap gap-2' : 'gap-3',
+              side
+                ? 'mt-1 flex-wrap gap-2'
+                : 'shrink-0 whitespace-nowrap gap-3 pt-0.5',
             )}
           >
             {side && <Checks pr={pr} />}
@@ -223,7 +223,7 @@ function List({
               data-pr={pr.number}
               aria-expanded={side ? open : undefined}
               className={cn(
-                'flex w-full cursor-pointer items-start gap-2 rounded-md px-1 text-left hover:bg-floor-hover',
+                'flex w-full cursor-pointer items-start gap-2 rounded-md px-2 text-left transition-colors hover:bg-floor-hover',
                 side ? 'py-3' : 'py-2',
               )}
               onClick={() =>
@@ -243,7 +243,10 @@ function List({
               {!side && (
                 <>
                   {signals}
-                  <ChevronRight size={13} className="mt-0.5 text-muted-soft" />
+                  <ChevronRight
+                    size={13}
+                    className="mt-0.5 shrink-0 text-muted-soft"
+                  />
                 </>
               )}
             </button>

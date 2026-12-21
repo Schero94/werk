@@ -8,8 +8,10 @@ import type {
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
 import {
+  ArrowLeft,
   GitBranch,
   MessageSquare,
+  Network,
   Plus,
   ChevronRight,
   Folder,
@@ -45,6 +47,7 @@ import type {TodosState} from '@/features/todos';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
+import {cn} from '@/lib/utils';
 
 import {CatchUp} from './catch-up';
 import {DeleteProject} from './delete-project';
@@ -55,6 +58,7 @@ import {
   defaultGroup,
   openGroupPage,
   selectGroup,
+  useGroupPage,
   useWorkspaceGroup,
 } from './state';
 import {ProjectTickets} from './tickets';
@@ -96,8 +100,26 @@ function Details({
   const [moving, setMoving] = useState(false);
   const [active, setActive] = useState<Worktree>();
   const [issue, setIssue] = useState<LinearIssue | TodoItem>();
-  const [notes, setNotes] = useState(group.notes);
-  const [all, setAll] = useState(false);
+  const [notesDraft, setNotesDraft] = useState<{
+    base: string;
+    value: string;
+  } | null>(null);
+
+  const notes =
+    notesDraft?.base === group.notes ? notesDraft.value : group.notes;
+
+  const [notesSaved, setNotesSaved] = useState(false);
+  const groupPage = useGroupPage(project.id);
+  const [allFor, setAllFor] = useState<{
+    seq: number | undefined;
+    groupId: string;
+  } | null>(null);
+
+  const all =
+    allFor !== null &&
+    allFor.seq === groupPage?.seq &&
+    allFor.groupId === group.id;
+
   const {visibleWorktrees: trees, visibleThreads: threads} = groupPlaces(
     project,
     sidebarThreads(workspace.threads, project.id),
@@ -111,7 +133,7 @@ function Details({
   ];
 
   function go(id: string) {
-    setAll(false);
+    setAllFor(null);
     selectGroup(project.id, id);
     close();
   }
@@ -189,11 +211,22 @@ function Details({
 
   return (
     <Page wide className="type-body text-ink">
-      <div className="mb-5 flex items-center justify-between">
-        <Button size="sm" variant="ghost" onClick={() => setAll(true)}>
-          <Folder />
-          All projects
-        </Button>
+      <div className="mb-5 flex items-center justify-between gap-2">
+        {all ? (
+          <Button size="sm" variant="ghost" onClick={() => setAllFor(null)}>
+            <ArrowLeft />
+            Back to {group.name}
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => setAllFor({seq: groupPage?.seq, groupId: group.id})}
+          >
+            <Folder />
+            All projects
+          </Button>
+        )}
         {all && (
           <Button
             size="sm"
@@ -205,40 +238,66 @@ function Details({
           </Button>
         )}
         {!all && group.id !== 'default' && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              aria-label="Project actions"
-              render={<Button variant="ghost" size="icon-sm" />}
+          <div className="flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                void host
+                  .openProjectOrchestrator(project.id, group.id)
+                  .catch(failed)
+              }
             >
-              <Ellipsis />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setAction('edit')}>
-                <Pencil size={14} />
-                Edit project
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                onClick={() => setAction('delete')}
+              <Network size={14} />
+              Orchestrator
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="Project actions"
+                render={<Button variant="ghost" size="icon-sm" />}
               >
-                <Trash2 size={14} />
-                Delete project…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <Ellipsis />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => setAction('edit')}>
+                  <Pencil size={14} />
+                  Edit project
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => setAction('delete')}
+                >
+                  <Trash2 size={14} />
+                  Delete project…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         )}
       </div>
       {all ? (
         <>
-          <PageTitle>Projects</PageTitle>
-          {groups.map(g => (
-            <button key={g.id} className={row} onClick={() => go(g.id)}>
-              <Folder size={15} />
-              <span className="flex-1 truncate">{g.name}</span>
-              <ChevronRight size={14} />
-            </button>
-          ))}
+          <PageHeader>
+            <PageTitle>Projects</PageTitle>
+          </PageHeader>
+          <div className={section}>
+            {groups.map(g => (
+              <button
+                key={g.id}
+                type="button"
+                className={cn(
+                  row,
+                  'cursor-pointer rounded-none transition-colors first:rounded-t-xl last:rounded-b-xl',
+                )}
+                onClick={() => go(g.id)}
+              >
+                <Folder size={15} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                <ChevronRight size={14} className="shrink-0 text-muted-soft" />
+              </button>
+            ))}
+          </div>
         </>
       ) : (
         <>
@@ -255,7 +314,7 @@ function Details({
           <Tabs defaultValue="Overview" className="gap-6">
             <TabsList
               variant="line"
-              className="max-w-full overflow-x-auto"
+              className="h-auto max-w-full overflow-x-auto pb-1.5"
               aria-label="Project sections"
             >
               {['Overview', 'Tasks', 'Worktrees', 'Threads', 'Resources'].map(
@@ -301,19 +360,28 @@ function Details({
                 maxLength={100000}
                 className="mt-2 min-h-44"
                 value={notes}
-                onChange={e => setNotes(e.target.value)}
+                onChange={e =>
+                  setNotesDraft({base: group.notes, value: e.target.value})
+                }
                 placeholder="Add notes, links, or references…"
               />
-              <Button
-                disabled={notes === group.notes}
-                onClick={() =>
-                  void host
-                    .saveWorkspaceGroup(project.id, {...group, notes})
-                    .catch(failed)
-                }
-              >
-                Save notes
-              </Button>
+              <div className="flex items-center gap-3">
+                <Button
+                  disabled={notes === group.notes}
+                  onClick={() => {
+                    setNotesSaved(false);
+                    void host
+                      .saveWorkspaceGroup(project.id, {...group, notes})
+                      .then(() => setNotesSaved(true))
+                      .catch(failed);
+                  }}
+                >
+                  Save notes
+                </Button>
+                {notesSaved && notes === group.notes && (
+                  <output className="type-caption text-muted-ink">Saved</output>
+                )}
+              </div>
             </TabsContent>
           </Tabs>
         </>
@@ -573,6 +641,9 @@ function MoveWorktrees({
           ))}
         </div>
         <DialogFooter>
+          <Button variant="outline" disabled={saving} onClick={onClose}>
+            Cancel
+          </Button>
           <Button
             disabled={!ids.length || saving}
             onClick={() => {
@@ -697,6 +768,9 @@ function StartWork({
           />
         </label>
         <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
           <Button
             disabled={!branch.trim() || busy}
             onClick={() => void start()}

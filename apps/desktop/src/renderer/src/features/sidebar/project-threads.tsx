@@ -714,7 +714,7 @@ export function ProjectThreads({
             <button
               type="button"
               onClick={() => openGroupPage(project.id, true)}
-              className="flex h-8 items-center gap-1.5 px-1.5 type-small text-muted-soft hover:text-ink cursor-pointer"
+              className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-1.5 type-small text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
             >
               <PlusIcon size={14} />
               New project

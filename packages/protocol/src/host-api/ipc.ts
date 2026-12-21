@@ -446,6 +446,7 @@ export const invokes = {
     name: string;
     worktrees: number;
     threads: number;
+    hasOrchestrator: boolean;
     links: number;
     revision: string;
   }>()(z.tuple([Id, GroupId])),

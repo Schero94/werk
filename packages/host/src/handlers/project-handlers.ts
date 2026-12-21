@@ -133,18 +133,33 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
     const threads = store.threads.filter(
       t =>
         t.projectId === id &&
-        (t.orchestratorGroupId === groupId ||
-          (t.worktreeId && trees.has(t.worktreeId))),
+        !t.orchestratorGroupId &&
+        Boolean(t.worktreeId && trees.has(t.worktreeId)),
+    );
+
+    const orchestrator = store.threads.find(
+      t =>
+        t.projectId === id &&
+        t.orchestratorGroupId === groupId &&
+        !t.archivedAt,
     );
 
     const revision = createHash('sha256')
-      .update(JSON.stringify([id, group, threads.map(t => t.id).sort()]))
+      .update(
+        JSON.stringify([
+          id,
+          group,
+          threads.map(t => t.id).sort(),
+          orchestrator?.id ?? null,
+        ]),
+      )
       .digest('hex');
 
     return {
       name: group.name,
       worktrees: trees.size,
       threads: threads.length,
+      hasOrchestrator: Boolean(orchestrator),
       links:
         group.issueIds.length +
         group.linearProjectIds.length +
@@ -400,6 +415,19 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
           : group;
 
       store.saveWorkspaceGroup(id, saved);
+
+      if (existing && mode === 'edit' && existing.name !== group.name) {
+        const orchestrator = store.threads.find(
+          t => t.projectId === id && t.orchestratorGroupId === group.id,
+        );
+
+        if (orchestrator) {
+          store.updateThread(orchestrator.id, {
+            title: group.name + ' orchestrator',
+          });
+        }
+      }
+
       ctx.broadcastWorkspace();
     },
 

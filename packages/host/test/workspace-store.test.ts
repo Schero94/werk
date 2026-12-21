@@ -381,6 +381,12 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   const handlers = projectHandlers({
     store,
     storage: fileStorage(dataDir),
+    bots: {ofProject: () => undefined},
+    settings: {modelFor: () => ({id: 'm'})},
+    threads: {discard() {}},
+    queue: {clear() {}},
+    drainOrchestrator: async () => {},
+    activate() {},
     broadcastWorkspace() {},
   } as unknown as AppContext);
 
@@ -399,11 +405,21 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   store.addWorktree(id, {id: 'w', repos: [], createdAt: 1});
   store.moveWorktreesToGroup(id, 'g', ['w']);
   const t = store.createThread(id, 'Keep this', undefined, 'w');
+  const orchId = await handlers.openProjectOrchestrator(id, 'g');
   const before = await handlers.workspaceGroupImpact(id, 'g');
   assert.equal(before.links, 2);
   assert.equal(before.threads, 1);
+  assert.equal(before.hasOrchestrator, true);
   assert.equal(before.worktrees, 1);
-  await handlers.saveWorkspaceGroup(id, {...group, notes: 'Updated notes'});
+
+  await handlers.saveWorkspaceGroup(id, {...group, name: 'Renamed'}, 'edit');
+  assert.equal(store.thread(orchId)?.title, 'Renamed orchestrator');
+
+  await handlers.saveWorkspaceGroup(id, {
+    ...group,
+    name: 'Renamed',
+    notes: 'Updated notes',
+  });
 
   await assert.rejects(
     async () => handlers.deleteWorkspaceGroup(id, 'g', before.revision),

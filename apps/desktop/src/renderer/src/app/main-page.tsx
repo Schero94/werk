@@ -13,6 +13,7 @@ import type {
   ThreadSummary,
   Workspace,
 } from '@n8n-werk/protocol/host-api/types';
+import {Network} from 'lucide-react';
 import {
   type ComponentProps,
   type ReactNode,
@@ -807,6 +808,7 @@ function Transcript({
   queued,
   place,
   botWaitingMap,
+  hasItems,
   opening,
   hasEarlierEvents,
   loadingEarlierEvents,
@@ -820,6 +822,28 @@ function Transcript({
 
   const frozen = Boolean(readOnly || archived);
   const cantSend = Boolean(frozen || (!bot && place.conflicts.active));
+
+  if (thread?.orchestratorGroupId && !hasItems && !opening) {
+    const project = workspace.projects.find(p => p.id === thread.projectId);
+    const group = project?.groups?.find(
+      g => g.id === thread.orchestratorGroupId,
+    );
+
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center select-none">
+        <div className="mb-3 flex size-10 items-center justify-center rounded-xl border border-hairline-soft bg-surface text-muted-ink">
+          <Network size={18} />
+        </div>
+        <h2 className="type-section-title font-medium text-ink">
+          {group ? group.name + ' orchestrator' : thread.title}
+        </h2>
+        <p className="mt-1.5 max-w-md type-small text-muted-ink">
+          Coordinate work across this project. Ask for a plan, delegate tasks to
+          parallel worktree threads, or review progress in the panel.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <McpIconsContext.Provider value={mcpIcons}>

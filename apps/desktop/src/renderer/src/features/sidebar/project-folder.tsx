@@ -93,8 +93,8 @@ export function ProjectFolder({
     <section data-project-group={group.id} className="rounded-md">
       <div
         className={cn(
-          'group/head flex items-center gap-0.5 pr-1 rounded-md hover:bg-floor-hover h-7',
-          active && 'bg-floor-hover',
+          'group/head flex items-center gap-0.5 pr-1 rounded-(--radius-sm) transition-colors duration-(--duration-fast) hover:bg-floor-hover has-data-popup-open:bg-floor-hover h-7',
+          active && 'bg-selected/60 text-ink',
         )}
       >
         <button
@@ -102,10 +102,13 @@ export function ProjectFolder({
           aria-label={(open ? 'Collapse ' : 'Expand ') + group.name}
           aria-expanded={open}
           onClick={onToggle}
-          className="pl-1.5 pr-1 h-full cursor-pointer text-muted-soft hover:text-ink"
+          className="flex shrink-0 items-center justify-center pl-1.5 pr-1 h-full cursor-pointer text-muted-soft hover:text-ink"
         >
           <ChevronDownIcon
-            className={cn('shrink-0', !open && '-rotate-90')}
+            className={cn(
+              'shrink-0 transition-transform duration-(--duration-fast) ease-(--ease-out) motion-reduce:transition-none',
+              !open && '-rotate-90',
+            )}
             size={13}
           />
         </button>
@@ -118,7 +121,7 @@ export function ProjectFolder({
           <span className="truncate">{group.name}</span>
           <span
             title={count + (count === 1 ? ' worktree' : ' worktrees')}
-            className="text-muted-soft font-normal tabular-nums type-caption"
+            className="shrink-0 text-muted-soft font-normal tabular-nums type-caption"
           >
             {count}
           </span>
@@ -133,7 +136,7 @@ export function ProjectFolder({
           <SidebarAction
             title="New worktree"
             aria-label={'New worktree in ' + group.name}
-            className="opacity-0 group-hover/head:opacity-100 focus:opacity-100"
+            className="sr-only group-hover/head:not-sr-only group-has-[:focus-visible]/head:not-sr-only"
             onClick={add}
           >
             <PlusIcon size={14} />
@@ -187,9 +190,9 @@ export function ProjectFolder({
             aria-current={orchestrating ? 'page' : undefined}
             onClick={openOrchestrator}
             className={cn(
-              'flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 type-small font-medium',
+              'flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-(--radius-sm) px-2 type-small font-medium transition-colors duration-(--duration-fast) focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring/50',
               orchestrating
-                ? 'bg-floor-hover text-ink'
+                ? 'bg-selected text-ink'
                 : 'text-body-strong hover:bg-floor-hover hover:text-ink',
             )}
           >
@@ -209,7 +212,7 @@ export function ProjectFolder({
           <button
             type="button"
             onClick={add}
-            className="w-full py-2 type-caption text-muted-soft hover:text-ink cursor-pointer"
+            className="w-full cursor-pointer rounded-(--radius-sm) px-2 py-1.5 text-left type-caption text-muted-soft transition-colors duration-(--duration-fast) hover:bg-floor-hover hover:text-ink"
           >
             Drop a worktree or create one
           </button>

@@ -459,8 +459,9 @@ export function threadHandlers(
       for (const id of targets) {
         const meta = store.thread(id);
         if (!meta) continue;
-        // A bot's conversation stays: it's the bot's one thread. One archived before is let back.
-        if (archived && ctx.bots.ofThread(id)) continue;
+        // A bot's conversation and a project's orchestrator stay; ones archived before are let back.
+        if (archived && (ctx.bots.ofThread(id) || meta.orchestratorGroupId))
+          continue;
         if (!archived) requireOrchestratorProject(meta);
 
         if (archived) {

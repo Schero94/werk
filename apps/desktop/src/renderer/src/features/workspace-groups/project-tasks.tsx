@@ -460,7 +460,7 @@ function SourceList(props: SourceProps) {
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-44 flex-1">
             <Search
-              className="absolute left-2.5 top-2 text-muted-ink"
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-ink"
               size={15}
             />
             <Input
@@ -509,12 +509,19 @@ function SourceList(props: SourceProps) {
                     open ? [...hidden, s.id] : hidden.filter(id => id !== s.id),
                   )
                 }
-                className="flex min-w-0 flex-1 items-center gap-2 py-2 text-left font-medium"
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1.5 py-2 text-left font-medium transition-colors hover:bg-floor-hover"
               >
-                <ChevronDown size={14} className={open ? '' : '-rotate-90'} />
+                <ChevronDown
+                  size={14}
+                  className={
+                    open
+                      ? 'shrink-0 transition-transform'
+                      : 'shrink-0 -rotate-90 transition-transform'
+                  }
+                />
                 {s.icon}
                 <span className="truncate">{s.name}</span>
-                <span className="ml-auto text-muted-ink type-caption">
+                <span className="ml-auto shrink-0 tabular-nums text-muted-ink type-caption">
                   {s.rows.filter(t => t.done).length} of {s.rows.length} done
                 </span>
               </button>
@@ -634,7 +641,7 @@ function TaskContent(
         </>
       )}
       {!compact && linked && <LinearSettings {...props} browse={browse} />}
-      {!compact && <AutoStatus project={project} group={group} />}
+      {!compact && linked && <AutoStatus project={project} group={group} />}
     </>
   );
 }

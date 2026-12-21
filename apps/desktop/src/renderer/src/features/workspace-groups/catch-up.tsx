@@ -257,7 +257,7 @@ export function CatchUp(props: Props): ReactNode {
   return (
     <>
       <button
-        className="flex w-full flex-wrap items-center gap-3 rounded-lg bg-surface-card px-3 py-2.5 text-left text-sm hover:bg-floor-hover"
+        className="flex w-full cursor-pointer flex-wrap items-center gap-3 rounded-lg border border-hairline-soft bg-surface-card px-3 py-2.5 text-left text-sm transition-colors hover:bg-floor-hover"
         onClick={() => {
           setHistory(false);
           setExpanded(undefined);
@@ -324,7 +324,7 @@ export function CatchUp(props: Props): ReactNode {
                   {attention.map(t => (
                     <button
                       key={t.id}
-                      className="flex w-full items-center gap-3 text-left"
+                      className="flex w-full cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-floor-hover"
                       onClick={() => openThread(t.id)}
                     >
                       <TriangleAlert
@@ -476,7 +476,7 @@ function UpdateRow({
     <div>
       <button
         onClick={onToggle}
-        className="flex w-full items-center gap-3 py-3 text-left"
+        className="flex w-full cursor-pointer items-center gap-3 rounded-md px-2 py-3 text-left transition-colors hover:bg-floor-hover"
         aria-expanded={expanded}
       >
         <Icon

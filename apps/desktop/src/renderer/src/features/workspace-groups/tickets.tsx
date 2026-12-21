@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/dialog';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
+import {cn} from '@/lib/utils';
 
 import type {LinearView} from './use-project-linear';
 
@@ -193,7 +194,7 @@ function TicketList({
               <button
                 key={id}
                 aria-pressed={filter === id}
-                className="flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted-ink hover:bg-floor-hover aria-pressed:bg-selected aria-pressed:font-medium aria-pressed:text-ink"
+                className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[13px] text-muted-ink transition-colors hover:bg-floor-hover aria-pressed:bg-selected aria-pressed:font-medium aria-pressed:text-ink"
                 onClick={() => setFilter(id)}
               >
                 <Icon size={14} className={tone} />
@@ -327,8 +328,8 @@ export function TaskRow({
   const {label: statusLabel, icon: Icon, tone} = states[state];
 
   return (
-    <div className="flex items-center gap-3 px-1 py-2.5">
-      <Icon size={15} className={tone} />
+    <div className="-mx-1.5 flex items-center gap-3 rounded-md px-2.5 py-2.5 transition-colors hover:bg-floor-hover">
+      <Icon size={15} className={cn(tone, 'shrink-0')} />
       {url ? (
         <a
           id={anchor}
@@ -343,7 +344,9 @@ export function TaskRow({
           <ExternalLink size={12} />
         </a>
       ) : (
-        <span className="type-caption text-muted-ink">{label}</span>
+        <span className="shrink-0 whitespace-nowrap type-caption text-muted-ink">
+          {label}
+        </span>
       )}
       <span className="min-w-0 flex-1 truncate font-medium" title={title}>
         {title}

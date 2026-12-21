@@ -90,6 +90,8 @@ export function DeleteProject({
             <p>
               Werk will remove {count(impact.links, 'task or project link')} and
               all project notes.
+              {impact.hasOrchestrator &&
+                ' Its Orchestrator conversation will be archived.'}
             </p>
             <p className="text-muted-ink">
               Git branches, files, conversation history, and source tasks will
