@@ -13,6 +13,8 @@ export interface ModsState {
   selectMod: (id: string | null, open?: boolean) => void;
   refresh: () => Promise<void>;
   setEnabled: (id: string, enabled: boolean) => Promise<void>;
+  /** Re-reads the mod from disk and starts it again; resolves to whether it works now. */
+  retry: (id: string) => Promise<boolean>;
   approve: (id: string, enable?: boolean) => Promise<void>;
   setGroup: (id: string, groupId: string) => Promise<void>;
   setSecrets: (id: string, secrets: Record<string, string>) => Promise<void>;
@@ -84,6 +86,33 @@ export function useMods(active: boolean): ModsState {
     }
   }, []);
 
+  const retry = useCallback(async (id: string) => {
+    const isBroken = (v: ModsView) =>
+      v.mods.some(m => m.id === id && m.status === 'error');
+
+    try {
+      let next = await host.modsRefresh();
+
+      if (isBroken(next)) {
+        // Refreshing skips a broken mod whose files didn't change, so start it by hand. This rejects when its
+        // manifest can't be read; the refreshed view already says so.
+        const before = next;
+        next = await host
+          .modsSetEnabled({id, enabled: true})
+          .catch(() => before);
+      }
+
+      setView(next);
+      setError(null);
+
+      return !isBroken(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+
+      return false;
+    }
+  }, []);
+
   const loading = active && view === null && error === null;
 
   return {
@@ -96,6 +125,7 @@ export function useMods(active: boolean): ModsState {
     selectMod,
     refresh: () => run(() => host.modsRefresh()),
     setEnabled: (id, enabled) => run(() => host.modsSetEnabled({id, enabled})),
+    retry,
     approve: (id, enable = true) => run(() => host.modsApprove(id, enable)),
     setGroup: (id, groupId) => run(() => host.modsSetGroup({id, groupId})),
     setSecrets: (id, secrets) => run(() => host.modsSetSecrets({id, secrets})),
