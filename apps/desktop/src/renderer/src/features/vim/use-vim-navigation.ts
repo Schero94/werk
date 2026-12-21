@@ -4,6 +4,8 @@ import {useEffect, useSyncExternalStore} from 'react';
 import {CHAT} from '@/features/panes/layout';
 import {focusComposerIn} from '@/lib/focus';
 import {useLatest} from '@/lib/hooks';
+import {local} from '@/lib/host';
+import {IS_MAC} from '@/lib/platform';
 
 import {
   contextsFor,
@@ -13,7 +15,7 @@ import {
   type VimMode,
 } from './contexts';
 import {hintsFor} from './hints';
-import {type KeyRun, keyToken, NO_RUN, readKey} from './keys';
+import {isAppChord, type KeyRun, keyToken, NO_RUN, readKey} from './keys';
 import {refreshModeSlot} from './mode-slot';
 import {NAV} from './nav-targets';
 import {type Direction, type NavLayout, neighbour} from './panes';
@@ -384,8 +386,8 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     };
 
     const onKey = (e: KeyboardEvent) => {
-      // A key an input method is still composing with.
-      if (e.isComposing) return;
+      // A key an input method is still composing with, or the one that ends it (code 229, without isComposing).
+      if (e.isComposing || e.keyCode === 229) return;
 
       // A key one of the app's shortcuts took. It ends a run under way: what the shortcut opens has keys of its own.
       if (e.defaultPrevented) {
@@ -395,7 +397,8 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       }
 
       const token = keyToken(e);
-      if (!token) return;
+      if (!token || isAppChord(e, {mac: IS_MAC, local: Boolean(local())}))
+        return;
       const target = e.target instanceof Element ? e.target : null;
       const region = regionOf(target);
       const contexts = contextsFor(target, region);

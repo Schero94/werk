@@ -8,6 +8,13 @@ import type {
   VimKeymap,
 } from '@n8n-werk/protocol/host-api/vim-keymap';
 
+import {
+  type KeyPress,
+  SHORTCUT_IDS,
+  type ShortcutEnv,
+  matchesShortcut,
+} from '../../../../shared/shortcuts';
+
 /**
  * How quickly the keys of a run typed in a field (`j k` in the composer) must follow each other, in ms. Slower than
  * that they're just the letters. Kept short, so only the two keys pressed together as one gesture leave the composer
@@ -61,6 +68,13 @@ export function keyToken(e: KeyLike): string | null {
 
   return e.shiftKey ? `C-S-${key}` : `C-${key}`;
 }
+
+/**
+ * Whether a Ctrl chord is one of the app's shortcuts where it runs, e.g. Ctrl+F for find off a Mac. Those are the
+ * app's, never taken for a command, wherever their own listener sits in the window.
+ */
+export const isAppChord = (e: KeyPress, env: ShortcutEnv): boolean =>
+  e.ctrlKey && SHORTCUT_IDS.some(id => matchesShortcut(id, e, env));
 
 export type KeyMatch =
   | {kind: 'run'; command: VimCommand}
