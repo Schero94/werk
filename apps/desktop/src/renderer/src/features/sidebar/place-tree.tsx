@@ -42,7 +42,7 @@ import {MoreFewer} from './more-fewer';
 const WORKTREE_PAGE = 25;
 import {mainActions, worktreeActions} from './place-actions';
 import {PlaceActionsPicker} from './place-actions-picker';
-import {usePlaceFolds} from './place-folds';
+import {folderFoldScope, usePlaceFolds} from './place-folds';
 import {
   BRANCH_LINE,
   branchesOf,
@@ -199,8 +199,7 @@ export function PlaceTree({
   } | null>(null);
 
   const [folds, setFolded] = usePlaceFolds(project.id);
-  const foldScope =
-    shared.groupId === 'default' ? pl : `${pl}:group:${shared.groupId}`;
+  const foldScope = folderFoldScope(pl, shared.groupId);
 
   const {busy, run} = git;
   const main = pl === 'cloud' ? 'Cloud' : 'Local';

@@ -283,6 +283,7 @@ import {
   fitPanelHeight,
   modPanelTabId,
   PANEL_DOCKS,
+  isModPanelTab,
   PANEL_TABS,
   type PanelDock,
   type PanelTab,
@@ -997,7 +998,7 @@ export function App() {
     scheduleThread !== undefined,
     issueThread !== null,
     modUi.snapshot.panels,
-    Boolean(currentProject),
+    Boolean(currentProject && (workspaceHasGit || details)),
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -3922,16 +3923,7 @@ export function App() {
       activeBot: openBotOf ? {id: openBotOf.id, name: openBotOf.name} : null,
       sidebarOpen: columnShown,
       panelOpen: rightOpen,
-      panelTab:
-        panelTab === 'changes' ||
-        panelTab === 'files' ||
-        panelTab === 'agents' ||
-        panelTab === 'ports' ||
-        panelTab === 'scripts' ||
-        panelTab === 'schedules' ||
-        panelTab === 'issue'
-          ? panelTab
-          : 'changes',
+      panelTab: isModPanelTab(activePanelTab) ? 'changes' : activePanelTab,
       panelDock,
       modelId: session.modelId ?? null,
       modelName: activeModel?.name ?? activeModel?.modelId ?? null,

@@ -24,7 +24,7 @@ export function isModPanelTab(tab: PanelTab): tab is ModPanelTab {
   return tab.startsWith('mod:');
 }
 
-const GIT_ONLY: readonly BuiltInPanelTab[] = ['changes', 'ports', 'pulls'];
+const GIT_ONLY: readonly BuiltInPanelTab[] = ['changes', 'ports'];
 
 /** Each combination's list, made once, so the panel's memoized parts keep the same tabs between renders. */
 const shownTabs = new Map<string, readonly PanelTab[]>();
