@@ -415,6 +415,15 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   await handlers.saveWorkspaceGroup(id, {...group, name: 'Renamed'}, 'edit');
   assert.equal(store.thread(orchId)?.title, 'Renamed orchestrator');
 
+  store.updateThread(orchId, {title: 'Custom project chat'});
+  await handlers.saveWorkspaceGroup(
+    id,
+    {...group, name: 'Renamed Again'},
+    'edit',
+  );
+
+  assert.equal(store.thread(orchId)?.title, 'Custom project chat');
+
   await handlers.saveWorkspaceGroup(id, {
     ...group,
     name: 'Renamed',

@@ -421,7 +421,10 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
           t => t.projectId === id && t.orchestratorGroupId === group.id,
         );
 
-        if (orchestrator) {
+        if (
+          orchestrator &&
+          orchestrator.title === existing.name + ' orchestrator'
+        ) {
           store.updateThread(orchestrator.id, {
             title: group.name + ' orchestrator',
           });
