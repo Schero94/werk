@@ -4,14 +4,11 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 
-import {workspaceGroupMemoryScope} from '@n8n-werk/protocol';
-
 import type {AppContext} from '../src/app-context';
 import {fileStorage} from '../src/data/file-storage';
 import {MemoryBackend} from '../src/data/memory-backend';
 import {LOCAL_ACCOUNT} from '../src/data/record';
 import {projectHandlers} from '../src/handlers/project-handlers';
-import {JsonMemoryStore} from '../src/stores/memory-store';
 import {WorkspaceStore} from '../src/stores/workspace-store.ts';
 import {
   migrateWorkspace,
@@ -283,11 +280,8 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   const {dataDir, folder} = fresh();
   const store = await WorkspaceStore.open(folder, dataDir);
   const id = store.projects[0]!.id;
-  const memory = new JsonMemoryStore({dataDir});
-  const scope = workspaceGroupMemoryScope(id, 'g');
   const handlers = projectHandlers({
     store,
-    memory,
     storage: fileStorage(dataDir),
     broadcastWorkspace() {},
   } as unknown as AppContext);
@@ -309,14 +303,7 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   const before = await handlers.workspaceGroupImpact(id, 'g');
   assert.equal(before.threads, 1);
   assert.equal(before.worktrees, 1);
-  await memory.apply(
-    scope,
-    {
-      kind: 'add',
-      fields: {text: 'Keep until confirmation', confidence: 'observed'},
-    },
-    'user',
-  );
+  await handlers.saveWorkspaceGroup(id, {...group, notes: 'Updated notes'});
 
   await assert.rejects(
     async () => handlers.deleteWorkspaceGroup(id, 'g', before.revision),
@@ -329,7 +316,6 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   );
 
   const current = await handlers.workspaceGroupImpact(id, 'g');
-  assert.equal(current.memories, 1);
   await handlers.deleteWorkspaceGroup(id, 'g', current.revision);
   await assert.rejects(
     async () => handlers.saveWorkspaceGroup(id, group),
@@ -340,7 +326,6 @@ test('deleting a group rejects stale confirmation and keeps the original worktre
   assert.deepEqual(reopened.project(id)?.groups, []);
   assert.equal(reopened.thread(t.id)?.worktreeId, 'w');
   assert.equal(reopened.project(id)?.worktrees?.[0]?.id, 'w');
-  assert.deepEqual(await memory.find({scopes: [scope], all: true}), []);
 });
 
 test('removing a worktree moves its threads to Local and lets go of a blank thread there', async () => {

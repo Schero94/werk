@@ -170,7 +170,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
                 });
               }
             },
-            ...projectMemoryScopes(store, projectId, threadId),
+            ...projectMemoryScopes(store, projectId),
           })
         : undefined,
     ]);

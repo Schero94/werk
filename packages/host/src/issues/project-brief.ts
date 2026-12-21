@@ -3,7 +3,6 @@ import type {ProjectBrief} from '@n8n-werk/protocol/host-api/types';
 import {z} from 'zod';
 
 import type {AppContext} from '../app-context';
-import {threadMemoryGroupId} from '../memory/long-term-memory';
 import {projectLinear} from './linear-cache';
 import {projectEvidence} from './project-evidence';
 
@@ -93,21 +92,34 @@ export function projectBriefTools(
   projectId: string,
   threadId: string,
 ): ToolProvider {
+  function currentGroup() {
+    const thread = ctx.store.thread(threadId);
+    if (!thread || thread.projectId !== projectId) return undefined;
+    const tree = thread.worktreeId;
+
+    return (
+      ctx.store
+        .project(projectId)
+        ?.groups?.find(g => tree && g.worktreeIds.includes(tree))?.id ??
+      'default'
+    );
+  }
+
   return {
     tools: {
       project_brief: toolFromDef({
         description:
-          'Read the current Loop project goals, linked Linear tickets, verified dependencies, recommended order, worktree changes, recent thread outcomes and memories. No writes. Optional ticket ID for details.',
+          'Read the current Loop project goals, linked Linear tickets, verified dependencies, recommended order, worktree changes, recent thread outcomes and workspace memories. No writes. Optional ticket ID for details.',
         concurrent: true,
         schema: z.object({ticket: z.string().max(100).optional()}),
         async run({ticket}) {
           try {
             const thread = ctx.store.thread(threadId);
-            if (!thread || thread.projectId !== projectId)
+            const id = currentGroup();
+            if (!thread || !id)
               return fail(
                 'Workspace changed. Ask again in the destination thread.',
               );
-            const id = threadMemoryGroupId(ctx.store, projectId, threadId);
             const allowed = thread.mcpServers;
             const data = await projectBrief(
               ctx,
@@ -117,7 +129,7 @@ export function projectBriefTools(
                 allowed.includes(ctx.todos?.linearServer() ?? 'linear'),
             );
 
-            if (threadMemoryGroupId(ctx.store, projectId, threadId) !== id)
+            if (currentGroup() !== id)
               return fail('Project changed. Refresh the brief.');
 
             return ok(

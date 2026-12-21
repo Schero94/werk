@@ -67,12 +67,12 @@ it('keeps the implicit project separate and reads only visible evidence', async 
   await assert.rejects(projectEvidence(ctx, 'p', 'missing'), /not found/);
   const selected = await projectEvidence(ctx, 'p', 'g');
   assert.deepEqual(reads, ['linked']);
-  assert.deepEqual(selected.memories, ['group:p:g', 'p']);
+  assert.deepEqual(selected.memories, ['p']);
   assert.equal(selected.threads[0]?.latest, 'Done.');
   assert.equal(selected.threads[0]?.issueId, 'ENG-1');
   project.memoryOff = true;
   const implicit = await projectEvidence(ctx, 'p', 'default');
-  assert.deepEqual(queries, ['group:p:g', 'p']);
+  assert.deepEqual(queries, ['p']);
   assert.deepEqual(
     implicit.worktrees.map(w => w.id),
     ['main', 'free'],

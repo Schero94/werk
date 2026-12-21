@@ -3,7 +3,6 @@ import {
   type MemoryScope,
   type MemoryStore,
   memoryScopeKey,
-  workspaceGroupMemoryScope,
 } from '@n8n-werk/protocol';
 
 import type {WorkspaceStore} from '../stores/workspace-store';
@@ -14,13 +13,6 @@ export interface ProjectMemoryScopes {
    * remote) doesn't leave its memory behind.
    */
   project: MemoryScope;
-  /** Only present for a specific thread, never for workspace-wide maintenance. */
-  group?: MemoryScope;
-  /**
-   * The thread's project read again now, or undefined when the thread is gone: `group` is from when the scopes were
-   * made, and the thread's worktree can move to another project (or its project be deleted) since.
-   */
-  currentGroup?: () => MemoryScope | undefined;
   /** Other memories its threads read too; none today. */
   alsoRead: MemoryScope[];
 }
@@ -30,44 +22,11 @@ export function memoryOn(store: WorkspaceStore, projectId: string): boolean {
   return !store.projects.find(p => p.id === projectId)?.memoryOff;
 }
 
-export function threadMemoryGroupId(
-  store: WorkspaceStore,
-  projectId: string,
-  threadId: string,
-): string {
-  const worktreeId = store.thread(threadId)?.worktreeId;
-  if (!worktreeId) return 'default';
-
-  return (
-    store.projects
-      .find(p => p.id === projectId)
-      ?.groups?.find(g => g.worktreeIds.includes(worktreeId))?.id ?? 'default'
-  );
-}
-
 export function projectMemoryScopes(
-  store: WorkspaceStore,
+  _store: WorkspaceStore,
   projectId: string,
-  threadId?: string,
 ): ProjectMemoryScopes {
-  const scopes: ProjectMemoryScopes = {
-    project: {kind: 'project', projectId},
-    alsoRead: [],
-  };
-
-  if (threadId) {
-    const current = () =>
-      workspaceGroupMemoryScope(
-        projectId,
-        threadMemoryGroupId(store, projectId, threadId),
-      );
-
-    scopes.group = current();
-    scopes.currentGroup = () =>
-      store.thread(threadId) ? current() : undefined;
-  }
-
-  return scopes;
+  return {project: {kind: 'project', projectId}, alsoRead: []};
 }
 
 /** What the Observer is shown, so it doesn't suggest keeping facts memory already has. */
@@ -78,7 +37,6 @@ export async function longTermForObserver(
   const all: MemoryScope[] = [
     {kind: 'user'},
     scopes.project,
-    ...(scopes.group ? [scopes.group] : []),
     ...scopes.alsoRead,
   ];
 

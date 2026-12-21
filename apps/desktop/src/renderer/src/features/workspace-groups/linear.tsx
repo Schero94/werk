@@ -251,7 +251,7 @@ export function GroupLinear(props: GroupLinearProps): ReactNode {
                         ' leave this list.'}{' '}
                   </>
                 )}
-                Linear data, worktrees, threads and memories stay unchanged.
+                Linear data, worktrees and threads stay unchanged.
               </DialogDescription>
             </DialogHeader>
             {error && (

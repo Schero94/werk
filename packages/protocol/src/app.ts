@@ -14,12 +14,7 @@ import {
 
 export {HOOK_TRIGGERS, type HookTrigger, HookTriggerSchema};
 import {Schedule} from './host-api/schedule.ts';
-import {
-  isWorkspaceGroupMemoryScope,
-  MemoryChange,
-  MemoryOrigin,
-  MemoryScope,
-} from './long-term-memory.ts';
+import {MemoryChange, MemoryOrigin, MemoryScope} from './long-term-memory.ts';
 import {
   followSubject,
   isMcpServerRequest,
@@ -380,9 +375,7 @@ function describeMemory(p: Extract<AppProposal, {domain: 'memory'}>): string {
       ? 'your memory'
       : p.scope.kind === 'repo'
         ? `${p.scope.remote}'s memory`
-        : isWorkspaceGroupMemoryScope(p.scope)
-          ? "this project's memory"
-          : "this workspace's memory";
+        : "this workspace's memory";
 
   switch (p.change.kind) {
     case 'add':

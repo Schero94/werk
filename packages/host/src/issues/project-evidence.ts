@@ -2,7 +2,6 @@ import {execFile} from 'node:child_process';
 import {dirname, isAbsolute} from 'node:path';
 import {promisify} from 'node:util';
 
-import {workspaceGroupMemoryScope} from '@n8n-werk/protocol';
 import type {
   ProjectBrief,
   WorkspaceGroup,
@@ -207,24 +206,19 @@ export async function projectEvidence(
     // No team grants are available here. The JSON store needs the same check as Postgres.
     const visibilities = ['private', 'org'];
 
-    for (const scope of [
-      workspaceGroupMemoryScope(projectId, groupId),
-      {kind: 'project' as const, projectId},
-    ]) {
-      try {
-        const entries = await ctx.memory.find({
-          scopes: [scope],
-          visibilities,
-          limit: 12,
-        });
+    try {
+      const entries = await ctx.memory.find({
+        scopes: [{kind: 'project', projectId}],
+        visibilities,
+        limit: 12,
+      });
 
-        for (const entry of entries) {
-          if (visibilities.includes(entry.visibility ?? 'private'))
-            memories.push(excerpt(entry.text, 300));
-        }
-      } catch {
-        warnings.add('Some project memories could not be read.');
+      for (const entry of entries) {
+        if (visibilities.includes(entry.visibility ?? 'private'))
+          memories.push(excerpt(entry.text, 300));
       }
+    } catch {
+      warnings.add('Workspace memories could not be read.');
     }
 
     return memories;

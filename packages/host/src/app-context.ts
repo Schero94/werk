@@ -640,12 +640,12 @@ export class AppContext {
         : undefined,
       images: this.env.images,
       longTerm: {
-        render: async (projectId, threadId) =>
+        render: async projectId =>
           !memoryOn(store, projectId)
             ? ''
             : longTermForObserver(
                 this.memory,
-                projectMemoryScopes(store, projectId, threadId),
+                projectMemoryScopes(store, projectId),
               ),
         durable: () => {},
         sessionSummary: (projectId, threadId, title, observations) => {
