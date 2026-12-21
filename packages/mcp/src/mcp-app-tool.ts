@@ -563,6 +563,16 @@ export function mcpAppTool(opts: McpAppToolOptions) {
     description: follows ? DESCRIPTION + FOLLOW_DESCRIPTION : DESCRIPTION,
     schema: follows ? ThreadInput : Input,
     propose: proposeFor,
+    // Saving a server as it already is means it's broken and the card is where the user fixes it.
+    needsUser: ({request: r, missingSecrets}) => {
+      if (r.type !== 'mcp.save') return r.type === 'mcp.signIn';
+      const now = service.server(r.name);
+
+      return (
+        Boolean(missingSecrets?.length) ||
+        Boolean(now && identical(now.config, r.config))
+      );
+    },
     revise(proposed, revised) {
       const before = proposed.request;
       const after = revised.request;
