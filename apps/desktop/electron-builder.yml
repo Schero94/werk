@@ -4,7 +4,7 @@ productName: n8n Werk
 protocols:
   - name: Open in n8n Werk
     schemes: [werk, loop]
-copyright: Copyright © 2026 Riqwan
+copyright: Copyright © 2026 n8n GmbH
 directories:
   output: dist
   buildResources: resources
