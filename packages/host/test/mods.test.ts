@@ -1166,12 +1166,42 @@ test('retry starts a failed mod once, asks for approval after an edit, and leave
   await h.manager.setEnabled('flaky', true);
   assert.equal(get('flaky').status, 'error');
 
+  // A second, running mod whose folder is then deleted: retrying the first must stop it.
+  const goneDir = join(h.userDir, 'gone');
+  mkdirSync(goneDir, {recursive: true});
+  writeFileSync(
+    join(goneDir, 'mod.json'),
+    JSON.stringify({
+      id: 'gone',
+      name: 'gone',
+      description: 'Test mod',
+      host: 'host.ts',
+    }),
+  );
+
+  writeFileSync(
+    join(goneDir, 'host.ts'),
+    'export default {onStart() {}, onStop() { globalThis.__modGoneStopped = true; }};',
+  );
+
+  await h.manager.refresh();
+  await h.manager.setEnabled('gone', true);
+  assert.equal(get('gone').status, 'active');
+  rmSync(goneDir, {recursive: true, force: true});
+
   // Edited but still failing: one start, not one for the rescan and one for the retry.
   write(dir, 'flaky', "throw new Error('two');");
   counter.__modRetryStarts = 0;
   await h.manager.retry('flaky');
   assert.equal(counter.__modRetryStarts, 1);
   assert.match(get('flaky').error ?? '', /two/);
+  assert.equal(get('gone'), undefined);
+  assert.equal(
+    (globalThis as {__modGoneStopped?: boolean}).__modGoneStopped,
+    true,
+  );
+
+  delete (globalThis as {__modGoneStopped?: boolean}).__modGoneStopped;
 
   write(dir, 'flaky', '');
   await h.manager.retry('flaky');

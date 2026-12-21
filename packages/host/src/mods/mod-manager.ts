@@ -517,6 +517,8 @@ export class ModManager {
   /** Re-reads a broken mod from disk and starts it at most once. A mod the user turned off stays off. */
   async retry(modId: string): Promise<ModsView> {
     this.scan();
+    // The rescan covers every mod, so stop ones that were removed or changed; this one is started below.
+    if (this.started) await this.syncAllActive(modId);
 
     const item = this.discovered.get(modId);
     if (!item) throw new Error(`Mod "${modId}" not found.`);
@@ -1313,7 +1315,7 @@ export class ModManager {
     }
   }
 
-  private async syncAllActive(): Promise<void> {
+  private async syncAllActive(skipStartId?: string): Promise<void> {
     // Stop mods that were removed, disabled, unapproved, or changed on disk.
     for (const [id, active] of Array.from(this.active.entries())) {
       const item = this.discovered.get(id);
@@ -1337,6 +1339,7 @@ export class ModManager {
 
     // Start mods that should be active and aren't yet (and retry errored mods whose files changed on disk).
     for (const item of this.discovered.values()) {
+      if (item.id === skipStartId) continue;
       if (item.parseError || this.active.has(item.id)) continue;
       let rec = this.store.record(item.id);
       if (!rec || !this.isApproved(item, rec)) continue;
