@@ -1,5 +1,9 @@
 import {WERK_PRIVACY_URL, WERK_TERMS_URL} from '@n8n-werk/protocol/constants';
-import {ChevronRightIcon, CornerDownLeftIcon} from 'lucide-react';
+import {
+  ChevronRightIcon,
+  CornerDownLeftIcon,
+  FlaskConicalIcon,
+} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 
 import {Logo} from '@/components/logo';
@@ -66,6 +70,21 @@ export function WelcomeStep({onStart}: {onStart: () => void}) {
       key="welcome"
       className="flex w-full max-w-[940px] flex-col gap-3.5 animate-in fade-in slide-in-from-bottom-2 duration-200"
     >
+      <div className="mb-5 flex justify-center">
+        <div className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-full border border-hairline-soft bg-surface/90 px-3 py-1 text-[12px] text-muted-ink shadow-[0_2px_10px_-4px_rgba(0,0,0,0.35)]">
+          <span className="inline-flex items-center gap-1 font-medium text-attention-ink">
+            <FlaskConicalIcon className="size-3.5 shrink-0" />
+            Research preview
+          </span>
+          <span aria-hidden="true" className="text-hairline-strong">
+            ·
+          </span>
+          <span className="text-muted-soft">
+            Features may change and rough edges are expected.
+          </span>
+        </div>
+      </div>
+
       <div className="grid w-full grid-cols-1 gap-6 md:grid-cols-[264px_minmax(0,1fr)] md:items-stretch">
         <div className="flex flex-col justify-between">
           <div>
