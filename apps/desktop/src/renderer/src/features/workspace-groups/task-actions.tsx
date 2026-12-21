@@ -96,10 +96,6 @@ export function TaskActions({
   for (const t of snapshot.tasks)
     if (t.source === 'linear' && issues.has(linearTaskKey(t) ?? ''))
       linked.add(t.id);
-  const linear =
-    group.issueIds.length ||
-    group.linearProjectIds.length ||
-    snapshot.sources.some(s => s.id === 'linear' && s.connected);
 
   return (
     <>
@@ -118,14 +114,10 @@ export function TaskActions({
           linked={linked}
           onLink={link}
           close={close}
-          onLinear={
-            linear
-              ? () => {
-                  close();
-                  browse();
-                }
-              : undefined
-          }
+          onLinear={() => {
+            close();
+            browse();
+          }}
         />
       )}
       {modal === 'new' && (

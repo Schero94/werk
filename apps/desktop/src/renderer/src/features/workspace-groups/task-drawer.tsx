@@ -25,7 +25,7 @@ interface Props {
   snapshot: TodosSnapshot;
   linked: Set<string>;
   onLink: (tasks: TodoItem[]) => Promise<void>;
-  onLinear?: () => void;
+  onLinear: () => void;
   close: () => void;
 }
 
@@ -127,18 +127,16 @@ export function TaskDrawer({
               )}
             </div>
           )}
-          {onLinear && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="text-muted-ink"
-              disabled={saving}
-              onClick={onLinear}
-            >
-              <SourceIcon source="linear" size={13} />
-              Browse Linear projects and tickets
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="xs"
+            className="text-muted-ink"
+            disabled={saving}
+            onClick={onLinear}
+          >
+            <SourceIcon source="linear" size={13} />
+            Browse Linear projects and tickets
+          </Button>
         </div>
         <div className="min-h-0 flex-1 overflow-auto px-6 type-small">
           {sources.map(({id, label}) => {
@@ -168,7 +166,7 @@ export function TaskDrawer({
                       disabled={already || saving}
                       aria-pressed={checked}
                       onClick={() => toggle(task.id)}
-                      className="flex w-full items-center gap-3 border-b border-hairline-soft px-1 py-3 text-left enabled:hover:bg-surface disabled:opacity-50"
+                      className="flex w-full items-center gap-3 border-b border-hairline-soft px-1 py-3 text-left enabled:hover:bg-floor-hover disabled:opacity-50"
                     >
                       <span className="flex size-4 shrink-0 items-center justify-center rounded border border-hairline">
                         {checked && <Check size={13} />}

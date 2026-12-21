@@ -631,16 +631,15 @@ function TaskContent(
               </Button>
             </div>
           ))}
-          {!compact && linked && <LinearSettings {...props} browse={browse} />}
         </>
       )}
+      {!compact && linked && <LinearSettings {...props} browse={browse} />}
+      {!compact && <AutoStatus project={project} group={group} />}
     </>
   );
 }
 
 function LinearSettings({
-  project,
-  group,
   view: {checking, refresh},
   browse,
 }: ProjectTasksProps & {browse: () => void}) {
@@ -661,7 +660,6 @@ function LinearSettings({
           <RefreshCw className={checking ? 'animate-spin' : undefined} />
         </Button>
       </div>
-      <AutoStatus project={project} group={group} />
     </div>
   );
 }
