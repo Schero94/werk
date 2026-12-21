@@ -64,7 +64,7 @@ import {GitErrorCard} from './git-error';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
 import {
-  askAsComment,
+  askToComment,
   githubBlocked,
   lineLabel,
   type ReviewComment,
@@ -545,19 +545,7 @@ export function ChangesPage({
                 onReply={text => review.reply(a.id, text)}
                 onMakeComment={() => {
                   review.dismissAsk(a.id);
-                  onComments([
-                    ...review.comments,
-                    {
-                      id: crypto.randomUUID(),
-                      path,
-                      side: a.side ?? 'new',
-                      startLine: a.startLine ?? 1,
-                      endLine: a.endLine ?? 1,
-                      anchor: a.anchor ?? a.endLine ?? 1,
-                      code: a.code ?? '',
-                      text: askAsComment(a),
-                    },
-                  ]);
+                  review.makeComment(askToComment(a, path));
                 }}
               />
             ),

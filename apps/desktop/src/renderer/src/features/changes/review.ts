@@ -1,5 +1,5 @@
 import type {ReviewAsk} from '@n8n-werk/protocol/host-api/review';
-import type {ChangeStage} from '@n8n-werk/protocol/host-api/types';
+import type {ChangeStage, DiffScope} from '@n8n-werk/protocol/host-api/types';
 
 import {formatReviewMessage} from '../../lib/review-message';
 
@@ -22,6 +22,26 @@ export interface ReviewComment {
   text: string;
   /** When it was made, for its place among the thread's quotes in the tray; comments saved before have none. */
   at?: number;
+}
+
+/** Where a new comment goes and what it says; the review gives it its id, time and comparison. */
+export type NewComment = Omit<ReviewComment, 'id' | 'at'>;
+
+/**
+ * A comment made now, in the comparison on screen: in the branch view it's on the branch, so it can go to the PR.
+ * Every way of making a comment goes through here, so none comes out looking like an uncommitted one.
+ */
+export function newComment(
+  comment: NewComment,
+  scope: DiffScope | undefined,
+): ReviewComment {
+  return {
+    ...comment,
+    ...(scope &&
+      !comment.stage && {stage: 'branch' as const, base: scope.base}),
+    id: crypto.randomUUID(),
+    at: Date.now(),
+  };
 }
 
 export function lineLabel(c: {
@@ -63,6 +83,19 @@ export function askAsComment(ask: ReviewAsk): string {
     .join('\n\n');
 
   return `${turns.at(-1)!.question}\n\n(What I asked while reviewing, and the answers I got:\n${log})`;
+}
+
+/** A question on lines of a file, made into a comment on those lines. */
+export function askToComment(ask: ReviewAsk, path: string): NewComment {
+  return {
+    path,
+    side: ask.side ?? 'new',
+    startLine: ask.startLine ?? 1,
+    endLine: ask.endLine ?? 1,
+    anchor: ask.anchor ?? ask.endLine ?? 1,
+    code: ask.code ?? '',
+    text: askAsComment(ask),
+  };
 }
 
 /** Why the review can't be posted to the PR from here, or null when it can. */

@@ -23,7 +23,7 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {telemetry} from '@/lib/telemetry';
 
-import type {ReviewComment} from './review';
+import {type NewComment, type ReviewComment, newComment} from './review';
 import {
   type Draft,
   type ReviewDraft,
@@ -48,6 +48,8 @@ export interface ReviewApi {
   changeDraft(key: string, text: string): void;
   cancelDraft(key: string): void;
   addComment(key: string, text: string): void;
+  /** Adds a comment made some other way than a draft, such as from a question's answer. */
+  makeComment(comment: NewComment): void;
   /** New comments in it get the time they were made, for their place in the thread's tray. */
   setComments: (comments: ReviewComment[]) => void;
   updateComment: (id: string, text: string) => void;
@@ -354,10 +356,7 @@ export function useReview(
       };
 
       if (decision === 'added') {
-        const base = findingComment(f, diffs.get(f.path));
-        const comment = scope
-          ? {...base, stage: 'branch' as const, base: scope.base}
-          : base;
+        const comment = newComment(findingComment(f, diffs.get(f.path)), scope);
 
         comments = [...comments, comment];
         next = {...next, commentId: comment.id};
@@ -468,18 +467,15 @@ export function useReview(
       const target = getReviewDrafts(threadId).find(d => d.key === key);
       if (!target) return;
       const {key: _key, ...where} = target;
-      const comment = {
-        ...where,
-        ...(scope &&
-          !where.stage && {stage: 'branch' as const, base: scope.base}),
-        id: crypto.randomUUID(),
-        at: Date.now(),
-        text,
-      };
+      const comment = newComment({...where, text}, scope);
 
       update(r => ({...r, comments: [...r.comments, comment]}));
       cancelDraft(key);
       telemetry.track('comment_created', {kind: 'diff', action: 'add'});
+    },
+    makeComment: made => {
+      const comment = newComment(made, scope);
+      update(r => ({...r, comments: [...r.comments, comment]}));
     },
     setComments: comments =>
       update(r => {
@@ -577,7 +573,7 @@ function withDecisions(
 function findingComment(
   f: ReviewFinding,
   diff: LoadedDiff | undefined,
-): ReviewComment {
+): NewComment {
   const code =
     diff && !('error' in diff)
       ? diff.modified
@@ -591,7 +587,6 @@ function findingComment(
     : '';
 
   return {
-    id: crypto.randomUUID(),
     path: f.path,
     side: 'new',
     startLine: f.startLine,
@@ -599,6 +594,5 @@ function findingComment(
     anchor: f.endLine,
     code,
     text: `${f.title}. ${f.comment}${suggestion}`,
-    at: Date.now(),
   };
 }
