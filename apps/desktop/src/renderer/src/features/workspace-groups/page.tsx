@@ -1,3 +1,4 @@
+import type {TodoItem} from '@n8n-werk/protocol/host-api/todos';
 import type {
   Project,
   Workspace,
@@ -40,14 +41,15 @@ import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
 import {requestNewWorktree} from '@/features/sidebar/new-worktree-request';
 import {groupPlaces, sidebarThreads} from '@/features/sidebar/project-places';
+import type {TodosState} from '@/features/todos';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {showNotice} from '@/lib/notify';
 
 import {CatchUp} from './catch-up';
 import {DeleteProject} from './delete-project';
-import {GroupLinear} from './linear';
 import {ProjectPRs} from './project-prs';
+import {ProjectTasks} from './project-tasks';
 import {
   assignWorktree,
   defaultGroup,
@@ -59,6 +61,7 @@ import {ProjectTickets} from './tickets';
 import {useProjectLinear} from './use-project-linear';
 
 interface Props {
+  todos: TodosState;
   project: Project;
   workspace: Workspace;
   create: boolean;
@@ -83,6 +86,7 @@ function failed(err: unknown) {
 }
 
 function Details({
+  todos,
   project,
   workspace,
   group,
@@ -91,7 +95,7 @@ function Details({
   const [action, setAction] = useState<'edit' | 'delete'>();
   const [moving, setMoving] = useState(false);
   const [active, setActive] = useState<Worktree>();
-  const [issue, setIssue] = useState<LinearIssue>();
+  const [issue, setIssue] = useState<LinearIssue | TodoItem>();
   const [notes, setNotes] = useState(group.notes);
   const [all, setAll] = useState(false);
   const {visibleWorktrees: trees, visibleThreads: threads} = groupPlaces(
@@ -165,8 +169,9 @@ function Details({
   );
 
   const linearView = useProjectLinear(project, group, workspace.threads);
-  const linear = (compact: boolean) => (
-    <GroupLinear
+  const tasks = (compact: boolean) => (
+    <ProjectTasks
+      todos={todos}
       view={linearView}
       project={project}
       group={group}
@@ -253,7 +258,7 @@ function Details({
               className="max-w-full overflow-x-auto"
               aria-label="Project sections"
             >
-              {['Overview', 'Linear', 'Worktrees', 'Threads', 'Resources'].map(
+              {['Overview', 'Tasks', 'Worktrees', 'Threads', 'Resources'].map(
                 tab => (
                   <TabsTrigger value={tab} key={tab}>
                     {tab}
@@ -282,11 +287,9 @@ function Details({
                 group={group}
                 threads={threads}
               />
-              {!group.issueIds.length &&
-                !group.linearProjectIds.length &&
-                linear(true)}
+              {tasks(true)}
             </TabsContent>
-            <TabsContent value="Linear">{linear(false)}</TabsContent>
+            <TabsContent value="Tasks">{tasks(false)}</TabsContent>
             <TabsContent value="Worktrees">{worktrees}</TabsContent>
             <TabsContent value="Threads">
               <ThreadRows threads={threads} />
@@ -599,10 +602,20 @@ function StartWork({
 }: {
   project: Project;
   group: WorkspaceGroup;
-  issue: LinearIssue;
+  issue: LinearIssue | TodoItem;
   onClose: () => void;
 }) {
-  const [branch, setBranch] = useState(issue.id.toLowerCase());
+  const [branch, setBranch] = useState(() =>
+    'source' in issue
+      ? 'work/' +
+        (issue.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .slice(0, 60)
+          .replace(/^-|-$/g, '') || 'task')
+      : issue.id.toLowerCase(),
+  );
+
   const [busy, setBusy] = useState(false);
 
   async function start() {
@@ -610,6 +623,20 @@ function StartWork({
     let created = false;
 
     try {
+      if ('source' in issue) {
+        await host.startProjectTask(
+          project.id,
+          group.id,
+          issue.id,
+          branch.trim(),
+          issue.title,
+        );
+
+        created = true;
+
+        return;
+      }
+
       const fresh = await host.validateProjectTicket(
         project.id,
         group.id,
@@ -658,7 +685,7 @@ function StartWork({
         <DialogHeader>
           <DialogTitle>Start work</DialogTitle>
           <DialogDescription>
-            {issue.id} · {issue.title}
+            {'source' in issue ? issue.title : issue.id + ' · ' + issue.title}
           </DialogDescription>
         </DialogHeader>
         <label htmlFor="group-branch">

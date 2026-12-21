@@ -503,6 +503,7 @@ export function MainPage(props: Props): ReactNode {
       if (project && groupPage)
         return (
           <GroupPage
+            todos={props.todos}
             key={project.id}
             project={project}
             workspace={workspace}

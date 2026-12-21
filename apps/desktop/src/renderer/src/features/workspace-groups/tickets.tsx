@@ -281,33 +281,78 @@ export function TicketRow({
   blockerLinks?: ReactNode;
   children?: ReactNode;
 }): ReactNode {
-  const state = ticket?.state ?? 'unknown';
-  const reason = ticket?.reason;
-  const {label, icon: Icon, tone} = states[state];
+  return (
+    <TaskRow
+      state={ticket?.state ?? 'unknown'}
+      reason={ticket?.reason}
+      title={issue.title}
+      label={issue.id}
+      url={issue.url}
+      source="Linear"
+      anchor={anchor}
+      thread={thread}
+      onStart={() => onStart(issue)}
+      blockerLinks={blockerLinks}
+    >
+      {children}
+    </TaskRow>
+  );
+}
+
+export function TaskRow({
+  state,
+  reason,
+  title,
+  label,
+  url,
+  source,
+  anchor,
+  thread,
+  onStart,
+  blockerLinks,
+  children,
+}: {
+  state: ProjectTicket['state'];
+  reason?: string;
+  title: string;
+  label: string;
+  url?: string;
+  source: string;
+  anchor?: string;
+  thread?: string;
+  onStart: () => void;
+  blockerLinks?: ReactNode;
+  children?: ReactNode;
+}): ReactNode {
+  const {label: statusLabel, icon: Icon, tone} = states[state];
 
   return (
     <div className="flex items-center gap-3 px-1 py-2.5">
       <Icon size={15} className={tone} />
-      <a
-        id={anchor}
-        href={issue.url}
-        target="_blank"
-        rel="noreferrer"
-        aria-label={`Open ${issue.id} in Linear`}
-        title="Open in Linear"
-        className="inline-flex shrink-0 items-center gap-1 type-caption text-muted-ink hover:text-ink hover:underline"
-      >
-        {issue.id}
-        <ExternalLink size={12} />
-      </a>
-      <span className="min-w-0 flex-1 truncate font-medium" title={issue.title}>
-        {issue.title}
+      {url ? (
+        <a
+          id={anchor}
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={`Open ${label} in ${source}`}
+          title={'Open in ' + source}
+          className="inline-flex shrink-0 items-center gap-1 type-caption text-muted-ink hover:text-ink hover:underline"
+        >
+          {label}
+          <ExternalLink size={12} />
+        </a>
+      ) : (
+        <span className="type-caption text-muted-ink">{label}</span>
+      )}
+      <span className="min-w-0 flex-1 truncate font-medium" title={title}>
+        {title}
       </span>
       <span
         className="max-w-[35%] truncate type-caption text-muted-ink"
         title={reason}
       >
-        {state === 'blocked' ? reason : label}
+        {state === 'blocked' ? reason : statusLabel}
       </span>
       {blockerLinks}
       {thread && (
@@ -320,7 +365,7 @@ export function TicketRow({
         </Button>
       )}
       {state === 'ready' && !thread && (
-        <Button size="xs" variant="outline" onClick={() => onStart(issue)}>
+        <Button size="xs" variant="outline" onClick={onStart}>
           Start work
         </Button>
       )}

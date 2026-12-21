@@ -88,11 +88,11 @@ export function DeleteProject({
               will move to the Default project.
             </p>
             <p>
-              Werk will remove {count(impact.links, 'Linear link')} and all
-              project notes.
+              Werk will remove {count(impact.links, 'task or project link')} and
+              all project notes.
             </p>
             <p className="text-muted-ink">
-              Git branches, files, conversation history, and data in Linear will
+              Git branches, files, conversation history, and source tasks will
               not change.
             </p>
           </div>
