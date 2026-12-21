@@ -250,6 +250,17 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
 
     let run: KeyRun = NO_RUN;
     let stayNormalUntil = 0;
+    /** Looks taken again later; cleared with the listener, so none lands after it's gone. */
+    const timers = new Set<number>();
+
+    const later = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        timers.delete(id);
+        fn();
+      }, ms);
+
+      timers.add(id);
+    };
 
     /** Follows a run of keys; one typed in a field isn't shown, or every `j` typed would flash the hint. */
     const setRun = (next: KeyRun, contexts: Parameters<typeof hintsFor>[1]) => {
@@ -440,7 +451,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       } else if (step.command === 'mode.normal') {
         // Escape first closes what the composer has open (the `/` list, the focus editor), which marks the key as
         // taken; only an Escape nothing wanted leaves for normal mode.
-        window.setTimeout(() => {
+        later(() => {
           if (!e.defaultPrevented && document.activeElement === target)
             toNormal();
         }, 0);
@@ -470,8 +481,8 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
     // say so, so each key and click that could have closed one is followed by a second look.
     const syncSoon = () => {
       syncMode();
-      window.setTimeout(syncMode, 0);
-      window.setTimeout(syncMode, FOCUS_SETTLE_MS);
+      later(syncMode, 0);
+      later(syncMode, FOCUS_SETTLE_MS);
     };
 
     const onPointerDown = () => {
@@ -494,6 +505,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('focusout', syncSoon, true);
       window.removeEventListener('pointerdown', onPointerDown, true);
+      for (const id of timers) window.clearTimeout(id);
       // Told to the indicator too, or a run under way when the keys change would stay on screen.
       setState(IDLE);
     };
