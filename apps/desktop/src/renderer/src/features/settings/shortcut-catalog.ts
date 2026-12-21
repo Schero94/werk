@@ -82,9 +82,9 @@ export const SHORTCUT_CATEGORIES: readonly {
 ];
 
 /**
- * The key a chord names, as the user presses it on `layout`: a key matched by the character typed shows that character
- * (Cmd+K is K wherever K is); one matched by position shows what the layout types there (the web's Alt+W is Alt+Z on
- * AZERTY). A chord matched both ways shows the character when the layout types it, else the position.
+ * The label for a chord's key on the user's layout: a shortcut that checks the typed character shows that character
+ * (Cmd+K shows K), and one that checks the physical key shows what that key types on this layout (the web's Alt+W shows
+ * Z on AZERTY). If a chord accepts either, the character wins when the layout can type it.
  */
 function bindingKeyLabel(
   chord: KeyChord,
