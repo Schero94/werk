@@ -3,8 +3,13 @@ import {z} from 'zod';
 /** The other coding agents n8n Werk can bring a setup over from. */
 export const ImportAppId = z.enum([
   'claude-code',
+  'claude-desktop',
   'codex',
   'cursor',
+  'vscode',
+  'windsurf',
+  'kiro',
+  'gemini-cli',
   'opencode',
 ]);
 export type ImportAppId = z.infer<typeof ImportAppId>;
@@ -24,6 +29,8 @@ export interface ImportItem {
   from: ImportAppId[];
   /** A folder, for projects. */
   path?: string;
+  /** Unix ms timestamp of the latest local activity, for projects. */
+  lastActiveAt?: number;
   /** n8n Werk already has it: listed so the user sees it was found, never imported again. */
   existing?: true;
 }

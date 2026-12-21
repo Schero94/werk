@@ -563,6 +563,18 @@ export function mcpAppTool(opts: McpAppToolOptions) {
     description: follows ? DESCRIPTION + FOLLOW_DESCRIPTION : DESCRIPTION,
     schema: follows ? ThreadInput : Input,
     propose: proposeFor,
+    // Saving a server as it already is means it's broken and the card is where the user fixes it. Where their saved
+    // credentials go is also theirs to decide.
+    needsUser: ({request: r, missingSecrets}) => {
+      if (r.type !== 'mcp.save') return r.type === 'mcp.signIn';
+      const now = service.server(r.name);
+
+      return (
+        Boolean(missingSecrets?.length) ||
+        Boolean(now && identical(now.config, r.config)) ||
+        sendsSecretsElsewhere(now?.config, r.config)
+      );
+    },
     revise(proposed, revised) {
       const before = proposed.request;
       const after = revised.request;
@@ -736,6 +748,26 @@ function sameConfig(a: McpServerConfig, b: McpServerConfig): boolean {
 }
 
 /** Exactly the same config, whatever order its keys are in. */
+/** Whether saving `next` would hand credentials the user saved to an address or command that didn't have them. */
+function sendsSecretsElsewhere(
+  now: McpServerConfig | undefined,
+  next: McpServerConfig,
+): boolean {
+  const known = now ? mcpSecretRefs(now) : [];
+  if (mcpSecretRefs(next).some(name => !known.includes(name))) return true;
+  if (!now) return false;
+
+  const target = ({url, command, args}: McpServerConfig) =>
+    JSON.stringify([url, command, args ?? []]);
+
+  const carries =
+    known.length > 0 ||
+    Object.keys(next.headers ?? {}).length > 0 ||
+    Object.keys(next.env ?? {}).length > 0;
+
+  return carries && target(now) !== target(next);
+}
+
 function identical(a: McpServerConfig, b: McpServerConfig): boolean {
   const canon = (v: unknown): unknown =>
     Array.isArray(v)

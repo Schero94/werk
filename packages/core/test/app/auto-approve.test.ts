@@ -119,12 +119,18 @@ test('worktree moves run without a card when the user allows it', async () => {
   assert.equal(await decide(tool, move), 'allow');
 });
 
-test('worktree moves with uncommitted changes still ask, so the user decides whether to bring them', async () => {
+test('worktree moves with uncommitted changes run too when allowed, and leave the changes behind', async () => {
   const tool = worktreeAppTool(worktreeHost(['a.ts']), {
     autoApprove: () => true,
   });
 
-  assert.equal(await decide(tool, move), 'ask');
+  const gate = await tool.policy.approval?.(move, ctx);
+  assert.equal(gate?.decision, 'allow');
+  assert.ok(
+    gate.action.kind === 'app' && gate.action.proposal.domain === 'worktree',
+  );
+
+  assert.equal(gate.action.proposal.carry, false);
 });
 
 test('new threads ask by default and start without a card when allowed', async () => {

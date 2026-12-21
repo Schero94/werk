@@ -128,6 +128,7 @@ export class ThreadIndex {
       owner: this.owner(now),
       ...(run?.automationId && {automationId: run.automationId}),
       ...(run?.startedBy && {startedBy: run.startedBy}),
+      ...(run?.fromBot && {fromBot: true}),
       ...(run?.privateTo && {privateTo: run.privateTo}),
       ...(run?.reviewOf && {reviewOf: run.reviewOf}),
       ...(run?.policy && {policy: run.policy}),

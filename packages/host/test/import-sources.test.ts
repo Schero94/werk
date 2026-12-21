@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -430,4 +431,278 @@ test('runImport brings over the chosen items, and a second scan lists them as ex
     if (before === undefined) delete process.env.N8N_LOOP_HOME;
     else process.env.N8N_LOOP_HOME = before;
   }
+});
+
+test('findSetups collapses linked worktrees and repo subdirectories into their main repo root', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-import-git-')));
+  dirs.push(home);
+
+  const mkdir = (...parts: string[]) => {
+    const dir = join(home, ...parts);
+    mkdirSync(dir, {recursive: true});
+
+    return dir;
+  };
+
+  // Main repo A with two linked worktrees (one in a visible Orca-like folder, one in a dot-folder).
+  const repoA = mkdir('Projects', 'repo-a');
+  const repoAGit = mkdir('Projects', 'repo-a', '.git');
+  const wt1Git = mkdir('Projects', 'repo-a', '.git', 'worktrees', 'feat-1');
+  const wt2Git = mkdir('Projects', 'repo-a', '.git', 'worktrees', 'feat-2');
+  writeFileSync(join(wt1Git, 'commondir'), '../..\n');
+  writeFileSync(join(wt2Git, 'commondir'), '../..\n');
+
+  const orcaWt1 = mkdir('Orca', 'worktrees', 'repo-a-feat-1');
+  writeFileSync(join(orcaWt1, '.git'), `gitdir: ${wt1Git}\n`);
+  const dotWt2 = mkdir('.claude', 'worktrees', 'repo-a-feat-2');
+  writeFileSync(join(dotWt2, '.git'), `gitdir: ${wt2Git}\n`);
+
+  // Main repo B: user only ever opened its worktree, never the main checkout directly.
+  const repoB = mkdir('Projects', 'repo-b');
+  mkdir('Projects', 'repo-b', '.git');
+  const wtBGit = mkdir('Projects', 'repo-b', '.git', 'worktrees', 'bugfix');
+  writeFileSync(join(wtBGit, 'commondir'), '../..\n');
+  const orcaWtB = mkdir('Orca', 'worktrees', 'repo-b-bugfix');
+  writeFileSync(join(orcaWtB, '.git'), `gitdir: ${wtBGit}\n`);
+
+  // Monorepo C with subdirectories and a submodule (no commondir).
+  const repoC = mkdir('Projects', 'monorepo');
+  mkdir('Projects', 'monorepo', '.git');
+  const pkgWeb = mkdir('Projects', 'monorepo', 'packages', 'web');
+  const pkgApi = mkdir('Projects', 'monorepo', 'packages', 'api');
+  const submodGit = mkdir('Projects', 'monorepo', '.git', 'modules', 'vendor');
+  const submod = mkdir('Projects', 'monorepo', 'vendor');
+  writeFileSync(join(submod, '.git'), `gitdir: ${submodGit}\n`);
+
+  // Make repoA's main checkout look old, but its worktree index fresh.
+  const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+  writeFileSync(join(repoAGit, 'index'), 'old');
+  utimesSync(join(repoAGit, 'index'), sixtyDaysAgo, sixtyDaysAgo);
+  utimesSync(repoA, sixtyDaysAgo, sixtyDaysAgo);
+  writeFileSync(join(wt1Git, 'index'), 'fresh');
+
+  // Stale repo D (90 days old) opened in two apps should still rank behind recent repos.
+  const repoD = mkdir('Projects', 'stale-repo');
+  const repoDGit = mkdir('Projects', 'stale-repo', '.git');
+  const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+  writeFileSync(join(repoDGit, 'index'), 'ancient');
+  utimesSync(join(repoDGit, 'index'), ninetyDaysAgo, ninetyDaysAgo);
+  utimesSync(repoD, ninetyDaysAgo, ninetyDaysAgo);
+
+  writeFileSync(
+    join(home, '.claude.json'),
+    JSON.stringify({
+      projects: {
+        [orcaWt1]: {},
+        [dotWt2]: {},
+        [orcaWtB]: {},
+        [pkgWeb]: {},
+        [pkgApi]: {},
+        [submod]: {},
+        [repoD]: {},
+      },
+    }),
+  );
+
+  mkdir('.codex');
+  writeFileSync(
+    join(home, '.codex', 'config.toml'),
+    [
+      `[projects.${JSON.stringify(repoA)}]`,
+      'trust_level = "trusted"',
+      `[projects.${JSON.stringify(repoD)}]`,
+      'trust_level = "trusted"',
+    ].join('\n'),
+  );
+
+  const found = findSetups(home, {servers: [], folders: []}, 'darwin');
+
+  assert.deepEqual(
+    found.projects.map(p => [p.path, p.from]),
+    [
+      // repoA is recent (boosted by wt1's fresh index) and present in 2 apps.
+      [repoA, ['claude-code', 'codex']],
+      // monorepo (collapsed from packages/web & packages/api) is NOT dropped despite submodule inside it.
+      [repoC, ['claude-code']],
+      // repoB recovered from its Orca worktree.
+      [repoB, ['claude-code']],
+      // submodule stays its own repo rather than merging into monorepo or dropping monorepo.
+      [submod, ['claude-code']],
+      // stale-repo is >30d old so it sorts after all recent repos despite being in 2 apps.
+      [repoD, ['claude-code', 'codex']],
+    ],
+  );
+
+  // Previously imported worktrees or subfolders mark their main repo as existing.
+  const withExisting = findSetups(
+    home,
+    {servers: [], folders: [orcaWt1, pkgWeb]},
+    'darwin',
+  );
+
+  assert.deepEqual(
+    withExisting.projects.filter(p => p.existing).map(p => p.path),
+    [repoA, repoC],
+  );
+});
+
+test('findSetups reads VS Code, Claude Desktop, Windsurf, Kiro, and Gemini CLI', () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'loop-import-ades-')));
+  dirs.push(home);
+
+  const write = (file: string, content: string) => {
+    const full = join(home, file);
+    mkdirSync(dirname(full), {recursive: true});
+    writeFileSync(full, content);
+  };
+
+  const folder = (...parts: string[]) => {
+    const dir = join(home, ...parts);
+    mkdirSync(dir, {recursive: true});
+
+    return dir;
+  };
+
+  const vsRepo = folder('code', 'vs-app');
+  const windsurfRepo = folder('code', 'ws-app');
+  const kiroRepo = folder('code', 'kiro-app');
+
+  // Claude Desktop: standard mcpServers JSON.
+  write(
+    'Library/Application Support/Claude/claude_desktop_config.json',
+    JSON.stringify({
+      mcpServers: {
+        filesystem: {
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-filesystem'],
+        },
+      },
+    }),
+  );
+
+  // VS Code: User/mcp.json (servers key, JSONC) + Cline + Roo Code + workspaceStorage.
+  write(
+    'Library/Application Support/Code/User/mcp.json',
+    `{
+      // VS Code user MCP config
+      "servers": {
+        "github": {"type": "http", "url": "https://api.githubcopilot.com/mcp/"}
+      }
+    }`,
+  );
+
+  write(
+    'Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json',
+    JSON.stringify({
+      mcpServers: {
+        clineTool: {command: 'npx', args: ['cline-mcp']},
+      },
+    }),
+  );
+
+  write(
+    'Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json',
+    JSON.stringify({
+      mcpServers: {
+        rooTool: {command: 'npx', args: ['roo-mcp']},
+      },
+    }),
+  );
+
+  write(
+    'Library/Application Support/Code/User/workspaceStorage/hash1/workspace.json',
+    JSON.stringify({folder: pathToFileURL(vsRepo).href}),
+  );
+
+  // Windsurf: mcp_config.json with serverUrl + workspaceStorage + skills.
+  write(
+    '.codeium/windsurf/mcp_config.json',
+    JSON.stringify({
+      mcpServers: {
+        linear: {serverUrl: 'https://mcp.linear.app/mcp'},
+      },
+    }),
+  );
+
+  write(
+    'Library/Application Support/Windsurf/User/workspaceStorage/hash2/workspace.json',
+    JSON.stringify({folder: pathToFileURL(windsurfRepo).href}),
+  );
+
+  write(
+    '.codeium/windsurf/skills/windsurf-skill/SKILL.md',
+    '---\nname: windsurf-skill\ndescription: A Windsurf skill\n---\nBody\n',
+  );
+
+  // Kiro: settings/mcp.json + workspaceStorage.
+  write(
+    '.kiro/settings/mcp.json',
+    JSON.stringify({
+      mcpServers: {
+        awsDocs: {
+          command: 'uvx',
+          args: ['awslabs.aws-documentation-mcp-server'],
+        },
+      },
+    }),
+  );
+
+  write(
+    'Library/Application Support/Kiro/User/workspaceStorage/hash3/workspace.json',
+    JSON.stringify({folder: pathToFileURL(kiroRepo).href}),
+  );
+
+  // Gemini CLI: settings.json with httpUrl + skills.
+  write(
+    '.gemini/settings.json',
+    JSON.stringify({
+      mcpServers: {
+        geminiRemote: {httpUrl: 'https://mcp.example.com/http'},
+      },
+    }),
+  );
+
+  write(
+    '.gemini/skills/gemini-skill/SKILL.md',
+    '---\nname: gemini-skill\ndescription: A Gemini CLI skill\n---\nBody\n',
+  );
+
+  const found = findSetups(home, {servers: [], folders: []}, 'darwin');
+
+  assert.deepEqual(
+    found.apps.map(a => a.id),
+    ['claude-desktop', 'vscode', 'windsurf', 'kiro', 'gemini-cli'],
+  );
+
+  assert.deepEqual(
+    found.servers.map(s => [s.name, s.from, s.config.url ?? s.config.command]),
+    [
+      ['awsDocs', ['kiro'], 'uvx'],
+      ['clineTool', ['vscode'], 'npx'],
+      ['filesystem', ['claude-desktop'], 'npx'],
+      ['geminiRemote', ['gemini-cli'], 'https://mcp.example.com/http'],
+      ['github', ['vscode'], 'https://api.githubcopilot.com/mcp/'],
+      ['linear', ['windsurf'], 'https://mcp.linear.app/mcp'],
+      ['rooTool', ['vscode'], 'npx'],
+    ],
+  );
+
+  assert.deepEqual(
+    found.projects
+      .map(p => [p.path, p.from])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    [
+      [kiroRepo, ['kiro']],
+      [vsRepo, ['vscode']],
+      [windsurfRepo, ['windsurf']],
+    ],
+  );
+
+  assert.deepEqual(
+    found.skills.map(s => [s.name, s.from]),
+    [
+      ['gemini-skill', ['gemini-cli']],
+      ['windsurf-skill', ['windsurf']],
+    ],
+  );
 });

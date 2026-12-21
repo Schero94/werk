@@ -39,6 +39,80 @@ export function emptyChoices(): ImportChoices {
   };
 }
 
+/** Maximum workspaces pre-selected automatically when toggling apps; the rest stay unchecked until picked. */
+export const DEFAULT_PROJECT_LIMIT = 5;
+
+/**
+ * Project ids left unchecked by default when the chosen apps have more than `limit` new workspaces, keeping only the
+ * top `limit` (already ordered by recency and app count).
+ */
+export function defaultSkippedProjects(
+  scan: ImportScan,
+  apps: ReadonlySet<ImportAppId>,
+  limit = DEFAULT_PROJECT_LIMIT,
+): Set<string> {
+  return nextSkippedProjects(scan, apps, new Set(), new Set(), limit);
+}
+
+/**
+ * Computes the skipped project ids when the chosen apps change: preserves explicit user choices in
+ * `explicitProjects` and applies the remaining `limit` allowance to newly exposed, unreviewed projects.
+ */
+export function nextSkippedProjects(
+  scan: ImportScan,
+  apps: ReadonlySet<ImportAppId>,
+  previousSkipped: ReadonlySet<string>,
+  explicitProjects: ReadonlySet<string>,
+  limit = DEFAULT_PROJECT_LIMIT,
+): Set<string> {
+  const fresh = newItems(shownItems(scan, 'projects', apps));
+  const next = new Set<string>();
+
+  for (const id of previousSkipped) {
+    if (explicitProjects.has(id)) next.add(id);
+  }
+
+  let selectedCount = 0;
+
+  for (const item of fresh) {
+    if (explicitProjects.has(item.id) && !next.has(item.id)) {
+      selectedCount += 1;
+    }
+  }
+
+  for (const item of fresh) {
+    if (explicitProjects.has(item.id)) continue;
+
+    if (selectedCount < limit) {
+      selectedCount += 1;
+    } else {
+      next.add(item.id);
+    }
+  }
+
+  return next;
+}
+
+/** Short relative activity label ("today", "3d ago", "4mo ago") for the project picker. */
+export function formatRelativeActivity(
+  timestampMs: number | undefined,
+  now = Date.now(),
+): string | undefined {
+  if (timestampMs === undefined || !Number.isFinite(timestampMs))
+    return undefined;
+
+  const days = Math.max(
+    0,
+    Math.floor((now - timestampMs) / (24 * 60 * 60 * 1000)),
+  );
+
+  if (days === 0) return 'today';
+  if (days < 30) return `${days}d ago`;
+  if (days < 365) return `${Math.floor(days / 30)}mo ago`;
+
+  return `${Math.floor(days / 365)}y ago`;
+}
+
 /** Everything a scan found, chosen. */
 export function allChosen(scan: ImportScan): ImportChoices {
   return {
@@ -100,6 +174,18 @@ const counted = (n: number, kind: ImportKind) => {
 
   return `${n} ${n === 1 ? one : many}`;
 };
+
+/** Short per-app breakdown of new items ("2 connections · 4 workspaces · 1 skill"), or "Already in n8n Werk". */
+export function appBreakdown(scan: ImportScan, id: ImportAppId): string {
+  const parts = IMPORT_KINDS.map(k => ({
+    kind: k.id,
+    count: scan[k.id].filter(i => !i.existing && i.from.includes(id)).length,
+  }))
+    .filter(p => p.count > 0)
+    .map(p => counted(p.count, p.kind));
+
+  return parts.length > 0 ? parts.join(' · ') : 'Already in n8n Werk';
+}
 
 /** "13 connections", or "8 of 13 connections" when some are left out. */
 export function kindTitle(

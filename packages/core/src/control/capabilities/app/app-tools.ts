@@ -101,7 +101,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
   const threads = opts.threadsReportBack
     ? `\n\nTo hand off work that would take more than a minute or so, or any change to code, start a thread for it with ${APP_TOOLS.thread} (in the ${WERK_NAMESPACE} namespace). It starts at once and its answer comes back here as a new message.`
     : opts.threads
-      ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, or to message an existing thread, use ${APP_TOOLS.thread} (in the ${WERK_NAMESPACE} namespace). When new work needs its own branch, pass branch (and existing: true if the branch already exists) so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card (unless they chose to start threads without asking), and always approves messaging an existing thread. A message starting "[From the thread "<title>" (id <id>)]" was sent by that thread, with the user's approval, not typed by the user: do what it asks, and when it wants an answer, message that thread back by its id. When the user asks to be reminded, to come back to this later, or for something to happen here on a schedule, put it on this thread with ${APP_TOOLS.thread} action schedule (e.g. {kind:"once", inMinutes:60}); don't make a bot for it.`
+      ? `\n\nTo hand work to a new thread that runs on its own beside this one, e.g. separate tasks the user asked for at once, or to message an existing thread, use ${APP_TOOLS.thread} (in the ${WERK_NAMESPACE} namespace). When new work needs its own branch, pass branch (and existing: true if the branch already exists) so the thread starts in a new worktree, rather than telling it to move itself, unless the user's current request or a saved preference calls for working directly in the existing checkout; then leave branch out. The user approves each new thread on a card (unless they chose to start threads without asking), and approves messaging an existing thread. A message starting "[From the thread "<title>" (id <id>)]" was sent by that thread, not typed by the user: do what it asks, and when it wants an answer, message that thread back by its id. When the user asks to be reminded, to come back to this later, or for something to happen here on a schedule, put it on this thread with ${APP_TOOLS.thread} action schedule (e.g. {kind:"once", inMinutes:60}); don't make a bot for it.`
       : '';
 
   // The renderer opens these in place (components/markdown.tsx), hidden threads included.
@@ -118,7 +118,7 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
     : '';
 
   // How each tool is used (the catalog of servers, where config lives) is in its own description.
-  const body = `You run inside n8n Werk. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
+  const body = `You run inside n8n Werk. To check or change its setup, or to connect a service, use ${where}: changes are shown to the user as a card they approve. In a thread with Full access (the yolo policy) that isn't doing a bot's work, every change here runs without a card, whatever a tool's description says, except where the user enters a key, signs in, fixes a server or lets saved credentials go somewhere new. Never ask the user to paste API keys or tokens into the chat; the card asks for them and keeps them on this computer.${worktree}${threads}${threadLinks}${bots}${board}`;
 
   const summaryParts = [
     ...(opts.mcp ? ['connecting and managing MCP servers'] : []),
@@ -141,7 +141,11 @@ export function appTools(opts: AppToolsOptions): ToolProvider {
       ? ['sending and moving threads on the workspace board']
       : []),
     ...(opts.mods
-      ? ['inspecting, reloading on demand, toggling, and testing mods']
+      ? [
+          opts.threadsReportBack
+            ? 'listing installed mods and calling mod RPC methods'
+            : 'inspecting, reloading on demand, toggling, and testing mods',
+        ]
       : []),
   ];
 
