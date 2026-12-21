@@ -3813,6 +3813,18 @@ test('a hint left open in a saved log ends before the observations written after
     '* A\n\nDate: Dec 21, 2026\n* Decided B',
   );
 
+  // A closing tag quoted there, or another section's on the opening line, doesn't close it.
+  assert.equal(
+    cleaned(
+      '* A\n<current-task>\n- Old\n\nDate: Dec 21, 2026\n* Decided B\n* Quoted </current-task>\n* C',
+    ),
+    '* A\n\nDate: Dec 21, 2026\n* Decided B\n* Quoted </current-task>\n* C',
+  );
+
+  const mismatched =
+    '* A\n<working-set> is trimmed before </observations>\n* B';
+
+  assert.equal(cleaned(mismatched), mismatched);
   // Nor does it reach for the closing tag of a later one.
   assert.equal(
     cleaned(

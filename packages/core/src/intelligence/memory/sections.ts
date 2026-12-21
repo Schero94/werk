@@ -1,21 +1,31 @@
 import type {Observation} from './types.ts';
 
-const HINT_TAGS = 'current-task|suggested-response|durable|working-set';
+const HINTS = ['current-task', 'suggested-response', 'durable', 'working-set'];
+const SECTIONS = ['observations', ...HINTS];
 
-export const SECTION_TAGS = `observations|${HINT_TAGS}`;
+export const SECTION_TAGS = SECTIONS.join('|');
 
-/** The rest of a line that opens a section: nothing, or the whole block. Prose that starts with a tag has neither. */
-const OPENER_REST = `(?:[ \\t]*(?=\\r?\\n|$)|[^\\n]*</(?:${SECTION_TAGS})>[ \\t]*(?=\\r?\\n|$))`;
+const LINE_END = '[ \\t]*(?=\\r?\\n|$)';
+
+/** A line that opens a section: its tag alone, or the whole block. Prose that starts with a tag is neither. */
+const opener = (tags: readonly string[]) =>
+  `[ \\t]*(?:${tags.map(tag => `<${tag}>(?:${LINE_END}|[^\\n]*</${tag}>${LINE_END})`).join('|')})`;
 
 /** Where the next section starts, on a line of its own. */
-export const NEXT_SECTION = `\\n[ \\t]*<(?:${SECTION_TAGS})>${OPENER_REST}`;
+export const NEXT_SECTION = `\\n${opener(SECTIONS)}`;
+
+const BLANK_LINE = '\\r?\\n[ \\t]*\\r?\\n';
+
+/** Where observations written later start: a blank line, then a date or an observation. */
+const NEXT_BATCH = `${BLANK_LINE}[ \\t]*(?:Date:|\\* )`;
 
 /**
- * Another section's block among the observations, up to its closing tag. One that was never closed ends at the next
- * section or blank line: observations written later follow it there, and keeping some of a hint beats losing those.
+ * Another section's block among the observations, up to the closing tag that ends one of its lines. One that was never
+ * closed ends at the next section or blank line. Neither reaches into observations written later: keeping some of a hint
+ * beats losing those.
  */
 const LEAKED_SECTION = new RegExp(
-  `(?:^|\\n)[ \\t]*<(${HINT_TAGS})>(?=${OPENER_REST})(?:(?:(?!${NEXT_SECTION})[\\s\\S])*?</\\1>|[\\s\\S]*?(?=\\r?\\n[ \\t]*\\r?\\n|${NEXT_SECTION}|$))`,
+  `(?:^|\\n)(?=${opener(HINTS)})[ \\t]*<([a-z-]+)>(?:(?:(?!${NEXT_SECTION}|${NEXT_BATCH})[\\s\\S])*?</\\1>${LINE_END}|[\\s\\S]*?(?=${BLANK_LINE}|${NEXT_SECTION}|$))`,
   'g',
 );
 
