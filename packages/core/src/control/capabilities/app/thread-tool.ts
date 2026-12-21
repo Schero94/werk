@@ -666,6 +666,7 @@ async function runPlan(
   const question = single
     ? {
         type: 'confirm',
+        threadPlan: true,
         prompt: 'Start this thread in a new worktree?',
         details: single.label + '\n\n' + single.description,
       }

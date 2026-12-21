@@ -296,7 +296,11 @@ function Pending({
           onKeyDown={e => e.stopPropagation()}
           className="max-h-64 min-h-8 shrink-[100] overflow-y-auto px-4 pt-1 pb-2 type-small text-muted-ink [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:type-small [&_:is(h1,h2,h3,h4)]:font-semibold [&_li]:my-0.5 [&_ol]:mb-2 [&_p]:mb-2 [&_ul]:mb-2"
         >
-          <Markdown text={keepLineBreaks(q.details)} />
+          {q.threadPlan ? (
+            <div className="whitespace-pre-wrap wrap-anywhere">{q.details}</div>
+          ) : (
+            <Markdown text={keepLineBreaks(q.details)} />
+          )}
         </div>
       )}
 
@@ -707,7 +711,13 @@ function AnsweredRow({
           {q.details && (
             <AnsweredSection label="Details">
               <div className="type-small text-muted-ink [&_:is(h1,h2,h3,h4)]:mt-3 [&_:is(h1,h2,h3,h4)]:mb-1 [&_:is(h1,h2,h3,h4)]:type-small [&_:is(h1,h2,h3,h4)]:font-semibold [&_li]:my-0.5 [&_ol]:mb-0 [&_p]:mb-2 [&_ul]:mb-0">
-                <Markdown text={keepLineBreaks(q.details)} />
+                {q.threadPlan ? (
+                  <div className="whitespace-pre-wrap wrap-anywhere">
+                    {q.details}
+                  </div>
+                ) : (
+                  <Markdown text={keepLineBreaks(q.details)} />
+                )}
               </div>
             </AnsweredSection>
           )}
