@@ -126,16 +126,29 @@ function duplicates(values: string[]) {
   return repeated;
 }
 
+interface Visit {
+  firstVisit: number;
+  through: number;
+  merges: Record<string, number>;
+}
+
 function useUpdates({projectId, group, threads, trees}: Props, open: boolean) {
   const key = visitKey(projectId, group.id);
-  const [seen, setSeen] = useState(() => Number(viewState.get(key)) || 0);
-  const [firstVisit] = useState(() => Date.now());
+  const [visit, setVisit] = useState<Visit>(() => {
+    const saved = viewState.get(key) as Visit | number | undefined;
+    if (saved && typeof saved === 'object') return saved;
+
+    return {firstVisit: saved || Date.now(), through: saved || 0, merges: {}};
+  });
+
   useEffect(() => {
-    if (!viewState.get(key)) viewState.set(key, firstVisit);
-  }, [key, firstVisit]);
+    if (!viewState.get(key)) viewState.set(key, visit.firstVisit);
+  }, [key, visit.firstVisit]);
 
   const last = viewState.get(lastThreadKey(projectId, group.id));
-  const prs = useThreadPrs(threads);
+  const prs = useThreadPrs(
+    trees.map(({id, placement}) => ({projectId, placement, worktreeId: id})),
+  );
 
   const updates: Update[] = [];
   const asks: Ask[] = [];
@@ -197,7 +210,7 @@ function useUpdates({projectId, group, threads, trees}: Props, open: boolean) {
       source: 'PR #' + pr.number + ' merged · ' + tree.name,
       at: pr.closedAt,
       url: pr.url,
-      unread: pr.closedAt > (seen || firstVisit),
+      unread: pr.closedAt > (visit.merges[tree.id] ?? visit.firstVisit),
     });
   }
 
@@ -206,10 +219,28 @@ function useUpdates({projectId, group, threads, trees}: Props, open: boolean) {
 
   async function mark() {
     const ids = unread.flatMap(u => (u.thread ? [u.thread.id] : []));
-    const through = Date.now();
+    // A slow or failed PR lookup must not inherit another worktree's read time.
+    const merges: Record<string, number> = {};
+
+    for (const tree of trees) {
+      const pr = prs[tree.id];
+      const at =
+        pr?.state === 'merged' && pr.closedAt
+          ? pr.closedAt
+          : visit.merges[tree.id];
+
+      if (at) merges[tree.id] = at;
+    }
+
+    const next = {
+      ...visit,
+      through: Math.max(visit.through, updates[0]?.at ?? 0),
+      merges,
+    };
+
     if (ids.length) await host.markThreadsRead(ids, true);
-    viewState.set(key, through);
-    setSeen(through);
+    viewState.set(key, next);
+    setVisit(next);
   }
 
   return {
@@ -218,7 +249,7 @@ function useUpdates({projectId, group, threads, trees}: Props, open: boolean) {
     asks,
     attention,
     resume,
-    seen,
+    seen: visit.through,
     mark,
     error,
     reload,
