@@ -38,7 +38,7 @@ export function PlaceGroup({
   activeThreadId,
   drafting = false,
   draftParentId = null,
-
+  defaultFolded = false,
   forceFolded = false,
   onOpenThread,
   header,
@@ -53,7 +53,8 @@ export function PlaceGroup({
   drafting?: boolean;
   /** While `drafting`, the thread the open page drafts a sub-thread of, if it does. */
   draftParentId?: string | null;
-
+  /** Folded by default unless the user explicitly opened it (used for finished worktrees). */
+  defaultFolded?: boolean;
   /** Temporarily folds the group to its header without animation (used while dragging to reorder). */
   forceFolded?: boolean;
   onOpenThread?: () => void;
@@ -61,14 +62,14 @@ export function PlaceGroup({
   header?: (fold: PlaceFold) => ReactNode;
 }): ReactNode {
   const [folds, setFolded] = usePlaceFolds(project.id);
-
+  const [openedHere, setOpenedHere] = useState(false);
   const [limit, setLimit] = usePlaceLimit(project.id, place);
 
   let folded = false;
 
   if (header) {
     if (forceFolded) folded = true;
-    else folded = folds.has(place);
+    else folded = defaultFolded ? !openedHere : folds.has(place);
   }
 
   const own = [...threads].sort(byRecent);
@@ -192,7 +193,8 @@ export function PlaceGroup({
       {header?.({
         folded,
         onToggle: () => {
-          setFolded(place, !folded);
+          if (defaultFolded) setOpenedHere(v => !v);
+          else setFolded(place, !folded);
         },
         offscreen,
       })}

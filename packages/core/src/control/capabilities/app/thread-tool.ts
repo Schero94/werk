@@ -234,10 +234,20 @@ const Input = z.object({
     ),
 });
 
-const DESCRIPTION = `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; lists, messages, or updates existing threads; and checks on the threads this one started.
-- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. It runs on this thread's model, effort and context limit unless the user asked for others: then pass model, effort or context_limit (the enabled models are listed by werk_settings show). The user approves it on a card, and may pick another workspace or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here except in project orchestration mode.
+/** What the tool takes while workspace projects are off: no plans. */
+const InputWithoutProjects = Input.omit({items: true}).extend({
+  action: Input.shape.action.exclude(['plan']),
+}) as unknown as typeof Input;
+
+const PROJECT_MESSAGES =
+  "Asks first unless automatic replies are enabled between a project orchestrator and its direct child. Send useful progress or questions to the orchestrator and answers or direction to children. Don't acknowledge acknowledgments or echo status back and forth.";
+
+const description = (
+  projects: boolean,
+) => `Starts a new thread that works on its own, alongside this one, as if the user had sent it a first message; lists, messages, or updates existing threads; and checks on the threads this one started.
+- start: proposes a new thread with title and prompt, in this thread's place, or with branch in a new worktree made for it. It runs on this thread's model, effort and context limit unless the user asked for others: then pass model, effort or context_limit (the enabled models are listed by werk_settings show). The user approves it on a card, and may pick another workspace or worktree for it there, unless they chose to start threads without asking; you get the outcome once they answer. The new thread runs in the background, shows in the sidebar like any thread, and can do everything a thread can, including asking the user. It doesn't report back here${projects ? ' except in project orchestration mode' : ''}.
 - list: the user's recent threads, with their ids, in workspace when given. Runs right away.
-- message: proposes sending message to an existing thread, by its id in thread, as its next turn (it waits for a turn running there). Asks first unless automatic replies are enabled between a project orchestrator and its direct child. Send useful progress or questions to the orchestrator and answers or direction to children. Don't acknowledge acknowledgments or echo status back and forth.
+- message: proposes sending message to an existing thread, by its id in thread, as its next turn (it waits for a turn running there). ${projects ? PROJECT_MESSAGES : "Always asks the user on a card first. It doesn't report back here."}
 - update: proposes renaming or archiving/unarchiving this thread (or another thread named in \`thread\`). Shown to the user as a card before saving.
 - check: how the threads you started are doing (running, waiting on the user, finished) and the last thing each wrote. Runs right away.
 - schedule: puts a reminder or a recurring ask on this thread (or another, by id in thread): at that time prompt arrives here as a new message and the agent works on it, even if nobody is watching, and the thread shows as unread. Use it when the user asks to be reminded or to come back to something later ("remind me in an hour", "check this again tomorrow at 9", "every Monday look at..."), rather than making a bot. Pass schedule_id to change one. On this thread it runs right away; on another thread the user approves it on a card.
@@ -268,6 +278,8 @@ export interface ThreadToolOptions {
   autoApprove?: () => boolean;
   /** Whether the user lets worktrees be made without a card; a thread proposed in a new worktree needs this too. */
   autoApproveWorktree?: () => boolean;
+  /** Whether workspace projects are on. Off, the agent is told nothing of plans or orchestrators. */
+  projects?: boolean;
 }
 
 export function threadAppTool(
@@ -277,16 +289,17 @@ export function threadAppTool(
   // Keep standing permission distinct from a user-approved card, without accepting flags from tool input.
   const automatic = new WeakMap<Proposal, string>();
   const orchestration = host.orchestration?.();
+  const projects = Boolean(opts.projects || orchestration);
 
   const tool: Tool = appTool({
     domain: 'thread',
     description: opts.reportsBack
       ? BOT_DESCRIPTION
-      : DESCRIPTION +
+      : description(projects) +
         (orchestration
           ? '\nProject orchestrator: start always creates a separate worktree in this project. Name a fresh branch. Use plan with items to let the user select which tasks to launch together. Tell children to message you with progress and questions. Answer with message using their ids. Wait for results rather than polling.'
           : ''),
-    schema: Input,
+    schema: projects ? Input : InputWithoutProjects,
     noRemember: (p: Proposal) => Boolean(p.orchestratorGroupId),
     autoApprove(p: Proposal) {
       if (p.action === 'update' || p.action === 'schedule') return false;

@@ -73,7 +73,32 @@ const Input = z.object({
     ),
 });
 
-const DESCRIPTION = `Organizes worktrees into projects or moves this thread into a git worktree, so its work happens on its own branch in its own folder and the user's checkout stays as it is. Never run git worktree add yourself: the app doesn't know about worktrees made that way, and the sandbox blocks them.
+/** What the tool takes while workspace projects are off: moves of this thread only. */
+const InputWithoutProjects = Input.omit({worktree: true}).extend({
+  action: Input.shape.action.exclude(['move_to_project']),
+  to: z
+    .string()
+    .optional()
+    .describe(
+      "switch: a worktree by name or branch, or 'main' for the main checkout.",
+    ),
+  reason: z
+    .string()
+    .max(500)
+    .optional()
+    .describe(
+      "create, switch: one sentence for the user on why, e.g. 'To work on AST-1974 without touching your checkout.'",
+    ),
+}) as unknown as typeof Input;
+
+const DESCRIPTION = `Moves this thread into a git worktree, so its work happens on its own branch in its own folder and the user's checkout stays as it is. Never run git worktree add yourself: the app doesn't know about worktrees made that way, and the sandbox blocks them.
+- show: where this thread works now, its branch, and the project's worktrees. Runs right away.
+- create: makes a worktree on a new branch (or an existing one with existing) and moves this thread into it.
+- switch: moves this thread to another worktree, or back to the main checkout with to: 'main'.
+create and switch are shown to the user as a card, unless they chose to allow moves without asking; you get the outcome once they answer. If there are uncommitted changes, the card always asks the user whether to bring them; don't decide that for them.
+After a move, every path and command in this thread is in the new folder, right away and in later turns. Paths you used before the move into the old folder are refused; use the new ones the result gives.`;
+
+const PROJECTS_DESCRIPTION = `Organizes worktrees into projects or moves this thread into a git worktree, so its work happens on its own branch in its own folder and the user's checkout stays as it is. Never run git worktree add yourself: the app doesn't know about worktrees made that way, and the sandbox blocks them.
 - show: where this thread works now, its branch, and all workspace projects and worktrees with ids and memberships. Runs right away.
 - move_to_project: move a whole worktree between projects in this workspace. Use show first; ask the user if ambiguous. Pass worktree and to. Only membership changes: no Git, file, or thread moves. Never use switch or werk_workspace for this.
 - create: makes a worktree on a new branch (or an existing one with existing) and moves this thread into it.
@@ -84,6 +109,8 @@ After create or switch, every path and command in this thread is in the new fold
 export interface WorktreeToolOptions {
   /** Whether the user lets moves run without a card. Moves that would leave uncommitted changes behind always ask. */
   autoApprove?: () => boolean;
+  /** Whether workspace projects are on. Off, the agent is offered no moves between them. */
+  projects?: boolean;
 }
 
 export function worktreeAppTool(
@@ -98,8 +125,8 @@ export function worktreeAppTool(
       ],
       switch: [{field: 'to', as: "to: a worktree, or 'main'"}],
     },
-    description: DESCRIPTION,
-    schema: Input,
+    description: opts.projects ? PROJECTS_DESCRIPTION : DESCRIPTION,
+    schema: opts.projects ? Input : InputWithoutProjects,
     autoApprove: p =>
       (p.action === 'move_to_project' || p.changes.length === 0) &&
       Boolean(opts.autoApprove?.()),

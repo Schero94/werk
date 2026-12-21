@@ -567,6 +567,7 @@ export function sessionTools(ctx: AppContext): ExtraTools {
             // A bot hands long work to a thread, which reports back to it; it starts without a card, since a routine may
             // run while nobody watches, and the thread asks the user itself before anything risky.
             ...(ctx.bots.ofThread(threadId) && {threadsReportBack: true}),
+            projects: projectsEnabled(ctx),
             // Read on each call, so a change applies at once.
             autoApprove: {
               worktree: () =>

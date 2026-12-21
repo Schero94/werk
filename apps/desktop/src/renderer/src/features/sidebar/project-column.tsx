@@ -26,7 +26,7 @@ import {
   useState,
 } from 'react';
 
-import {ComposeIcon, TerminalIcon} from '@/components/icons';
+import {ComposeIcon, MoreIcon, TerminalIcon} from '@/components/icons';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -177,7 +177,6 @@ function GroupByAction({
 
   const items = (
     <>
-      {' '}
       <DropdownMenuItem onClick={() => setThreadGroupBy('place')}>
         <span className="flex-1">{isGit ? 'Worktree' : 'Threads'}</span>
         {effective === 'place' && (
@@ -381,7 +380,7 @@ export const ProjectColumn = memo(function ProjectColumn({
     if (plain) return own;
 
     return sections.flatMap(({group, visibleThreads, visibleWorktrees}) => {
-      if (folds.has('group:' + group.id)) return [];
+      if (projectsOn && folds.has('group:' + group.id)) return [];
       const sorted = [...visibleThreads].sort(byRecent);
       if (home !== 'cloud')
         return byPlace(visibleWorktrees, sorted, activePlacement);
@@ -392,7 +391,7 @@ export const ProjectColumn = memo(function ProjectColumn({
         ...cloudFallbackThreads(project, sorted, true),
       ];
     });
-  }, [plain, home, project, own, activePlacement, sections, folds]);
+  }, [plain, home, project, own, activePlacement, sections, folds, projectsOn]);
 
   useArchiveOrder(order);
   const [showAll, setShowAll] = useState(false);
@@ -507,6 +506,9 @@ export const ProjectColumn = memo(function ProjectColumn({
   // Offered on git workspaces (Worktree / PR status / Issue status) and on non-git workspaces when an issue tracker is connected (Threads / Issue status).
   const showGroupBy = isGit || issuesConnected;
 
+  const showToolbar =
+    showMachineSwitch || canCreateWorktree || canManageWorktrees || showGroupBy;
+
   return (
     <>
       <SidebarTop
@@ -533,32 +535,26 @@ export const ProjectColumn = memo(function ProjectColumn({
               onEdit={() => onEditProject(project)}
               extra={
                 !plain ? (
-                  <>
-                    {showGroupBy && (
-                      <GroupByAction
-                        value={groupBy}
-                        isGit={isGit}
-                        issuesConnected={issuesConnected}
-                        submenu
-                      />
-                    )}
-                    {!projectsOn && canCreateWorktree && (
-                      <DropdownMenuItem
-                        onClick={() => requestNewWorktree(project.id)}
-                      >
-                        <GitBranchPlusIcon size={13} />
-                        New worktree…
-                      </DropdownMenuItem>
-                    )}
-                    {canManageWorktrees && (
-                      <DropdownMenuItem
-                        onClick={() => requestManageWorktrees(project.id)}
-                      >
-                        <FolderGit2Icon size={13} />
-                        Manage worktrees…
-                      </DropdownMenuItem>
-                    )}
-                  </>
+                  projectsOn && (
+                    <>
+                      {showGroupBy && (
+                        <GroupByAction
+                          value={groupBy}
+                          isGit={isGit}
+                          issuesConnected={issuesConnected}
+                          submenu
+                        />
+                      )}
+                      {canManageWorktrees && (
+                        <DropdownMenuItem
+                          onClick={() => requestManageWorktrees(project.id)}
+                        >
+                          <FolderGit2Icon size={13} />
+                          Manage worktrees…
+                        </DropdownMenuItem>
+                      )}
+                    </>
+                  )
                 ) : (
                   <>
                     {onOpenTerminal && (
@@ -631,10 +627,70 @@ export const ProjectColumn = memo(function ProjectColumn({
         )}
       </div>
       <SidebarScroll className="pt-1">
-        {showMachineSwitch && (
+        {showToolbar && !projectsOn && (
+          <div className="flex h-7 items-center justify-between pr-1">
+            {showMachineSwitch ? (
+              <MachineSwitch value={side} onChange={setSide} threads={own} />
+            ) : (
+              <span className="pl-2 type-caption font-medium uppercase tracking-wide text-muted-soft">
+                Threads
+              </span>
+            )}
+            <span className="flex items-center gap-0.5">
+              {showGroupBy && (
+                <GroupByAction
+                  value={groupBy}
+                  isGit={isGit}
+                  issuesConnected={issuesConnected}
+                />
+              )}
+              {(canCreateWorktree || canManageWorktrees) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <SidebarAction
+                        aria-label="Thread and worktree actions"
+                        title="Thread and worktree actions"
+                      />
+                    }
+                  >
+                    <MoreIcon size={14} />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    sideOffset={6}
+                    className="min-w-48"
+                  >
+                    {canCreateWorktree && (
+                      <DropdownMenuItem
+                        onClick={() => requestNewWorktree(project.id)}
+                      >
+                        <GitBranchPlusIcon size={13} />
+                        New worktree…
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onClick={newThread}>
+                      <ComposeIcon size={13} />
+                      New thread
+                    </DropdownMenuItem>
+                    {canManageWorktrees && (
+                      <DropdownMenuItem
+                        onClick={() => requestManageWorktrees(project.id)}
+                      >
+                        <FolderGit2Icon size={13} />
+                        Manage worktrees…
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </span>
+          </div>
+        )}
+        {projectsOn && showMachineSwitch && (
           <MachineSwitch value={side} onChange={setSide} threads={own} />
         )}
-        {plain && showGroupBy && (
+        {projectsOn && plain && showGroupBy && (
           <div className="flex h-7 items-center justify-between pr-1">
             <span className="pl-2 type-caption font-medium uppercase tracking-wide text-muted-soft">
               Threads

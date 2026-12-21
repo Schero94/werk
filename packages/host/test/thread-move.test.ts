@@ -7,7 +7,7 @@ import {AppProposal} from '@n8n-werk/protocol';
 import type {AppContext} from '../src/app-context';
 import {threadWorktreeHost} from '../src/worktrees/thread-move';
 
-function fixture() {
+function fixture(projects = true) {
   const group = {id: 'g', name: 'Launch', worktreeIds: ['one']};
   const project = {
     id: 'ws',
@@ -31,7 +31,7 @@ function fixture() {
         moveWorktreesToGroup: (...args: unknown[]) => writes.push(args),
       },
       settings: {
-        featureFlag: (id: string) => id === 'projects',
+        featureFlag: (id: string) => projects && id === 'projects',
         worktreeCopy: [],
       },
       effectivePlacement: () => 'local',
@@ -41,7 +41,7 @@ function fixture() {
   );
 
   const tool = (auto = false) =>
-    appTools({worktree: host, autoApprove: {worktree: () => auto}})
+    appTools({worktree: host, projects, autoApprove: {worktree: () => auto}})
       .deferred![0]!.tools.werk_worktree!;
 
   return {project, thread, writes, host, tool};
@@ -77,6 +77,22 @@ test('werk_worktree lists memberships and moves only the approved tree, without 
   const result = await chat.run(move, {approved: approval.action} as never);
   assert.equal(result.ok, true);
   assert.deepEqual(writes, [['ws', 'g', ['two']], 'broadcast']);
+});
+
+test('with projects off, show lists other worktrees without memberships, and moves between projects are refused', async () => {
+  const {host, thread, tool, writes} = fixture(false);
+  const shown = await host.show();
+  assert.match(
+    shown,
+    /Other places: main \(the main checkout\), API \(feat\/api\)\./,
+  );
+
+  assert.doesNotMatch(shown, /Launch|Default project|Projects in workspace/);
+  thread.worktreeId = null;
+  assert.match(await host.show(), /Other places: Search .*API/);
+  assert.equal(tool().spec.parse(move).ok, false);
+  await assert.rejects(host.plan(move), /Projects is turned off/);
+  assert.deepEqual(writes, []);
 });
 
 test('omitting worktree moves the current tree to default under the existing auto-approval setting', async () => {

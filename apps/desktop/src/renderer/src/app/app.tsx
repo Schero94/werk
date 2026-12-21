@@ -1027,7 +1027,7 @@ export function App() {
     scheduleThread !== undefined,
     issueThread !== null,
     modUi.snapshot.panels,
-    Boolean(currentProject && (workspaceHasGit || details)),
+    Boolean(projectsOn && currentProject && (workspaceHasGit || details)),
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -5612,7 +5612,9 @@ export function App() {
                   event.preventDefault();
                   void openInBrowserTab(link.url, link.target === 'side');
                 }}
-                style={mainKind === 'overview' ? undefined : pageFade}
+                style={
+                  projectsOn && mainKind === 'overview' ? undefined : pageFade
+                }
                 className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]"
               >
                 <MainPage

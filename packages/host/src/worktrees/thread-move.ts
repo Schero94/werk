@@ -151,13 +151,14 @@ export function threadWorktreeHost(
       const mounts = mountsFor(ctx, p, placement, w);
       const showProjects = projectsEnabled(ctx);
       const groups = showProjects ? groupsOf(p) : [];
+      const others = worktreesFor(p, placement).filter(x => x.id !== w?.id);
 
       return [
         `This thread works in ${label}${branch ? `, on ${branch}` : ''}: ${mounts
           .map(x => x.path)
           .join(', ')}.`,
         `${changes.length} uncommitted file${changes.length === 1 ? '' : 's'} there.`,
-        ...(w
+        ...(showProjects && w
           ? [
               `Use switch to main for the ${placement === 'cloud' ? 'cloud' : 'main'} checkout.`,
             ]
@@ -171,7 +172,18 @@ export function threadWorktreeHost(
                 return `- ${nameOf(tree)} (id ${tree.id}, ${placementOf(tree)}, branches: ${branchesOf(tree).join(', ') || 'none'}${tree.id === w?.id ? ', current' : ''}) in ${owner.name} (id ${owner.id})`;
               }),
             ]
-          : []),
+          : [
+              others.length || w
+                ? `Other places: ${[
+                    ...(w
+                      ? [
+                          `main (${placement === 'cloud' ? 'the cloud checkout' : 'the main checkout'})`,
+                        ]
+                      : []),
+                    ...others.map(o => `${nameOf(o)} (${o.repos[0]?.branch})`),
+                  ].join(', ')}.`
+                : 'The project has no other worktrees.',
+            ]),
       ].join('\n');
     },
 
