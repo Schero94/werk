@@ -129,5 +129,70 @@ test('loopbackOnly blocks non-loopback redirects while allowing loopback redirec
   page.emit('did-stop-loading');
   const ok = await localRedirect;
   assert.equal(ok.loadFailed, undefined);
+  assert.equal(ok.redirected, true);
   assert.equal(ok.url, landed);
+});
+
+test('destroying a loading tab during post-dom-ready settle does not call getURL', async t => {
+  const {AppBrowser} = await import('../src/main/browser.ts');
+  const browser = new AppBrowser({push() {}} as unknown as MainWindow);
+  const {id} = browser.open('thread');
+  t.mock.timers.enable({apis: ['setTimeout']});
+
+  let destroyed = false;
+  t.mock.method(page, 'isDestroyed', () => destroyed);
+  t.mock.method(page, 'isLoading', () => true);
+  t.mock.method(page, 'getURL', () => {
+    if (destroyed) throw new Error('WebContents destroyed');
+
+    return url;
+  });
+
+  const nav = browser.navigate(id, url);
+  page.emit('dom-ready');
+  destroyed = true;
+  page.emit('destroyed');
+  t.mock.timers.tick(500);
+  const tab = await nav;
+  assert.equal(tab.loadFailed, true);
+});
+
+test('a timed-out loopback load does not block redirects on a later ordinary navigation', async t => {
+  const {AppBrowser} = await import('../src/main/browser.ts');
+  const browser = new AppBrowser({push() {}} as unknown as MainWindow);
+  const {id} = browser.open('thread');
+  t.mock.timers.enable({apis: ['setTimeout']});
+  t.mock.method(page, 'getURL', () => '');
+  t.mock.method(page, 'isLoading', () => true);
+
+  const slowTool = browser.navigate(id, url, {loopbackOnly: true});
+  t.mock.timers.tick(30_000);
+  const timedOut = await slowTool;
+  assert.equal(timedOut.loadFailed, undefined);
+
+  // Starting a normal navigation replaces the timed-out loopback listener.
+  const normal = browser.navigate(id, 'http://example.com/');
+  let prevented = false;
+  page.emit(
+    'will-redirect',
+    {
+      url: 'https://example.com/',
+      isMainFrame: true,
+      preventDefault() {
+        prevented = true;
+      },
+    },
+    'https://example.com/',
+    false,
+    true,
+  );
+
+  assert.equal(prevented, false);
+  t.mock.method(page, 'getURL', () => 'https://example.com/');
+  t.mock.method(page, 'isLoading', () => false);
+  page.emit('did-stop-loading');
+  const landed = await normal;
+  assert.equal(landed.loadFailed, undefined);
+  assert.equal(landed.redirected, true);
+  assert.equal(landed.url, 'https://example.com/');
 });

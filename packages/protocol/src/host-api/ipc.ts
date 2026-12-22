@@ -1873,6 +1873,8 @@ export interface ReleaseInfo {
 export interface BrowserTab extends BrowserState {
   /** Set on a failed browserNavigate response, not on subsequent tab snapshots. */
   loadFailed?: boolean;
+  /** Set on a browserNavigate response whose own redirect chain landed on the current URL. */
+  redirected?: boolean;
   /** Starts with `browser:`, so it never clashes with other tab ids. */
   id: string;
   threadId: string;

@@ -10,7 +10,7 @@ interface ModBrowser {
   navigate(
     id: string,
     url: string,
-  ): Promise<{url: string; loadFailed?: boolean}>;
+  ): Promise<{url: string; loadFailed?: boolean; redirected?: boolean}>;
   select(id: string): void;
   current(): boolean;
 }
@@ -97,7 +97,7 @@ async function findOrOpen(key: string, href: string, browser: ModBrowser) {
     throw new Error('Could not load the local tool.');
   }
 
-  if (result.url && result.url !== href) {
+  if (result.redirected && result.url && result.url !== href) {
     browser.opened?.set(key, {id, url: result.url});
   }
 

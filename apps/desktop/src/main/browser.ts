@@ -273,6 +273,8 @@ class BrowserTabView {
   private readonly refFrames = new Map<number, WebFrameMain>();
   /** Real popup windows opened by the page (e.g. Google Sign-In OAuth popups). */
   private readonly popups = new Set<BrowserWindow>();
+  /** Detaches listeners from an in-flight load when superseded or disposed. */
+  private cancelPendingLoad: (() => void) | null = null;
 
   constructor(
     readonly id: string,
@@ -405,9 +407,9 @@ class BrowserTabView {
     }
 
     try {
-      await this.load(target, options);
+      const {redirected} = await this.load(target, options);
 
-      return this.info();
+      return redirected ? {...this.info(), redirected: true} : this.info();
     } catch (error) {
       // The wait expired, but Electron is still navigating. Keep the tab open.
       if (error instanceof BrowserWaitTimeout) return this.info();
@@ -418,6 +420,7 @@ class BrowserTabView {
   }
 
   go(where: 'back' | 'forward' | 'reload' | 'stop'): BrowserTab {
+    this.cancelPendingLoad?.();
     const wc = this.ensure().webContents;
     if (where === 'back' && wc.navigationHistory.canGoBack())
       wc.navigationHistory.goBack();
@@ -430,6 +433,7 @@ class BrowserTabView {
   }
 
   dispose(): void {
+    this.cancelPendingLoad?.();
     if (this.unlockTimer) clearTimeout(this.unlockTimer);
     this.unlockTimer = null;
     this.agentActions = 0;
@@ -935,26 +939,38 @@ class BrowserTabView {
   }
 
   /** Loads a URL and waits for the DOM to be ready (plus a short settle), failing with the reason when it can't load. */
-  private load(url: string, options?: {loopbackOnly?: boolean}): Promise<void> {
+  private load(
+    url: string,
+    options?: {loopbackOnly?: boolean},
+  ): Promise<{redirected: boolean}> {
+    this.cancelPendingLoad?.();
     const wc = this.ensure().webContents;
     const loopbackOnly = Boolean(options?.loopbackOnly);
 
     return withTimeout(
-      new Promise<void>((resolve, reject) => {
+      new Promise<{redirected: boolean}>((resolve, reject) => {
         let settled = false;
         let postTimer: NodeJS.Timeout | undefined;
+        let lastRedirectUrl: string | undefined;
 
-        const finish = (err?: Error) => {
+        const finish = (err?: Error, redirected = false) => {
           if (settled) return;
           settled = true;
           if (postTimer) clearTimeout(postTimer);
+          if (this.cancelPendingLoad === cancel) this.cancelPendingLoad = null;
           wc.off('dom-ready', onDomReady);
           wc.off('did-stop-loading', onStop);
           wc.off('did-fail-load', onFail);
-          if (loopbackOnly) wc.off('will-redirect', onRedirect);
+          wc.off('will-redirect', onRedirect);
+          wc.off('destroyed', onDestroyed);
           if (err) reject(err);
-          else resolve();
+          else resolve({redirected});
         };
+
+        const cancel = () => finish(undefined, false);
+        this.cancelPendingLoad = cancel;
+
+        const onDestroyed = () => finish(new Error('Tab closed.'));
 
         const onRedirect = (
           e: {preventDefault(): void; url?: string; isMainFrame?: boolean},
@@ -966,10 +982,14 @@ class BrowserTabView {
           if (mainFrame === false) return;
           const next = e.url ?? redirectUrl ?? '';
 
-          if (!isLoopbackHttpUrl(next)) {
+          if (loopbackOnly && !isLoopbackHttpUrl(next)) {
             e.preventDefault();
             finish(new Error('Blocked non-loopback redirect.'));
+
+            return;
           }
+
+          if (next) lastRedirectUrl = next;
         };
 
         const checkLoopback = (cur: string): boolean => {
@@ -982,20 +1002,29 @@ class BrowserTabView {
           return false;
         };
 
+        const complete = (cur: string) => {
+          if (!checkLoopback(cur)) return;
+          finish(
+            undefined,
+            Boolean(lastRedirectUrl && cur === lastRedirectUrl),
+          );
+        };
+
         const onStop = () => {
+          if (wc.isDestroyed()) return onDestroyed();
           const cur = wc.getURL();
           if (url !== HOME && (cur === '' || cur === HOME)) return;
-          if (!checkLoopback(cur)) return;
-          finish();
+          complete(cur);
         };
 
         const onDomReady = () => {
+          if (wc.isDestroyed()) return onDestroyed();
           const cur = wc.getURL();
           if (url !== HOME && (cur === '' || cur === HOME)) return;
           if (!checkLoopback(cur)) return;
 
           if (!wc.isLoading()) {
-            finish();
+            complete(cur);
 
             return;
           }
@@ -1003,8 +1032,8 @@ class BrowserTabView {
           // Let fast subresources/hydration finish, but don't block on slow analytics or third-party iframes.
           if (!postTimer)
             postTimer = setTimeout(() => {
-              if (!checkLoopback(wc.getURL())) return;
-              finish();
+              if (wc.isDestroyed()) return onDestroyed();
+              complete(wc.getURL());
             }, POST_DOM_READY_MS);
         };
 
@@ -1023,13 +1052,18 @@ class BrowserTabView {
         wc.on('dom-ready', onDomReady);
         wc.on('did-stop-loading', onStop);
         wc.on('did-fail-load', onFail);
-        if (loopbackOnly) wc.on('will-redirect', onRedirect);
+        wc.on('will-redirect', onRedirect);
+        wc.once('destroyed', onDestroyed);
 
         void wc.loadURL(url).catch((err: Error & {code?: string}) => {
           if (err.code !== 'ERR_ABORTED')
             finish(new Error(`Couldn't load ${url}: ${err.message}`));
         });
-      }).then(() => (url === HOME ? undefined : this.leaveHome())),
+      }).then(outcome => {
+        if (url !== HOME) this.leaveHome();
+
+        return outcome;
+      }),
       `Loading ${url} took over ${LOAD_TIMEOUT_MS / 1000}s; it may still be loading.`,
     );
   }

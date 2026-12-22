@@ -335,7 +335,7 @@ test('reuses a tab that redirected locally, unless the user navigated it elsewhe
     browser.actions.push(id + ' ' + href);
     browser.tabs.push({id, url: redirected, threadId: 'one'});
 
-    return {url: redirected};
+    return {url: redirected, redirected: true};
   };
 
   await openModTab(url, browser);
@@ -351,6 +351,44 @@ test('reuses a tab that redirected locally, unless the user navigated it elsewhe
   browser.tabs[0]!.url = 'http://127.0.0.1:9876/other';
   await openModTab(url, browser);
   assert.deepEqual(browser.actions.slice(-3), [
+    'open 2',
+    'tab-2 ' + url,
+    'select tab-2',
+  ]);
+});
+
+test('does not cache an unrelated local page if navigation was superseded without a redirect', async () => {
+  const browser = fixture();
+  const unrelated = 'http://127.0.0.1:9876/unrelated';
+  let openCount = 0;
+
+  browser.open = async () => {
+    openCount += 1;
+    browser.actions.push('open ' + openCount);
+
+    return 'tab-' + openCount;
+  };
+
+  browser.navigate = async (id: string, href: string) => {
+    browser.actions.push(id + ' ' + href);
+
+    if (openCount === 1) {
+      browser.tabs.push({id, url: unrelated, threadId: 'one'});
+
+      return {url: unrelated};
+    }
+
+    browser.tabs.push({id, url: href, threadId: 'one'});
+
+    return {url: href};
+  };
+
+  await openModTab(url, browser);
+  await openModTab(url, browser);
+  assert.deepEqual(browser.actions, [
+    'open 1',
+    'tab-1 ' + url,
+    'select tab-1',
     'open 2',
     'tab-2 ' + url,
     'select tab-2',
