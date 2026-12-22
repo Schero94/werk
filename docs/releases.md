@@ -8,7 +8,7 @@
 | `pnpm release:now` or **Release → Run workflow → release** | The `main` commit at dispatch, after CI succeeds                                          | Approve the `release` environment in the same run          |
 | **Release → prepared**                                     | The last [reviewed version and notes](#prepare-a-reviewed-release) merged into `main`     | Inspect the draft and dispatch [publish](#publish-a-draft) |
 
-**Nightlies are off by default.** Merges and tags never trigger publication. [Version 0.1.95](#existing-installs) already moves older Mac installs to the Werk feed.
+**Nightlies are off by default.** Merges and tags never trigger publication. [Version 0.1.97](#existing-installs) already moves older Mac installs to the Werk feed.
 
 ## Release on demand
 
@@ -110,11 +110,11 @@ gh workflow run release-delivery.yml --repo n8n-io/werk --ref main
 
 ## Existing installs
 
-[Werk v0.1.95](https://github.com/n8n-io/werk/releases/tag/v0.1.95) shipped the same Mac and CLI files on [the old feed](https://github.com/n8n-io/werk-releases/releases/tag/v0.1.95). Leave that feed at v0.1.95 for older installs. The signed Mac app in that release points to this repository. Publish subsequent releases here only.
+[Werk v0.1.97](https://github.com/n8n-io/werk/releases/tag/v0.1.97) shipped the same Mac and CLI files on [the old feed](https://github.com/n8n-io/werk-releases/releases/tag/v0.1.97). Leave that feed at v0.1.97 for older installs. The signed Mac app in that release points to this repository. Publish subsequent releases here only.
 
 The immutable v0.1.95 tag predates a rewrite of the README and docs. For that release alone, the planner validates the GitHub tag and finds the corresponding commit on main with identical files outside the README and docs. It uses that commit for change detection and release notes.
 
-Test both update steps from an older Mac install with `WERK_UPDATE_FEED` and `LOOP_UPDATE_FEED` unset. Check that the app reaches v0.1.95, then the latest Werk release, restarts and retains its profile and Settings notes.
+Test both update steps from an older Mac install with `WERK_UPDATE_FEED` and `LOOP_UPDATE_FEED` unset. Check that the app reaches v0.1.97, then the latest Werk release, restarts and retains its profile and Settings notes.
 
 ## Cloud Run
 
