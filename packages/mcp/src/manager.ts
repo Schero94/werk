@@ -1,19 +1,16 @@
 import {
+  type CallToolResult,
+  Client,
   type OAuthClientProvider,
-  UnauthorizedError,
-} from '@modelcontextprotocol/sdk/client/auth.js';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {SSEClientTransport} from '@modelcontextprotocol/sdk/client/sse.js';
-import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {
+  SdkHttpError,
+  SSEClientTransport,
   StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js';
-import type {
-  CallToolResult,
-  Tool as McpToolInfo,
-} from '@modelcontextprotocol/sdk/types.js';
+  type Tool as McpToolInfo,
+  type Transport,
+  UnauthorizedError,
+} from '@modelcontextprotocol/client';
+import type {EventsClientExtension} from '@modelcontextprotocol/client/ext/events';
+import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {
   decideMcp,
   fail,
@@ -23,14 +20,16 @@ import {
   type ToolImage,
   type ToolResult,
   type Tools,
-} from '@n8n-loop/core';
+} from '@n8n-werk/core';
 import {
   APP_TOOLS,
   type McpServerConfig,
   type McpServerState,
-} from '@n8n-loop/protocol';
+} from '@n8n-werk/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
+import {signInClientFor} from './clients.ts';
+import {callWithGoogleApproval} from './google-approval.ts';
 import {
   OAuthProvider,
   singleFlightRefreshFetch,
@@ -83,9 +82,14 @@ export interface Connection {
   instructions?: string;
   /** What the server is, from its own description or title. */
   description?: string;
+  /** Google's servers ask the user to approve some calls themselves. */
+  googleApproval?: boolean;
   /** Settles once the connection is up or has failed. */
   readonly ready: Promise<void>;
   client?: Client;
+  events?: EventsClientExtension;
+  /** Called on a fresh active frame, including the SDK's transparent stream reconnects. */
+  readonly active?: Set<(name: string, args: unknown) => void>;
   /** Turns the connection to `needs-auth` when a call is turned away for lack of a sign-in. */
   lostSignIn?: () => void;
   /** Re-initializes a Streamable HTTP session after the server reports the old one expired (HTTP 404). */
@@ -111,7 +115,10 @@ export class McpManager {
     Promise<{client?: Client; note?: string; aborted?: boolean}>
   >();
 
-  constructor(private readonly onChange: () => void = () => {}) {}
+  constructor(
+    private readonly onChange: () => void = () => {},
+    private readonly eventsEnabled = false,
+  ) {}
 
   get(key: string): Connection | undefined {
     return this.connections.get(key);
@@ -136,7 +143,10 @@ export class McpManager {
     let resolveReady!: () => void;
     const conn: Connection = {
       server,
+      ...(this.eventsEnabled && launch.config.url && {active: new Set()}),
       hash: launchHash,
+      googleApproval:
+        !!launch.config.url && signInClientFor(launch.config.url) === 'google',
       state: 'starting',
       tools: [],
       skillsExtension: false,
@@ -158,6 +168,7 @@ export class McpManager {
         conn.state = 'needs-auth';
         void conn.client?.close().catch(() => {});
         conn.client = undefined;
+        conn.events = undefined;
         this.onChange();
       };
 
@@ -315,12 +326,21 @@ export class McpManager {
               : proxied,
         };
 
+        conn.events = undefined;
+
         try {
-          client = await connectClient(
-            new StreamableHTTPClientTransport(url, opts),
-          );
+          const transport = new StreamableHTTPClientTransport(url, opts);
+
+          if (conn.active) {
+            const {eventExtension} = await import('./events.ts');
+            conn.events = eventExtension(transport, conn.active);
+          }
+
+          client = await connectClient(transport, conn.events);
         } catch (err) {
           if (isUnauthorized(err)) throw err;
+
+          conn.events = undefined;
 
           // Servers from before the streamable HTTP transport only speak SSE.
           try {
@@ -338,7 +358,7 @@ export class McpManager {
       }
 
       conn.client = client;
-      conn.tools = await listAllTools(client);
+      conn.tools = (await client.listTools()).tools;
       conn.skillsExtension = supportsSkillsExtension(client);
 
       if (conn.skillsExtension) {
@@ -383,16 +403,30 @@ export class McpManager {
 
       await conn.client?.close().catch(() => {});
       conn.client = undefined;
+      conn.events = undefined;
     }
 
     if (current()) this.onChange();
   }
 }
 
-async function connectClient(transport: Transport): Promise<Client> {
+const CAPABILITIES = {extensions: {[SKILLS_EXTENSION_ID]: {}}};
+
+async function connectClient(
+  transport: Transport,
+  events?: EventsClientExtension,
+): Promise<Client> {
   const client = new Client(
-    {name: 'rokura', version: '0.1.0'},
-    {capabilities: {extensions: {[SKILLS_EXTENSION_ID]: {}}}},
+    {name: 'n8n-werk', version: '0.1.0'},
+    {
+      capabilities: CAPABILITIES,
+      extensions: events ? [events] : undefined,
+      // Auto-probing stdio would start the command twice.
+      versionNegotiation:
+        transport instanceof StreamableHTTPClientTransport
+          ? {mode: 'auto'}
+          : undefined,
+    },
   );
 
   let timer: NodeJS.Timeout | undefined;
@@ -413,20 +447,6 @@ async function connectClient(transport: Transport): Promise<Client> {
   } finally {
     clearTimeout(timer);
   }
-}
-
-async function listAllTools(client: Client): Promise<McpToolInfo[]> {
-  if (!client.getServerCapabilities()?.tools) return [];
-  const all: McpToolInfo[] = [];
-  let cursor: string | undefined;
-
-  do {
-    const page = await client.listTools(cursor ? {cursor} : undefined);
-    all.push(...page.tools);
-    cursor = page.nextCursor;
-  } while (cursor);
-
-  return all;
 }
 
 const REFUSAL_BODY_MAX = 300;
@@ -501,10 +521,14 @@ function jsonReason(body: string): string | undefined {
 
   const obj = parsed as {
     error?: {message?: unknown} | string;
+    error_description?: unknown;
     result?: unknown;
   } | null;
 
-  if (typeof obj?.error === 'string') return obj.error;
+  if (typeof obj?.error === 'string')
+    return typeof obj.error_description === 'string'
+      ? `${obj.error}: ${obj.error_description}`
+      : obj.error;
   if (typeof obj?.error?.message === 'string') return obj.error.message;
   // Google's way: a refusal carrying an ordinary answer, with no reason in it.
   if (obj?.result !== undefined)
@@ -515,10 +539,10 @@ function jsonReason(body: string): string | undefined {
 
 const isUnauthorized = (err: unknown) =>
   err instanceof UnauthorizedError ||
-  (err as {code?: unknown} | null)?.code === 401;
+  (err instanceof SdkHttpError && err.status === 401);
 
 const isSessionExpired = (err: unknown) =>
-  err instanceof StreamableHTTPError && err.code === 404;
+  err instanceof SdkHttpError && err.status === 404;
 
 const IMAGE_MEDIA_TYPES = new Set([
   'image/png',
@@ -548,12 +572,25 @@ function needsSignInMessage(
   }
 
   return turnedAway
-    ? `The ${server} MCP server turned the call away: it needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`
-    : `The ${server} MCP server needs a sign-in. Call ${APP_TOOLS.mcp} (in the loop namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`;
+    ? `The ${server} MCP server turned the call away: it needs a sign-in. Call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`
+    : `The ${server} MCP server needs a sign-in. Call ${APP_TOOLS.mcp} (in the werk namespace) with action "sign_in" and name "${server}" to give the user a Sign in card here, then retry once it connects.`;
 }
 
 function describeError(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
+  let message = err instanceof Error ? err.message : String(err);
+
+  // Negotiation keeps the refusal in data.text instead of the error message.
+  if (err instanceof SdkHttpError && typeof err.data.text === 'string') {
+    const text = err.data.text;
+
+    if (!message.includes(text)) {
+      const reason = (jsonReason(text) ?? text).slice(0, REFUSAL_BODY_MAX);
+      message = reason.startsWith(`HTTP ${err.status}`)
+        ? reason
+        : `${message}: ${reason}`;
+    }
+  }
+
   if ((err as NodeJS.ErrnoException)?.code === 'ENOENT')
     return `Command not found. ${message}`;
   if (/connection closed/i.test(message))
@@ -570,16 +607,33 @@ function withStderr(message: string, stderr: string): string {
   return tail ? `${message}\n${tail}` : message;
 }
 
-/** The connection's tools, by their names on the server. */
-export function connectionTools(conn: Connection): Tools {
+/** Resolve local references to the approved input and pin the call to a single attempt and account. */
+export type BeforeCall = (
+  server: string,
+  tool: string,
+  args: Record<string, unknown>,
+  ctx: Parameters<Tool['run']>[1],
+) =>
+  | Promise<{input: Record<string, unknown>; pinned: () => boolean}>
+  | undefined;
+
+export function connectionTools(
+  conn: Connection,
+  beforeCall?: BeforeCall,
+): Tools {
   const out: Tools = {};
   if (conn.state !== 'connected') return out;
-  for (const info of conn.tools) out[info.name] ??= mcpTool(conn, info);
+  for (const info of conn.tools)
+    out[info.name] ??= mcpTool(conn, info, beforeCall);
 
   return out;
 }
 
-function mcpTool(conn: Connection, info: McpToolInfo): Tool {
+function mcpTool(
+  conn: Connection,
+  info: McpToolInfo,
+  beforeCall?: BeforeCall,
+): Tool {
   const schema = {...info.inputSchema, type: 'object'} as JSONSchema7;
   const readOnly = info.annotations?.readOnlyHint === true;
   const description =
@@ -607,21 +661,30 @@ function mcpTool(conn: Connection, info: McpToolInfo): Tool {
         };
       },
     },
-    run: (
-      input,
-      {signal, callId, subagent, askApproval, approvalScope, steered},
-    ) =>
-      callTool(
-        conn,
+    async run(input, ctx) {
+      const {signal, callId, subagent, askApproval, approvalScope, steered} =
+        ctx;
+
+      const guard = await beforeCall?.(
+        conn.server,
         info.name,
         input as Record<string, unknown>,
+        ctx,
+      );
+
+      return callTool(
+        conn,
+        info.name,
+        guard?.input ?? (input as Record<string, unknown>),
         signal,
         callId,
         subagent,
         askApproval,
         approvalScope,
         steered,
-      ),
+        guard?.pinned,
+      );
+    },
   };
 }
 
@@ -764,6 +827,7 @@ export async function callTool(
   askApproval?: AskApprovalFn,
   approvalScope?: string,
   steered?: () => boolean,
+  pinned?: () => boolean,
 ): Promise<ToolResult> {
   const active = conn.current?.() ?? conn;
   let client = active.client;
@@ -782,6 +846,7 @@ export async function callTool(
   };
 
   if (active.state === 'needs-auth') {
+    if (pinned) return fail('The followed account or connection changed.');
     if (!active.signIn || !askApproval) return signInFail(false);
     const signedIn = await active.signIn(askApproval, signal, approvalScope);
     if (!signedIn.client) return signInFail(false, signedIn.note);
@@ -791,12 +856,29 @@ export async function callTool(
   }
 
   const label = `${active.server} › ${tool}`;
-  const invoke = (c: Client) =>
-    c.callTool({name: tool, arguments: input}, undefined, {
+
+  const invoke = (c: Client) => {
+    if (pinned && !pinned())
+      throw new Error('The followed account or connection changed.');
+
+    const params = {name: tool, arguments: input};
+    const options = {
       signal,
       timeout: CALL_TIMEOUT_MS,
       resetTimeoutOnProgress: true,
-    }) as Promise<CallToolResult>;
+    };
+
+    return active.googleApproval && askApproval
+      ? callWithGoogleApproval(
+          c,
+          params,
+          options,
+          label,
+          CAPABILITIES,
+          askApproval,
+        )
+      : c.callTool(params, options);
+  };
 
   type CallOutcome =
     | {ok: true; result: CallToolResult}
@@ -858,17 +940,21 @@ export async function callTool(
   let result: CallToolResult;
 
   try {
-    result = await withReadRetries(
-      active,
-      client,
-      tool,
-      signal,
-      invoke,
-      steered,
-    );
+    // A confirmed response is single-use. Never resubmit it on reconnect or sign-in.
+    if (pinned) result = await invoke(client);
+    else
+      result = await withReadRetries(
+        active,
+        client,
+        tool,
+        signal,
+        invoke,
+        steered,
+      );
   } catch (err) {
     // A parallel reconnect must not replay a failed write or reset the retry limit.
-    if (err instanceof TemporaryToolError || signal.aborted) throw err;
+    if (pinned || err instanceof TemporaryToolError || signal.aborted)
+      throw err;
     const outcome = await recover(err);
     if (!outcome.ok) return outcome.failed;
     result = outcome.result;
@@ -921,11 +1007,14 @@ export async function callToolRaw(
   }
 
   const invoke = (c: Client) =>
-    c.callTool({name: tool, arguments: input}, undefined, {
-      ...(signal ? {signal} : {}),
-      timeout: CALL_TIMEOUT_MS,
-      resetTimeoutOnProgress: true,
-    }) as Promise<CallToolResult>;
+    c.callTool(
+      {name: tool, arguments: input},
+      {
+        ...(signal ? {signal} : {}),
+        timeout: CALL_TIMEOUT_MS,
+        resetTimeoutOnProgress: true,
+      },
+    );
 
   let result: CallToolResult;
 
