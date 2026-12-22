@@ -86,6 +86,7 @@ export {
   modelFastMode,
   modelFromSpec,
   modelInputs,
+  modelTakesAudio,
   SUBSCRIPTION_CAPABILITIES,
   type SubscriptionCapabilities,
   subscriptionKindOf,
