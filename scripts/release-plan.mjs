@@ -19,6 +19,9 @@ import {history, proposedVersion, versionOf} from './release-version.mjs';
 
 const ciJobs = [
   'check',
+  'test-host',
+  'test-workspaces',
+  'macos-tests',
   'linux-appimage',
   'linux-sandbox',
   'workflow-lint',

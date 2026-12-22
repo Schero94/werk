@@ -78,6 +78,9 @@ function githubFixture(sha, cwd, previous) {
 
   const jobs = [
     'check',
+    'test-host',
+    'test-workspaces',
+    'macos-tests',
     'linux-appimage',
     'linux-sandbox',
     'workflow-lint',
