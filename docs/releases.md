@@ -23,7 +23,7 @@ The preview prints the dispatch command without calling GitHub. The actual comma
 
 Both normal entry points choose a patch above the higher of the desktop package version and the highest stable `vX.Y.Z` release. The build jobs set the version in their temporary checkouts. The published tag and assets record the shipped version, so `apps/desktop/package.json` on `main` can lag behind. The workflow never pushes version commits. It generates public notes from up to 50 relevant commit subjects and links to the full comparison.
 
-The [workflow](../.github/workflows/release.yml) serializes release operations. It checks `check`, `linux-appimage`, `linux-sandbox`, `workflow-lint`, `cli-package` and `postgres` on the selected SHA. It signs and notarizes the Mac build, tests the Linux AppImage and installed CLI, and checks all 11 files and both updater manifests before publication. It binds the plan, notes, file hashes and tested SHA to the original run. Conflicting drafts or tags block the version.
+The [workflow](../.github/workflows/release.yml) serializes release operations. It checks `check`, `test-host`, `test-workspaces`, `macos-tests`, `linux-appimage`, `linux-sandbox`, `workflow-lint`, `cli-package` and `postgres` on the selected SHA. It signs and notarizes the Mac build, tests the Linux AppImage and installed CLI, and checks all 11 files and both updater manifests before publication. It binds the plan, notes, file hashes and tested SHA to the original run. Conflicting drafts or tags block the version.
 
 ## Configure GitHub once
 

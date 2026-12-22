@@ -6,6 +6,8 @@ import {appendFileSync, existsSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 
+import {parse} from 'yaml';
+
 import {
   checkNotes,
   git,
@@ -16,6 +18,15 @@ import {
 import {selectCandidate} from './release-candidate.mjs';
 import {github, legacyRepository, repository} from './release-github.mjs';
 import {history, proposedVersion, versionOf} from './release-version.mjs';
+
+const legacyCiJobs = [
+  'check',
+  'linux-appimage',
+  'linux-sandbox',
+  'workflow-lint',
+  'cli-package',
+  'postgres',
+];
 
 const ciJobs = [
   'check',
@@ -28,6 +39,27 @@ const ciJobs = [
   'cli-package',
   'postgres',
 ];
+
+function requiredCiJobs(cwd, source) {
+  if (!cwd) return ciJobs;
+
+  let raw;
+
+  try {
+    raw = git(cwd, 'show', `${source}:.github/workflows/ci.yml`);
+  } catch {
+    return ciJobs;
+  }
+
+  const workflow = parse(raw);
+  const names = Object.keys(workflow?.jobs ?? {});
+
+  return ['test-host', 'test-workspaces', 'macos-tests'].every(name =>
+    names.includes(name),
+  )
+    ? ciJobs
+    : legacyCiJobs;
+}
 
 const number = /^[1-9]\d*$/;
 
@@ -53,8 +85,9 @@ async function checkJobs(api, run, required) {
   }
 }
 
-export async function requireCI(api, source, attempts = 90) {
+export async function requireCI(api, source, attempts = 90, cwd) {
   const runs = `/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${source}&per_page=1`;
+  const required = requiredCiJobs(cwd, source);
 
   for (let i = 0; i < attempts; i++) {
     if (i) await sleep(20_000);
@@ -65,7 +98,7 @@ export async function requireCI(api, source, attempts = 90) {
     assert.equal(run.head_sha, source);
     if (run.status !== 'completed') continue;
     assert.equal(run.conclusion, 'success', `CI did not succeed on ${source}.`);
-    await checkJobs(api, run, ciJobs);
+    await checkJobs(api, run, required);
 
     return run.id;
   }
@@ -272,7 +305,7 @@ export async function planRelease(api, env, cwd, legacy) {
   // also checks the current workflow commit before using old artifacts.
   const [ci] = await Promise.all(
     [...new Set(nightly ? [source] : [source, head])].map(sha =>
-      requireCI(api, sha),
+      requireCI(api, sha, 90, cwd),
     ),
   );
 

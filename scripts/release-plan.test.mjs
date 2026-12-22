@@ -334,6 +334,43 @@ test('CI must be a green main push with all required jobs for the selected SHA',
   await assert.rejects(requireCI(api, sha), /Missing/);
 });
 
+test('requireCI selects legacy six-job requirements for commits before the CI split', async t => {
+  const checkout = repo(t);
+  const wf = join(checkout.cwd, '.github/workflows/ci.yml');
+  mkdirSync(join(checkout.cwd, '.github/workflows'), {recursive: true});
+  writeFileSync(
+    wf,
+    'jobs:\n  check: {}\n  linux-appimage: {}\n  linux-sandbox: {}\n  workflow-lint: {}\n  cli-package: {}\n  postgres: {}\n',
+  );
+
+  const legacySha = checkout.commit('legacy ci');
+  const {api, jobs} = githubFixture(legacySha);
+
+  for (const name of ['test-host', 'test-workspaces', 'macos-tests']) {
+    const idx = jobs.findIndex(j => j.name === name);
+    if (idx >= 0) jobs.splice(idx, 1);
+  }
+
+  assert.equal(await requireCI(api, legacySha, 1, checkout.cwd), 42);
+  // Without the split jobs on a newer workflow commit, requireCI rejects.
+  writeFileSync(
+    wf,
+    'jobs:\n  check: {}\n  test-host: {}\n  test-workspaces: {}\n  macos-tests: {}\n  linux-appimage: {}\n  linux-sandbox: {}\n  workflow-lint: {}\n  cli-package: {}\n  postgres: {}\n',
+  );
+
+  const splitSha = checkout.commit('split ci');
+  const splitFixture = githubFixture(splitSha);
+  splitFixture.jobs.splice(
+    splitFixture.jobs.findIndex(j => j.name === 'test-host'),
+    1,
+  );
+
+  await assert.rejects(
+    requireCI(splitFixture.api, splitSha, 1, checkout.cwd),
+    /Missing/,
+  );
+});
+
 test('recovery only accepts original completed builds from the release workflow', async () => {
   const sha = 'a'.repeat(40);
   const {api, jobs} = githubFixture(sha);

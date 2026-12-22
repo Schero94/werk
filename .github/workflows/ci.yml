@@ -57,7 +57,7 @@ jobs:
       - *checkout
       - uses: ./.github/actions/setup
       - *ripgrep
-      - run: pnpm --filter './packages/*' --filter './apps/*' --filter '!@n8n-werk/host' -r --if-present --workspace-concurrency=4 test
+      - run: pnpm --filter './packages/*' --filter './apps/*' --filter '!@n8n-werk/host' --filter '!@n8n-werk/sandbox' -r --if-present --no-sort --workspace-concurrency=4 test
 
   macos-tests:
     runs-on: blacksmith-6vcpu-macos-26
@@ -69,6 +69,9 @@ jobs:
       - name: Run macOS Seatbelt sandbox tests
         working-directory: packages/sandbox
         run: node --import tsx --test test/seatbelt.test.ts
+      - name: Run macOS case-insensitive concurrency tests
+        working-directory: packages/core
+        run: node --import tsx --test test/session/tool-concurrency.test.ts
       - name: Run macOS-specific desktop tests
         working-directory: apps/desktop
         run: node --import tsx --import @n8n-werk/host/raw-loader --experimental-test-module-mocks --test test/updater.test.ts test/keep-awake.test.ts test/terminal-appearance.test.ts
@@ -93,9 +96,8 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Verify Linux command isolation
-        working-directory: packages/sandbox
-        run: node --import tsx --test test/bubblewrap.test.ts
+      - name: Run sandbox test suite with Bubblewrap isolation
+        run: pnpm --filter @n8n-werk/sandbox test
 
   workflow-lint:
     runs-on: blacksmith-2vcpu-bmi-node
