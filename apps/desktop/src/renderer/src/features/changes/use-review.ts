@@ -23,7 +23,12 @@ import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {telemetry} from '@/lib/telemetry';
 
-import {type NewComment, type ReviewComment, newComment} from './review';
+import {
+  type NewComment,
+  type ReviewComment,
+  newComment,
+  viewOf,
+} from './review';
 import {
   type Draft,
   type ReviewDraft,
@@ -48,8 +53,8 @@ export interface ReviewApi {
   changeDraft(key: string, text: string): void;
   cancelDraft(key: string): void;
   addComment(key: string, text: string): void;
-  /** Adds a comment made some other way than a draft, such as from a question's answer. */
-  makeComment(comment: NewComment): void;
+  /** Adds a comment made some other way than a draft, such as from a question's answer, on the comparison it names. */
+  makeComment(comment: ReviewComment): void;
   /** New comments in it get the time they were made, for their place in the thread's tray. */
   setComments: (comments: ReviewComment[]) => void;
   updateComment: (id: string, text: string) => void;
@@ -406,7 +411,7 @@ export function useReview(
   const ask: ReviewApi['ask'] = q => {
     if (!threadId) return;
     const id = crypto.randomUUID();
-    update(r => ({...r, asks: [...r.asks, {id, ...q}]}));
+    update(r => ({...r, asks: [...r.asks, {id, ...q, ...viewOf(scope)}]}));
     const {anchor: _, ...question} = q;
     send(id, question, (a, result) => ({...a, ...result}));
   };
@@ -473,10 +478,8 @@ export function useReview(
       cancelDraft(key);
       telemetry.track('comment_created', {kind: 'diff', action: 'add'});
     },
-    makeComment: made => {
-      const comment = newComment(made, scope);
-      update(r => ({...r, comments: [...r.comments, comment]}));
-    },
+    makeComment: comment =>
+      update(r => ({...r, comments: [...r.comments, comment]})),
     setComments: comments =>
       update(r => {
         const known = new Set(r.comments.map(c => c.id));

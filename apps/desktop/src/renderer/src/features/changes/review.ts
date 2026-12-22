@@ -10,6 +10,8 @@ export interface ReviewComment {
   /** Reopen the comparison this comment came from, even after its tab closes. */
   stage?: ChangeStage;
   base?: string;
+  /** For a comment on the branch, the commit it was at then; its lines may not match a later one. */
+  head?: string;
   /** "new" for lines of the file as it is now, "old" for lines the change removed. */
   side: 'new' | 'old';
   /** 1-based lines on that side. */
@@ -27,9 +29,18 @@ export interface ReviewComment {
 /** Where a new comment goes and what it says; the review gives it its id, time and comparison. */
 export type NewComment = Omit<ReviewComment, 'id' | 'at'>;
 
+/** The comparison on screen, as recorded on a question or comment: the branch at its head, or nothing for uncommitted. */
+export function viewOf(
+  scope: DiffScope | undefined,
+): Pick<ReviewAsk, 'stage' | 'base' | 'head'> {
+  return scope
+    ? {stage: 'branch', base: scope.base, ...(scope.head && {head: scope.head})}
+    : {};
+}
+
 /**
  * A comment made now, in the comparison on screen: in the branch view it's on the branch, so it can go to the PR.
- * Every way of making a comment goes through here, so none comes out looking like an uncommitted one.
+ * Every way of making a comment on lines on screen goes through here, so none comes out looking like an uncommitted one.
  */
 export function newComment(
   comment: NewComment,
@@ -37,8 +48,7 @@ export function newComment(
 ): ReviewComment {
   return {
     ...comment,
-    ...(scope &&
-      !comment.stage && {stage: 'branch' as const, base: scope.base}),
+    ...(!comment.stage && viewOf(scope)),
     id: crypto.randomUUID(),
     at: Date.now(),
   };
@@ -85,9 +95,19 @@ export function askAsComment(ask: ReviewAsk): string {
   return `${turns.at(-1)!.question}\n\n(What I asked while reviewing, and the answers I got:\n${log})`;
 }
 
-/** A question on lines of a file, made into a comment on those lines. */
-export function askToComment(ask: ReviewAsk, path: string): NewComment {
+/**
+ * A question on lines of a file, made into a comment on those lines, in the comparison it was asked in rather than the
+ * one open now: a question on uncommitted lines stays uncommitted, so it can't land on the PR's same-numbered lines.
+ */
+export function askToComment(ask: ReviewAsk, path: string): ReviewComment {
   return {
+    ...(ask.stage === 'branch' && {
+      stage: 'branch',
+      ...(ask.base && {base: ask.base}),
+      ...(ask.head && {head: ask.head}),
+    }),
+    id: crypto.randomUUID(),
+    at: Date.now(),
     path,
     side: ask.side ?? 'new',
     startLine: ask.startLine ?? 1,
@@ -117,7 +137,17 @@ export function githubBlocked(
       : `${local} comments are on uncommitted changes, which aren't in the PR. Remove them or send them to the agent.`;
   }
 
-  return reviewedHead
-    ? null
-    : "Couldn't read which commit the branch is at, so there's nothing to post the review against.";
+  if (!reviewedHead) {
+    return "Couldn't read which commit the branch is at, so there's nothing to post the review against.";
+  }
+
+  const older = comments.filter(c => c.head && c.head !== reviewedHead).length;
+
+  if (older > 0) {
+    return older === 1
+      ? '1 comment was made on an earlier commit of the branch, so its lines may have moved. Remove it or send it to the agent.'
+      : `${older} comments were made on an earlier commit of the branch, so their lines may have moved. Remove them or send them to the agent.`;
+  }
+
+  return null;
 }

@@ -495,7 +495,12 @@ export function ChangesPage({
   function fileCard(change: FileChange, asking: boolean) {
     const path = change.path;
     const asks = asking
-      ? review.asks.filter(a => a.path === path && a.startLine !== undefined)
+      ? review.asks.filter(
+          a =>
+            a.path === path &&
+            a.startLine !== undefined &&
+            (a.stage === 'branch') === isBranchScope,
+        )
       : [];
 
     return (
