@@ -129,6 +129,8 @@ export class DiffMounts {
       this.slots.set(id, slot);
       this.watcher ??= this.env.watch(target.el, () => {
         this.lastScroll = this.env.now();
+        // Scrolling inside one tall diff changes no card, so nothing else would look again once it stops.
+        this.wait(QUIET_MS);
       });
     } else {
       Object.assign(slot, target);

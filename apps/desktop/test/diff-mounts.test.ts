@@ -282,6 +282,31 @@ describe('DiffMounts', () => {
     assert.deepEqual(built(mounts, ids), ['kept', 'small']);
   });
 
+  it('looks again once scrolling stops, even when no card came near', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, 1000);
+    const ids = ['below', 'above'];
+    const below = card(0, 600);
+    mounts.set('below', {...below.target(), near: true});
+    below.box.top = 1500;
+    mounts.set('below', below.target());
+    // 1200 px wouldn't fit, and the kept card is nearer: nothing to do, so the queue goes quiet.
+    const above = card(-2100, 600);
+    mounts.set('above', above.target());
+    page.settle();
+    assert.deepEqual(built(mounts, ids), ['below']);
+    assert.equal(page.idle(), false);
+
+    // Scrolling inside a tall diff above: no card changes, but now the kept one is the farther.
+    below.box.top = 2500;
+    above.box.top = -1100;
+    page.scroll();
+    assert.equal(page.idle(), false);
+    page.advance(QUIET_MS);
+    page.settle();
+    assert.deepEqual(built(mounts, ids), ['above']);
+  });
+
   it('tells a card when it is built or dropped', () => {
     const page = fakePage();
     const mounts = new DiffMounts(page.env, 10_000);
