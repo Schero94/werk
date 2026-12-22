@@ -30,6 +30,7 @@ import {
   memo,
   type ReactNode,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -262,6 +263,35 @@ export const SourceControl = memo(function SourceControl({
   onOpenConflicts?: (place: Place) => void;
 }) {
   const [tab, setTab] = useState<'changes' | 'commits' | 'pr'>('changes');
+  const tabScroller = useRef<HTMLDivElement>(null);
+
+  // The selected tab scrolls into view when it changes or the panel narrows.
+  useEffect(() => {
+    const box = tabScroller.current;
+    if (!box) return;
+
+    const reveal = () => {
+      const selected = box.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!selected) return;
+      const inset = parseFloat(getComputedStyle(box).paddingLeft);
+      const t = selected.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      const left = b.left + inset;
+      const right = b.right - inset;
+      if (t.left < left) box.scrollLeft -= left - t.left;
+      else if (t.right > right) box.scrollLeft += t.right - right;
+    };
+
+    reveal();
+    const seen = new ResizeObserver(reveal);
+    seen.observe(box);
+    // The PR tab grows when its number and checks load.
+    const selected = box.querySelector('[aria-selected="true"]');
+    if (selected) seen.observe(selected);
+
+    return () => seen.disconnect();
+  }, [tab]);
+
   const [grouped, setGrouped] = useStoredState(
     'sourceControlGrouped',
     false,
@@ -1398,7 +1428,12 @@ export const SourceControl = memo(function SourceControl({
 
         {/* 3-way underline tabs */}
         <div
-          className="mt-2.5 flex items-center gap-5"
+          ref={tabScroller}
+          // A mouse wheel scrolls the tabs sideways.
+          onWheel={e => {
+            if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
+          }}
+          className="-mx-3 mt-2.5 flex items-center gap-5 overflow-x-auto px-3 [scrollbar-width:none]"
           role="tablist"
           tabIndex={-1}
           aria-label="Source control"
@@ -1413,7 +1448,7 @@ export const SourceControl = memo(function SourceControl({
               aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
               className={cn(
-                'relative flex cursor-pointer items-center gap-1.5 pt-0.5 pb-2 text-[12px] font-medium transition-colors',
+                'relative flex shrink-0 cursor-pointer items-center gap-1.5 pt-0.5 pb-2 text-[12px] font-medium transition-colors focus-visible:outline-offset-[-2px]',
                 tab === t.id ? 'text-ink' : 'text-muted-soft hover:text-ink',
               )}
             >
