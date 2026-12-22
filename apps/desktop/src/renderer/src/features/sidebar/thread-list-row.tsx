@@ -19,7 +19,7 @@ import {
 import {IssueLinkDialog} from '@/features/issues/issue-link-dialog';
 import {IssueChip} from '@/features/issues/linear';
 import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
-import {modIcon, useModUiContext} from '@/features/mods';
+import {ModMenuItems, ModThreadBadges, useModUiContext} from '@/features/mods';
 import {archiveThreads} from '@/lib/archive';
 import {host} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
@@ -117,7 +117,6 @@ export const ThreadListRow = memo(function ThreadListRow({
   // issue than its worktree's. Only in a project's tree, which knows the issues.
   const issues = useContext(ProjectIssuesContext);
   const {snapshot: modUi} = useModUiContext();
-  const modBadges = modUi.threadBadges.filter(b => b.threadId === thread.id);
   const modMenus = modUi.threadMenus;
   const groupBy = useThreadGroupBy();
   const issueId = thread.issue?.id ?? null;
@@ -202,34 +201,11 @@ export const ThreadListRow = memo(function ThreadListRow({
           className="h-5 px-0.5"
         />
       )}
-      {modBadges.length > 0 && (
-        <span className="flex max-w-[45%] min-w-0 shrink items-center gap-1">
-          {modBadges.map(badge => {
-            const Icon = badge.icon ? modIcon(badge.icon) : null;
-
-            return (
-              <span
-                key={`${badge.modId}:${badge.id}`}
-                title={badge.tooltip ?? badge.label}
-                data-mod-thread-badge={`${badge.modId}:${badge.id}`}
-                className={cn(
-                  'inline-flex max-w-[84px] min-w-0 shrink items-center gap-1 rounded-(--radius-xs) px-1.5 py-0.5 type-badge',
-                  badge.tone === 'good'
-                    ? 'bg-success-soft text-success-ink'
-                    : badge.tone === 'warn'
-                      ? 'bg-warning-soft text-warning-ink'
-                      : badge.tone === 'bad'
-                        ? 'bg-error-soft text-error-ink'
-                        : 'bg-surface-soft text-muted-ink',
-                )}
-              >
-                {Icon && <Icon size={10} className="shrink-0" aria-hidden />}
-                <span className="truncate">{badge.label}</span>
-              </span>
-            );
-          })}
-        </span>
-      )}
+      <ModThreadBadges
+        threadId={thread.id}
+        max={1}
+        className="max-w-[45%] shrink"
+      />
       {trailing}
       <SidebarRowActions inline>
         <SidebarAction
@@ -301,37 +277,12 @@ export const ThreadListRow = memo(function ThreadListRow({
           {modMenus.length > 0 && (
             <>
               <ContextMenuSeparator />
-              {modMenus.map(menu => {
-                const Icon = modIcon(menu.icon);
-
-                return (
-                  <ContextMenuItem
-                    key={`${menu.modId}:${menu.id}`}
-                    onClick={() => {
-                      void host
-                        .modsUiAction({
-                          modId: menu.modId,
-                          kind: 'thread-menu',
-                          itemId: menu.id,
-                          context: {
-                            threadId: thread.id,
-                            projectId: thread.projectId,
-                          },
-                        })
-                        .catch(err =>
-                          notify(
-                            ipcErrorMessage(err) ||
-                              `Failed to run ${menu.label}`,
-                            'error',
-                          ),
-                        );
-                    }}
-                  >
-                    <Icon size={13} />
-                    {menu.label}
-                  </ContextMenuItem>
-                );
-              })}
+              <ModMenuItems
+                items={modMenus}
+                kind="thread-menu"
+                context={{threadId: thread.id, projectId: thread.projectId}}
+                Item={ContextMenuItem}
+              />
             </>
           )}
           <ContextMenuSeparator />

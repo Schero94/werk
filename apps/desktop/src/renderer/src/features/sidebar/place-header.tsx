@@ -37,6 +37,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
+import {useFeatureFlag} from '@/features/feature-flags';
 import {host} from '@/lib/host';
 import {relativeTime} from '@/lib/relative-time';
 import {cn} from '@/lib/utils';
@@ -127,7 +128,7 @@ export function PlaceHeader({
   /** What it is measured against for ahead and behind, if anything. */
   base: string | null;
   merged: boolean;
-  /** The worktree is in the Finished section: either its PR/branch was merged or its folder was deleted on disk. */
+  /** Show a status icon for a merged branch or a folder deleted on disk. */
   finished?: 'merged' | 'deleted' | null;
   /** Quick clean-up action shown on hover for a finished worktree. */
   onCleanup?: () => void;
@@ -169,6 +170,7 @@ export function PlaceHeader({
   /** At the row's right end, always in view (hover actions keep their own slot before it): a worktree's PR mark. */
   trailing?: ReactNode;
 }): ReactNode {
+  const projectsOn = useFeatureFlag('projects');
   const [draft, setDraft] = useState(name);
   const nameRef = useRef<HTMLButtonElement>(null);
   const [truncated, setTruncated] = useState(false);
@@ -257,7 +259,9 @@ export function PlaceHeader({
 
   const iconTone =
     finished === 'merged'
-      ? 'text-unread'
+      ? projectsOn
+        ? 'text-violet-500'
+        : 'text-unread'
       : finished === 'deleted'
         ? 'text-attention-ink'
         : active

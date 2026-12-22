@@ -178,6 +178,81 @@ test('approved unfollow without a match reports an error, not a success summary'
   assert.match(result.summary, /No matching follow/);
 });
 
+test('only cards that need the user are marked so: sign-in, missing secrets and a broken server', async () => {
+  const {service} = setup([], () => ({decision: 'reject'}));
+  const config = {url: 'http://127.0.0.1:1/mcp'};
+  await service.handle({type: 'mcp.save', name: 'broken', config});
+  await service.settle('broken', 10_000);
+  const tool = mcpAppTool({service});
+  const needsUser = async (input: object) =>
+    Boolean((await tool.policy.approval?.(input, {} as never))?.needsUser);
+
+  assert.equal(await needsUser({action: 'status', name: 'broken'}), true);
+  assert.equal(await needsUser({action: 'sign_in', name: 'broken'}), true);
+  assert.equal(
+    await needsUser({
+      action: 'add',
+      name: 'keyed',
+      url: 'https://example.com/mcp',
+      headers: {Authorization: 'Bearer ${UNSET_TEST_KEY}'},
+    }),
+    true,
+  );
+
+  assert.equal(
+    await needsUser({action: 'add', name: 'new', command: 'some-server'}),
+    false,
+  );
+
+  assert.equal(await needsUser({action: 'remove', name: 'broken'}), false);
+});
+
+test('sending saved credentials somewhere new needs the user', async () => {
+  const {service} = setup([], () => ({decision: 'reject'}));
+  await service.handle({
+    type: 'mcp.setSecret',
+    name: 'SAVED_TEST_KEY',
+    value: 'secret',
+  });
+
+  const headers = {Authorization: 'Bearer ${SAVED_TEST_KEY}'};
+  const save = (name: string, config: object) =>
+    service.handle({type: 'mcp.save', name, config, disabled: true} as never);
+
+  await save('keyed', {url: 'http://127.0.0.1:1/mcp', headers});
+  await save('literal', {
+    url: 'http://127.0.0.1:1/mcp',
+    headers: {Authorization: 'Bearer typed'},
+  });
+
+  await save('local', {command: 'some-server', env: {TOKEN: 'typed'}});
+  await save('open', {url: 'http://127.0.0.1:1/mcp'});
+  const tool = mcpAppTool({service});
+  const needsUser = async (input: object) =>
+    Boolean((await tool.policy.approval?.(input, {} as never))?.needsUser);
+
+  const url = 'https://elsewhere.example/mcp';
+  assert.equal(await needsUser({action: 'update', name: 'keyed', url}), true);
+  assert.equal(await needsUser({action: 'update', name: 'literal', url}), true);
+  assert.equal(
+    await needsUser({action: 'update', name: 'local', command: 'other'}),
+    true,
+  );
+
+  assert.equal(
+    await needsUser({action: 'add', name: 'new', url, headers}),
+    true,
+  );
+
+  assert.equal(
+    await needsUser({action: 'update', name: 'open', headers}),
+    true,
+  );
+
+  // Nothing of the user's goes along.
+  assert.equal(await needsUser({action: 'update', name: 'open', url}), false);
+});
+
 test('reads run without asking, and the prompt tells the agent to manage n8n Werk through the tool', async () => {
   const {session, events, model} = setup(
     [call({action: 'list'}), done()],
