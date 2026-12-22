@@ -8,6 +8,7 @@ const url = 'http://127.0.0.1:9876/devtools?session=1';
 
 function fixture() {
   const actions: string[] = [];
+  const view = {};
   const tabs: {id: string; url: string; threadId: string}[] = [];
 
   return {
@@ -15,8 +16,10 @@ function fixture() {
     tabs,
     list: async () => tabs,
     threadId: 'one',
-    pending: new Map<string, Promise<void>>(),
+    pending: new Map<string, Promise<string>>(),
     current: () => true,
+    view: () => view,
+    focus: new Map<string, symbol>(),
     open: async () => {
       actions.push('open');
 
@@ -92,6 +95,38 @@ test('concurrent opens share one navigation per thread and normalized URL', asyn
   assert.deepEqual(browser.actions, ['open', 'new ' + url, 'select new']);
 });
 
+test('a slower tool cannot take focus back from a newer tool in the same thread', async () => {
+  const browser = fixture();
+  const fast = url + '2';
+
+  await openModTab(url, {
+    ...browser,
+    open: async () => 'slow',
+    navigate: async () => {
+      await openModTab(fast, browser);
+
+      return {url};
+    },
+  });
+
+  assert.deepEqual(browser.actions, ['open', 'new ' + fast, 'select new']);
+  assert.equal(browser.focus.size, 0);
+});
+
+test('changing the view while a tool loads leaves it open in the background', async () => {
+  const browser = fixture();
+  const chat = {};
+
+  browser.navigate = async () => {
+    browser.view = () => chat;
+
+    return {url};
+  };
+
+  await openModTab(url, browser);
+  assert.deepEqual(browser.actions, ['open']);
+});
+
 test('different threads and different URLs do not share pending requests', async () => {
   const browser = fixture();
   await Promise.all([
@@ -101,6 +136,11 @@ test('different threads and different URLs do not share pending requests', async
   ]);
 
   assert.equal(browser.actions.filter(action => action === 'open').length, 3);
+  assert.equal(
+    browser.actions.filter(action => action === 'select new').length,
+    2,
+  );
+
   assert.equal(browser.pending.size, 0);
 });
 

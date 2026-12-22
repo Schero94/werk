@@ -1284,7 +1284,9 @@ export function App() {
       : null,
   );
 
-  const pendingModTabs = useRef(new Map<string, Promise<void>>());
+  const pendingModTabs = useRef(new Map<string, Promise<string>>());
+  const modTabFocus = useRef(new Map<string, symbol>());
+  const currentView = useLatest(view);
   const openModBrowserTab = useCallback(
     async (origin: string | undefined, url: unknown) => {
       if (!local) throw new Error('Browser tabs require Werk desktop.');
@@ -1293,6 +1295,8 @@ export function App() {
       await openModTab(url, {
         threadId: origin,
         pending: pendingModTabs.current,
+        focus: modTabFocus.current,
+        view: () => currentView.current,
         list: () => local.browserTabs(),
         open: browserTabs.open,
         close: browserTabs.close,
@@ -1304,7 +1308,15 @@ export function App() {
         navigate: (id, href) => local.browserNavigate(id, href),
       });
     },
-    [activeLocalThread, browserTabs, dispatch, local, selectTab, threadId],
+    [
+      activeLocalThread,
+      browserTabs,
+      currentView,
+      dispatch,
+      local,
+      selectTab,
+      threadId,
+    ],
   );
 
   const modUiValue = useMemo(

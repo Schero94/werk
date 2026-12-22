@@ -1,6 +1,8 @@
 interface ModBrowser {
   threadId: string;
-  pending: Map<string, Promise<void>>;
+  pending: Map<string, Promise<string>>;
+  focus: Map<string, symbol>;
+  view(): object;
   list(): Promise<readonly {id: string; url: string; threadId: string}[]>;
   open(): Promise<string | null>;
   close(id: string): void;
@@ -31,21 +33,30 @@ export async function openModTab(
   }
 
   if (!browser.current()) throw new Error('Open a local thread first.');
-  const key = JSON.stringify([browser.threadId, url.href]);
-  const pending = browser.pending.get(key);
-  if (pending) return pending;
-
-  const opening = focusOrOpen(url.href, browser);
-  browser.pending.set(key, opening);
+  // Repeated clicks share navigation, but each click gets a new claim on focus.
+  const {threadId, pending, focus} = browser;
+  const view = browser.view();
+  const request = Symbol();
+  focus.set(threadId, request);
+  const key = JSON.stringify([threadId, url.href]);
+  const opening = pending.get(key) ?? findOrOpen(url.href, browser);
+  pending.set(key, opening);
 
   try {
-    await opening;
+    const id = await opening;
+    if (!browser.current()) throw new Error('The active thread changed.');
+
+    // Selecting leaves the rail page. Wait for success and respect newer choices.
+    if (focus.get(threadId) === request && browser.view() === view) {
+      browser.select(id);
+    }
   } finally {
-    browser.pending.delete(key);
+    if (pending.get(key) === opening) pending.delete(key);
+    if (focus.get(threadId) === request) focus.delete(threadId);
   }
 }
 
-async function focusOrOpen(href: string, browser: ModBrowser) {
+async function findOrOpen(href: string, browser: ModBrowser) {
   // The renderer snapshot can lag behind a just-completed navigation.
   const tabs = await browser.list();
   if (!browser.current()) throw new Error('The active thread changed.');
@@ -53,7 +64,7 @@ async function focusOrOpen(href: string, browser: ModBrowser) {
     tab => tab.threadId === browser.threadId && tab.url === href,
   );
 
-  if (existing) return browser.select(existing.id);
+  if (existing) return existing.id;
   const id = await browser.open();
   if (!id) throw new Error('Could not create a browser tab.');
 
@@ -62,7 +73,6 @@ async function focusOrOpen(href: string, browser: ModBrowser) {
     throw new Error('The active thread changed.');
   }
 
-  // Selecting leaves the rail page and unmounts the frame waiting for errors.
   const result = await browser.navigate(id, href);
 
   if (result.loadFailed) {
@@ -71,6 +81,5 @@ async function focusOrOpen(href: string, browser: ModBrowser) {
     throw new Error('Could not load the local tool.');
   }
 
-  if (!browser.current()) throw new Error('The active thread changed.');
-  browser.select(id);
+  return id;
 }
