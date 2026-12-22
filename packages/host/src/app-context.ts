@@ -1,4 +1,5 @@
 import {existsSync, mkdirSync, readFileSync} from 'node:fs';
+import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
 
 import {
@@ -1582,6 +1583,14 @@ export class AppContext {
     return join(this.env.dataDir, 'models-catalog.json');
   }
 
+  /** When the cached catalog was last downloaded; 0 without one. A failed download leaves it as it was. */
+  async catalogDownloadedAt(): Promise<number> {
+    return stat(this.catalogFile).then(
+      s => s.mtimeMs,
+      () => 0,
+    );
+  }
+
   /** Loads an existing on-disk catalog cache (with its usual expiry) without fetching when absent. */
   async loadCachedCatalog(): Promise<void> {
     if (!existsSync(this.catalogFile)) return;
@@ -1809,6 +1818,15 @@ export class AppContext {
     return true;
   }
 
+  /** Looks for new models if the last look was too long ago; set by a host that refreshes them in the background. */
+  refreshModelsIfDue?: () => void;
+
+  /** The computer woke up: timers stood still while it slept. */
+  resume(): void {
+    this.follows?.resume();
+    this.refreshModelsIfDue?.();
+  }
+
   /** Whether the app's window is focused, as the app last said with `windowFocus`; false until it says. */
   focused = false;
 
@@ -1818,6 +1836,7 @@ export class AppContext {
    */
   windowFocus(focused: boolean): void {
     this.focused = focused;
+    if (focused) this.refreshModelsIfDue?.();
     if (focused && this.attention.seen(this.store.activeThreadId))
       this.broadcastWorkspace();
   }

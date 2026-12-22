@@ -203,6 +203,8 @@ export interface Host {
 const DISPOSE_SNAPSHOT_MS = 5000;
 /** How often a running host refreshes the models.dev catalog in the background. */
 const CATALOG_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Shortest wait before coming back to the app tries again, e.g. after a refresh that failed offline. */
+const CATALOG_RETRY_MS = 5 * 60 * 1000;
 
 /**
  * Builds a host on `env`: stores, live threads, and handlers for every portable call of the host API. It needs nothing
@@ -253,21 +255,53 @@ export async function createHost({
         startCredentialCheck(context, c.id);
   };
 
+  // Subscriptions keep their own list of models, which a new catalog alone doesn't change.
+  const refreshSubscriptions = async () => {
+    if (env.ephemeral) return;
+
+    // One that can't be reached keeps the list it had.
+    await Promise.allSettled(
+      settings.credentials
+        .filter(
+          c =>
+            c.authKind === 'claude-subscription' ||
+            c.authKind === 'chatgpt-subscription',
+        )
+        .map(async c => handlers.discoverCredentialModels(c.id)),
+    );
+  };
+
   let catalogTimer: ReturnType<typeof setInterval> | null = null;
   let disposed = false;
 
   if (catalogPolicy === 'background') {
-    const runCatalogRefresh = (force: boolean) =>
-      context
+    let downloadedAt = 0;
+    let triedAt = 0;
+    let refreshing = false;
+
+    const runCatalogRefresh = (force: boolean) => {
+      refreshing = true;
+      triedAt = Date.now();
+
+      return context
         .refreshCatalog({force})
         .then(() => {
           if (disposed || force) return;
           context.broadcastSettings();
         })
         .catch(err => console.error('Catalog refresh failed:', err))
-        .then(() => {
-          if (!disposed) refreshGateways();
+        .then(async () => {
+          const previous = downloadedAt;
+          downloadedAt = await context.catalogDownloadedAt();
+          if (disposed) return;
+          refreshGateways();
+          // Nothing new was downloaded, e.g. offline: subscriptions are asked once it is.
+          if (downloadedAt !== previous) await refreshSubscriptions();
+        })
+        .finally(() => {
+          refreshing = false;
         });
+    };
 
     void runCatalogRefresh(false);
 
@@ -278,6 +312,15 @@ export async function createHost({
       );
 
       catalogTimer.unref?.();
+
+      // The timer stands still while the computer sleeps, so coming back to the app checks too.
+      context.refreshModelsIfDue = () => {
+        if (disposed || refreshing) return;
+        const now = Date.now();
+        if (now - triedAt < CATALOG_RETRY_MS) return;
+        if (now - downloadedAt < catalogRefreshIntervalMs) return;
+        void runCatalogRefresh(true);
+      };
     }
   } else {
     refreshGateways();

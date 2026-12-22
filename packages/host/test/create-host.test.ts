@@ -194,3 +194,111 @@ test('createHost refreshes the model catalog periodically in the background and 
   await host.dispose(100);
   assert.ok(cancel.mock.calls.some(c => c.arguments[0] === timer));
 });
+
+test("coming back to the app after the refresh interval finds new models, a subscription's included", async t => {
+  let released = ['gpt-5.4'];
+  let downloads = 0;
+  let offline = false;
+
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+
+    if (url === 'https://models.dev/api.json') {
+      downloads++;
+      if (offline) throw new Error('offline');
+
+      return Response.json({
+        openai: {
+          id: 'openai',
+          name: 'OpenAI',
+          npm: '@ai-sdk/openai',
+          env: ['OPENAI_API_KEY'],
+          models: Object.fromEntries(
+            released.map(id => [
+              id,
+              {
+                id,
+                name: id,
+                tool_call: true,
+                limit: {context: 400_000, output: 8_192},
+              },
+            ]),
+          ),
+        },
+      });
+    }
+
+    if (url === 'https://api.openai.com/v1/models')
+      return Response.json({data: released.map(id => ({id}))});
+
+    return new Response('not found', {status: 404});
+  });
+
+  const host = await createHost({
+    env: testEnv(mkdtempSync(join(tmpdir(), 'loop-models-return-'))),
+    loadCatalog: 'background',
+  });
+
+  t.after(async () => host.dispose(100));
+  const {context} = host;
+  const {settings} = context;
+
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 200 && !done(); i++)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(done());
+    // Lets the refresh that got here finish.
+    await new Promise(resolve => setTimeout(resolve, 50));
+  };
+
+  await until(() => Boolean(context.catalog.openai?.models.length === 1));
+  const id = settings.saveSubscriptionCredential({
+    providerId: 'openai',
+    authKind: 'chatgpt-subscription',
+    accountEmail: 'a@example.com',
+    secretJson: JSON.stringify({
+      type: 'chatgpt_oauth',
+      access: 'access',
+      refresh: 'refresh',
+      expires: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      accountId: 'acc',
+      clientId: 'client',
+      idToken: 'id',
+      email: 'a@example.com',
+    }),
+  });
+
+  await host.handlers.discoverCredentialModels(id);
+  assert.deepEqual(settings.subscriptionModelIds(id), ['gpt-5.4']);
+
+  released = ['gpt-5.4', 'gpt-5.5'];
+  const realNow = Date.now;
+  let ahead = 0;
+  t.mock.method(Date, 'now', () => realNow() + ahead);
+  const before = downloads;
+
+  ahead = 5 * 60 * 60 * 1000;
+  context.windowFocus(true);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(downloads, before);
+
+  ahead = 6.5 * 60 * 60 * 1000;
+  offline = true;
+  context.windowFocus(true);
+  await until(() => downloads === before + 1);
+  context.windowFocus(true);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(
+    downloads,
+    before + 1,
+    'a failed refresh is not retried at once',
+  );
+
+  offline = false;
+  ahead += 6 * 60 * 1000;
+  context.resume();
+  await until(() => settings.subscriptionModelIds(id)?.length === 2);
+  // Not counted exactly: the cache file has the real time, so it looks old to the clock set ahead here.
+  assert.ok(downloads > before + 1);
+  assert.ok(settings.models.some(m => m.modelId === 'gpt-5.5'));
+});
