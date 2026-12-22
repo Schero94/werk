@@ -17,7 +17,7 @@ Terraform configuration for deploying `apps/server` on **Cloud Run** + **Cloud S
    ```
 4. Create a **Google OAuth 2.0 Web Application** client in **APIs & Services → Credentials** in `loop-515720`:
    - Consent screen app name: `n8n Werk` (Internal to `n8n.io`)
-   - Authorized redirect URIs: `https://n8n-loop-804240560056.europe-west1.run.app/auth/google/callback` (and `https://werk.n8n.io/auth/google/callback` once custom domain DNS is mapped)
+   - Authorized redirect URIs: `https://n8n-loop-804240560056.europe-west1.run.app/auth/google/callback` (and `https://n8n-werk.app/auth/google/callback` once custom domain DNS is mapped)
 
 ## First-time bootstrap (two-phase apply)
 

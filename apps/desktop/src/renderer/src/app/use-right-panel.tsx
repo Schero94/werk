@@ -3,7 +3,11 @@ import type {
   ModPanelContribution,
   ModRenderContext,
 } from '@n8n-werk/protocol/host-api/mods';
-import type {Project, ThreadSummary} from '@n8n-werk/protocol/host-api/types';
+import type {
+  Project,
+  ThreadSummary,
+  Workspace,
+} from '@n8n-werk/protocol/host-api/types';
 import {type ComponentProps, useMemo} from 'react';
 
 import {AgentSessionsPanel} from '@/features/agent-sessions/agent-sessions-panel';
@@ -17,6 +21,7 @@ import type {Edge} from '@/features/panes';
 import {PortsPanel} from '@/features/ports/ports-panel';
 import {ScriptsPanel} from '@/features/scripts/scripts-panel';
 import {SchedulesPanel} from '@/features/threads/schedules-panel';
+import {ProjectPRs} from '@/features/workspace-groups/project-prs';
 
 import {
   type BarPosition,
@@ -55,6 +60,7 @@ export interface UseRightPanelOptions {
   localTerminalRunner: ((command: string, split?: Edge) => void) | undefined;
   gitAt: Checkout | null;
   currentProject: Project | undefined;
+  workspace: Workspace | null | undefined;
   localPlace: Place | null;
   changes: SourceControlProps['changes'];
   diffs: ReturnType<typeof useFileDiffs>;
@@ -112,6 +118,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
     localTerminalRunner,
     gitAt,
     currentProject,
+    workspace,
     localPlace,
     changes,
     diffs,
@@ -226,6 +233,10 @@ export function useRightPanel(opts: UseRightPanelOptions) {
           archived={scheduleThreadArchived}
         />
       ) : null,
+      pulls:
+        currentProject && workspace ? (
+          <ProjectPRs side project={currentProject} workspace={workspace} />
+        ) : null,
       issue: issueThread ? <IssuePanel thread={issueThread} /> : null,
       ...Object.fromEntries(
         modPanels.map(p => [
@@ -261,6 +272,7 @@ export function useRightPanel(opts: UseRightPanelOptions) {
       localTerminalRunner,
       gitAt,
       currentProject,
+      workspace,
       localPlace,
       changes,
       diffs,

@@ -28,6 +28,8 @@ import {
 } from '@n8n-werk/protocol';
 import {type JSONSchema7, jsonSchema} from 'ai';
 
+import {signInClientFor} from './clients.ts';
+import {callWithGoogleApproval} from './google-approval.ts';
 import {
   OAuthProvider,
   singleFlightRefreshFetch,
@@ -82,6 +84,8 @@ export interface Connection {
   instructions?: string;
   /** What the server is, from its own description or title. */
   description?: string;
+  /** Google's servers ask the user to approve some calls themselves. */
+  googleApproval?: boolean;
   /** Settles once the connection is up or has failed. */
   readonly ready: Promise<void>;
   client?: Client;
@@ -146,6 +150,8 @@ export class McpManager {
         ...(this.eventsEnabled && {active: new Set()}),
       }),
       hash: launchHash,
+      googleApproval:
+        !!launch.config.url && signInClientFor(launch.config.url) === 'google',
       state: 'starting',
       tools: [],
       skillsExtension: false,
@@ -409,6 +415,8 @@ export class McpManager {
   }
 }
 
+const CAPABILITIES = {extensions: {[SKILLS_EXTENSION_ID]: {}}};
+
 async function connectClient(
   transport: Transport,
   events?: EventsClientExtension,
@@ -416,7 +424,7 @@ async function connectClient(
   const client = new Client(
     {name: 'n8n-werk', version: '0.1.0'},
     {
-      capabilities: {extensions: {[SKILLS_EXTENSION_ID]: {}}},
+      capabilities: CAPABILITIES,
       extensions: events ? [events] : undefined,
       // Auto-probing stdio would start the command twice.
       versionNegotiation:
@@ -858,14 +866,23 @@ export async function callTool(
     if (pinned && !pinned())
       throw new Error('The followed account or connection changed.');
 
-    return c.callTool(
-      {name: tool, arguments: input},
-      {
-        signal,
-        timeout: CALL_TIMEOUT_MS,
-        resetTimeoutOnProgress: true,
-      },
-    );
+    const params = {name: tool, arguments: input};
+    const options = {
+      signal,
+      timeout: CALL_TIMEOUT_MS,
+      resetTimeoutOnProgress: true,
+    };
+
+    return active.googleApproval && askApproval
+      ? callWithGoogleApproval(
+          c,
+          params,
+          options,
+          label,
+          CAPABILITIES,
+          askApproval,
+        )
+      : c.callTool(params, options);
   };
 
   type CallOutcome =
