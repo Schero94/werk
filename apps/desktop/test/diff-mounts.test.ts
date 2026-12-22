@@ -266,6 +266,22 @@ describe('DiffMounts', () => {
     assert.equal(crowded.isBuilt('c'), false);
   });
 
+  it('skips a diff too big to fit even after dropping farther ones, and builds the next that fits', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, 1000);
+    const ids = ['kept', 'tall', 'small'];
+    const kept = card(0, 300);
+    mounts.set('kept', {...kept.target(), near: true});
+    kept.box.top = -2000;
+    mounts.set('kept', kept.target());
+    // Nearer than the kept one, but 2000 px against a 1000 px budget: dropping it wouldn't make room.
+    mounts.set('tall', card(1500, 2000).target());
+    mounts.set('small', card(4000, 300).target());
+
+    page.settle(() => mounts.settled('small'));
+    assert.deepEqual(built(mounts, ids), ['kept', 'small']);
+  });
+
   it('tells a card when it is built or dropped', () => {
     const page = fakePage();
     const mounts = new DiffMounts(page.env, 10_000);

@@ -216,24 +216,35 @@ export class DiffMounts {
       return this.schedule();
     }
 
-    const next = ranked.find(r => !r.slot.built);
-    if (!next) return;
+    if (!ranked.some(r => !r.slot.built)) return;
     if (!quiet) return this.wait(QUIET_MS - sinceScroll);
     if (this.settling && now - this.settling.since < SETTLE_MS)
       return this.wait(SETTLE_MS - (now - this.settling.since));
     if (timeRemaining() < MIN_IDLE_MS) return this.schedule();
 
-    if (kept + next.slot.cost > this.budget) {
-      // Make room only by dropping an editor further away than the one to build.
-      if (!furthest || furthest.distance <= next.distance) return;
-      this.mark(furthest.id, false);
+    for (const next of ranked) {
+      if (next.slot.built) continue;
 
-      return this.schedule();
+      if (kept + next.slot.cost <= this.budget) {
+        this.settling = {id: next.id, since: now};
+        this.mark(next.id, true);
+
+        return this.schedule();
+      }
+
+      // Make room only by dropping editors further away than this one, and only when dropping all of them would:
+      // otherwise it would drop them for nothing. One too big to fit builds when it comes near; try the next.
+      const farther = droppable.filter(r => r.distance > next.distance);
+      const freeable = farther.reduce((sum, r) => sum + r.slot.cost, 0);
+
+      const victim = farther.at(-1);
+
+      if (victim && kept - freeable + next.slot.cost <= this.budget) {
+        this.mark(victim.id, false);
+
+        return this.schedule();
+      }
     }
-
-    this.settling = {id: next.id, since: now};
-    this.mark(next.id, true);
-    this.schedule();
   }
 }
 
