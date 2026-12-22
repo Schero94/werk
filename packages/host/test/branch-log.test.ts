@@ -629,3 +629,32 @@ test('getBranchLog ignores the parent of an older branch of the same name that w
 
   await host.dispose(0);
 });
+
+test('getBranchLog keeps the parent after switching away from the branch and back', async () => {
+  const {host, app, id} = await setup();
+  pushRelease(app);
+  git(app, 'checkout', '-qb', 'stacked');
+  git(app, 'checkout', '-q', 'main');
+
+  // Hours later, as the reflog records it: the same commit, but not the same moment as the creation.
+  process.env.GIT_COMMITTER_DATE = new Date(
+    Date.now() + 3 * 3600_000,
+  ).toISOString();
+
+  try {
+    git(app, 'checkout', '-q', 'stacked');
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+
+  writeFileSync(join(app, 'f.txt'), 'f\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'stacked work');
+
+  assert.equal(
+    (await host.handlers.getBranchLog(id, undefined))?.base,
+    'origin/release',
+  );
+
+  await host.dispose(0);
+});

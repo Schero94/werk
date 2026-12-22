@@ -606,31 +606,38 @@ async function reflogBase(
   branch: string,
 ): Promise<string | undefined> {
   try {
+    // %gd with --date=unix is the reflog event's time ("<ref>@{<seconds>}"); %cd would be the commit's date.
+    const format = '--format=%gd%x09%H%x09%gs';
+
+    const entry = (l: string) => {
+      const [sel = '', sha = '', subject = ''] = l.split('\t');
+
+      return {time: Number(sel.match(/@\{(\d+)\}$/)?.[1]), sha, subject};
+    };
+
     const out = await git(root, [
       'reflog',
       'show',
       '--date=unix',
-      '--format=%cd%x09%gs',
+      format,
       `refs/heads/${branch}`,
     ]);
 
-    const lines = out.split('\n').filter(Boolean);
-    const first = lines.pop();
-    let from = first
-      ?.split('\t')[1]
-      ?.match(/^branch: Created from (.+)$/)?.[1]
+    const first = out.split('\n').filter(Boolean).pop();
+    const created = first ? entry(first) : undefined;
+    let from = created?.subject
+      .match(/^branch: Created from (.+)$/)?.[1]
       ?.trim();
 
     // `git checkout -b` and `git switch -c` record "Created from HEAD": the branch checked out then is in HEAD's reflog.
-    if (from === 'HEAD') {
-      // HEAD's reflog outlives a deleted branch, so an older branch of the same name may have moves in it too. Only a
-      // move made in the same second as this branch's creation entry (and only if it is the only one) is its own.
-      const created = Number(first?.split('\t')[0]);
+    if (from === 'HEAD' && created) {
+      // HEAD's reflog outlives a deleted branch, and records every later switch back to this one. Only a checkout at the
+      // creation entry's own commit and time, and only if it's the only one, is the move that created the branch.
       const moves = await git(root, [
         'reflog',
         'show',
         '--date=unix',
-        '--format=%cd%x09%gs',
+        format,
         'HEAD',
       ]);
 
@@ -639,15 +646,17 @@ async function reflogBase(
 
       const matches = moves
         .split('\n')
-        .map(l => l.split('\t'))
+        .filter(Boolean)
+        .map(entry)
         .filter(
-          ([t, subject]) =>
-            subject?.startsWith(prefix) &&
-            subject.endsWith(suffix) &&
-            Math.abs(Number(t) - created) <= 1,
+          m =>
+            m.subject.startsWith(prefix) &&
+            m.subject.endsWith(suffix) &&
+            m.sha === created.sha &&
+            Math.abs(m.time - created.time) <= 1,
         )
-        .map(([, subject = '']) =>
-          subject.slice(prefix.length, subject.length - suffix.length),
+        .map(m =>
+          m.subject.slice(prefix.length, m.subject.length - suffix.length),
         );
 
       from = matches.length === 1 ? matches[0] : undefined;
