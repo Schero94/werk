@@ -12,6 +12,7 @@ import path from 'node:path';
 import {afterEach, test} from 'node:test';
 
 import {fileStorage} from '../src/data/file-storage.ts';
+import {exportSyncMeta, importSyncMeta} from '../src/data/sync.ts';
 import {
   isKeychainSecret,
   KeyCipher,
@@ -125,6 +126,18 @@ test('plain secrets are encrypted with the keychain key on start; ones it cannot
   // The one another build sealed is kept as it was: it reads as missing here, to be entered again.
   assert.equal(auth.credentials.lost, otherBuild);
   assert.equal(store.keychainLockedSecrets(), 1);
+  // The app tells the user it's locked, rather than that there's no key.
+  const shown = store.toPublic(
+    (await import('@n8n-werk/core')).snapshotCatalog(),
+  ).credentials;
+
+  assert.deepEqual(
+    shown.map(c => [c.id, c.hasKey, c.keyLocked]),
+    [
+      ['good', true, undefined],
+      ['lost', false, true],
+    ],
+  );
 
   // Settings themselves aren't rewritten by this.
   assert.equal(
@@ -223,4 +236,30 @@ test('plain mod secrets are encrypted with the keychain key on start', async () 
   assert.equal(saved.mod.OTHER, sealed);
   assert.equal(store.getSecret('mod', 'TOKEN'), 't');
   assert.equal(store.getSecret('mod', 'OTHER'), undefined);
+});
+
+test('signing in uploads keychain secrets readable to the account; signing out brings them back encrypted', async () => {
+  const local = fileStorage(dataDir());
+  const key = keychainCipher(randomBytes(32));
+  await local.documents.write(
+    'auth.json',
+    JSON.stringify({credentials: {c: key.encrypt('sk-sync-secret')}}),
+  );
+
+  // Upload: the account's server gets the value itself, over its own channel, and encrypts it with its key.
+  const meta = await exportSyncMeta(local, key);
+  assert.deepEqual(JSON.parse(meta.documents['auth.json']!), {
+    credentials: {c: 'sk-sync-secret'},
+  });
+
+  // Download, into a folder with its own keychain key: encrypted with it, and read back.
+  const back = fileStorage(dataDir());
+  const otherKey = keychainCipher(randomBytes(32));
+  await importSyncMeta(back, meta, 'merge', otherKey);
+  const stored = JSON.parse((await back.documents.read('auth.json'))!) as {
+    credentials: Record<string, string>;
+  };
+
+  assert.ok(isKeychainSecret(stored.credentials.c!));
+  assert.equal(otherKey.decrypt(stored.credentials.c!), 'sk-sync-secret');
 });
