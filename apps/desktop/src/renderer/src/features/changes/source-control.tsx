@@ -225,6 +225,7 @@ export const SourceControl = memo(function SourceControl({
   onReviewBranch,
   onAskAgent,
   onOpenConflicts,
+  prTabSignal,
 }: {
   /** What git works on: the thread, or before a new thread starts, its checkout. */
   at: Checkout | null;
@@ -261,8 +262,14 @@ export const SourceControl = memo(function SourceControl({
   onAskAgent?: (text: string) => void;
   /** Opens the conflicts page for a checkout. */
   onOpenConflicts?: (place: Place) => void;
+  /** Bumped when the user opens a PR from the sidebar so the PR tab comes to the front. */
+  prTabSignal?: number;
 }) {
   const [tab, setTab] = useState<'changes' | 'commits' | 'pr'>('changes');
+  useEffect(() => {
+    if (prTabSignal) setTab('pr');
+  }, [prTabSignal]);
+
   const tabScroller = useRef<HTMLDivElement>(null);
 
   // The selected tab scrolls into view when it changes, or when the panel or a tab changes width.
@@ -346,7 +353,7 @@ export const SourceControl = memo(function SourceControl({
   // Writing a message reads the thread's own changes.
   const threadId = typeof at === 'string' ? at : null;
   const branchPr = useBranchPr(
-    threadId,
+    at,
     log?.branch ?? null,
     git.version,
     checkoutKey,
@@ -1432,7 +1439,7 @@ export const SourceControl = memo(function SourceControl({
           onWheel={e => {
             if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY;
           }}
-          className="-mx-3 mt-2.5 flex items-center gap-5 overflow-x-auto px-3 [scrollbar-width:none]"
+          className="-mx-3 mt-2.5 flex items-center gap-3.5 overflow-x-auto px-3 [scrollbar-width:none]"
           role="tablist"
           tabIndex={-1}
           aria-label="Source control"
@@ -1447,7 +1454,7 @@ export const SourceControl = memo(function SourceControl({
               aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
               className={cn(
-                'relative flex shrink-0 cursor-pointer items-center gap-1.5 pt-0.5 pb-2 text-[12px] font-medium transition-colors focus-visible:outline-offset-[-2px]',
+                'relative flex shrink-0 cursor-pointer items-center gap-1 pt-0.5 pb-2 text-[12px] font-medium whitespace-nowrap transition-colors focus-visible:outline-offset-[-2px]',
                 tab === t.id ? 'text-ink' : 'text-muted-soft hover:text-ink',
               )}
             >

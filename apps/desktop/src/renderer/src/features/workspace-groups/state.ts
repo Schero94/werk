@@ -10,7 +10,7 @@ import {viewState} from '@/lib/view-state';
 
 export const defaultGroup: WorkspaceGroup = {
   id: 'default',
-  name: 'Default project',
+  name: 'No project',
   description: '',
   notes: '',
   issueIds: [],
@@ -130,6 +130,8 @@ export function useGroupNavigation(
 
   const owner =
     thread?.orchestratorGroupId ??
+    thread?.workspaceGroupId ??
+    (!thread ? workspace?.activeDraftGroupId : undefined) ??
     project?.groups?.find(g => tree && g.worktreeIds.includes(tree))?.id ??
     'default';
 

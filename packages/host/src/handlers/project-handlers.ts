@@ -35,6 +35,7 @@ type ProjectHandlers = Pick<
   | 'updateProject'
   | 'deleteProject'
   | 'moveProject'
+  | 'moveThreadToGroup'
   | 'moveWorktreesToGroup'
   | 'workspaceGroupImpact'
   | 'deleteWorkspaceGroup'
@@ -136,7 +137,9 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       t =>
         t.projectId === id &&
         !t.orchestratorGroupId &&
-        Boolean(t.worktreeId && trees.has(t.worktreeId)),
+        (t.worktreeId
+          ? trees.has(t.worktreeId)
+          : t.workspaceGroupId === groupId),
     );
 
     const orchestrator = store.threads.find(
@@ -287,6 +290,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       );
 
       if (store.updateProject(id, requireFolder(input, ctx.env.cloudOnly))) {
+        void ctx.mcp?.closeProject?.(id);
         ctx.threads.invalidateAll(id);
 
         if (!ctx.env.ephemeral) {
@@ -304,6 +308,13 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.broadcastWorkspace();
       // The project's options don't change what the open thread did, so its events stay out of the push.
       if (store.activeProjectId === id) ctx.broadcastSession(false);
+    },
+
+    moveThreadToGroup(id, groupId, threadId) {
+      requireProjects(ctx);
+      if (deleting.has(id)) throw new Error('A project is being deleted.');
+      store.moveThreadToGroup(id, groupId, threadId);
+      ctx.broadcastWorkspace();
     },
 
     moveWorktreesToGroup(id, groupId, worktreeIds) {
@@ -412,7 +423,8 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       const name = group.name.toLowerCase();
       if (
         mode &&
-        (name === 'default project' ||
+        (name === 'no project' ||
+          name === 'default project' ||
           groups.some(g => g.id !== group.id && g.name.toLowerCase() === name))
       )
         throw new Error('This project name is already in use.');
@@ -459,6 +471,7 @@ export function projectHandlers(ctx: AppContext): ProjectHandlers {
       ctx.scripts.stopProject(id);
 
       const deletedIds = store.deleteProject(id);
+      void ctx.mcp?.closeProject?.(id);
 
       for (const threadId of deletedIds) {
         ctx.threads.discard(threadId);

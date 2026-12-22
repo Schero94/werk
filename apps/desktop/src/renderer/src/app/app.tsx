@@ -3,10 +3,12 @@ import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
 import type {Bot, BotInput} from '@n8n-werk/protocol/host-api/bots';
 import type {Checkout} from '@n8n-werk/protocol/host-api/inputs';
 import type {
+  BranchPr,
   ChangeStage,
   Project,
   ThreadSummary,
 } from '@n8n-werk/protocol/host-api/types';
+import {usesProjectThreads} from '@n8n-werk/protocol/host-api/types';
 import {
   CircleAlertIcon,
   FileDiffIcon,
@@ -82,6 +84,7 @@ import {
 } from '@/features/changes';
 import {
   appCommands,
+  THREADS_PAGE,
   threadSearchCommand,
 } from '@/features/command-palette/app-commands';
 import {CommandPalette} from '@/features/command-palette/command-palette';
@@ -133,6 +136,7 @@ import {
   McpIconsContext,
   OpenMcpSettingsContext,
   useMcpIcons,
+  useMcpInstallListener,
 } from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {
@@ -221,6 +225,9 @@ import {KeyFixContext} from '@/features/transcript/key-fix';
 import {isAuthError} from '@/features/transcript/transcript-reducer';
 import {WorktreeErrorCard} from '@/features/transcript/worktree-error-card';
 import {UsageCard, useUsage} from '@/features/usage';
+import {TRANSCRIPT_TARGET} from '@/features/vim/nav-targets';
+import {useVimNavigation} from '@/features/vim/use-vim-navigation';
+import {VimIndicator, VimModeSlot} from '@/features/vim/vim-indicator';
 import {useActiveEditorSelection} from '@/features/voice/active-selection';
 import {useVoiceControl} from '@/features/voice/use-voice-control';
 import {findBestByName} from '@/features/voice/voice-actions';
@@ -264,6 +271,7 @@ import {
 import {showNotice} from '@/lib/notify';
 import {
   newThreadKey,
+  openPlace,
   type Place,
   placeKey,
   resolveConflictsRequest,
@@ -277,6 +285,7 @@ import {setThemePreference} from '@/lib/theme';
 import {transcriptLink} from '@/lib/transcript-links';
 import {useIsMobile} from '@/lib/use-is-mobile';
 import {cn} from '@/lib/utils';
+import {useVimMode} from '@/lib/vim-mode';
 
 import {AppLoading} from './app-loading';
 import {AppRail, type RailView} from './app-rail';
@@ -533,6 +542,11 @@ export function App() {
 
   // Bumped by Cmd+Shift+F, so the file tree opens its search.
   const [fileSearch, setFileSearch] = useState(0);
+  // Bumped when opening a PR from the sidebar so Source Control brings its PR tab to the front.
+  const [prTabSignal, setPrTabSignal] = useState(0);
+  // Pending PR review to open once returnToPlace finishes switching to the PR's checkout.
+  const prReviewAfterSwitch = useRef<string | null>(null);
+
   // In a bot's conversation the right panel holds the requests it handed other bots, opened apart from the files panel.
   const [requestsOpen, setRequestsOpen] = useStoredState(
     'rokura.bot.requests',
@@ -654,6 +668,18 @@ export function App() {
       ) {
         artifactsAfterSwitch.current = null;
         dispatch({type: 'open-page', page: {kind: 'new-artifact'}});
+      }
+
+      if (
+        prReviewAfterSwitch.current &&
+        prReviewAfterSwitch.current === info.projectId
+      ) {
+        prReviewAfterSwitch.current = null;
+        setSavedChangesScope('branch');
+        setChangesCompareBase(null);
+        dispatch({type: 'open-page', page: {kind: 'changes'}});
+        showPanelForReview();
+        setPrTabSignal(n => n + 1);
       }
     },
   });
@@ -788,6 +814,7 @@ export function App() {
         placeWorktreeId,
         placement,
         session.threadId ? null : (workspace?.activeDraftParentId ?? null),
+        session.threadId ? undefined : workspace?.activeDraftGroupId,
       )
     : null;
 
@@ -1033,7 +1060,12 @@ export function App() {
     scheduleThread !== undefined,
     issueThread !== null,
     modUi.snapshot.panels,
-    Boolean(projectsOn && currentProject && (workspaceHasGit || details)),
+    Boolean(
+      projectsOn &&
+      currentProject &&
+      workspaceHasGit &&
+      !usesProjectThreads(currentProject),
+    ),
   );
 
   const activePanelTab = resolvePanelTab(panelTab, shownPanelTabs);
@@ -1246,6 +1278,7 @@ export function App() {
           thread.worktreeId ?? null,
           thread.placement ?? 'local',
           thread.startedBy ?? null,
+          thread.workspaceGroupId,
         ) &&
       thread.createdAt >= started.at - 1000
     ) {
@@ -1581,7 +1614,7 @@ export function App() {
   );
 
   const branchPr = useBranchPr(
-    readOnlyLocal ? null : (session?.threadId ?? null),
+    readOnlyLocal ? null : gitAt,
     branchLog?.branch ?? null,
     git.version,
     branchCheckoutKey,
@@ -1624,7 +1657,9 @@ export function App() {
   );
 
   const diffs = useFileDiffs(
-    readOnlyLocal ? null : (session?.threadId ?? null),
+    readOnlyLocal
+      ? null
+      : (session?.threadId ?? (activeDiffScope ? gitAt : null)),
     activeReviewChanges,
     git.version,
     changesPageOpen || sourceControlOpen,
@@ -1799,6 +1834,30 @@ export function App() {
     onPickWorkspace: n => keys.current.pickWorkspace(n),
   });
 
+  // Vim-style navigation, off unless chosen in Settings. Set up after the shortcuts above, so theirs run first.
+  const vimMode = useVimMode();
+
+  useVimNavigation(vimMode, {
+    openPalette: () => {
+      setQuickOpen(false);
+      palette.current?.open();
+    },
+    switchThread: () => {
+      setQuickOpen(false);
+      palette.current?.close();
+      palette.current?.toggle(THREADS_PAGE);
+    },
+    newThread: () => keys.current.newThread(),
+    findFile: () => {
+      // As Cmd+P: with no project open there are no files to find, and a finder asked for now would open later.
+      if (!canQuickOpen) return;
+      palette.current?.close();
+      setQuickOpen(true);
+    },
+    toggleTerminal: () => keys.current.toggleTerminal(),
+    toggleSidebar: () => toggleSidebarIn('main'),
+  });
+
   // Cmd+F finds in the window, as in Chrome; an open search follows the window to whatever it shows next.
   const findView = JSON.stringify([
     session?.threadId ?? null,
@@ -1831,6 +1890,7 @@ export function App() {
 
   // A server's name on its sign-in card opens it here.
   const openMcpSettings = () => openSettings('mcp');
+  useMcpInstallListener(local, openMcpSettings);
 
   // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings),
   // brings the conversation in front of any open tab, and moves focus into the prompt box.
@@ -2162,6 +2222,7 @@ export function App() {
     onReviewBranch,
     onAskAgentText,
     onOpenConflicts,
+    prTabSignal,
     onOpenPortUrl,
     scheduleThreadId: scheduleThread?.id ?? null,
     scheduleThreadStatus: scheduleThread?.status,
@@ -2255,7 +2316,8 @@ export function App() {
     (pageChanges.length > 0 ||
       branchChanges.length > 0 ||
       (effectiveChangesScope === 'branch' && branchLog === null)) &&
-    Boolean(session.threadId);
+    (Boolean(session.threadId) ||
+      (effectiveChangesScope === 'branch' && Boolean(gitAt)));
 
   // An open page shows when it's the one in front and the chat wasn't brought in front of it; it stays a tab either way.
   const showingConflicts = conflictsOpen && pageInFront('conflicts');
@@ -2840,6 +2902,8 @@ export function App() {
           workspace.threads,
           nextPlacement,
           workspace.placements,
+          usesProjectThreads(target) &&
+            (target.id !== project?.id || checkoutGit?.git !== true),
         )
       )
         dispatch({type: 'to-thread'});
@@ -2875,6 +2939,37 @@ export function App() {
 
   const closeProject = () => dispatch({type: 'uncover', kind: 'project'});
   const closeRail = () => dispatch({type: 'uncover', kind: 'rail'});
+
+  /** Opens a worktree's PR in the Code Review artefact (branch scope) with Source Control on the PR tab. */
+  const openPr = async (target: {
+    place: Place;
+    pr: BranchPr;
+    branch: string;
+  }) => {
+    const needsThread = target.place.placement === 'cloud';
+    dispatch({type: 'to-thread'});
+    setSavedChangesScope('branch');
+    setChangesCompareBase(null);
+    openPage({kind: 'changes'});
+    showPanelForReview();
+    setPrTabSignal(n => n + 1);
+
+    if (place && samePlace(place, target.place) && (!needsThread || threadId))
+      return;
+
+    prReviewAfterSwitch.current = target.place.projectId;
+
+    try {
+      await (needsThread
+        ? openPlace(workspace.threads, target.place)
+        : returnToPlace(workspace.threads, target.place));
+    } catch (err) {
+      console.error(err);
+    } finally {
+      if (prReviewAfterSwitch.current === target.place.projectId)
+        prReviewAfterSwitch.current = null;
+    }
+  };
 
   /** Opens the conflicts page for a checkout, going to it first (as it was left) if it isn't in view. */
   const openConflicts = (target: Place) => {
@@ -3010,7 +3105,19 @@ export function App() {
         placement={placement}
         // Only a blank thread can still change where it runs.
         placements={session.threadId ? undefined : workspace.placements}
-        onPlacement={p => void host.newThread(project.id, undefined, p)}
+        onPlacement={p =>
+          void host.newThread(
+            project.id,
+            undefined,
+            p,
+            null,
+            projectsOn &&
+              !session.threadId &&
+              workspace.activeProjectId === project.id
+              ? workspace.activeDraftGroupId
+              : undefined,
+          )
+        }
         onPlace={
           session.threadId
             ? undefined
@@ -3032,6 +3139,7 @@ export function App() {
         // The thread's own calls from the usage ledger: the figure the usage page shows, whatever model it runs on
         // now. A fork's copied turns are its source's spend, not this thread's.
         cost={threadCost(session.spend)}
+        indicator={vimMode ? <VimModeSlot /> : undefined}
         planCost={session.spend?.planCost}
         onShowCost={() => {
           threadContext.selectFromEnd(0);
@@ -5636,7 +5744,11 @@ export function App() {
                 style={
                   projectsOn && mainKind === 'overview' ? undefined : pageFade
                 }
-                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto md:[scrollbar-gutter:stable_both-edges]"
+                // Where Vim-style navigation's normal mode puts the keyboard, which only then can be put here: it scrolls
+                // from here, and its indicator says so.
+                {...TRANSCRIPT_TARGET}
+                tabIndex={vimMode ? -1 : undefined}
+                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto outline-none md:[scrollbar-gutter:stable_both-edges]"
               >
                 <MainPage
                   kind={mainKind}
@@ -5723,6 +5835,34 @@ export function App() {
                       onPostPrReview:
                         session.threadId && !readOnlyLocal
                           ? input => host.postPrReview(session.threadId!, input)
+                          : undefined,
+                      onStartThread:
+                        !session.threadId && currentProject && !readOnlyLocal
+                          ? async () => {
+                              const label = branchPr
+                                ? `PR #${branchPr.number}: ${branchPr.title}`.slice(
+                                    0,
+                                    200,
+                                  )
+                                : branchLog?.branch
+                                  ? `Review ${branchLog.branch}`
+                                  : 'Code review';
+
+                              const id = await host.createReviewThread(
+                                currentProject.id,
+                                placeWorktreeId ?? undefined,
+                                label,
+                              );
+
+                              openReviews.current.set(id, {
+                                mode: reviewMode,
+                                behind: false,
+                              });
+
+                              setSavedChangesScope('branch');
+                              openPage({kind: 'changes'});
+                              showPanelForReview();
+                            }
                           : undefined,
                     },
                   }}
@@ -5961,9 +6101,7 @@ export function App() {
                 showingContext={showingContextPage}
                 showingNewArtifact={showingNewArtifact}
                 onNewThread={newThread}
-                onOpenThread={() => {
-                  dispatch({type: 'to-thread'});
-                }}
+                onOpenThread={() => dispatch({type: 'to-thread'})}
                 readOnly={readOnlyLocal}
                 hasGit={workspaceHasGit && !orchestratorId}
                 onNewProject={() => openProject(null)}
@@ -6314,6 +6452,7 @@ export function App() {
                         dispatch({type: 'uncover', kind: 'mod'});
                       }}
                       onOpenConflicts={openConflicts}
+                      onOpenPr={target => void openPr(target)}
                       onOpenTerminal={target => void openArtifactsAt(target)}
                       changesView={
                         // The files are in the right panel; the guide's steps or the review's findings take the sidebar.
@@ -6550,6 +6689,7 @@ export function App() {
                   : undefined
               }
             />
+            {vimMode && <VimIndicator />}
             {voiceControlOn && (
               <VoiceHud
                 voice={voice}

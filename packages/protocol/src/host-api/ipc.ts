@@ -439,6 +439,7 @@ export const invokes = {
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
+  moveThreadToGroup: returns()(z.tuple([Id, GroupId, Id])),
   moveWorktreesToGroup: returns()(
     z.tuple([Id, GroupId, z.array(Id).min(1).max(1000)]),
   ),
@@ -484,13 +485,15 @@ export const invokes = {
    * Selects the project with a blank thread; the thread is created when its first message is sent. With a worktree id
    * the thread will work there, else in Local. With `cloud` placement it runs in its own cloud sandbox instead. With a
    * parent thread's id it's a sub-thread of that thread: it works where the parent does and starts linked to it.
+   * Without a worktree or parent, the fifth argument selects its named project.
    */
   newThread: returns()(
     z.tuple([
       Id,
       Id.nullable().optional(),
-      Placement.optional(),
+      Placement.nullable().optional(),
       Id.nullable().optional(),
+      GroupId.optional(),
     ]),
   ),
   /** Creates an empty thread in a checkout so code review (guide, comments, agent review) has a place to live. */
@@ -747,7 +750,7 @@ export const invokes = {
   /** getFileDiff for many files in one call, in the same order; a file that fails gets its error instead. */
   getFileDiffs: returns<(FileDiff | {error: string})[]>()(
     z.tuple([
-      Id,
+      Checkout,
       z.array(z.string().min(1).max(4096)).max(10_000),
       DiffScopeInput.optional(),
     ]),
@@ -812,9 +815,11 @@ export const invokes = {
    * The pull request opened from the thread's branch, found with the GitHub CLI; null when there is none, on the default
    * branch, without `gh` or its sign-in, and for cloud threads.
    */
-  getBranchPr: returns<BranchPr | null>()(z.tuple([Id])),
+  getBranchPr: returns<BranchPr | null>()(z.tuple([Checkout])),
   /** Posts a GitHub pull request review (summary + inline comments) using `gh`. */
-  postPrReview: returns<PostPrReviewResult>()(z.tuple([Id, PostPrReviewInput])),
+  postPrReview: returns<PostPrReviewResult>()(
+    z.tuple([Checkout, PostPrReviewInput]),
+  ),
   /**
    * The files in the real git index of the thread's folders, across their repositories. `paths` are the thread's changed
    * files, so staged ones come back named as the thread names them. Empty for cloud threads.
@@ -886,7 +891,13 @@ export const invokes = {
     ]),
   ),
   startProjectTask: returns<string>()(
-    z.tuple([Id, GroupId, TaskId, BranchName, z.string().min(1).max(1000)]),
+    z.tuple([
+      Id,
+      GroupId,
+      TaskId.or(z.strictObject({issueId: Id})),
+      BranchName.nullable(),
+      z.string().min(1).max(1000),
+    ]),
   ),
   launchProjectTickets: returns<ProjectLaunchResult[]>()(
     z.tuple([
@@ -1044,6 +1055,8 @@ export const invokes = {
   mcp: returns<McpView>()(z.tuple([McpRequest])),
   /** Known servers to add; answers at once, and `mcpChanged` follows when registry results or logos arrive. */
   mcpCatalog: returns<McpCatalog>()(z.tuple([McpCatalogQuery])),
+  /** Claims a pending `werk://mcp/install` deep-link prefill held by main, if any. */
+  takePendingMcpInstall: returns<McpInstallRequest | null>()(none),
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
@@ -1066,6 +1079,13 @@ export const invokes = {
   themes: returns<UserTheme[]>()(none),
   /** Shows the themes folder in Finder, making it with an example theme the first time. */
   openThemes: returns()(none),
+  /**
+   * The user's keys for Vim-style navigation, read from `~/.config/loop/keymap.json`, which is data and never run.
+   * Read-only: with no file there are no keys of the user's, and none is made. Asked for while the navigation is on.
+   */
+  keymap: returns<UserKeymap>()(none),
+  /** Opens `keymap.json` in the user's editor, made first when it isn't there, with its schema beside it. */
+  openKeymap: returns()(none),
   /**
    * What other coding agents on this computer (Claude Code, Codex, Cursor, opencode) have set up that n8n Werk doesn't
    * have yet: MCP servers, project folders and skills. Reads their files; changes nothing.
@@ -1410,6 +1430,12 @@ export const invokes = {
   fullDiskAccessStatus: returns<boolean>()(none),
   /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
   openFullDiskAccessSettings: returns()(none),
+  /** macOS only: whether `werk` is on PATH as a link to this app's agent CLI (`CliInstallStatus`). */
+  cliInstallStatus: returns<CliInstallStatus>()(none),
+  /** macOS only: links `werk` on PATH to this app's agent CLI, asking for an admin password when needed. Replaces another `werk` there only with `true`. */
+  installCli: returns<CliInstallStatus>()(z.tuple([z.boolean()])),
+  /** macOS only: removes `werk` from PATH when it's this app's link; anything else there stays. */
+  uninstallCli: returns<CliInstallStatus>()(none),
   /** The worktrees with work that a factory reset would delete. */
   factoryResetWorktrees: returns<FactoryResetWorktree[]>()(none),
   /** Deletes all of the app's data on this computer and restarts it. */
@@ -1779,6 +1805,8 @@ export interface Pushes {
   keepAwakeChanged: KeepAwakeState;
   /** A theme in the themes folder was added, edited or removed; theme lists should fetch again. */
   themesChanged: null;
+  /** The user's `keymap.json` was saved, made or removed; the keys should be fetched again. */
+  keymapChanged: null;
   /** Desktop cloud account state changed (signed in, signed out, uploading, error). */
   accountChanged: AccountStatus;
   /** A project's scripts, hooks, or running script output changed; Scripts panels for it should refresh. */
@@ -1787,10 +1815,36 @@ export interface Pushes {
   todosChanged: null;
   /** Main has an Open in Loop link waiting. The signed URL never reaches the page. */
   threadImportRequested: null;
+  /** Main has a `werk://mcp/install` deep link waiting for the MCP settings dialog. */
+  mcpInstallRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
   /** Electron's fallback context-menu event, rendered in the app's own menu style. */
   contextMenu: ContextMenuRequest;
+}
+
+/**
+ * A change the user's `keymap.json` makes, in the order it applies: keys given to a command, or taken away from one
+ * command (from every command when none is named). The host doesn't check the commands; the window does.
+ */
+export type KeymapOp =
+  | {op: 'map'; keys: string; command: string}
+  | {op: 'unmap'; keys: string; command?: string};
+
+/** What the user's `keymap.json` asks for. */
+export interface UserKeymap {
+  /** Where the file is, or would be. */
+  path: string;
+  /** Empty when there's no file, and when anything in it is wrong: half a keymap is never the one in use. */
+  ops: KeymapOp[];
+  /** Why the file couldn't be read, with where in it when that's known. */
+  error?: string;
+}
+
+/** Prefill payload from a `werk://mcp/install` (or legacy `loop://mcp/install`) deep link. */
+export interface McpInstallRequest {
+  name: string;
+  url: string;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */
@@ -1858,6 +1912,20 @@ export interface KeepAwakeState {
   /** Kept awake right now: the mode is `always`, or it's `agents` and an agent is working. */
   active: boolean;
 }
+
+/**
+ * Whether `werk` is on PATH as this app's agent CLI: `installed` is a link at `path` to this app's launcher,
+ * `other` is anything else there (`target` when it's a link), and `unavailable` says why this app can't install it.
+ */
+export type CliInstallStatus =
+  | {
+      state: 'unavailable';
+      reason: 'not-mac' | 'not-packaged' | 'not-in-applications';
+    }
+  | {state: 'missing'; path: string}
+  /** `shadowedBy`: another `werk` earlier on the login shell's PATH, which a new terminal runs instead. */
+  | {state: 'installed'; path: string; shadowedBy?: string}
+  | {state: 'other'; path: string; target?: string};
 
 /** A published release of the app and its notes (Markdown). */
 export interface ReleaseInfo {

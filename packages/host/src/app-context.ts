@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {
   type Catalog,
   CommitAttributionTracker,
+  effectiveContextWindow,
   formatAttributionLabel,
   loadCatalog,
   type SettingsHost,
@@ -702,8 +703,14 @@ export class AppContext {
           fullAccessGate(this, threadId),
           createGithubWriteGate({
             isBot: () => Boolean(owner()),
-            isGithub: server =>
-              this.mcpService?.signInClientOf(server) === 'github',
+            isGithub: (server, client) =>
+              client === 'github' ||
+              this.mcpService?.signInClientOf(
+                server,
+                this.isCloudThread(threadId)
+                  ? null
+                  : (this.mcpProject(projectId, threadId) ?? null),
+              ) === 'github',
           }),
         ];
 
@@ -924,6 +931,15 @@ export class AppContext {
             provider: modelCfg?.providerId ?? 'unknown',
             model: modelCfg?.modelId ?? modelCfg?.id ?? 'unknown',
             ...(meta?.effort ? {effort: meta.effort} : {}),
+            ...(modelCfg
+              ? {
+                  context_limit: effectiveContextWindow(
+                    modelCfg,
+                    meta?.contextLimit,
+                  ),
+                  context_window: modelCfg.contextWindow,
+                }
+              : {}),
             has_attachments: (event.attachments?.length ?? 0) > 0,
             is_bot: isBot,
             source: isBot ? 'bot' : 'user',
@@ -1539,7 +1555,7 @@ export class AppContext {
     );
   }
 
-  /** The project's folders, where its skills folders live; in a thread's worktree when given one. */
+  /** The project's folders, where skills and `.mcp.json` live; in a thread's worktree when given one. */
   mcpProject(projectId: string, threadId?: string): McpProject | undefined {
     const worktree = threadId
       ? this.store.worktreeOf(projectId, threadId)
@@ -1565,6 +1581,7 @@ export class AppContext {
     return (
       project && {
         id: project.id,
+        ...(worktree && {worktreeId: worktree.id}),
         dirs: sandboxMounts(project.sources, worktree)
           .map(m => m.path)
           .filter(Boolean),
@@ -1713,6 +1730,7 @@ export class AppContext {
     worktreeId: string | null = null,
     placement: 'local' | 'cloud' = this.env.cloudOnly ? 'cloud' : 'local',
     parentId: string | null = null,
+    groupId?: string,
   ): void {
     // Coalesce selection + unread into one DB write, and let the session's event read run ahead of it.
     let release!: () => void;
@@ -1728,6 +1746,7 @@ export class AppContext {
           worktreeId,
           placement,
           parentId,
+          groupId,
         );
 
         this.attention.seen(threadId);
@@ -1797,6 +1816,8 @@ export class AppContext {
           null,
           store.draftWorktreeId,
           'cloud',
+          null,
+          store.draftGroupId,
         );
 
         return true;
@@ -1813,7 +1834,14 @@ export class AppContext {
 
     if (store.draftPlacement !== 'cloud' && worktree?.placement !== 'cloud')
       return moved;
-    store.setActive(store.activeProjectId, null, null, 'local');
+    store.setActive(
+      store.activeProjectId,
+      null,
+      null,
+      'local',
+      null,
+      store.draftGroupId,
+    );
 
     return true;
   }
