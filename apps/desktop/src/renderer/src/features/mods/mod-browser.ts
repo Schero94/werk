@@ -2,6 +2,7 @@ interface ModBrowser {
   threadId: string;
   pending: Map<string, Promise<string>>;
   focus: Map<string, symbol>;
+  opened?: Map<string, {id: string; url: string}>;
   view(): object;
   list(): Promise<readonly {id: string; url: string; threadId: string}[]>;
   open(): Promise<string | null>;
@@ -39,7 +40,7 @@ export async function openModTab(
   const request = Symbol();
   focus.set(threadId, request);
   const key = JSON.stringify([threadId, url.href]);
-  const opening = pending.get(key) ?? findOrOpen(url.href, browser);
+  const opening = pending.get(key) ?? findOrOpen(key, url.href, browser);
   pending.set(key, opening);
 
   try {
@@ -56,7 +57,7 @@ export async function openModTab(
   }
 }
 
-async function findOrOpen(href: string, browser: ModBrowser) {
+async function findOrOpen(key: string, href: string, browser: ModBrowser) {
   // The renderer snapshot can lag behind a just-completed navigation.
   const tabs = await browser.list();
   if (!browser.current()) throw new Error('The active thread changed.');
@@ -65,6 +66,21 @@ async function findOrOpen(href: string, browser: ModBrowser) {
   );
 
   if (existing) return existing.id;
+
+  const remembered = browser.opened?.get(key);
+
+  if (remembered) {
+    const redirected = tabs.find(
+      tab =>
+        tab.threadId === browser.threadId &&
+        tab.id === remembered.id &&
+        tab.url === remembered.url,
+    );
+
+    if (redirected) return redirected.id;
+    browser.opened?.delete(key);
+  }
+
   const id = await browser.open();
   if (!id) throw new Error('Could not create a browser tab.');
 
@@ -79,6 +95,10 @@ async function findOrOpen(href: string, browser: ModBrowser) {
     // Don't close a tab the user has already navigated elsewhere.
     if (!result.url || result.url === href) browser.close(id);
     throw new Error('Could not load the local tool.');
+  }
+
+  if (result.url && result.url !== href) {
+    browser.opened?.set(key, {id, url: result.url});
   }
 
   return id;

@@ -1286,7 +1286,13 @@ export function App() {
 
   const pendingModTabs = useRef(new Map<string, Promise<string>>());
   const modTabFocus = useRef(new Map<string, symbol>());
-  const currentView = useLatest(view);
+  const openedModTabs = useRef(new Map<string, {id: string; url: string}>());
+  const modFocusContext = useMemo(
+    () => ({view, activeTabId}),
+    [view, activeTabId],
+  );
+
+  const currentModFocusContext = useLatest(modFocusContext);
   const openModBrowserTab = useCallback(
     async (origin: string | undefined, url: unknown) => {
       if (!local) throw new Error('Browser tabs require Werk desktop.');
@@ -1296,22 +1302,24 @@ export function App() {
         threadId: origin,
         pending: pendingModTabs.current,
         focus: modTabFocus.current,
-        view: () => currentView.current,
+        opened: openedModTabs.current,
+        view: () => currentModFocusContext.current,
         list: () => local.browserTabs(),
-        open: browserTabs.open,
+        open: () => browserTabs.open('mod'),
         close: browserTabs.close,
         current: () => origin === activeLocalThread.current,
         select: id => {
           dispatch({type: 'leave'});
           selectTab(id);
         },
-        navigate: (id, href) => local.browserNavigate(id, href),
+        navigate: (id, href) =>
+          local.browserNavigate(id, href, {loopbackOnly: true}),
       });
     },
     [
       activeLocalThread,
       browserTabs,
-      currentView,
+      currentModFocusContext,
       dispatch,
       local,
       selectTab,

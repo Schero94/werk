@@ -215,7 +215,7 @@ export interface TelemetryEventMap {
     source: 'user';
   };
   browser_opened: {
-    source: 'user' | 'agent';
+    source: 'user' | 'agent' | 'mod';
   };
   skill_used: {
     kind: 'built-in' | 'project' | 'learned' | 'mcp' | 'runner';

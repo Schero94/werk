@@ -1344,7 +1344,11 @@ export const invokes = {
   browserClose: returns()(z.tuple([BrowserId])),
   /** Loads an address or search terms in a browser tab. */
   browserNavigate: returns<BrowserTab>()(
-    z.tuple([BrowserId, z.string().trim().min(1).max(8192)]),
+    z.tuple([
+      BrowserId,
+      z.string().trim().min(1).max(8192),
+      z.object({loopbackOnly: z.boolean().optional()}).optional(),
+    ]),
   ),
   browserGo: returns<BrowserTab>()(
     z.tuple([BrowserId, z.enum(['back', 'forward', 'reload', 'stop'])]),

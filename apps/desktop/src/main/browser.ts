@@ -154,8 +154,12 @@ export class AppBrowser {
     this.window.push('browserChanged', {tab: info, closed: true});
   }
 
-  navigate(id: string, input: string): Promise<BrowserTab> {
-    return this.get(id).navigate(input);
+  navigate(
+    id: string,
+    input: string,
+    options?: {loopbackOnly?: boolean},
+  ): Promise<BrowserTab> {
+    return this.get(id).navigate(input, options);
   }
 
   go(id: string, where: 'back' | 'forward' | 'reload' | 'stop'): BrowserTab {
@@ -390,9 +394,18 @@ class BrowserTabView {
     return image;
   }
 
-  async navigate(input: string): Promise<BrowserTab> {
+  async navigate(
+    input: string,
+    options?: {loopbackOnly?: boolean},
+  ): Promise<BrowserTab> {
+    const target = toUrl(input);
+
+    if (options?.loopbackOnly && !isLoopbackHttpUrl(target)) {
+      return {...this.info(), loadFailed: true};
+    }
+
     try {
-      await this.load(toUrl(input));
+      await this.load(target, options);
 
       return this.info();
     } catch (error) {
@@ -922,8 +935,9 @@ class BrowserTabView {
   }
 
   /** Loads a URL and waits for the DOM to be ready (plus a short settle), failing with the reason when it can't load. */
-  private load(url: string): Promise<void> {
+  private load(url: string, options?: {loopbackOnly?: boolean}): Promise<void> {
     const wc = this.ensure().webContents;
+    const loopbackOnly = Boolean(options?.loopbackOnly);
 
     return withTimeout(
       new Promise<void>((resolve, reject) => {
@@ -937,19 +951,48 @@ class BrowserTabView {
           wc.off('dom-ready', onDomReady);
           wc.off('did-stop-loading', onStop);
           wc.off('did-fail-load', onFail);
+          if (loopbackOnly) wc.off('will-redirect', onRedirect);
           if (err) reject(err);
           else resolve();
+        };
+
+        const onRedirect = (
+          e: {preventDefault(): void; url?: string; isMainFrame?: boolean},
+          redirectUrl?: string,
+          _isInPlace?: boolean,
+          isMainFrame?: boolean,
+        ) => {
+          const mainFrame = e.isMainFrame ?? isMainFrame;
+          if (mainFrame === false) return;
+          const next = e.url ?? redirectUrl ?? '';
+
+          if (!isLoopbackHttpUrl(next)) {
+            e.preventDefault();
+            finish(new Error('Blocked non-loopback redirect.'));
+          }
+        };
+
+        const checkLoopback = (cur: string): boolean => {
+          if (!loopbackOnly || !cur || cur === HOME || isLoopbackHttpUrl(cur)) {
+            return true;
+          }
+
+          finish(new Error('Blocked non-loopback navigation.'));
+
+          return false;
         };
 
         const onStop = () => {
           const cur = wc.getURL();
           if (url !== HOME && (cur === '' || cur === HOME)) return;
+          if (!checkLoopback(cur)) return;
           finish();
         };
 
         const onDomReady = () => {
           const cur = wc.getURL();
           if (url !== HOME && (cur === '' || cur === HOME)) return;
+          if (!checkLoopback(cur)) return;
 
           if (!wc.isLoading()) {
             finish();
@@ -959,7 +1002,10 @@ class BrowserTabView {
 
           // Let fast subresources/hydration finish, but don't block on slow analytics or third-party iframes.
           if (!postTimer)
-            postTimer = setTimeout(() => finish(), POST_DOM_READY_MS);
+            postTimer = setTimeout(() => {
+              if (!checkLoopback(wc.getURL())) return;
+              finish();
+            }, POST_DOM_READY_MS);
         };
 
         const onFail = (
@@ -977,6 +1023,7 @@ class BrowserTabView {
         wc.on('dom-ready', onDomReady);
         wc.on('did-stop-loading', onStop);
         wc.on('did-fail-load', onFail);
+        if (loopbackOnly) wc.on('will-redirect', onRedirect);
 
         void wc.loadURL(url).catch((err: Error & {code?: string}) => {
           if (err.code !== 'ERR_ABORTED')
@@ -1183,6 +1230,20 @@ class BrowserTabView {
 }
 
 class BrowserWaitTimeout extends Error {}
+
+function isLoopbackHttpUrl(input: string): boolean {
+  if (!URL.canParse(input)) return false;
+  const parsed = new URL(input);
+
+  return (
+    (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+    !parsed.username &&
+    !parsed.password &&
+    (parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '[::1]')
+  );
+}
 
 function withTimeout<T>(promise: Promise<T>, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;

@@ -17,6 +17,7 @@ function fixture() {
     list: async () => tabs,
     threadId: 'one',
     pending: new Map<string, Promise<string>>(),
+    opened: new Map<string, {id: string; url: string}>(),
     current: () => true,
     view: () => view,
     focus: new Map<string, symbol>(),
@@ -316,4 +317,65 @@ test('browser rejection returns to its request and does not interfere with RPC',
     ok: false,
     error: 'failed RPC',
   });
+});
+
+test('reuses a tab that redirected locally, unless the user navigated it elsewhere', async () => {
+  const browser = fixture();
+  const redirected = 'http://127.0.0.1:9876/dashboard?session=1';
+  let openCount = 0;
+
+  browser.open = async () => {
+    openCount += 1;
+    browser.actions.push('open ' + openCount);
+
+    return 'tab-' + openCount;
+  };
+
+  browser.navigate = async (id: string, href: string) => {
+    browser.actions.push(id + ' ' + href);
+    browser.tabs.push({id, url: redirected, threadId: 'one'});
+
+    return {url: redirected};
+  };
+
+  await openModTab(url, browser);
+  await openModTab(url, browser);
+  assert.deepEqual(browser.actions, [
+    'open 1',
+    'tab-1 ' + url,
+    'select tab-1',
+    'select tab-1',
+  ]);
+
+  // If the user navigates that tab elsewhere, open a fresh tab for the tool.
+  browser.tabs[0]!.url = 'http://127.0.0.1:9876/other';
+  await openModTab(url, browser);
+  assert.deepEqual(browser.actions.slice(-3), [
+    'open 2',
+    'tab-2 ' + url,
+    'select tab-2',
+  ]);
+});
+
+test('abandons a browser request if the iframe is replaced while authorization is pending', async () => {
+  const {send, browser, replies, bridge} = panel();
+  const replacement = {
+    postMessage: () => {
+      throw new Error('replacement frame should not receive stale reply');
+    },
+  } as unknown as Window;
+
+  let resolveAuth!: (ids: string[]) => void;
+  bridge.browserOpenModIds = () =>
+    new Promise<string[]>(resolve => {
+      resolveAuth = resolve;
+    });
+
+  const pending = send();
+  bridge.frame = () => replacement;
+  resolveAuth(['tools']);
+  await pending;
+
+  assert.deepEqual(browser.actions, []);
+  assert.deepEqual(replies, []);
 });
