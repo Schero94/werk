@@ -657,14 +657,12 @@ async function branchLog(
   prefix: string,
   prTarget?: string,
 ): Promise<BranchLog> {
-  // Not a git ref, so it's not part of the ref stamp below: it is in the cache key instead.
-  const prBase = baseOverride === undefined ? prTarget : undefined;
-
   // Everything except `branchLines` depends only on git refs, not working-tree edits. Caching it by ref stamp skips
   // ~11 git spawns whenever a build or edit touches files without moving HEAD or any branch.
   const refPart = await byRefs(
     root,
-    `branchLog:${baseOverride ?? ''}:${prBase ?? ''}`,
+    // The target isn't a git ref, so it's not part of the ref stamp: it is in the key instead.
+    `branchLog:${baseOverride ?? ''}:${prTarget ?? ''}`,
     async () => {
       const [branch, defaultB] = await Promise.all([
         currentBranch(root),
@@ -677,7 +675,22 @@ async function branchLog(
           ? remote
           : defaultB;
 
-      const prRemote = prBase && `origin/${prBase}`;
+      // A picked base can be gone, e.g. deleted on the remote once merged: the comparison is then automatic again.
+      const picked =
+        baseOverride !== undefined &&
+        (await git(root, [
+          'rev-parse',
+          '--verify',
+          '--quiet',
+          `${baseOverride}^{commit}`,
+        ]).then(
+          () => true,
+          () => false,
+        ))
+          ? baseOverride
+          : undefined;
+
+      const prRemote = !picked && prTarget && `origin/${prTarget}`;
 
       // A pull request's target that this checkout doesn't have (not fetched yet) is passed over.
       const prRef =
@@ -687,7 +700,7 @@ async function branchLog(
 
       // A branch cut from another one (stacked) compares against its parent, as VS Code's git extension does.
       const cutFrom =
-        baseOverride === undefined && !prRef && branch && branch !== defaultB
+        !picked && !prRef && branch && branch !== defaultB
           ? await reflogBase(root, branch)
           : undefined;
 
@@ -703,7 +716,7 @@ async function branchLog(
           ? cutFrom
           : undefined;
 
-      const base = baseOverride ?? prRef ?? parent ?? autoBase;
+      const base = picked ?? prRef ?? parent ?? autoBase;
       const fork = base ? await mergeBase(root, base) : '';
 
       // Labels only the branch and the base: `%D` would read every ref, and tools add thousands (1.5s on a large repo).

@@ -26,15 +26,14 @@ function useBranchLog(
   changes: FileChange[],
   checkoutKey: string | null,
   active = true,
-  /** The open pull request's target branch, used while `base` is automatic. */
-  prTarget: string | null = null,
+  /** The open pull request's target branch, used while `base` is automatic or no longer exists. */
+  target: string | null = null,
   /**
    * Told the branch of each answer the host gives, never of a cached one: the one source of "which branch is this
    * checkout on" that doesn't depend on the comparison base, so learning the pull request's target can't change it.
    */
   onAnswered?: (checkoutKey: string, branch: string | null) => void,
 ) {
-  const target = base === null ? prTarget : null;
   const cacheKey =
     at && checkoutKey ? `${checkoutKey}\n${base ?? ''}\n${target ?? ''}` : null;
 
@@ -223,8 +222,9 @@ function useBranchPr(
 const lastBranchCache = new LruMap<string, string | null>(30);
 
 /**
- * A checkout's branch log and pull request together: while `base` is null (automatic), the log compares with the branch
- * the open pull request goes into. Every view of a branch comes through here, so they agree on what it's compared with.
+ * A checkout's branch log and pull request together: while `base` is null (automatic) or no longer exists, the log
+ * compares with the branch the open pull request goes into. Every view of a branch comes through here, so they agree on
+ * what it's compared with.
  */
 export function useBranchComparison(
   at: Checkout | null,

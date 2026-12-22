@@ -1837,7 +1837,8 @@ export const SourceControl = memo(function SourceControl({
             }
             branch={log?.branch ?? log?.defaultBranch ?? null}
             defaultBase={
-              base ??
+              // A saved base that no longer exists can't take a pull request.
+              (log && log.base !== base ? null : base) ??
               log?.base?.replace(/^origin\//, '') ??
               log?.defaultBranch ??
               ''

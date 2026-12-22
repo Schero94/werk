@@ -294,7 +294,7 @@ export function CompareBase({
   projectId,
   placement,
   log,
-  value,
+  value: saved,
   onChange,
 }: {
   variant?: 'inline' | 'field';
@@ -311,6 +311,8 @@ export function CompareBase({
   const listRef = useRef<HTMLDivElement>(null);
 
   const defaultName = log.defaultBranch ?? 'Default branch';
+  // A saved base that no longer exists isn't the one compared with: the host went back to automatic.
+  const value = saved === log.base ? saved : null;
   // What "Automatic" resolves to. Unknown while a base is picked, because `log.base` is then the pick.
   const autoBase = value === null ? log.base : null;
 

@@ -691,6 +691,36 @@ test('fetching drops a parent branch deleted on the remote, so the default branc
   host.dispose();
 });
 
+test('getBranchLog compares automatically again once the picked base is deleted on the remote', async () => {
+  const {host, app, origin, id} = await setup();
+  git(app, 'push', '-q', 'origin', 'main:release', 'main:next');
+  git(app, 'fetch', '-q');
+  git(app, 'checkout', '-qb', 'feature');
+  writeFileSync(join(app, 'f.txt'), 'f\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'feature work');
+
+  const before = await host.handlers.getBranchLog(id, 'origin/release', 'next');
+  assert.equal(before?.base, 'origin/release');
+
+  git(origin, 'branch', '-D', 'release');
+  const projectId = host.context.store.activeProjectId!;
+  assert.equal(await host.handlers.fetchBranches(projectId), true);
+
+  const after = await host.handlers.getBranchLog(id, 'origin/release');
+  assert.equal(after?.base, 'origin/main');
+  assert.deepEqual(
+    after?.files.map(f => f.path),
+    ['f.txt'],
+  );
+
+  // The open pull request's target still comes first.
+  const withPr = await host.handlers.getBranchLog(id, 'origin/release', 'next');
+  assert.equal(withPr?.base, 'origin/next');
+
+  await host.dispose(0);
+});
+
 test('getBranchLog keeps the parent when it has no commits of its own beyond the default branch', async () => {
   const {host, app, id} = await setup();
   git(app, 'checkout', '-qb', 'release');
