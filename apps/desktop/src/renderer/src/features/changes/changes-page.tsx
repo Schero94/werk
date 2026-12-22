@@ -630,25 +630,50 @@ function useNearView(
   return active && near;
 }
 
+/** A number that goes up whenever the diff's text changes. */
+function useContentVersion(diff: LoadedDiff | undefined): number {
+  const text = diff && !('error' in diff) ? diff : undefined;
+  const original = text?.original;
+  const modified = text?.modified;
+  const [seen, setSeen] = useState({original, modified, version: 0});
+
+  if (seen.original !== original || seen.modified !== modified) {
+    const next = {original, modified, version: seen.version + 1};
+    setSeen(next);
+
+    return next.version;
+  }
+
+  return seen.version;
+}
+
 /**
  * Whether the card's diff is built, while it's `active` (open with a text diff): when it's near the view or holds a
- * draft (`pinned`), or when `mounts` built it ahead or kept it.
+ * draft (`pinned`), or when `mounts` built it ahead or kept it for this `content` version. A kept editor whose
+ * text changed shows the placeholder until `mounts` rebuilds it, instead of every kept editor rebuilding at once.
  */
 function useDiffMount(
   mounts: DiffMounts,
   ref: RefObject<HTMLElement | null>,
   {
     active,
+    content,
     height,
     near,
     pinned,
-  }: {active: boolean; height?: number; near: boolean; pinned: boolean},
+  }: {
+    active: boolean;
+    content: number;
+    height?: number;
+    near: boolean;
+    pinned: boolean;
+  },
 ): {built: boolean; settled: () => void} {
   const id = useId();
   const cost = height ?? 0;
   const kept = useSyncExternalStore(
     listener => mounts.subscribe(id, listener),
-    () => mounts.isBuilt(id),
+    () => mounts.isBuilt(id, content),
   );
 
   useEffect(() => {
@@ -659,8 +684,8 @@ function useDiffMount(
 
   useEffect(() => {
     if (active && ref.current)
-      mounts.set(id, {el: ref.current, cost, near, pinned});
-  }, [mounts, id, ref, active, cost, near, pinned]);
+      mounts.set(id, {el: ref.current, cost, near, pinned, content});
+  }, [mounts, id, ref, active, cost, near, pinned, content]);
 
   return {built: near || pinned || kept, settled: () => mounts.settled(id)};
 }
@@ -745,8 +770,10 @@ function FileCard({
   // page is idle, and stays until DiffMounts drops it to keep memory in budget; read-only comments and review
   // findings re-render from props when it's built again.
   const canBuild = open && hasTextDiff;
+  const content = useContentVersion(diff);
   const {built, settled} = useDiffMount(mounts, section, {
     active: canBuild,
+    content,
     height: expectedHeight,
     near,
     pinned: drafts.length > 0,

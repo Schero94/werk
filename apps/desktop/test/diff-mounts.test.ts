@@ -89,6 +89,7 @@ function card(top: number, height = 500, more: Partial<MountTarget> = {}) {
       cost: box.height,
       near: false,
       pinned: false,
+      content: 0,
       ...more,
     }),
   };
@@ -305,6 +306,50 @@ describe('DiffMounts', () => {
     page.advance(QUIET_MS);
     page.settle();
     assert.deepEqual(built(mounts, ids), ['above']);
+  });
+
+  it('drops a kept editor whose text changed and rebuilds it while idle, one at a time', () => {
+    const page = fakePage();
+    const mounts = new DiffMounts(page.env, 10_000);
+    const ids = ['a', 'b', 'shown', 'draft'];
+    const a = card(0);
+    const b = card(0);
+    const draft = card(0);
+    for (const [id, c] of [
+      ['a', a],
+      ['b', b],
+      ['draft', draft],
+    ] as const)
+      mounts.set(id, {...c.target(), near: true});
+    mounts.set('shown', {...card(0).target(), near: true});
+    a.box.top = -3000;
+    b.box.top = 3000;
+    draft.box.top = 6000;
+    mounts.set('a', a.target());
+    mounts.set('b', b.target());
+    mounts.set('draft', {...draft.target(), pinned: true});
+    page.settle();
+
+    let calls = 0;
+    mounts.subscribe('a', () => calls++);
+    // A batch of edits: every card's text changes.
+    mounts.set('a', {...a.target(), content: 1});
+    mounts.set('b', {...b.target(), content: 1});
+    mounts.set('shown', {...card(0).target(), near: true, content: 1});
+    mounts.set('draft', {...draft.target(), pinned: true, content: 1});
+    const current = (id: string) => mounts.isBuilt(id, 1);
+
+    // Near and draft-holding ones rebuild at once; the kept ones wait.
+    assert.deepEqual(ids.filter(current), ['shown', 'draft']);
+    assert.equal(calls, 1);
+
+    page.idle();
+    assert.deepEqual(ids.filter(current), ['b', 'shown', 'draft']);
+    page.idle();
+    assert.deepEqual(ids.filter(current), ['b', 'shown', 'draft']);
+    mounts.settled('b');
+    page.idle();
+    assert.deepEqual(ids.filter(current), ids);
   });
 
   it('tells a card when it is built or dropped', () => {

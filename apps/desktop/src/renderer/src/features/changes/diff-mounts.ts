@@ -40,6 +40,11 @@ export interface MountTarget {
   near: boolean;
   /** Holds something unsaved (a draft): built and never dropped. */
   pinned: boolean;
+  /**
+   * Changes whenever the diff's text does. A kept editor built for other text is dropped and rebuilt while idle, so
+   * a batch of edits doesn't rebuild every kept editor at once; near or pinned ones rebuild at once, as they show.
+   */
+  content: number;
 }
 
 /** What the page offers the scheduler; tests pass a fake. */
@@ -105,8 +110,12 @@ export class DiffMounts {
     this.budget = budget;
   }
 
-  isBuilt(id: string): boolean {
-    return this.slots.get(id)?.built ?? false;
+  /** Whether the card's editor is built, for `content` when given: built for older text, it's due a rebuild. */
+  isBuilt(id: string, content?: number): boolean {
+    const slot = this.slots.get(id);
+    if (!slot?.built) return false;
+
+    return content === undefined || slot.content === content;
   }
 
   subscribe(id: string, listener: () => void): () => void {
@@ -133,7 +142,9 @@ export class DiffMounts {
         this.wait(QUIET_MS);
       });
     } else {
+      const stale = slot.content !== target.content;
       Object.assign(slot, target);
+      if (stale && !slot.near && !slot.pinned) this.mark(id, false);
     }
 
     // Near or holding a draft, the card shows its diff anyway; marking it built keeps it once it's away.
