@@ -35,11 +35,12 @@ function stripControlChars(value: string): string {
   return out;
 }
 
-function fallbackNameFromHost(hostname: string): string {
-  return hostname
+function sanitizeName(value: string): string {
+  return stripControlChars(value)
     .replace(/[^A-Za-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, MAX_NAME_LENGTH);
+    .slice(0, MAX_NAME_LENGTH)
+    .replace(/-+$/g, '');
 }
 
 /**
@@ -86,12 +87,8 @@ export function parseMcpInstallLink(link: string): McpInstallRequest | null {
   if (target.protocol !== 'http:' && target.protocol !== 'https:') return null;
   if (!target.hostname || target.username || target.password) return null;
 
-  const rawName = stripControlChars(parsed.searchParams.get('name') ?? '')
-    .trim()
-    .slice(0, MAX_NAME_LENGTH)
-    .trim();
-
-  const name = rawName || fallbackNameFromHost(target.hostname);
+  const rawName = sanitizeName(parsed.searchParams.get('name') ?? '');
+  const name = rawName || sanitizeName(target.hostname);
 
   return {name, url: rawUrl};
 }

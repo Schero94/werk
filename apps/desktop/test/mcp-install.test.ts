@@ -93,6 +93,21 @@ test('parseMcpInstallLink strips control characters from name and bounds explici
     {name: 'n8n-prod', url: 'https://example.com/mcp'},
   );
 
+  // Names with spaces or dots are sanitized to valid server slugs; punctuation-only names fall back to hostname.
+  assert.deepEqual(
+    parseMcpInstallLink(
+      'werk://mcp/install?name=My%20n8n.cloud%20Instance&url=https%3A%2F%2Fexample.com%2Fmcp',
+    ),
+    {name: 'My-n8n-cloud-Instance', url: 'https://example.com/mcp'},
+  );
+
+  assert.deepEqual(
+    parseMcpInstallLink(
+      'werk://mcp/install?name=!!!&url=https%3A%2F%2Ffallback.example.com%2Fmcp',
+    ),
+    {name: 'fallback-example-com', url: 'https://fallback.example.com/mcp'},
+  );
+
   // Control-character-only names fall back to the sanitized hostname.
   assert.deepEqual(
     parseMcpInstallLink(
