@@ -5,12 +5,14 @@ import {mock, test} from 'node:test';
 import type {MainWindow} from '../src/main/window.ts';
 
 const url = 'http://localhost:3000/';
+let viewCount = 0;
 const page = Object.assign(new EventEmitter(), {
   setWindowOpenHandler() {},
   isDestroyed: () => false,
   getURL: () => '',
   getTitle: () => '',
   isLoading: () => true,
+  close() {},
   navigationHistory: {canGoBack: () => false, canGoForward: () => false},
   loadURL: () => new Promise<void>(() => {}),
 });
@@ -25,6 +27,9 @@ mock.module('electron', {
     },
     shell: {},
     WebContentsView: class {
+      constructor() {
+        viewCount += 1;
+      }
       webContents = page;
       getBounds() {
         return {width: 1280};
@@ -195,4 +200,19 @@ test('a timed-out loopback load does not block redirects on a later ordinary nav
   assert.equal(landed.loadFailed, undefined);
   assert.equal(landed.redirected, true);
   assert.equal(landed.url, 'https://example.com/');
+});
+
+test('closing a loading tab rejects its pending load without recreating a browser view', async () => {
+  const {AppBrowser} = await import('../src/main/browser.ts');
+  const browser = new AppBrowser({push() {}} as unknown as MainWindow);
+  const {id} = browser.open('thread');
+  const before = viewCount;
+
+  const nav = browser.navigate(id, url);
+  assert.equal(viewCount, before + 1);
+  browser.close(id);
+
+  const tab = await nav;
+  assert.equal(tab.loadFailed, true);
+  assert.equal(viewCount, before + 1);
 });

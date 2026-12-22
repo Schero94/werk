@@ -274,7 +274,7 @@ class BrowserTabView {
   /** Real popup windows opened by the page (e.g. Google Sign-In OAuth popups). */
   private readonly popups = new Set<BrowserWindow>();
   /** Detaches listeners from an in-flight load when superseded or disposed. */
-  private cancelPendingLoad: (() => void) | null = null;
+  private cancelPendingLoad: ((err?: Error) => void) | null = null;
 
   constructor(
     readonly id: string,
@@ -433,7 +433,7 @@ class BrowserTabView {
   }
 
   dispose(): void {
-    this.cancelPendingLoad?.();
+    this.cancelPendingLoad?.(new Error('Tab closed.'));
     if (this.unlockTimer) clearTimeout(this.unlockTimer);
     this.unlockTimer = null;
     this.agentActions = 0;
@@ -967,7 +967,7 @@ class BrowserTabView {
           else resolve({redirected});
         };
 
-        const cancel = () => finish(undefined, false);
+        const cancel = (err?: Error) => finish(err, false);
         this.cancelPendingLoad = cancel;
 
         const onDestroyed = () => finish(new Error('Tab closed.'));
