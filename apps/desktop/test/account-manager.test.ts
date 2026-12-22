@@ -31,6 +31,7 @@ const syncCalls: {
 
 mock.module('electron', {
   namedExports: {
+    app: {isPackaged: true},
     safeStorage: {
       isEncryptionAvailable: () => false,
       encryptString: (s: string) => Buffer.from(s, 'utf8'),
@@ -52,6 +53,9 @@ mock.module('@n8n-werk/host/desktop', {
     SYNC_THREAD_BATCH_BYTES: 2 * 1024 * 1024,
     hostId: () => 'test-host-id',
     plainCipher: {encrypt: (s: string) => s, decrypt: (s: string) => s},
+    keychainCipher: () => {
+      throw new Error('safeStorage is unavailable in these tests');
+    },
     measureStorage: async () => ({bytes: 0}),
     optimizeStorage: async () => {},
     openStorage: async () => {

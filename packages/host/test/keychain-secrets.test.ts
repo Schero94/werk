@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {afterEach, test} from 'node:test';
+
+import {fileStorage} from '../src/data/file-storage.ts';
+import {
+  isKeychainSecret,
+  KeyCipher,
+  keychainCipher,
+  plainCipher,
+} from '../src/key-cipher.ts';
+import {ModStore} from '../src/mods/mod-store.ts';
+import {SettingsStore} from '../src/stores/settings-store.ts';
+import {testEnv} from './host-env.ts';
+
+const dirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, {recursive: true, force: true});
+});
+
+function dataDir(): string {
+  const dir = mkdtempSync(path.join(tmpdir(), 'werk-keychain-'));
+  dirs.push(dir);
+
+  return dir;
+}
+
+const credential = (id: string) => ({
+  id,
+  name: id,
+  providerId: 'anthropic',
+  adapter: 'anthropic',
+});
+
+/** A data folder as a build before the keychain left it: settings, and secrets in `auth.json` as `plain:` values. */
+function seed(dir: string, auth: object): void {
+  writeFileSync(
+    path.join(dir, 'settings.json'),
+    JSON.stringify({
+      version: 5,
+      policy: 'ask',
+      credentials: [credential('good'), credential('lost')],
+      models: [],
+      defaultModelId: null,
+      daytona: {apiUrl: 'https://d.test'},
+    }),
+  );
+
+  writeFileSync(path.join(dir, 'auth.json'), JSON.stringify(auth));
+}
+
+const readAuth = (dir: string) =>
+  JSON.parse(readFileSync(path.join(dir, 'auth.json'), 'utf8')) as {
+    credentials: Record<string, string>;
+    daytona: Record<string, string>;
+    mcpSecrets: Record<string, string>;
+    mcpAuth: Record<string, string>;
+  };
+
+test('the keychain cipher writes ks1: values only its key reads, and still reads plain ones', () => {
+  const key = randomBytes(32);
+  const cipher = keychainCipher(key);
+  const sealed = cipher.encrypt('sk-ant-1');
+
+  assert.ok(sealed.startsWith('ks1:'));
+  assert.ok(!sealed.includes('sk-ant-1'));
+  assert.ok(isKeychainSecret(sealed));
+  assert.equal(cipher.decrypt(sealed), 'sk-ant-1');
+  assert.equal(cipher.isCurrent?.(sealed), true);
+
+  // Plain values from before the keychain are read, and due to be encrypted again.
+  assert.equal(cipher.decrypt('plain:sk-old'), 'sk-old');
+  assert.equal(cipher.isCurrent?.('plain:sk-old'), false);
+
+  // Another key (another build's keychain entry), a headless host's k1: values and plain text read as nothing.
+  assert.equal(keychainCipher(randomBytes(32)).decrypt(sealed), undefined);
+  assert.equal(cipher.decrypt(new KeyCipher(key).encrypt('x')), undefined);
+  assert.equal(plainCipher.decrypt(sealed), undefined);
+  assert.equal(cipher.decrypt('sk-raw'), undefined);
+});
+
+test('plain secrets are encrypted with the keychain key on start; ones it cannot read are left alone', async () => {
+  const dir = dataDir();
+  const otherBuild = keychainCipher(randomBytes(32)).encrypt('sk-lost');
+
+  seed(dir, {
+    credentials: {good: 'plain:sk-good-secret', lost: otherBuild},
+    daytona: {
+      apiKey: 'plain:daytona-secret',
+      gitToken: 'plain:git-token-secret',
+    },
+    mcpSecrets: {TOKEN: 'plain:mcp-token-secret'},
+    mcpAuth: {'https://m.test': 'plain:{"access":"oauth-secret"}'},
+  });
+
+  const key = randomBytes(32);
+  const cipher = keychainCipher(key);
+  const settingsBefore = readFileSync(path.join(dir, 'settings.json'), 'utf8');
+  const store = await SettingsStore.open({...testEnv(dir), cipher});
+
+  // Every value it could read is now ks1:, and nothing readable is left in the file.
+  const auth = readAuth(dir);
+  const text = readFileSync(path.join(dir, 'auth.json'), 'utf8');
+  for (const plain of ['plain:', 'secret'])
+    assert.ok(!text.includes(plain), plain);
+  for (const value of [
+    auth.credentials.good!,
+    auth.daytona.apiKey!,
+    auth.daytona.gitToken!,
+    auth.mcpSecrets.TOKEN!,
+    auth.mcpAuth['https://m.test']!,
+  ])
+    assert.ok(isKeychainSecret(value), value);
+
+  // The one another build sealed is kept as it was: it reads as missing here, to be entered again.
+  assert.equal(auth.credentials.lost, otherBuild);
+  assert.equal(store.keychainLockedSecrets(), 1);
+
+  // Settings themselves aren't rewritten by this.
+  assert.equal(
+    readFileSync(path.join(dir, 'settings.json'), 'utf8'),
+    settingsBefore,
+  );
+
+  // The host reads them in memory, and so does the next start, which has nothing more to do.
+  assert.equal(store.daytona?.apiKey, 'daytona-secret');
+  assert.equal(store.daytona?.gitToken, 'git-token-secret');
+  assert.equal(store.mcpSecrets.get('TOKEN'), 'mcp-token-secret');
+  assert.equal(
+    store.mcpAuth.get('https://m.test'),
+    '{"access":"oauth-secret"}',
+  );
+
+  const again = await SettingsStore.open({...testEnv(dir), cipher});
+  assert.deepEqual(readAuth(dir), auth);
+  assert.equal(again.mcpSecrets.get('TOKEN'), 'mcp-token-secret');
+
+  // Adding the lost key again replaces only it, encrypted.
+  const catalog = (await import('@n8n-werk/core')).snapshotCatalog();
+  const providers = (await import('@n8n-werk/core')).listProviders(catalog);
+  again.addCredential(
+    {name: 'again', providerId: 'anthropic', apiKey: 'sk-new-secret'},
+    providers,
+  );
+
+  await again.flush();
+  const after = readAuth(dir);
+  assert.equal(after.credentials.good, auth.credentials.good);
+  assert.ok(
+    Object.values(after.credentials).every(isKeychainSecret),
+    JSON.stringify(after.credentials),
+  );
+
+  assert.ok(
+    !readFileSync(path.join(dir, 'auth.json'), 'utf8').includes(
+      'sk-new-secret',
+    ),
+  );
+});
+
+test('without the keychain, secrets stay plain, and keychain ones survive saves untouched', async () => {
+  const dir = dataDir();
+  const sealed = keychainCipher(randomBytes(32)).encrypt('sk-sealed');
+  seed(dir, {credentials: {good: 'plain:sk-good', lost: sealed}});
+
+  // As the app where safeStorage is unavailable, or `werk` running its own host.
+  const store = await SettingsStore.open({
+    ...testEnv(dir),
+    cipher: plainCipher,
+  });
+
+  assert.equal(readAuth(dir).credentials.good, 'plain:sk-good');
+  assert.equal(store.keychainLockedSecrets(), 1);
+
+  store.mcpAuth.set('https://m.test', 'oauth');
+  await store.flush();
+  const auth = readAuth(dir);
+  assert.equal(auth.credentials.lost, sealed);
+  assert.equal(auth.mcpAuth['https://m.test'], 'plain:oauth');
+});
+
+test('a folder with no settings yet gets its plain secrets encrypted, and no settings file', async () => {
+  const dir = dataDir();
+  writeFileSync(
+    path.join(dir, 'auth.json'),
+    JSON.stringify({mcpSecrets: {TOKEN: 'plain:t'}}),
+  );
+
+  const cipher = keychainCipher(randomBytes(32));
+  const store = await SettingsStore.open({...testEnv(dir), cipher});
+
+  assert.ok(isKeychainSecret(readAuth(dir).mcpSecrets.TOKEN!));
+  assert.equal(store.mcpSecrets.get('TOKEN'), 't');
+  assert.equal(existsSync(path.join(dir, 'settings.json')), false);
+});
+
+test('plain mod secrets are encrypted with the keychain key on start', async () => {
+  const dir = dataDir();
+  const storage = fileStorage(dir);
+  const sealed = keychainCipher(randomBytes(32)).encrypt('other');
+  await storage.documents.write(
+    'mod-secrets.json',
+    JSON.stringify({mod: {TOKEN: 'plain:t', OTHER: sealed}}),
+  );
+
+  const cipher = keychainCipher(randomBytes(32));
+  const store = await ModStore.open(storage.documents, cipher);
+  const saved = JSON.parse(
+    (await storage.documents.read('mod-secrets.json'))!,
+  ) as {mod: Record<string, string>};
+
+  assert.ok(isKeychainSecret(saved.mod.TOKEN!));
+  assert.equal(saved.mod.OTHER, sealed);
+  assert.equal(store.getSecret('mod', 'TOKEN'), 't');
+  assert.equal(store.getSecret('mod', 'OTHER'), undefined);
+});

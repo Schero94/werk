@@ -124,7 +124,31 @@ export class ModStore {
       }
     }
 
-    return new ModStore(documents, cipher, doc, secrets);
+    const store = new ModStore(documents, cipher, doc, secrets);
+    store.encryptStaleSecrets();
+    await store.flush();
+
+    return store;
+  }
+
+  /** Encrypts again the secrets the cipher reads but wouldn't write as they are, e.g. plain ones on desktop. */
+  private encryptStaleSecrets(): void {
+    const {cipher} = this;
+    if (!cipher.isCurrent) return;
+
+    for (const bucket of Object.values(this.secrets))
+      for (const [key, value] of Object.entries(bucket)) {
+        if (!value || cipher.isCurrent(value)) continue;
+        const plain = cipher.decrypt(value);
+        if (plain === undefined) continue;
+
+        try {
+          bucket[key] = cipher.encrypt(plain);
+          this.secretsDirty = true;
+        } catch {
+          // Kept as it is; the next start tries again.
+        }
+      }
   }
 
   get paused(): boolean {
