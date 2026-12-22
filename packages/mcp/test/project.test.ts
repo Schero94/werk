@@ -310,6 +310,7 @@ test('connections and liveDeferred isolate worktrees with the same project id an
     undefined,
     project,
   );
+
   const [first] = await service.connections(undefined, project);
   const [second] = await service.connections(undefined, other);
   assert.ok(first && second && first !== second);
@@ -477,4 +478,39 @@ test('trust files use SHA256 content hashes and private atomic replacement', () 
   assert.deepEqual(JSON.parse(readFileSync(store, 'utf8')), {
     [file.file]: file.hash,
   });
+});
+
+test('shadowed or invalid-only repository configs do not request trust until they define an active server', async () => {
+  const {service, project, globalFile, projectFile} = setup();
+  writeJson(globalFile, {mcpServers: {same: server()}});
+  writeJson(projectFile(0), {mcpServers: {same: server({args: ['other']})}});
+  writeJson(projectFile(1), {mcpServers: {broken: {invalid: true}}});
+
+  const shadowed = service.view(project);
+  assert.deepEqual(shadowed.untrustedFiles, []);
+  assert.equal(shadowed.problems.length, 1);
+  assert.equal(shadowed.servers.length, 1);
+  assert.equal(shadowed.servers[0]?.scope, 'global');
+
+  // Once the global server is removed, the repository definition becomes active and requires approval.
+  await service.handle({type: 'mcp.remove', name: 'same'}, project);
+  const exposed = service.view(project);
+  assert.equal(exposed.servers[0]?.scope, 'project');
+  assert.equal(exposed.servers[0]?.state, 'untrusted');
+  assert.deepEqual(
+    exposed.untrustedFiles.map(f => f.file),
+    [projectFile(0)],
+  );
+});
+
+test('signInClientOf checks repository servers for the given project checkout', () => {
+  const {service, trust, project, projectFile} = setup();
+  writeJson(projectFile(), {
+    mcpServers: {gh: {url: 'https://api.githubcopilot.com/mcp/'}},
+  });
+
+  trustFile(trust, projectFile());
+
+  assert.equal(service.signInClientOf('gh'), undefined);
+  assert.equal(service.signInClientOf('gh', project), 'github');
 });

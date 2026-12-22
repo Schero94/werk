@@ -318,7 +318,7 @@ export class McpService {
     return {
       projectId: project?.id ?? null,
       projectFile: project ? (projectMcpFiles(project.dirs)[0] ?? null) : null,
-      untrustedFiles: this.untrusted(files.project).map(({file, hash}) => ({
+      untrustedFiles: this.untrusted(files).map(({file, hash}) => ({
         file,
         hash,
       })),
@@ -944,6 +944,7 @@ export class McpService {
   /** Stops one worktree of a project; its main checkout and other worktrees keep running. */
   async closeWorktree(projectId: string, worktreeId: string): Promise<void> {
     const prefix = `project:${encodeURIComponent(projectId)}:${encodeURIComponent(worktreeId)}:`;
+    this.cancelSignInsWithPrefix(prefix);
     await Promise.all(
       this.manager
         .keys()
@@ -954,11 +955,20 @@ export class McpService {
   /** Stops every checkout of a project; global servers keep serving other projects. */
   async closeProject(projectId: string): Promise<void> {
     const prefix = `project:${encodeURIComponent(projectId)}:`;
+    this.cancelSignInsWithPrefix(prefix);
     await Promise.all(
       this.manager
         .keys()
         .flatMap(k => (k.startsWith(prefix) ? [this.manager.close(k)] : [])),
     );
+  }
+
+  private cancelSignInsWithPrefix(prefix: string): void {
+    for (const [key, pending] of this.signIns) {
+      if (!key.startsWith(prefix)) continue;
+      this.signIns.delete(key);
+      pending.abort?.abort(new Error('Sign-in cancelled.'));
+    }
   }
 
   close(): Promise<void> {
@@ -1082,9 +1092,18 @@ export class McpService {
     };
   }
 
-  private untrusted(files: readonly McpFile[]): McpFile[] {
-    return files.filter(
-      f => f.defines && !this.trust.isTrusted(f.file, f.hash),
+  private untrusted(files: {global: McpFile; project: McpFile[]}): McpFile[] {
+    const effective = new Set(
+      mergeServers(files.global, files.project)
+        .filter(s => s.scope === 'project')
+        .map(s => s.file),
+    );
+
+    return files.project.filter(
+      f =>
+        f.defines &&
+        effective.has(f.file) &&
+        !this.trust.isTrusted(f.file, f.hash),
     );
   }
 
@@ -1119,7 +1138,7 @@ export class McpService {
     project: McpProject | null,
     files: {global: McpFile; project: McpFile[]},
   ): Plan[] {
-    const untrusted = new Set(this.untrusted(files.project).map(f => f.file));
+    const untrusted = new Set(this.untrusted(files).map(f => f.file));
 
     return mergeServers(files.global, files.project).map(
       (server: ResolvedServer): Plan => {

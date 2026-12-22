@@ -26,6 +26,7 @@ import {ipcErrorMessage} from '@/lib/ipc-error';
 import {ServerDialog} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions, type ServerRowActions} from './server-status';
+import {signInFileOf} from './sign-in-clients';
 import {useMcpView} from './use-mcp-view';
 
 const commandLine = (s: McpServerStatus) =>
@@ -47,6 +48,8 @@ export function WorkspaceMcpSection({
   const [approvalError, setApprovalError] = useState<string | null>(null);
 
   if (!view) return null;
+
+  const signInFile = signInFileOf(view, send);
 
   const untrustedFiles = new Set(view.untrustedFiles.map(f => f.file));
   const reviewServers = view.servers.filter(
@@ -138,7 +141,8 @@ export function WorkspaceMcpSection({
               server={s}
               description={`${s.scope === 'project' ? 'Repository' : 'Global'} · ${commandLine(s)}`}
               actions={actions(s)}
-              canSaveSecrets={false}
+              canSaveSecrets={view.canSaveSecrets}
+              signInFile={signInFile}
               readOnly={Boolean(projectDirs)}
             />
           ))
@@ -175,7 +179,7 @@ export function WorkspaceMcpSection({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-4">
+          <div className="flex max-h-80 flex-col gap-4 overflow-auto">
             {view.untrustedFiles.map(file => (
               <div key={file.file} className="flex min-w-0 flex-col gap-2">
                 <span

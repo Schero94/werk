@@ -139,7 +139,7 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
     },
     syncPlace: (bot, previous) => {
       const sourcesChanged = syncBotProjectSources(store, env, bot);
-      if (sourcesChanged) void ctx.mcp.closeProject?.(bot.projectId);
+      if (sourcesChanged) void ctx.mcp?.closeProject?.(bot.projectId);
 
       const thread = store.thread(bot.threadId);
       const policyChanged = Boolean(
@@ -205,7 +205,7 @@ export async function composeBots(ctx: AppContext): Promise<Bots> {
         ctx.threads.liveSession(bot.threadId)?.cancel();
 
       if (store.project(bot.projectId)) {
-        void ctx.mcp.closeProject?.(bot.projectId);
+        void ctx.mcp?.closeProject?.(bot.projectId);
         for (const threadId of store.deleteProject(bot.projectId))
           ctx.threads.discard(threadId);
       }

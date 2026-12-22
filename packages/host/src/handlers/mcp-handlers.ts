@@ -37,14 +37,20 @@ export function mcpHandlers(
       if (draft && req.worktreeId)
         throw new Error('Draft folders do not belong to a worktree.');
 
-      const project = draft
-        ? draft
-        : req.projectId
+      const saved =
+        !draft && req.projectId
           ? ctx.projectAt(req.projectId, req.worktreeId)
           : undefined;
 
-      if (req.projectId && !draft && !project)
+      // Never turn a stale worktree request into an operation on the main checkout.
+      if (
+        req.projectId &&
+        !draft &&
+        (!saved || (req.worktreeId && saved.worktreeId !== req.worktreeId))
+      )
         throw new Error('Project not found.');
+
+      const project = draft ?? saved;
 
       // Every session is rebuilt, so it picks up changed global or repository tools with its next message.
       const invalidate = () => ctx.threads.invalidateAll();

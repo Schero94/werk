@@ -703,7 +703,12 @@ export class AppContext {
           createGithubWriteGate({
             isBot: () => Boolean(owner()),
             isGithub: server =>
-              this.mcpService?.signInClientOf(server) === 'github',
+              this.mcpService?.signInClientOf(
+                server,
+                this.isCloudThread(threadId)
+                  ? null
+                  : (this.mcpProject(projectId, threadId) ?? null),
+              ) === 'github',
           }),
         ];
 
@@ -1550,15 +1555,10 @@ export class AppContext {
 
   /** The project's folders as seen from one of its worktrees, by id; its main checkout without one. */
   projectAt(projectId: string, worktreeId?: string): McpProject | undefined {
-    const worktree = this.store.projectRepo.worktree(
+    return this.projectIn(
       projectId,
-      worktreeId ?? null,
+      this.store.projectRepo.worktree(projectId, worktreeId ?? null),
     );
-
-    // Never turn a stale worktree request into an operation on the main checkout.
-    if (worktreeId && !worktree) return undefined;
-
-    return this.projectIn(projectId, worktree);
   }
 
   private projectIn(

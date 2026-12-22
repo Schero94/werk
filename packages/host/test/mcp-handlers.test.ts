@@ -98,3 +98,36 @@ test('MCP handlers reject a project checkout that does not exist', async () => {
 
   assert.deepEqual(calls, []);
 });
+
+test('MCP handlers reject a stale worktree even when projectAt falls back to the main checkout', async () => {
+  const main: McpProject = {id: 'p1', dirs: ['/main']};
+  const calls: Array<{req: McpRequest; project?: McpProject}> = [];
+  const ctx = {
+    projectAt: (projectId: string) =>
+      projectId === main.id ? main : undefined,
+    threads: {invalidateAll: () => {}},
+    telemetry: {track: () => {}},
+    mcpService: {
+      catalog: () => ({entries: []}),
+      handle: async (req: McpRequest, scoped?: McpProject) => {
+        calls.push({req, ...(scoped && {project: scoped})});
+      },
+      signIn: async () => {},
+      view: () => ({projectId: main.id}) as McpView,
+    },
+  };
+
+  const handlers = mcpHandlers(ctx as unknown as AppContext);
+
+  await assert.rejects(
+    async () =>
+      handlers.mcp({
+        type: 'mcp.list',
+        projectId: main.id,
+        worktreeId: 'stale-worktree',
+      }),
+    /Project not found/,
+  );
+
+  assert.deepEqual(calls, []);
+});
