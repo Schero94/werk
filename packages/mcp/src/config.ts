@@ -110,11 +110,48 @@ export interface McpFile {
   error?: string;
 }
 
+const MAX_MCP_FILE_BYTES = 1024 * 1024;
+
 export function readMcpFile(file: string): McpFile {
-  return parseMcpFile(
+  const failed = (error?: string): McpFile => ({
     file,
-    existsSync(file) ? readFileSync(file, 'utf8') : undefined,
-  );
+    servers: {},
+    defines: false,
+    hash: contentHash(undefined),
+    ...(error ? {error} : {}),
+  });
+
+  let stat;
+
+  try {
+    stat = statSync(file);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      try {
+        if (lstatSync(file).isSymbolicLink()) return failed('Broken symlink.');
+      } catch {
+        // Truly missing.
+      }
+
+      return failed();
+    }
+
+    return failed(err instanceof Error ? err.message : String(err));
+  }
+
+  if (!stat.isFile()) return failed('Not a regular file.');
+  if (stat.size > MAX_MCP_FILE_BYTES)
+    return failed(
+      `File is too large (over ${MAX_MCP_FILE_BYTES / (1024 * 1024)} MB).`,
+    );
+
+  try {
+    return parseMcpFile(file, readFileSync(file, 'utf8'));
+  } catch (err) {
+    return failed(err instanceof Error ? err.message : String(err));
+  }
 }
 
 /** A config's servers from its text; `file` names where it came from. No text: no servers. */

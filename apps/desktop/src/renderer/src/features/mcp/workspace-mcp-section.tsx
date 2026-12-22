@@ -51,10 +51,13 @@ export function WorkspaceMcpSection({
 
   const signInFile = signInFileOf(view, send);
 
-  const untrustedFiles = new Set(view.untrustedFiles.map(f => f.file));
-  const reviewServers = view.servers.filter(
-    s => s.scope === 'project' && untrustedFiles.has(s.file),
-  );
+  const entriesFor = (file: (typeof view.untrustedFiles)[number]) =>
+    file.servers ??
+    view.servers
+      .filter(s => s.scope === 'project' && s.file === file.file)
+      .map(s => ({name: s.name, config: s.config, shadowed: false}));
+
+  const reviewEntries = view.untrustedFiles.flatMap(entriesFor);
 
   const actions = (s: McpServerStatus): ServerRowActions => {
     const all = serverRowActions(s, run, () => setEditing(s));
@@ -78,7 +81,7 @@ export function WorkspaceMcpSection({
       await send({
         type: 'mcp.trust',
         projectId,
-        files: view.untrustedFiles,
+        files: view.untrustedFiles.map(({file, hash}) => ({file, hash})),
       });
 
       setReviewing(false);
@@ -188,24 +191,30 @@ export function WorkspaceMcpSection({
                 >
                   {file.file}
                 </span>
-                {reviewServers
-                  .filter(s => s.file === file.file)
-                  .map(s => (
-                    <div key={s.name} className="flex flex-col gap-1">
-                      <div className="flex items-center gap-2">
-                        <ServerTile server={s} className="size-6" />
-                        <span className="type-small text-ink">{s.name}</span>
-                      </div>
-                      <pre className="max-h-48 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-body">
-                        {JSON.stringify(s.config, null, 2)}
-                      </pre>
+                {entriesFor(file).map(s => (
+                  <div key={s.name} className="flex flex-col gap-1">
+                    <div className="flex items-center gap-2">
+                      <ServerTile
+                        server={{config: s.config}}
+                        className="size-6"
+                      />
+                      <span className="type-small text-ink">{s.name}</span>
+                      {s.shadowed && (
+                        <span className="rounded-full border border-hairline px-1.5 py-0.5 type-caption text-muted-ink">
+                          Shadowed
+                        </span>
+                      )}
                     </div>
-                  ))}
+                    <pre className="max-h-48 overflow-auto rounded-(--radius-control) bg-surface-card px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-body">
+                      {JSON.stringify(s.config, null, 2)}
+                    </pre>
+                  </div>
+                ))}
               </div>
             ))}
           </div>
 
-          {reviewServers.some(s => s.config.command) && (
+          {reviewEntries.some(s => s.config.command) && (
             <p className="type-caption text-muted-ink">
               Command servers run on this computer as you, outside the sandbox.
             </p>

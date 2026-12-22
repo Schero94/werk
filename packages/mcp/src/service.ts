@@ -211,6 +211,8 @@ export class McpService {
   private readonly catalogSource: McpCatalogSource;
   /** Sign-ins in progress or that failed, by connection key. */
   private readonly signIns = new Map<string, SignIn>();
+  /** Non-preview project checkouts that have been opened, so global removal preserves their secrets. */
+  private readonly openProjects = new Map<string, McpProject>();
   private readonly connectBudgetMs: number;
 
   constructor(opts: McpServiceOptions = {}) {
@@ -312,15 +314,24 @@ export class McpService {
   }
 
   view(project: McpProject | null = null): McpView {
+    this.rememberProject(project);
     const files = this.files(project);
+    const merged = mergeServers(files.global, files.project);
+    const activeOwner = new Map(merged.map(s => [s.name, s]));
     const servers = this.plan(project, files).map(p => this.status(p));
 
     return {
       projectId: project?.id ?? null,
       projectFile: project ? (projectMcpFiles(project.dirs)[0] ?? null) : null,
-      untrustedFiles: this.untrusted(files).map(({file, hash}) => ({
-        file,
-        hash,
+      untrustedFiles: this.untrusted(files).map(f => ({
+        file: f.file,
+        hash: f.hash,
+        servers: Object.entries(f.servers).map(([name, config]) => {
+          const owner = activeOwner.get(name);
+          const shadowed = owner?.scope !== 'project' || owner.file !== f.file;
+
+          return {name, config, ...(shadowed ? {shadowed: true} : {})};
+        }),
       })),
       servers,
       secrets: this.secrets.names(),
@@ -431,6 +442,26 @@ export class McpService {
             for (const name of mcpSecretRefs(parsed.data)) forget.delete(name);
           }
         });
+
+        // Keep secrets and n8n OAuth grants that any open trusted repository file still references.
+        if (forget.size > 0 || grant) {
+          const checkouts = new Map(this.openProjects);
+          if (project && !project.preview)
+            checkouts.set(this.checkoutKey(project), project);
+
+          for (const checkout of checkouts.values()) {
+            for (const file of projectMcpFiles(checkout.dirs).map(f =>
+              readMcpFile(f),
+            )) {
+              if (!this.trust.isTrusted(file.file, file.hash)) continue;
+
+              for (const server of Object.values(file.servers)) {
+                if (grant && oauthKey(server) === grant) grant = undefined;
+                for (const name of mcpSecretRefs(server)) forget.delete(name);
+              }
+            }
+          }
+        }
 
         const key = this.key('global', req.name);
         const pending = this.signIns.get(key);
@@ -956,6 +987,10 @@ export class McpService {
 
   /** Stops one worktree of a project; its main checkout and other worktrees keep running. */
   async closeWorktree(projectId: string, worktreeId: string): Promise<void> {
+    this.openProjects.delete(
+      this.checkoutKey({id: projectId, dirs: [], worktreeId}),
+    );
+
     const prefix = `project:${encodeURIComponent(projectId)}:${encodeURIComponent(worktreeId)}:`;
     this.cancelSignInsWithPrefix(prefix);
     await Promise.all(
@@ -967,6 +1002,10 @@ export class McpService {
 
   /** Stops every checkout of a project; global servers keep serving other projects. */
   async closeProject(projectId: string): Promise<void> {
+    for (const [key, open] of this.openProjects) {
+      if (open.id === projectId) this.openProjects.delete(key);
+    }
+
     const prefix = `project:${encodeURIComponent(projectId)}:`;
     this.cancelSignInsWithPrefix(prefix);
     await Promise.all(
@@ -974,6 +1013,15 @@ export class McpService {
         .keys()
         .flatMap(k => (k.startsWith(prefix) ? [this.manager.close(k)] : [])),
     );
+  }
+
+  private checkoutKey(project: McpProject): string {
+    return `${encodeURIComponent(project.id)}:${encodeURIComponent(project.worktreeId ?? '')}`;
+  }
+
+  private rememberProject(project: McpProject | null): void {
+    if (project && !project.preview)
+      this.openProjects.set(this.checkoutKey(project), project);
   }
 
   private cancelSignInsWithPrefix(prefix: string): void {
@@ -990,11 +1038,18 @@ export class McpService {
     return this.manager.closeAll();
   }
 
-  /** Whose sign-in the server uses, told by its URL rather than the name the user gave it. */
+  /** Whose sign-in the server uses, told by its live connection URL (or planned URL when idle). */
   signInClientOf(name: string, project: McpProject | null = null) {
-    const url = this.plan(project, this.files(project)).find(
-      p => p.server.name === name,
-    )?.launch?.config.url;
+    const liveUrl =
+      this.manager.get(this.key('global', name))?.url ??
+      (project
+        ? this.manager.get(this.key('project', name, project))?.url
+        : undefined);
+
+    const url =
+      liveUrl ??
+      this.plan(project, this.files(project)).find(p => p.server.name === name)
+        ?.launch?.config.url;
 
     return url ? signInClientFor(url) : undefined;
   }
@@ -1037,6 +1092,7 @@ export class McpService {
     retry = false,
     only?: readonly string[],
   ): Promise<Plan[]> {
+    this.rememberProject(project);
     const plans = this.plan(project, this.files(project));
     const wanted = new Map(
       plans.flatMap(p =>
@@ -1221,9 +1277,15 @@ export class McpService {
           };
         }
 
-        const launch = {
+        const launch: Launch = {
           config,
           cwd: server.scope === 'project' ? server.dir : os.homedir(),
+          ...(server.scope === 'project' && project
+            ? {
+                projectId: project.id,
+                ...(project.worktreeId ? {worktreeId: project.worktreeId} : {}),
+              }
+            : {}),
         };
 
         return {server, key, launch, launchHash: hash(launch)};

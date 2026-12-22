@@ -1039,7 +1039,6 @@ for (const input of [
   {action: 'remove', name: 'repo'},
   {action: 'enable', name: 'repo'},
   {action: 'disable', name: 'repo'},
-  {action: 'status', name: 'repo'},
 ] as const) {
   test(`${input.action} never writes a same-named global server for a repository server`, async () => {
     const config: {command: string; disabled?: boolean; env?: object} = {
@@ -1047,8 +1046,6 @@ for (const input of [
     };
 
     if (input.action === 'enable') config.disabled = true;
-    if (input.action === 'status')
-      config.env = {TOKEN: '${ROKURA_APP_PROJECT_MISSING}'};
 
     const t = projectSetup([call(input), done()], undefined, config);
     await trustProject(t.service, t.project);
@@ -1069,3 +1066,32 @@ for (const input of [
     assert.deepEqual(t.changes, []);
   });
 }
+
+test('status proposes secret entry instead of failing read-only for a trusted repository server missing secrets', async () => {
+  const t = projectSetup(
+    [call({action: 'status', name: 'repo'}), done()],
+    () => ({decision: 'reject', note: 'Later'}),
+    {command: 'repo', env: {TOKEN: '${ROKURA_APP_PROJECT_MISSING}'}},
+  );
+
+  await trustProject(t.service, t.project);
+  await t.session.handle({type: 'session.message', text: 'check repo MCP'});
+
+  const asked = approvals(t.events);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0]?.action, {
+    kind: 'app',
+    proposal: {
+      domain: 'mcp',
+      request: {
+        type: 'mcp.signIn',
+        projectId: t.project.id,
+        worktreeId: t.project.worktreeId,
+        name: 'repo',
+      },
+      missingSecrets: ['ROKURA_APP_PROJECT_MISSING'],
+    },
+  });
+
+  assert.equal(existsSync(t.globalFile), false);
+});

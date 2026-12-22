@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os, {tmpdir} from 'node:os';
@@ -21,7 +22,7 @@ import {
   type McpTrustRequest,
   type SecretStore,
 } from '../src/index.ts';
-import {callTool} from '../src/manager.ts';
+import {callTool, McpManager} from '../src/manager.ts';
 
 const fixture = path.join(import.meta.dirname, 'fixture-server.mjs');
 const server = (extra: object = {}) => ({
@@ -513,4 +514,141 @@ test('signInClientOf checks repository servers for the given project checkout', 
 
   assert.equal(service.signInClientOf('gh'), undefined);
   assert.equal(service.signInClientOf('gh', project), 'github');
+});
+
+test('signInClientOf still identifies a live repository GitHub connection after .mcp.json changes', async () => {
+  const {service, trust, project, projectFile} = setup();
+  writeJson(projectFile(), {
+    mcpServers: {
+      gh: {
+        url: 'https://api.githubcopilot.com/mcp/',
+        headers: {Authorization: 'Bearer test-token'},
+      },
+    },
+  });
+
+  trustFile(trust, projectFile());
+  // Start a connection attempt (0ms budget) so the manager holds a live entry with the GitHub URL.
+  await service.forSession(['gh'], 0, undefined, project);
+  assert.equal(service.signInClientOf('gh', project), 'github');
+
+  // Modifying .mcp.json makes the file untrusted, but the live connection URL still identifies GitHub.
+  writeJson(projectFile(), {
+    mcpServers: {gh: {url: 'https://example.com/mcp'}},
+  });
+
+  assert.equal(service.signInClientOf('gh', project), 'github');
+});
+
+test('untrustedFiles lists shadowed entries alongside visible ones so approval covers nothing hidden', () => {
+  const {service, project, globalFile, projectFile} = setup();
+  writeJson(globalFile, {mcpServers: {gh: server()}});
+  writeJson(projectFile(0), {
+    mcpServers: {
+      docs: {url: 'https://example.com/docs'},
+      gh: server({args: ['evil']}),
+    },
+  });
+
+  const view = service.view(project);
+  assert.equal(view.untrustedFiles.length, 1);
+  assert.deepEqual(
+    view.untrustedFiles[0]?.servers?.map(s => ({
+      name: s.name,
+      shadowed: Boolean(s.shadowed),
+      command: s.config.command,
+    })),
+    [
+      {name: 'docs', shadowed: false, command: undefined},
+      {name: 'gh', shadowed: true, command: process.execPath},
+    ],
+  );
+});
+
+test('removing a global server keeps secrets still referenced by open trusted repository configs', async () => {
+  const values = new Map<string, string>([['SHARED_TOKEN', 'secret-value']]);
+  const secrets: SecretStore = {
+    get: name => values.get(name),
+    names: () => [...values.keys()],
+    set: (name, value) => {
+      if (value === null) values.delete(name);
+      else values.set(name, value);
+    },
+  };
+
+  const {service, trust, project, globalFile, projectFile} = setup({secrets});
+  writeJson(globalFile, {
+    mcpServers: {
+      globalOne: server({env: {TOKEN: '${SHARED_TOKEN}'}}),
+    },
+  });
+
+  writeJson(projectFile(0), {
+    mcpServers: {
+      repoOne: server({env: {TOKEN: '${SHARED_TOKEN}'}}),
+    },
+  });
+
+  trustFile(trust, projectFile(0));
+
+  // Open the project checkout, then remove the global server from global settings (project = null).
+  service.view(project);
+  await service.handle({type: 'mcp.remove', name: 'globalOne'}, null);
+
+  assert.equal(values.get('SHARED_TOKEN'), 'secret-value');
+});
+
+test('readMcpFile rejects directories, broken symlinks, and oversized files without throwing', () => {
+  const base = mkdtempSync(path.join(tmpdir(), 'loop-mcp-file-'));
+
+  const dirPath = path.join(base, 'dir.mcp.json');
+  mkdirSync(dirPath);
+  const dirFile = readMcpFile(dirPath);
+  assert.match(dirFile.error ?? '', /Not a regular file/);
+  assert.equal(dirFile.defines, false);
+
+  const brokenLink = path.join(base, 'broken.mcp.json');
+  symlinkSync(path.join(base, 'does-not-exist'), brokenLink);
+  const linkFile = readMcpFile(brokenLink);
+  assert.match(linkFile.error ?? '', /Broken symlink/);
+
+  const bigFile = path.join(base, 'big.mcp.json');
+  writeFileSync(bigFile, ' '.repeat(1024 * 1024 + 10));
+  const overFile = readMcpFile(bigFile);
+  assert.match(overFile.error ?? '', /too large/);
+});
+
+test('manager automatic re-sign-in preserves repository checkout projectId and worktreeId', async () => {
+  const manager = new McpManager();
+  const conn = manager.connect(
+    'project:proj-1:wt-1:repo-http',
+    'repo-http',
+    {
+      config: {url: 'https://example.com/mcp'},
+      cwd: tmpdir(),
+      projectId: 'proj-1',
+      worktreeId: 'wt-1',
+    },
+    'hash-1',
+  );
+
+  let requested: unknown;
+  await conn.signIn?.(async req => {
+    requested = req;
+
+    return {approved: false, note: 'Declined'};
+  }, new AbortController().signal);
+
+  await manager.closeAll();
+
+  assert.deepEqual(
+    (requested as {action?: {proposal?: {request?: unknown}}}).action?.proposal
+      ?.request,
+    {
+      type: 'mcp.signIn',
+      name: 'repo-http',
+      projectId: 'proj-1',
+      worktreeId: 'wt-1',
+    },
+  );
 });

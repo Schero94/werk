@@ -119,6 +119,7 @@ function ServerProposalCard({
     projectId: request.projectId,
     worktreeId: request.worktreeId,
   });
+
   if (!view) return null;
 
   if (status === 'approved')
@@ -660,6 +661,7 @@ function PendingSignIn({
   const where = projectServer
     ? "edit the repository's .mcp.json"
     : 'check the server in Settings';
+
   const message = !server
     ? `${request.name} is no longer set up.`
     : connected
@@ -881,10 +883,15 @@ function PendingTrust({
   onAnswer: ProposalCardProps<McpProposal>['onAnswer'];
 }) {
   const [busy, setBusy] = useState(false);
-  const files = new Set(request.files.map(f => f.file));
-  const servers = view.servers.filter(
-    s => s.scope === 'project' && files.has(s.file),
-  );
+  const viewByFile = new Map(view.untrustedFiles.map(f => [f.file, f]));
+  const entriesFor = (file: (typeof request.files)[number]) =>
+    file.servers ??
+    viewByFile.get(file.file)?.servers ??
+    view.servers
+      .filter(s => s.scope === 'project' && s.file === file.file)
+      .map(s => ({name: s.name, config: s.config, shadowed: false}));
+
+  const allEntries = request.files.flatMap(entriesFor);
 
   const answer = async (approved: boolean) => {
     setBusy(true);
@@ -913,26 +920,29 @@ function PendingTrust({
               >
                 {file.file}
               </span>
-              {servers
-                .filter(s => s.file === file.file)
-                .map(s => (
-                  <div key={s.name} className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
-                      <ServerTile
-                        server={s}
-                        className="size-4 rounded-[4px] border-0 bg-transparent text-muted-ink [&_svg]:size-3.5"
-                      />
-                      <span className="type-small text-ink">{s.name}</span>
-                    </div>
-                    <pre className="max-h-48 overflow-auto rounded-[8px] border border-hairline-soft bg-surface-card/60 px-2.5 py-1.5 font-mono text-[11.5px] whitespace-pre-wrap text-ink">
-                      {JSON.stringify(s.config, null, 2)}
-                    </pre>
+              {entriesFor(file).map(s => (
+                <div key={s.name} className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2">
+                    <ServerTile
+                      server={{config: s.config}}
+                      className="size-4 rounded-[4px] border-0 bg-transparent text-muted-ink [&_svg]:size-3.5"
+                    />
+                    <span className="type-small text-ink">{s.name}</span>
+                    {s.shadowed && (
+                      <span className="rounded-full border border-hairline px-1.5 py-0.5 type-caption text-muted-ink">
+                        Shadowed
+                      </span>
+                    )}
                   </div>
-                ))}
+                  <pre className="max-h-48 overflow-auto rounded-[8px] border border-hairline-soft bg-surface-card/60 px-2.5 py-1.5 font-mono text-[11.5px] whitespace-pre-wrap text-ink">
+                    {JSON.stringify(s.config, null, 2)}
+                  </pre>
+                </div>
+              ))}
             </div>
           ))}
         </div>
-        {servers.some(s => s.config.command) && (
+        {allEntries.some(s => s.config.command) && (
           <p className="type-caption text-muted-ink">
             Command servers run on this computer as you, outside the sandbox.
           </p>

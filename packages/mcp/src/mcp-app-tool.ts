@@ -413,6 +413,18 @@ export function mcpAppTool(opts: McpAppToolOptions) {
           );
         }
 
+        if (current && !current.config.url) {
+          const status = await service.settle(name, connectTimeoutMs, project);
+          changed(req);
+
+          return status?.state === 'connected'
+            ? ok(
+                `Connected ${req.name}. ${outcome(status)}`,
+                `Connected ${req.name}`,
+              )
+            : fail(status ? outcome(status) : `${req.name} couldn't connect.`);
+        }
+
         const r = await signInFlow(req.name);
 
         return r.ok ? ok(r.output, r.summary) : fail(r.output);
@@ -455,9 +467,18 @@ export function mcpAppTool(opts: McpAppToolOptions) {
     if (s.config.url && (s.state === 'needs-auth' || s.state === 'authorizing'))
       return proposal({type: 'mcp.signIn', ...checkout(), name: s.name});
 
-    if (s.state !== 'error' && service.missingSecrets(s.config).length === 0)
-      return null;
-    if (s.scope === 'project') throw new Error(projectReadOnly(s));
+    const missing = service.missingSecrets(s.config);
+    if (s.state !== 'error' && missing.length === 0) return null;
+
+    if (s.scope === 'project') {
+      if (missing.length > 0)
+        return proposal(
+          {type: 'mcp.signIn', ...checkout(), name: s.name},
+          s.config,
+        );
+
+      throw new Error(projectReadOnly(s));
+    }
 
     return proposal(
       {type: 'mcp.save', ...checkout(), name: s.name, config: s.config},

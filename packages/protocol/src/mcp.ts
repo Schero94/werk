@@ -236,11 +236,22 @@ export const McpServerStatus = z.object({
 });
 export type McpServerStatus = z.infer<typeof McpServerStatus>;
 
+/** One server entry inside an untrusted repository config file, shown on the review screen. */
+export const McpUntrustedServer = z.object({
+  name: McpServerName,
+  config: McpServerConfig,
+  /** Another global or earlier repository entry currently takes this name; it would become active if that entry is removed. */
+  shadowed: z.boolean().optional(),
+});
+export type McpUntrustedServer = z.infer<typeof McpUntrustedServer>;
+
 /** Everything a client shows about MCP globally, or for one project checkout. */
 export const McpUntrustedFile = z.object({
   file: z.string(),
   /** SHA256 of the exact file contents the user reviewed. */
   hash: z.string().regex(/^[a-f0-9]{64}$/),
+  /** Every valid server entry in this file, including ones currently shadowed by another config. */
+  servers: z.array(McpUntrustedServer).optional(),
 });
 export type McpUntrustedFile = z.infer<typeof McpUntrustedFile>;
 

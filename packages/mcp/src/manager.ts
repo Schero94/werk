@@ -63,10 +63,16 @@ export interface Launch {
   config: McpServerConfig;
   /** Where a stdio server runs. */
   cwd: string;
+  /** The project checkout this server belongs to, when scoped to a repository. */
+  projectId?: string;
+  worktreeId?: string;
 }
 
 export interface Connection {
   readonly server: string;
+  /** The project checkout this server belongs to, when scoped to a repository. */
+  readonly projectId?: string;
+  readonly worktreeId?: string;
   /** The remote endpoint, when this is a URL server; used to refresh shared OAuth sign-ins. */
   readonly url?: string;
   /** Identifies the launch, so a changed config gets a new connection. */
@@ -152,6 +158,8 @@ export class McpManager {
     let resolveReady!: () => void;
     const conn: Connection = {
       server,
+      ...(launch.projectId && {projectId: launch.projectId}),
+      ...(launch.worktreeId && {worktreeId: launch.worktreeId}),
       ...(launch.config.url && {
         url: launch.config.url,
         ...(this.eventsEnabled && {active: new Set()}),
@@ -210,7 +218,12 @@ export class McpManager {
                     kind: 'app',
                     proposal: {
                       domain: 'mcp',
-                      request: {type: 'mcp.signIn', name: conn.server},
+                      request: {
+                        type: 'mcp.signIn',
+                        name: conn.server,
+                        ...(conn.projectId && {projectId: conn.projectId}),
+                        ...(conn.worktreeId && {worktreeId: conn.worktreeId}),
+                      },
                     },
                   },
                 });
