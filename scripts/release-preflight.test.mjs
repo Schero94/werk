@@ -7,16 +7,22 @@ const preflight = fileURLToPath(
   new URL('./release-preflight.mjs', import.meta.url),
 );
 
+const app = {
+  HAS_N8N_RELEASE_HELPER_APP_ID: 'true',
+  HAS_N8N_RELEASE_HELPER_PRIVATE_KEY: 'true',
+};
+
 const mac = {
+  ...app,
   HAS_MAC_CERTIFICATE_P12_BASE64: 'true',
   HAS_MAC_CERTIFICATE_PASSWORD: 'true',
   HAS_APPLE_ID: 'true',
   HAS_APPLE_APP_SPECIFIC_PASSWORD: 'true',
   HAS_APPLE_TEAM_ID: 'true',
-  HAS_RELEASES_REPO_TOKEN: 'true',
 };
 
 const cloud = {
+  ...app,
   HAS_GCP_WORKLOAD_IDENTITY_PROVIDER: 'true',
   HAS_GCP_RELEASE_SERVICE_ACCOUNT: 'true',
 };
@@ -50,6 +56,6 @@ test('reports all missing names together and omits unselected targets', () => {
   const {status, stderr} = check('desktop', {});
   assert.equal(status, 1);
   assert.match(stderr, /APPLE_APP_SPECIFIC_PASSWORD/);
-  assert.match(stderr, /RELEASES_REPO_TOKEN/);
+  assert.match(stderr, /N8N_RELEASE_HELPER_APP_ID/);
   assert.doesNotMatch(stderr, /GCP/);
 });

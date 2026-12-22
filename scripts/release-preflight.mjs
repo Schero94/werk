@@ -7,8 +7,10 @@ const mac = [
   'APPLE_ID',
   'APPLE_APP_SPECIFIC_PASSWORD',
   'APPLE_TEAM_ID',
-  'RELEASES_REPO_TOKEN',
 ];
+
+// The app publishes the mirror release and opens the version bump PR.
+const app = ['N8N_RELEASE_HELPER_APP_ID', 'N8N_RELEASE_HELPER_PRIVATE_KEY'];
 
 const cloud = ['GCP_WORKLOAD_IDENTITY_PROVIDER', 'GCP_RELEASE_SERVICE_ACCOUNT'];
 const TARGET = process.env.TARGET === 'mac' ? 'desktop' : process.env.TARGET;
@@ -20,6 +22,7 @@ if (!['all', 'desktop', 'cloud'].includes(TARGET)) {
 }
 
 const required = [
+  ...app,
   ...(TARGET !== 'cloud' ? mac : []),
   ...(TARGET !== 'desktop' ? cloud : []),
 ];

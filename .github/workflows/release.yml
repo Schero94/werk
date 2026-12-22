@@ -2,7 +2,7 @@ name: Release
 
 # Manually trigger a release of the cloud server (GCP Cloud Run) and signed/notarized
 # macOS desktop app, Linux AppImage and CLI tarball (published to n8n-io/werk and mirrored to
-# n8n-io/werk-releases during the updater migration), then commit the version bump back to main.
+# n8n-io/werk-releases during the updater migration), then open a PR with the version bump.
 on:
   workflow_dispatch:
     inputs:
@@ -60,17 +60,28 @@ jobs:
           HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
           HAS_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
           HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
-          HAS_RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN != '' }}
+          HAS_N8N_RELEASE_HELPER_APP_ID: ${{ secrets.N8N_RELEASE_HELPER_APP_ID != '' }}
+          HAS_N8N_RELEASE_HELPER_PRIVATE_KEY: ${{ secrets.N8N_RELEASE_HELPER_PRIVATE_KEY != '' }}
           HAS_GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
           HAS_GCP_RELEASE_SERVICE_ACCOUNT: ${{ vars.GCP_RELEASE_SERVICE_ACCOUNT != '' }}
         run: node scripts/release-preflight.mjs
+      - name: Create a GitHub App token for werk-releases
+        id: app-token
+        if: inputs.target != 'cloud'
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        with:
+          app-id: ${{ secrets.N8N_RELEASE_HELPER_APP_ID }}
+          private-key: ${{ secrets.N8N_RELEASE_HELPER_PRIVATE_KEY }}
+          owner: n8n-io
+          repositories: werk-releases
+          permission-contents: write
       - name: Resolve release version
         id: version
         env:
           TARGET: ${{ inputs.target || 'all' }}
           RELEASE_VERSION: ${{ inputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
-          RELEASES_REPO_TOKEN: ${{ inputs.target != 'cloud' && secrets.RELEASES_REPO_TOKEN || '' }}
+          RELEASES_REPO_TOKEN: ${{ steps.app-token.outputs.token }}
         run: node scripts/prepare-release.mjs
 
   cloud:
@@ -139,12 +150,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - name: Create a GitHub App token for werk-releases
+        id: app-token
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        with:
+          app-id: ${{ secrets.N8N_RELEASE_HELPER_APP_ID }}
+          private-key: ${{ secrets.N8N_RELEASE_HELPER_PRIVATE_KEY }}
+          owner: n8n-io
+          repositories: werk-releases
+          permission-contents: write
       - name: Build, sign, notarize, and stage macOS release
         env:
           WERK_STAGE_DIR: ${{ runner.temp }}/desktop-mac
           WERK_PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
           GITHUB_TOKEN: ${{ github.token }}
-          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          RELEASES_REPO_TOKEN: ${{ steps.app-token.outputs.token }}
           CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -180,11 +200,20 @@ jobs:
         with:
           pattern: desktop-*
           merge-multiple: true
+      - name: Create a GitHub App token for werk-releases
+        id: app-token
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        with:
+          app-id: ${{ secrets.N8N_RELEASE_HELPER_APP_ID }}
+          private-key: ${{ secrets.N8N_RELEASE_HELPER_PRIVATE_KEY }}
+          owner: n8n-io
+          repositories: werk-releases
+          permission-contents: write
       - name: Publish both desktop builds and the CLI together
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
-          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          RELEASES_REPO_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           cp "n8n-Werk-$VERSION-linux-x86_64.AppImage" n8n-Werk-linux-x86_64.AppImage
           ASSETS=(
@@ -210,13 +239,25 @@ jobs:
       (inputs.target == 'cloud' || needs.publish.result == 'success')
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
+      - name: Create a GitHub App token for werk
+        id: app-token
+        uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        with:
+          app-id: ${{ secrets.N8N_RELEASE_HELPER_APP_ID }}
+          private-key: ${{ secrets.N8N_RELEASE_HELPER_PRIVATE_KEY }}
+          owner: n8n-io
+          repositories: werk
+          permission-contents: write
+          permission-pull-requests: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-      - name: Commit and push version bump
+          token: ${{ steps.app-token.outputs.token }}
+      - name: Open a PR with the version bump
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PREVIOUS_VERSION: ${{ needs.prepare.outputs.previous_version }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -241,12 +282,14 @@ jobs:
             exit 0
           fi
 
-          git commit -m "chore: release v$VERSION [skip ci]"
-          for attempt in 1 2 3; do
-            if git push origin HEAD:main; then
-              exit 0
-            fi
-            echo "Push failed (attempt $attempt); rebasing on origin/main..."
-            git pull --rebase origin main
-          done
-          exit 1
+          BRANCH="release/v$VERSION"
+          git commit -m "chore: release v$VERSION"
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+
+          # A re-run of this job updates the branch and keeps the open PR.
+          if [[ -n "$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[].number')" ]]; then
+            exit 0
+          fi
+
+          gh pr create --base main --head "$BRANCH" --title "chore: release v$VERSION" \
+            --body "Sets the desktop version to $VERSION after its release. Merge this before the next release."
