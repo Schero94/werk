@@ -605,6 +605,7 @@ export function ProjectThreads({
       const hasWorktrees =
         pl === 'local' ? hasLocalWorktrees : hasCloudWorktrees;
 
+      // Folders aren't drawn here: the project column shows them instead, and keeps this tree hidden for its dialogs.
       const effective = effectiveThreadGroupBy(groupBy, {
         isGit: status?.git === true || hasWorktrees,
         issuesConnected: issues[pl]?.connected === true,

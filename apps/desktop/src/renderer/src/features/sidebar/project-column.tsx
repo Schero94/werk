@@ -10,6 +10,7 @@ import {
   ClockIcon,
   Columns3Icon,
   FolderGit2Icon,
+  FolderPlusIcon,
   GitBranchPlusIcon,
   LayoutGridIcon,
   Rows3Icon,
@@ -77,6 +78,8 @@ import {useGlide} from '@/lib/use-glide';
 import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
+import {createFolder, useFolders} from './folder-store';
+import {FolderTree} from './folder-tree';
 import {useMachineSide, useSwitchable} from './machine-side';
 import {MachineSwitch} from './machine-switch';
 import {MoreFewer} from './more-fewer';
@@ -151,6 +154,7 @@ function NewThreadAction({
 }
 
 function groupLabel(value: ThreadGroupBy, isGit: boolean): string {
+  if (value === 'folders') return 'Folders';
   if (value === 'status') return 'Status';
   if (value === 'pr') return 'PR';
 
@@ -177,6 +181,12 @@ function GroupByAction({
 
   const items = (
     <>
+      <DropdownMenuItem onClick={() => setThreadGroupBy('folders')}>
+        <span className="flex-1">Folders</span>
+        {effective === 'folders' && (
+          <CheckIcon size={12} className="text-muted-soft" />
+        )}
+      </DropdownMenuItem>
       <DropdownMenuItem onClick={() => setThreadGroupBy('place')}>
         <span className="flex-1">{isGit ? 'Worktree' : 'Threads'}</span>
         {effective === 'place' && (
@@ -503,8 +513,10 @@ export const ProjectColumn = memo(function ProjectColumn({
     issuesConnected,
   });
 
-  // Offered on git workspaces (Worktree / PR status / Issue status) and on non-git workspaces when an issue tracker is connected (Threads / Issue status).
-  const showGroupBy = isGit || issuesConnected;
+  // Always offered: Folders, then Worktree / PR status on git workspaces (Threads on others) and Issue status when connected.
+  const showGroupBy = true;
+  const inFolders = effectiveGroupBy === 'folders';
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
 
   const showToolbar =
     showMachineSwitch || canCreateWorktree || canManageWorktrees || showGroupBy;
@@ -528,6 +540,15 @@ export const ProjectColumn = memo(function ProjectColumn({
         }
         actions={
           <>
+            {inFolders && (
+              <SidebarAction
+                aria-label="New folder"
+                title="New folder"
+                onClick={() => setRenamingFolder(createFolder(null))}
+              >
+                <FolderPlusIcon size={14} />
+              </SidebarAction>
+            )}
             <NewThreadAction active={drafting} onClick={newThread} />
             <ProjectMenu
               project={project}
@@ -702,7 +723,19 @@ export const ProjectColumn = memo(function ProjectColumn({
             />
           </div>
         )}
-        {!plain && (
+        {inFolders && (
+          <ProjectFolders
+            project={project}
+            workspace={workspace}
+            threads={own}
+            drafting={drafting}
+            renaming={renamingFolder}
+            onRenaming={setRenamingFolder}
+            onNewThread={newThread}
+            onOpenThread={onOpenThread}
+          />
+        )}
+        {!plain && !inFolders && (
           <ProjectThreads
             {...places}
             project={project}
@@ -714,7 +747,7 @@ export const ProjectColumn = memo(function ProjectColumn({
             onOpenCloudSettings={onOpenCloudSettings}
           />
         )}
-        {plain && group.id === 'default' && (
+        {plain && !inFolders && group.id === 'default' && (
           <ProjectIssuesContext.Provider value={plainSidebarIssues}>
             {effectiveGroupBy === 'status' ? (
               <PlainStatusGroupedList
@@ -787,6 +820,87 @@ export const ProjectColumn = memo(function ProjectColumn({
 });
 
 /**
+ * A project's threads in the user's folders: the same tree as Home, with only this project's threads in it. Each row
+ * says where its thread works (its worktree or branch), since the worktree is a thread's own and no longer a group.
+ */
+function ProjectFolders({
+  project,
+  workspace,
+  threads,
+  drafting,
+  renaming,
+  onRenaming,
+  onNewThread,
+  onOpenThread,
+}: {
+  project: Project;
+  workspace: Workspace;
+  /** The project's live threads, newest first. */
+  threads: ThreadSummary[];
+  drafting: boolean;
+  renaming: string | null;
+  onRenaming: (id: string | null) => void;
+  onNewThread: () => void;
+  onOpenThread?: () => void;
+}): ReactNode {
+  const listed = useMemo(
+    () => threads.filter(t => !t.reviewOf && !t.privateTo && !t.automationId),
+    [threads],
+  );
+
+  const localBranch = localBranchOf(project);
+  const cloudBranch = cloudBranchOf(project);
+  const draftPlace =
+    workspace.activeWorktreeId ??
+    (workspace.activePlacement === 'cloud' ? 'cloud' : 'local');
+
+  return (
+    <>
+      {drafting && (
+        <ul className="flex flex-col gap-px">
+          <DraftItem
+            project={project}
+            place={draftPlace}
+            parentId={workspace.activeDraftParentId ?? null}
+            active
+            onOpen={onOpenThread}
+          />
+        </ul>
+      )}
+      {listed.length === 0 && !drafting && (
+        <p className="mb-1 flex items-center gap-1 px-2 py-1 type-caption text-muted-soft">
+          <span>No threads yet ·</span>
+          <button
+            type="button"
+            onClick={onNewThread}
+            className="cursor-pointer rounded-(--radius-xs) text-muted-ink underline-offset-2 hover:text-ink hover:underline"
+          >
+            New thread
+          </button>
+        </p>
+      )}
+      <FolderTree
+        threads={listed}
+        renaming={renaming}
+        onRenaming={onRenaming}
+        renderThread={(t, subThreads) => (
+          <ThreadListRow
+            key={t.id}
+            thread={t}
+            active={t.id === workspace.activeThreadId}
+            note={threadPlace(t, project, localBranch, cloudBranch)?.label}
+            draggable
+            onOpen={onOpenThread}
+          >
+            {subThreads}
+          </ThreadListRow>
+        )}
+      />
+    </>
+  );
+}
+
+/**
  * The project's threads in the order its column lists them: by place on the side shown (Local, then worktrees in their
  * sidebar order), newest first in each.
  */
@@ -833,6 +947,8 @@ export function HomeColumn({
   const [closedLimit, setClosedLimit] = useState(RECENT_PAGE);
   const [query, setQuery] = useState('');
   const [closedOpen, setClosedOpen] = useState(false);
+  const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
+  const hasFolders = useFolders().folders.length > 0;
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -932,7 +1048,7 @@ export function HomeColumn({
     shown.map(t => t.id),
   );
 
-  const renderThreadRow = (t: ThreadSummary) => {
+  const renderThreadRow = (t: ThreadSummary, subThreads?: ReactNode) => {
     const project = projectById.get(t.projectId);
     const place = threadPlace(
       t,
@@ -951,8 +1067,11 @@ export function HomeColumn({
         project={project}
         place={place?.label}
         finished={finished}
+        draggable={!normalizedQuery && !finished}
         onOpen={onOpenThread}
-      />
+      >
+        {subThreads}
+      </RecentThreadRow>
     );
   };
 
@@ -970,18 +1089,35 @@ export function HomeColumn({
           </span>
         }
         actions={
-          onNewThread && (
-            // The new thread view keeps the button lit.
-            <NewThreadAction
-              active={
-                workspace.activeProjectId !== null &&
-                workspace.activeThreadId === null &&
-                !workspace.overview &&
-                !workspace.board
-              }
-              onClick={onNewThread}
-            />
-          )
+          <>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <SidebarAction
+                    aria-label="New folder"
+                    onClick={() => setRenamingFolder(createFolder(null))}
+                  >
+                    <FolderPlusIcon size={14} />
+                  </SidebarAction>
+                }
+              />
+              <TooltipContent side="bottom" sideOffset={6}>
+                New folder
+              </TooltipContent>
+            </Tooltip>
+            {onNewThread && (
+              // The new thread view keeps the button lit.
+              <NewThreadAction
+                active={
+                  workspace.activeProjectId !== null &&
+                  workspace.activeThreadId === null &&
+                  !workspace.overview &&
+                  !workspace.board
+                }
+                onClick={onNewThread}
+              />
+            )}
+          </>
         }
       />
       <div className="shrink-0 border-b border-hairline-soft px-2 pb-2">
@@ -1030,7 +1166,9 @@ export function HomeColumn({
             />
           ))}
         </ul>
-        {activeRecent.length === 0 && mergedRecent.length === 0 ? (
+        {activeRecent.length === 0 &&
+        mergedRecent.length === 0 &&
+        (normalizedQuery || !hasFolders) ? (
           drafts.length === 0 && (
             <p className="px-2 py-1 type-small text-muted-ink">
               {normalizedQuery
@@ -1040,19 +1178,34 @@ export function HomeColumn({
           )
         ) : (
           <>
-            {shown.length > 0 && (
-              <ul ref={list} className="flex flex-col gap-px">
-                {shown.map(renderThreadRow)}
-              </ul>
+            {normalizedQuery ? (
+              <>
+                {shown.length > 0 && (
+                  <ul ref={list} className="flex flex-col gap-px">
+                    {shown.map(t => renderThreadRow(t))}
+                  </ul>
+                )}
+                {/* The chevrons sit in the project icons' column. */}
+                <MoreFewer
+                  more={Math.min(
+                    RECENT_PAGE,
+                    activeRecent.length - shown.length,
+                  )}
+                  fewer={limit > RECENT_PAGE}
+                  onMore={() => setLimit(limit + RECENT_PAGE)}
+                  onFewer={() => setLimit(RECENT_PAGE)}
+                  className="mt-px px-2"
+                />
+              </>
+            ) : (
+              // ponytail: the tree lists every active thread, unpaged; page each folder if long lists get slow.
+              <FolderTree
+                threads={activeRecent}
+                renaming={renamingFolder}
+                onRenaming={setRenamingFolder}
+                renderThread={renderThreadRow}
+              />
             )}
-            {/* The chevrons sit in the project icons' column. */}
-            <MoreFewer
-              more={Math.min(RECENT_PAGE, activeRecent.length - shown.length)}
-              fewer={limit > RECENT_PAGE}
-              onMore={() => setLimit(limit + RECENT_PAGE)}
-              onFewer={() => setLimit(RECENT_PAGE)}
-              className="mt-px px-2"
-            />
             {mergedRecent.length > 0 && (
               <div className="mt-2 -ml-2 border-t border-hairline-soft pt-1 pl-2">
                 <div className="opacity-[0.72] transition-opacity duration-(--duration-fast) ease-(--ease-out) hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none dark:opacity-[0.52] dark:hover:opacity-[0.92] dark:focus-within:opacity-[0.92]">
@@ -1070,7 +1223,7 @@ export function HomeColumn({
                       <ul className="flex flex-col gap-px">
                         {mergedRecent
                           .slice(0, closedLimit)
-                          .map(renderThreadRow)}
+                          .map(t => renderThreadRow(t))}
                       </ul>
                       <MoreFewer
                         more={Math.min(
@@ -1107,7 +1260,9 @@ const RecentThreadRow = memo(function RecentThreadRow({
   project,
   place,
   finished,
+  draggable,
   onOpen,
+  children,
 }: {
   thread: ThreadSummary;
   active: boolean;
@@ -1115,7 +1270,10 @@ const RecentThreadRow = memo(function RecentThreadRow({
   /** Where the thread works: its worktree's name, Cloud, or the branch Local has checked out. */
   place: string | undefined;
   finished: ReturnType<typeof recentState>['finished'];
+  draggable?: boolean;
   onOpen?: () => void;
+  /** Its sub-threads, nested under it. */
+  children?: ReactNode;
 }): ReactNode {
   const note =
     finished === 'merged'
@@ -1155,8 +1313,11 @@ const RecentThreadRow = memo(function RecentThreadRow({
       title={[thread.title, project?.name, place].filter(Boolean).join(' · ')}
       note={note}
       dimmed={Boolean(finished)}
+      draggable={draggable}
       onOpen={onOpen}
-    />
+    >
+      {children}
+    </ThreadListRow>
   );
 });
 

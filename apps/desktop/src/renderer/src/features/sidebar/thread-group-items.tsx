@@ -13,7 +13,7 @@ import {NEED_DOT, sideNeed} from './thread-needs';
 
 const SUB_GUIDE = 'ml-[15px] mt-0.5 mb-1 border-l border-hairline-soft pl-1';
 
-function GroupNeedDot({threads}: {threads: ThreadSummary[]}): ReactNode {
+export function GroupNeedDot({threads}: {threads: ThreadSummary[]}): ReactNode {
   const need = sideNeed(threads);
   if (!need) return null;
 

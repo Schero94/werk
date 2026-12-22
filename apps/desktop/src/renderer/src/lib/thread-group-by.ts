@@ -1,7 +1,10 @@
 import {useSyncExternalStore} from 'react';
 
-/** How a project's Threads list is grouped: by worktree/place (or flat threads on non-git), by issue status, or by PR status. */
-export type ThreadGroupBy = 'place' | 'status' | 'pr';
+/**
+ * How a project's Threads list is grouped: in the user's folders (the default), by worktree/place (or flat threads on
+ * non-git), by issue status, or by PR status.
+ */
+export type ThreadGroupBy = 'folders' | 'place' | 'status' | 'pr';
 
 /**
  * The grouping mode actually used for a workspace/placement:
@@ -16,18 +19,18 @@ export function effectiveThreadGroupBy(
   if (value === 'pr') return isGit ? 'pr' : 'place';
   if (value === 'status') return issuesConnected ? 'status' : 'place';
 
-  return 'place';
+  return value;
 }
 
 const STORAGE_KEY = 'rokura:thread-group-by';
 const listeners = new Set<() => void>();
-let fallback: ThreadGroupBy = 'place';
+let fallback: ThreadGroupBy = 'folders';
 
 function read(): ThreadGroupBy {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
 
-    return v === 'status' || v === 'pr' ? v : 'place';
+    return v === 'status' || v === 'pr' || v === 'place' ? v : 'folders';
   } catch {
     return fallback;
   }

@@ -64,6 +64,7 @@ export const ThreadListRow = memo(function ThreadListRow({
   note,
   trailing,
   dimmed = false,
+  draggable = false,
   onOpen,
   children,
 }: {
@@ -76,6 +77,8 @@ export const ThreadListRow = memo(function ThreadListRow({
   trailing?: ReactNode;
   /** Quiet down a finished (merged or deleted) thread until hovered or focused. */
   dimmed?: boolean;
+  /** The row can be dragged, e.g. into a folder; the list it's in reads its id from `data-archive-row`. */
+  draggable?: boolean;
   onOpen?: () => void;
   children?: ReactNode;
 }): React.JSX.Element {
@@ -240,7 +243,7 @@ export const ThreadListRow = memo(function ThreadListRow({
   );
 
   return (
-    <li data-archive-row={thread.id}>
+    <li data-archive-row={thread.id} draggable={draggable || undefined}>
       <ContextMenu>
         <ContextMenuTrigger render={row} />
         <ContextMenuContent className="min-w-48">
