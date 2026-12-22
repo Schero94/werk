@@ -32,6 +32,9 @@ concurrency:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       previous_version: ${{ steps.version.outputs.previous_version }}
       version: ${{ steps.version.outputs.version }}
@@ -50,6 +53,17 @@ jobs:
         run: |
           if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
             echo "::error::main has changed. Dispatch a new release from main."
+            exit 1
+          fi
+      # Until the bump merges, main still has the old version and a release could reuse the new one.
+      - name: Require the last version bump to be merged
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          OPEN="$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --state open --limit 1000 --json url,headRefName,isCrossRepository \
+            --jq '.[] | select((.isCrossRepository | not) and (.headRefName | startswith("release/v"))) | .url')"
+          if [[ -n "$OPEN" ]]; then
+            echo "::error::Merge the open version bump before releasing again - $OPEN"
             exit 1
           fi
       - name: Check configuration for all selected targets
