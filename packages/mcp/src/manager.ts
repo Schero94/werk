@@ -825,7 +825,13 @@ function mcpTool(
         return {
           decision: decideMcp(policy, readOnly, parentPolicy),
           readOnly,
-          action: {kind: 'mcp', server: conn.server, tool: info.name, input},
+          action: {
+            kind: 'mcp',
+            server: conn.server,
+            tool: info.name,
+            input,
+            ...(conn.url ? {serverUrl: conn.url} : {}),
+          },
         };
       },
     },

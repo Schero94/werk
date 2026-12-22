@@ -1,4 +1,5 @@
 export {McpRegistry, type McpRegistryOptions} from './catalog.ts';
+export {signInClientFor} from './clients.ts';
 export {
   globalMcpFile,
   loopHome,

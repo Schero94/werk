@@ -40,6 +40,8 @@ export const PendingAction = z.discriminatedUnion('kind', [
     server: z.string(),
     tool: z.string(),
     input: z.unknown(),
+    /** The live connection's URL, when the tool runs against an HTTP MCP server. */
+    serverUrl: z.string().optional(),
     /** What the call would do, in one plain sentence, when one was written for the card. */
     summary: z.string().max(300).optional(),
     /** Host-verified context of a one-time reply. The actual text lives in input[textField]. */
