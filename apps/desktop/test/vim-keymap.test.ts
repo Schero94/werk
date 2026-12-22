@@ -445,6 +445,19 @@ test('the hint lists what can follow the keys typed so far', () => {
 
   // Nothing follows while typing.
   assert.deepEqual(hintsFor(DEFAULT_KEYMAP, ['composer', 'anywhere'], 'g'), []);
+
+  // A binding in a more specific context shadows a broader one with the same keys, without duplicate entries.
+  const {keymap: shadowed} = applyKeymapOps([
+    {op: 'map', keys: 'g g', command: 'palette.open'},
+  ]);
+
+  assert.deepEqual(hintsFor(shadowed, SIDEBAR, 'g'), [
+    {keys: 'g', label: 'First row'},
+  ]);
+
+  assert.deepEqual(hintsFor(shadowed, ['normal', 'anywhere'], 'g'), [
+    {keys: 'g', label: 'Command palette'},
+  ]);
 });
 
 test("map adds the user's keys to a command, beside its own", () => {

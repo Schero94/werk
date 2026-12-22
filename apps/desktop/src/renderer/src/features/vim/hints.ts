@@ -3,7 +3,11 @@ import type {
   VimKeymap,
 } from '@n8n-werk/protocol/host-api/vim-keymap';
 
-/** What can follow the keys in `pending`, for the hint: the keys still to press and what they do. */
+/**
+ * What can follow the keys in `pending`, for the hint: the keys still to press and what they do. Contexts are checked
+ * most-specific first, matching `matchKeys`, so a shadowed binding from a broader context is never shown beside the
+ * one that actually runs.
+ */
 export function hintsFor(
   keymap: VimKeymap,
   contexts: readonly VimContext[],
@@ -11,17 +15,21 @@ export function hintsFor(
 ): {keys: string; label: string}[] {
   if (!pending) return [];
   const hints: {keys: string; label: string}[] = [];
+  const seen = new Set<string>();
+  const bindings = Object.values(keymap);
 
-  for (const binding of Object.values(keymap)) {
-    if (!contexts.includes(binding.when)) continue;
+  for (const context of contexts)
+    for (const binding of bindings) {
+      if (binding.when !== context) continue;
 
-    for (const keys of binding.keys)
-      if (keys.startsWith(`${pending} `))
-        hints.push({
-          keys: keys.slice(pending.length + 1),
-          label: binding.label,
-        });
-  }
+      for (const keys of binding.keys) {
+        if (!keys.startsWith(`${pending} `)) continue;
+        const rest = keys.slice(pending.length + 1);
+        if (seen.has(rest)) continue;
+        seen.add(rest);
+        hints.push({keys: rest, label: binding.label});
+      }
+    }
 
   return hints;
 }

@@ -314,17 +314,15 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       return true;
     };
 
-    /** The app's own action for a command, which always has something to do. */
+    /**
+     * The app's own action for a command, which always has something to do and puts the keyboard where it wants (the
+     * palette, a new thread's composer, the terminal), ending any stay in normal mode from a thread just opened.
+     */
     const act = (action: keyof VimActions) => () => {
+      stayNormalUntil = 0;
       latest.current[action]();
 
       return true;
-    };
-
-    const newThread = () => {
-      stayNormalUntil = 0;
-
-      return act('newThread')();
     };
 
     /** What each command does, but for the four that move between panes; false when there was nothing to do. */
@@ -336,13 +334,14 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       },
       'thread.previous': () => stepThread(-1),
       'thread.next': () => stepThread(1),
-      'thread.new': newThread,
+      'thread.new': act('newThread'),
       'thread.switch': act('switchThread'),
       'sidebar.toggle': () => {
         // Hidden with the keyboard in it, the sidebar would take the keyboard along.
         if (sidebarEl()?.contains(document.activeElement)) toNormal();
+        latest.current.toggleSidebar();
 
-        return act('toggleSidebar')();
+        return true;
       },
       'palette.open': act('openPalette'),
       'file.find': act('findFile'),
@@ -352,7 +351,7 @@ export function useVimNavigation(enabled: boolean, actions: VimActions): void {
       'sidebar.first': () => moveRow('first'),
       'sidebar.last': () => moveRow('last'),
       'sidebar.open': openRow,
-      'sidebar.newThread': newThread,
+      'sidebar.newThread': act('newThread'),
       'scroll.down': () => scroll('line', 1),
       'scroll.up': () => scroll('line', -1),
       'scroll.halfDown': () => scroll('half', 1),
