@@ -265,7 +265,7 @@ export const SourceControl = memo(function SourceControl({
   const [tab, setTab] = useState<'changes' | 'commits' | 'pr'>('changes');
   const tabScroller = useRef<HTMLDivElement>(null);
 
-  // The selected tab scrolls into view when it changes or the panel narrows.
+  // The selected tab scrolls into view when it changes, or when the panel or a tab changes width.
   useEffect(() => {
     const box = tabScroller.current;
     if (!box) return;
@@ -285,9 +285,8 @@ export const SourceControl = memo(function SourceControl({
     reveal();
     const seen = new ResizeObserver(reveal);
     seen.observe(box);
-    // The PR tab grows when its number and checks load.
-    const selected = box.querySelector('[aria-selected="true"]');
-    if (selected) seen.observe(selected);
+    // Counts and the PR number load late, and a tab that grows moves the ones after it.
+    for (const child of box.children) seen.observe(child);
 
     return () => seen.disconnect();
   }, [tab]);
