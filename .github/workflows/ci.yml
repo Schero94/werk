@@ -57,7 +57,7 @@ jobs:
       - *checkout
       - uses: ./.github/actions/setup
       - *ripgrep
-      - run: pnpm --filter './packages/*' --filter './apps/*' --filter '!@n8n-werk/host' --filter '!@n8n-werk/sandbox' -r --if-present --no-sort --workspace-concurrency=4 test
+      - run: pnpm --filter './packages/*' --filter './apps/*' --filter '!@n8n-werk/host' --filter '!@n8n-werk/sandbox' -r --if-present --no-sort --workspace-concurrency=2 test
 
   macos-tests:
     runs-on: blacksmith-6vcpu-macos-26
