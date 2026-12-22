@@ -14,7 +14,7 @@ import {test, type TestContext} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 
-import {CoreEvent, UsageRecord} from '@n8n-loop/protocol';
+import {CoreEvent, UsageRecord} from '@n8n-werk/protocol';
 import {unzipSync} from 'fflate';
 
 const token = 'fixture-secret-729c33';
@@ -574,7 +574,15 @@ test('CLI artifacts time each model call and preserve overlapping tool execution
   const before = Date.now();
   const result = await f.run(undefined, [
     {tools, firstTokenDelayMs: 20, chunkDelayMs: 20, usage: done.usage},
-    {tools: [{name: 'list_files'}], usage: done.usage},
+    {
+      tools: [
+        {
+          name: 'run_script',
+          args: {title: 'List files', code: 'return await fs.list();'},
+        },
+      ],
+      usage: done.usage,
+    },
     done,
     done,
     done,

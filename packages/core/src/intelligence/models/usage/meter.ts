@@ -381,7 +381,7 @@ function record(
   startedAt: number,
   firstTokenAt?: number,
 ): Metered {
-  const finishedAt = Date.now();
+  const finishedAt = Math.max(startedAt, firstTokenAt ?? startedAt, Date.now());
   // Some adapters leave all counts undefined when no usage was reported.
   const usage =
     reported &&
@@ -602,7 +602,7 @@ export function meteringMiddleware(
                   value.type === 'tool-input-delta') &&
                   value.delta))
             ) {
-              firstTokenAt = Date.now();
+              firstTokenAt = Math.max(startedAt, Date.now());
             }
 
             if (withContent) {

@@ -434,7 +434,7 @@ export class ToolRunner {
             try {
               return await def.run(input, runCtx);
             } finally {
-              timing = {startedAt, finishedAt: Date.now()};
+              timing = {startedAt, finishedAt: Math.max(startedAt, Date.now())};
             }
           },
         ),
