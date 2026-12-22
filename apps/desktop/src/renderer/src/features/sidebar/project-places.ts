@@ -3,6 +3,8 @@ import type {
   Project,
   ThreadSummary,
   Workspace,
+  WorkspaceGroup,
+  Worktree,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
 
@@ -18,10 +20,60 @@ export const sidebarThreads = (
     t =>
       t.projectId === projectId &&
       !t.archivedAt &&
+      !t.orchestratorGroupId &&
       !t.automationId &&
       !t.reviewOf &&
       !t.privateTo,
   );
+
+/** Filter only what the column lists. Git operations and workspace pages still use the complete project. */
+export function groupPlaces(
+  project: Project,
+  threads: ThreadSummary[],
+  group: WorkspaceGroup,
+) {
+  const isDefault = group.id === 'default';
+  const ids = new Set(
+    isDefault
+      ? project.groups?.flatMap(g => (g.id === 'default' ? [] : g.worktreeIds))
+      : group.worktreeIds,
+  );
+
+  // The default project owns the main checkout and every worktree not assigned elsewhere.
+  const visible = (id: string) => (isDefault ? !ids.has(id) : ids.has(id));
+
+  return {
+    visibleWorktrees: project.worktrees.filter(w => visible(w.id)),
+    visibleThreads: threads.filter(t =>
+      t.worktreeId === null ? isDefault : visible(t.worktreeId),
+    ),
+  };
+}
+
+/**
+ * The worktree a blank thread starts in for a project other than Default, which alone owns the main checkout: the one
+ * of the thread last opened in the project, else its first on the machine shown, else its first. Undefined when the
+ * project has no usable worktree: a broken one, or one on a machine the workspace can't use now, doesn't count.
+ */
+export function groupThreadWorktree(
+  worktrees: readonly Worktree[],
+  threads: readonly ThreadSummary[],
+  lastThreadId: unknown,
+  placement: Placement,
+  placements: readonly Placement[],
+): Worktree | undefined {
+  const usable = worktrees.filter(
+    w => !w.problem && placements.includes(w.placement ?? 'local'),
+  );
+
+  const last = threads.find(t => t.id === lastThreadId)?.worktreeId;
+
+  return (
+    usable.find(w => w.id === last) ??
+    usable.find(w => (w.placement ?? 'local') === placement) ??
+    usable[0]
+  );
+}
 
 /**
  * What says a project's places changed: a turn finishing, a worktree added or removed. Running threads only count once
@@ -60,6 +112,7 @@ export const isPlainProject = (
 ): boolean =>
   status?.git !== true &&
   project.worktrees.length === 0 &&
+  !project.groups?.some(g => g.id !== 'default') &&
   !hasProjectCloudGit(project);
 
 /** Whether a place tree's main checkout needs its own collapsible header row. Without git or worktrees, the top machine switch already names Local vs Cloud. */

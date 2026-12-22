@@ -74,6 +74,9 @@ import {
   type OAuthCallbackReservation,
   OAuthCallbackServer,
   OAuthProvider,
+  revokeGithubSignIn,
+  revokeGoogleSignIn,
+  savedTokens,
   savedRedirect,
   singleFlightRefreshFetch,
   tokenProxyFetch,
@@ -427,6 +430,7 @@ export class McpService {
 
       case 'mcp.signOut': {
         const url = this.planFor(req.name).launch?.config.url;
+        const tokens = url ? savedTokens(this.auth, signInKey(url)) : undefined;
 
         if (url) {
           this.auth.set(signInKey(url), null);
@@ -434,6 +438,31 @@ export class McpService {
         }
 
         await this.manager.close(this.key(req.name));
+
+        if (
+          url &&
+          tokens &&
+          signInClientFor(url) === 'google' &&
+          !(await revokeGoogleSignIn(tokens))
+        ) {
+          await this.sync(this.autoStart);
+          throw new Error(
+            "Signed out here, but Google access couldn't be revoked. Remove n8n Werk at https://myaccount.google.com/connections.",
+          );
+        }
+
+        const proxy =
+          url && tokens && signInClientFor(url) === 'github'
+            ? presetClient(this.auth, 'github', this.brokerUrl)?.tokenProxy
+            : undefined;
+
+        if (proxy && tokens && !(await revokeGithubSignIn(proxy, tokens))) {
+          await this.sync(this.autoStart);
+          throw new Error(
+            "Signed out here, but GitHub access couldn't be revoked. Remove n8n Werk at https://github.com/settings/apps/authorizations.",
+          );
+        }
+
         break;
       }
 
@@ -490,6 +519,14 @@ export class McpService {
     if (!grant && wantsSignIn(this.auth, plan)) return;
 
     return hash([plan.launchHash, grant]);
+  }
+
+  /** Same account boundary for cached reads, including a local server's expanded launch configuration. */
+  cacheAccount(name: string): string | undefined {
+    const plan = this.plan(this.file()).find(p => p.server.name === name);
+    if (!plan?.launch) return;
+
+    return plan.launch.config.url ? this.eventAccount(name) : plan.launchHash;
   }
 
   eventConnection(name: string): Connection | undefined {
@@ -834,6 +871,15 @@ export class McpService {
     if (this.ownsCallback) this.callback.close();
 
     return this.manager.closeAll();
+  }
+
+  /** Whose sign-in the server uses, told by its URL rather than the name the user gave it. */
+  signInClientOf(name: string) {
+    const key = this.key(name);
+    const url = this.plan(this.file()).find(p => p.key === key)?.launch?.config
+      .url;
+
+    return url ? signInClientFor(url) : undefined;
   }
 
   private planFor(name: string): Plan {

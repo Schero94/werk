@@ -77,7 +77,7 @@ export function cachedBranchPrFromGitHub(
 }
 
 const BASE_GH_FIELDS =
-  'number,title,body,url,state,isDraft,author,baseRefName,headRefOid,mergedAt,closedAt';
+  'number,title,body,url,state,isDraft,author,baseRefName,headRefOid,createdAt,mergedAt,closedAt';
 
 const FULL_GH_FIELDS = `${BASE_GH_FIELDS},reviewDecision,statusCheckRollup`;
 
@@ -184,6 +184,7 @@ async function fetchGitHubPr(
       html_url?: unknown;
       state?: unknown;
       draft?: unknown;
+      created_at?: unknown;
       merged_at?: unknown;
       closed_at?: unknown;
       head?: {sha?: unknown};
@@ -228,6 +229,7 @@ async function fetchGitHubPr(
         state,
         ...(headSha && {headSha}),
         ...(closedAt != null && {closedAt}),
+        ...prCreatedAt(first.created_at),
         ...prBody(first.body),
       },
       failed: false,
@@ -432,6 +434,7 @@ export function parsePr(json: string): BranchPr | null {
       author?: {login?: unknown};
       baseRefName?: unknown;
       headRefOid?: unknown;
+      createdAt?: unknown;
       mergedAt?: unknown;
       closedAt?: unknown;
     };
@@ -483,11 +486,18 @@ export function parsePr(json: string): BranchPr | null {
       ...(baseRefName && {baseRefName}),
       ...(headSha && {headSha}),
       ...(closedAt != null && {closedAt}),
+      ...prCreatedAt(raw.createdAt),
       ...prBody(raw.body),
     };
   } catch {
     return null;
   }
+}
+
+function prCreatedAt(value: unknown): {createdAt?: number} {
+  const createdAt = parseTimestamp(value);
+
+  return createdAt === undefined ? {} : {createdAt};
 }
 
 /** The PR's description as a field to spread in; nothing when it has none, as GitHub gives empty or null then. */

@@ -5,6 +5,7 @@ import {
   FilesIcon,
   FolderIcon,
   GitBranchIcon,
+  GitPullRequestIcon,
   HistoryIcon,
   type LucideIcon,
   PlugIcon,
@@ -56,6 +57,7 @@ const TAB_INFO: Record<
   BuiltInPanelTab,
   {title: string; icon: LucideIcon; shortcut?: PanelShortcut}
 > = {
+  pulls: {title: 'Project pull requests', icon: GitPullRequestIcon},
   files: {title: 'Explorer', icon: FilesIcon, shortcut: 'files'},
   agents: {title: 'ADE Sessions', icon: HistoryIcon},
   changes: {title: 'Source Control', icon: GitBranchIcon, shortcut: 'changes'},

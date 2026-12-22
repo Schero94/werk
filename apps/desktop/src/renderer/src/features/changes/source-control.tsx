@@ -58,6 +58,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {VirtualRows} from '@/components/virtual-rows';
 import {useArtifacts} from '@/features/artifacts/context';
 import {useChecks} from '@/features/checks/use-checks';
+import {ModMenuItems, useModUiContext} from '@/features/mods';
 import {type Edge, SplitContextSubmenu, WithSplitMenu} from '@/features/panes';
 import {
   BranchPicker,
@@ -519,6 +520,26 @@ export const SourceControl = memo(function SourceControl({
         main: mainAction.kind,
       })
     : [];
+
+  // Beside the app's own actions, never in place of one: a mod can't hold up a commit.
+  const modMenus = useModUiContext().snapshot.sourceControlMenus;
+  const hasMenu = menuItems.length > 0 || modMenus.length > 0;
+  const modMenuItems = modMenus.length > 0 && (
+    <>
+      {menuItems.length > 0 && <DropdownMenuSeparator />}
+      <ModMenuItems
+        items={modMenus}
+        kind="source-control-menu"
+        context={{
+          threadId: threadId ?? undefined,
+          projectId: place?.projectId,
+          branch: log?.branch ?? undefined,
+        }}
+        icons={false}
+        Item={DropdownMenuItem}
+      />
+    </>
+  );
 
   const runMainAction = async () => {
     switch (mainAction?.kind) {
@@ -1268,7 +1289,7 @@ export const SourceControl = memo(function SourceControl({
                     onClick={() => void runMainAction()}
                     className={cn(
                       'inline-flex h-6 cursor-pointer items-center px-2.5 text-[11.5px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
-                      menuItems.length > 0
+                      hasMenu
                         ? 'rounded-l-(--radius-xs)'
                         : 'rounded-(--radius-xs)',
                       canCommit
@@ -1278,7 +1299,7 @@ export const SourceControl = memo(function SourceControl({
                   >
                     {mainLabel}
                   </button>
-                  {menuItems.length > 0 && (
+                  {hasMenu && (
                     <DropdownMenu>
                       <Tooltip>
                         <TooltipTrigger
@@ -1313,6 +1334,7 @@ export const SourceControl = memo(function SourceControl({
                             {MENU_LABEL[item]}
                           </DropdownMenuItem>
                         ))}
+                        {modMenuItems}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
@@ -1329,7 +1351,7 @@ export const SourceControl = memo(function SourceControl({
               size="sm"
               className={cn(
                 'h-8 flex-1 text-[12px] font-medium',
-                menuItems.length > 0 && 'rounded-r-none',
+                hasMenu && 'rounded-r-none',
               )}
               disabled={mainAction.disabled || git.busy !== null}
               title={mainAction.label}
@@ -1337,7 +1359,7 @@ export const SourceControl = memo(function SourceControl({
             >
               {mainLabel}
             </Button>
-            {menuItems.length > 0 && (
+            {hasMenu && (
               <DropdownMenu>
                 <Tooltip>
                   <TooltipTrigger
@@ -1367,6 +1389,7 @@ export const SourceControl = memo(function SourceControl({
                       {MENU_LABEL[item]}
                     </DropdownMenuItem>
                   ))}
+                  {modMenuItems}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
