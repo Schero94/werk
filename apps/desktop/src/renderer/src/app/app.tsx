@@ -127,7 +127,11 @@ import {
   windowAt,
 } from '@/features/context-meter';
 import {useFeatureFlag} from '@/features/feature-flags';
-import {FeedbackDialog, openFeedback} from '@/features/feedback';
+import {
+  FeedbackDialog,
+  openFeedback,
+  useInterviewPrompt,
+} from '@/features/feedback';
 import {useFindShortcut} from '@/features/find/use-find-shortcut';
 import {WebFindBar} from '@/features/find/web-find-bar';
 import {BackdropHostContext} from '@/features/home';
@@ -1883,6 +1887,11 @@ export function App() {
   };
 
   useUpdateNotice(local, () => openSettings('updates'));
+  useInterviewPrompt({
+    ready: Boolean(local && settings && workspace && session),
+    onboarding,
+  });
+
   useModNotices(modsOn, modId => {
     mods.selectMod(modId);
     openSettings('mods');

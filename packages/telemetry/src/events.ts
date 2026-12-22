@@ -410,6 +410,33 @@ export interface TelemetryEventMap {
   update_failed: {
     stage: 'check' | 'download' | 'install';
   };
+  // User interview sign-up. Sent unlinked, see `isUnlinkedEvent`.
+  user_interview_prompt_shown: Record<string, never>;
+  user_interview_prompt_dismissed: {
+    /** `closed` is the notice's X, or clearing all notices. */
+    how: 'no_thanks' | 'closed';
+  };
+  /** The sign-up form was opened; from `prompt`, by clicking Sign up on the notice. */
+  user_interview_form_opened: {
+    source: 'prompt' | 'feedback';
+  };
+  user_interview_form_completed: {
+    source: 'prompt' | 'feedback';
+  };
+  /** The form was closed or left without signing up. Quitting the app with it open sends nothing. */
+  user_interview_form_abandoned: {
+    source: 'prompt' | 'feedback';
+    submit_failed: boolean;
+  };
+}
+
+/**
+ * Events that must not be traceable to an install, account or session: a sign-up's time would otherwise match a
+ * person's name and email to their usage. They need a random UUID of their own as `distinctId`, and keep only what
+ * `unlinkProperties` allows.
+ */
+export function isUnlinkedEvent(event: string): boolean {
+  return event.startsWith('user_interview_');
 }
 
 export type TelemetryEventName = keyof TelemetryEventMap;

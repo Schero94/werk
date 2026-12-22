@@ -364,6 +364,7 @@ export const invokeChannels = {
   contextMenuAction: 'window:context-menu-action',
   previewFeedbackReport: 'feedback:preview-report',
   submitFeedback: 'feedback:submit',
+  requestInterview: 'feedback:request-interview',
 } as const;
 
 /** Messages main pushes to the renderer; the preload exposes each as `on<Name>`. */

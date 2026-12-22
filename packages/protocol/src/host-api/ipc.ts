@@ -88,6 +88,7 @@ import {
   type FeedbackDiagnosticReport,
   type FeedbackReceipt,
   FeedbackSubmitInput,
+  InterviewRequestInput,
 } from './feedback.ts';
 import {
   type ImportResult,
@@ -1739,6 +1740,10 @@ export const invokes = {
   previewFeedbackReport: returns<FeedbackDiagnosticReport>()(none),
   /** Sends a bug report, feature idea, or other feedback to the configured n8n feedback webhook. */
   submitFeedback: returns<FeedbackReceipt>()(z.tuple([FeedbackSubmitInput])),
+  /** Sends a name and email to n8n's user interview webhook, apart from feedback and telemetry. */
+  requestInterview: returns<FeedbackReceipt>()(
+    z.tuple([InterviewRequestInput]),
+  ),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
 /**
