@@ -4,7 +4,7 @@ import type {
   BranchPr,
   WorktreeStatus,
 } from '@n8n-werk/protocol/host-api/types';
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {host} from '@/lib/host';
 import {LruMap} from '@/lib/lru-map';
@@ -19,7 +19,7 @@ const branchLogCache = new LruMap<string, BranchLog | null>(20);
  * The thread's branch and latest commits, loaded again after a commit, a push or a discard, when asked, and, for its
  * line count, when the thread's files change or the window regains focus.
  */
-export function useBranchLog(
+function useBranchLog(
   at: Checkout | null,
   git: GitActions,
   base: string | null,
@@ -38,11 +38,16 @@ export function useBranchLog(
   const cacheKey =
     at && checkoutKey ? `${checkoutKey}\n${base ?? ''}\n${target ?? ''}` : null;
 
+  // The same comparison but for the pull request's target, which is learned after the first answer.
+  const group = `${checkoutKey ?? ''}\n${base ?? ''}`;
+
   const [entry, setEntry] = useState<{
     key: string | null;
+    group: string;
     log: BranchLog | null;
   }>(() => ({
     key: cacheKey,
+    group,
     log: (cacheKey && branchLogCache.get(cacheKey)) || null,
   }));
 
@@ -70,12 +75,12 @@ export function useBranchLog(
             branchLogCache.set(cacheKey, l);
 
             if (live) {
-              setEntry({key: cacheKey, log: l});
+              setEntry({key: cacheKey, group, log: l});
               if (checkoutKey) onAnswered?.(checkoutKey, l?.branch ?? null);
             }
           },
           () => {
-            if (live) setEntry({key: cacheKey, log: null});
+            if (live) setEntry({key: cacheKey, group, log: null});
           },
         );
 
@@ -94,6 +99,7 @@ export function useBranchLog(
   }, [
     at,
     cacheKey,
+    group,
     checkoutKey,
     onAnswered,
     git.version,
@@ -106,11 +112,14 @@ export function useBranchLog(
     active,
   ]);
 
+  // While the log for a newly learned target loads, the one on screen stays, so the panel doesn't go blank in between.
   const log = !cacheKey
     ? null
     : entry.key === cacheKey
       ? entry.log
-      : (branchLogCache.get(cacheKey) ?? null);
+      : ((entry.group === group ? entry.log : null) ??
+        branchLogCache.get(cacheKey) ??
+        null);
 
   return at && log ? {...log, reload: () => setReloads(n => n + 1)} : null;
 }
@@ -149,7 +158,7 @@ export function usePlaceStatus(
 const branchPrCache = new LruMap<string, BranchPr | null>(30);
 
 /** The branch's pull request, asked for again when the branch changes or after a commit or push. */
-export function useBranchPr(
+function useBranchPr(
   at: Checkout | null,
   branch: string | null,
   version: number,
@@ -189,4 +198,71 @@ export function useBranchPr(
   return entry.key === cacheKey
     ? entry.pr
     : (branchPrCache.get(cacheKey) ?? null);
+}
+
+/** The branch each checkout was on when last asked, so coming back to one finds its pull request, and base, at once. */
+const lastBranchCache = new LruMap<string, string | null>(30);
+
+/**
+ * A checkout's branch log and pull request together: while `base` is null (automatic), the log compares with the branch
+ * the open pull request goes into. Every view of a branch comes through here, so they agree on what it's compared with.
+ */
+export function useBranchComparison(
+  at: Checkout | null,
+  git: GitActions,
+  base: string | null,
+  changes: FileChange[],
+  checkoutKey: string | null,
+  {
+    active = true,
+    prAt = at,
+    prActive = active,
+  }: {active?: boolean; prAt?: Checkout | null; prActive?: boolean} = {},
+) {
+  // The branch comes from the host's answers, never from the log shown: the log changes with the pull request's target,
+  // and the lookup below would feed back into itself.
+  const [answered, setAnswered] = useState<{
+    key: string;
+    branch: string | null;
+  } | null>(null);
+
+  const onAnswered = useCallback((key: string, branch: string | null) => {
+    lastBranchCache.set(key, branch);
+    setAnswered(prev =>
+      prev?.key === key && prev.branch === branch ? prev : {key, branch},
+    );
+  }, []);
+
+  const current = answered?.key === checkoutKey ? answered : null;
+
+  const branch = current
+    ? current.branch
+    : ((checkoutKey && lastBranchCache.get(checkoutKey)) ?? null);
+
+  // Until the host answers, the branch is a guess: good enough to show what's cached, not to look up and cache more.
+  const pr = useBranchPr(
+    current ? prAt : null,
+    branch,
+    git.version,
+    checkoutKey,
+    prActive,
+  );
+
+  const target =
+    pr && (pr.state === 'open' || pr.state === 'draft')
+      ? (pr.baseRefName ?? null)
+      : null;
+
+  const log = useBranchLog(
+    at,
+    git,
+    base,
+    changes,
+    checkoutKey,
+    active,
+    target,
+    onAnswered,
+  );
+
+  return {log, pr};
 }

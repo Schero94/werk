@@ -73,7 +73,7 @@ export interface UseRightPanelOptions {
   projectWorktrees: {id: string; name: string}[];
   onOpenDiffFile: SourceControlProps['onOpenFile'];
   onViewAllChanges: () => void;
-  onReviewBranch: (base?: string) => void;
+  onReviewBranch: (base: string | null) => void;
   onAskAgentText: (prompt: string) => void;
   onOpenConflicts?: SourceControlProps['onOpenConflicts'];
   prTabSignal?: number;

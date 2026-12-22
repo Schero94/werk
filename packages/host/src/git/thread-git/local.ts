@@ -646,8 +646,9 @@ async function reflogBase(
 
 /**
  * The branch checked out in `root`, against a base, and its latest commits. The base is, in order: `baseOverride`, the
- * branch the caller says the checked-out branch's open pull request targets (`prTarget`; the host never asks GitHub), the branch it was created from (its reflog), then the
- * default branch, in each case as the remote has it when it can.
+ * branch the caller says the checked-out branch's open pull request targets (`prTarget`; the host never asks GitHub),
+ * the branch it was created from (its reflog) unless it has since moved onto the default one, then the default branch,
+ * in each case as the remote has it when it can.
  */
 async function branchLog(
   root: string,
@@ -678,16 +679,28 @@ async function branchLog(
 
       const prRemote = prBase && `origin/${prBase}`;
 
-      // A pull request's target that this checkout doesn't have (not fetched yet) falls back to the default branch.
+      // A pull request's target that this checkout doesn't have (not fetched yet) is passed over.
       const prRef =
         prRemote && (await localRepos.remoteBranchExists(root, prRemote))
           ? prRemote
           : undefined;
 
       // A branch cut from another one (stacked) compares against its parent, as VS Code's git extension does.
-      const parent =
-        baseOverride === undefined && !prRef && branch
+      const cutFrom =
+        baseOverride === undefined && !prRef && branch && branch !== defaultB
           ? await reflogBase(root, branch)
+          : undefined;
+
+      // Once the parent is merged and the branch rebased onto the default one, the parent's old ref would count every
+      // commit merged since as this branch's: the default branch is then the closer base. On a tie the parent stays.
+      const parent =
+        cutFrom &&
+        !(
+          autoBase &&
+          (await localRepos.aheadBehind(root, autoBase, 'HEAD')).ahead <
+            (await localRepos.aheadBehind(root, cutFrom, 'HEAD')).ahead
+        )
+          ? cutFrom
           : undefined;
 
       const base = baseOverride ?? prRef ?? parent ?? autoBase;

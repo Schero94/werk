@@ -311,9 +311,8 @@ export function CompareBase({
   const listRef = useRef<HTMLDivElement>(null);
 
   const defaultName = log.defaultBranch ?? 'Default branch';
-  // What "Automatic" resolves to: the target of the branch's open pull request, else the default branch. Unknown while a base is picked, because `log.base` is then the pick.
-  const autoBase =
-    value === null ? (log.base?.replace(/^origin\//, '') ?? defaultName) : null;
+  // What "Automatic" resolves to. Unknown while a base is picked, because `log.base` is then the pick.
+  const autoBase = value === null ? log.base : null;
 
   const q = query.trim();
   const needle = q.toLowerCase();
@@ -322,7 +321,9 @@ export function CompareBase({
     key: string;
     label: string;
     value: string | null;
-    isDefault?: boolean;
+    /** Quiet text after the name. */
+    hint?: string;
+    title?: string;
   }
 
   const items: BaseItem[] = useMemo(() => {
@@ -331,7 +332,9 @@ export function CompareBase({
       key: '__default__',
       label: 'Automatic',
       value: null,
-      isDefault: true,
+      hint: autoBase ?? undefined,
+      title:
+        "The open pull request's target, else the branch this one was created from, else the default branch",
     };
 
     if (
@@ -344,16 +347,20 @@ export function CompareBase({
 
     if (branches) {
       for (const b of branches) {
-        if (b.name === autoBase) continue;
-
         if (!needle || b.name.toLowerCase().includes(needle)) {
-          list.push({key: b.name, label: b.name, value: b.name});
+          list.push({
+            key: b.name,
+            label: b.name,
+            value: b.name,
+            hint:
+              b.name === `origin/${log.defaultBranch}` ? 'default' : undefined,
+          });
         }
       }
     }
 
     return list;
-  }, [branches, autoBase, needle]);
+  }, [branches, autoBase, log.defaultBranch, needle]);
 
   const at = items.length > 0 ? Math.min(active, items.length - 1) : 0;
 
@@ -472,6 +479,7 @@ export function CompareBase({
                     onMouseMove={() => i !== at && setActive(i)}
                     onClick={() => pick(item)}
                     className={row}
+                    title={item.title}
                   >
                     <GitBranchIcon
                       size={14}
@@ -485,9 +493,9 @@ export function CompareBase({
                     >
                       {item.label}
                     </span>
-                    {item.isDefault && autoBase && (
-                      <span className="shrink-0 type-caption text-muted-soft">
-                        {autoBase}
+                    {item.hint && (
+                      <span className="max-w-1/2 shrink-0 truncate type-caption text-muted-soft">
+                        {item.hint}
                       </span>
                     )}
                     {isSelected && (

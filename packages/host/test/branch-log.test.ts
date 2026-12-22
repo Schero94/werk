@@ -635,3 +635,49 @@ test('getBranchLog follows the pull request target the caller learns later', asy
 
   await host.dispose(0);
 });
+
+test('getBranchLog goes back to the default branch once a stacked branch is rebased onto it', async () => {
+  const {host, app, id} = await setup();
+  pushRelease(app);
+  git(app, 'checkout', '-qb', 'stacked');
+  writeFileSync(join(app, 'f.txt'), 'f\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'stacked work');
+
+  // The parent is merged, main moves on, and the parent's ref on the remote is left behind.
+  git(app, 'checkout', '-q', 'main');
+  git(app, 'merge', '-q', '--no-ff', '-m', 'merge release', 'release');
+  writeFileSync(join(app, 'later.txt'), 'later\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'later work');
+  git(app, 'push', '-q', 'origin', 'main');
+  git(app, 'checkout', '-q', 'stacked');
+  git(app, 'rebase', '-q', 'main');
+
+  const log = await host.handlers.getBranchLog(id, undefined);
+  assert.equal(log?.base, 'origin/main');
+  assert.equal(log?.ahead, 1);
+  assert.deepEqual(
+    log?.files.map(f => f.path),
+    ['f.txt'],
+  );
+
+  await host.dispose(0);
+});
+
+test('getBranchLog keeps the parent when it has no commits of its own beyond the default branch', async () => {
+  const {host, app, id} = await setup();
+  git(app, 'checkout', '-qb', 'release');
+  git(app, 'push', '-q', 'origin', 'release');
+  git(app, 'checkout', '-qb', 'hotfix');
+  writeFileSync(join(app, 'h.txt'), 'h\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'hotfix');
+
+  assert.equal(
+    (await host.handlers.getBranchLog(id, undefined))?.base,
+    'origin/release',
+  );
+
+  await host.dispose(0);
+});

@@ -93,7 +93,7 @@ import {
   sourceControlMenuItems,
 } from './source-control-action';
 import {PrTabStatus, SourceControlPrTab} from './source-control-pr';
-import {useBranchLog, useBranchPr, usePlaceStatus} from './use-branch-data';
+import {useBranchComparison, usePlaceStatus} from './use-branch-data';
 import {type FileStatus, type LoadedDiff, lineStats} from './use-file-diffs';
 import type {GitActions} from './use-git-state';
 import {useIndex} from './use-index';
@@ -257,7 +257,8 @@ export const SourceControl = memo(function SourceControl({
     split?: Edge,
   ) => void;
   onViewAll: () => void;
-  onReviewBranch?: (base?: string) => void;
+  /** Opens the branch's review against the picked base; null leaves it automatic, as here. */
+  onReviewBranch?: (base: string | null) => void;
   /** Send a prompt to the agent in the current thread (e.g. to fix a failing CI check). */
   onAskAgent?: (text: string) => void;
   /** Opens the conflicts page for a checkout. */
@@ -333,39 +334,13 @@ export const SourceControl = memo(function SourceControl({
         : `${at.projectId}:${at.worktreeId ?? ''}`
       : null;
 
-  // The open pull request's target, learned from the lookup below (which needs the log's branch): the log asks again
-  // with it, so the comparison follows the pull request without the host ever asking GitHub.
-  const [learned, setLearned] = useState<{
-    key: string | null;
-    target: string | null;
-  }>({key: null, target: null});
-
-  // Another checkout's target isn't this one's.
-  const prTarget = learned.key === checkoutKey ? learned.target : null;
-  // The branch as the host last answered it for this checkout (null: detached). It never comes from a cached log and
-  // doesn't move when the comparison base does, so the pull request lookup below can't feed back into it.
-  const [answered, setAnswered] = useState<{
-    key: string;
-    branch: string | null;
-  } | null>(null);
-
-  const onAnswered = useCallback(
-    (key: string, branch: string | null) =>
-      setAnswered(prev =>
-        prev?.key === key && prev.branch === branch ? prev : {key, branch},
-      ),
-    [],
-  );
-
-  const log = useBranchLog(
+  const {log, pr: branchPr} = useBranchComparison(
     at,
     git,
     base,
     changes,
     checkoutKey,
-    active,
-    prTarget,
-    onAnswered,
+    {active},
   );
 
   const {staged, working} = useIndex(
@@ -386,27 +361,6 @@ export const SourceControl = memo(function SourceControl({
   const dirty = placeStatus?.current.dirty ?? 0;
   // Writing a message reads the thread's own changes.
   const threadId = typeof at === 'string' ? at : null;
-
-  // Only a branch the host answered for this checkout counts; another checkout's answer is not this one's.
-  const prBranch = answered?.key === checkoutKey ? answered.branch : null;
-
-  const branchPr = useBranchPr(
-    at,
-    prBranch,
-    git.version,
-    checkoutKey,
-    active,
-  );
-
-  const branchPrTarget =
-    branchPr && (branchPr.state === 'open' || branchPr.state === 'draft')
-      ? (branchPr.baseRefName ?? null)
-      : null;
-
-  useEffect(
-    () => setLearned({key: checkoutKey, target: branchPrTarget}),
-    [branchPrTarget, checkoutKey],
-  );
 
   // Reuse the real Checks API for the PR tab and its inline status badge.
   // Poll actively while the PR tab is open; otherwise use cached / initial load when place is available.
@@ -1802,9 +1756,7 @@ export const SourceControl = memo(function SourceControl({
                       onReviewBranch ? (
                         <button
                           type="button"
-                          onClick={() =>
-                            onReviewBranch(base ?? log?.base ?? undefined)
-                          }
+                          onClick={() => onReviewBranch(base)}
                           className="cursor-pointer rounded-(--radius-xs) px-1.5 py-0.5 type-caption text-muted-ink hover:bg-floor-hover hover:text-ink"
                         >
                           Review
@@ -1880,7 +1832,7 @@ export const SourceControl = memo(function SourceControl({
             branchPr={branchPr}
             onReviewBranch={
               onReviewBranch && branchFiles.length > 0
-                ? () => onReviewBranch(base ?? log?.base ?? undefined)
+                ? () => onReviewBranch(base)
                 : undefined
             }
             branch={log?.branch ?? log?.defaultBranch ?? null}

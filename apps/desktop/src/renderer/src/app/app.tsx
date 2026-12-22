@@ -74,8 +74,7 @@ import {
   fileStatus,
   GuideNav,
   type ReviewMode,
-  useBranchLog,
-  useBranchPr,
+  useBranchComparison,
   useFileDiffs,
   useGitState,
   useIndex,
@@ -1604,21 +1603,17 @@ export function App() {
       : `place:${gitAt.projectId}:${gitAt.worktreeId ?? ''}`
     : null;
 
-  const branchLog = useBranchLog(
+  const {log: branchLog, pr: branchPr} = useBranchComparison(
     gitAt,
     git,
     changesCompareBase,
     changes,
     branchCheckoutKey,
-    changesPageOpen || sourceControlOpen,
-  );
-
-  const branchPr = useBranchPr(
-    readOnlyLocal ? null : gitAt,
-    branchLog?.branch ?? null,
-    git.version,
-    branchCheckoutKey,
-    changesPageOpen,
+    {
+      active: changesPageOpen || sourceControlOpen,
+      prAt: readOnlyLocal ? null : gitAt,
+      prActive: changesPageOpen,
+    },
   );
 
   const branchChanges = useMemo(
@@ -2103,8 +2098,9 @@ export function App() {
     openPage({kind: 'changes', all: true});
   }, [openPage, setSavedChangesScope]);
 
-  const onReviewBranch = useStableCallback((base?: string) => {
-    if (base) setChangesCompareBase(base);
+  const onReviewBranch = useStableCallback((base: string | null) => {
+    // Null too: saving what "Automatic" resolved to would hold every other branch and project to this one's base.
+    setChangesCompareBase(base);
     setSavedChangesScope('branch');
 
     if (!session?.threadId && currentProject) {
