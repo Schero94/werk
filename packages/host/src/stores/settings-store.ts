@@ -369,11 +369,18 @@ export class SettingsStore {
    * its own host, without the app, can't use them.
    */
   keychainLockedSecrets(): number {
-    return this.secretSlots().filter(([record, key]) => {
-      const value = record[key] ?? '';
+    return this.secretSlots().filter(([record, key]) =>
+      this.keychainLocked(record[key]),
+    ).length;
+  }
 
-      return isKeychainSecret(value) && this.decrypt(value) === undefined;
-    }).length;
+  /** Whether a saved value was encrypted with a keychain key this host doesn't have. */
+  private keychainLocked(value: string | undefined): boolean {
+    return (
+      value !== undefined &&
+      isKeychainSecret(value) &&
+      this.decrypt(value) === undefined
+    );
   }
 
   /** Monotonic counter incremented on every local save so an in-flight `refresh()` never clobbers newer local edits. */
@@ -2142,6 +2149,9 @@ export class SettingsStore {
         c.authKind === 'chatgpt-subscription'
           ? Boolean(this.subscriptionFor(c))
           : Boolean(this.decrypt(this.auth.credentials?.[c.id])),
+      ...(this.keychainLocked(this.auth.credentials?.[c.id]) && {
+        keyLocked: true,
+      }),
       status: this.checking.has(c.id)
         ? 'checking'
         : !c.check

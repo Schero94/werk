@@ -398,7 +398,7 @@ export function ProviderPage({
                       ? local()
                         ? 'Encrypted with your OS keychain. It never leaves this computer.'
                         : 'Saved encrypted in your account.'
-                      : 'No key saved yet.'}{' '}
+                      : noKey(c)}{' '}
                     <a
                       href={bifrostVirtualKeysURL(c.baseURL)!}
                       target="_blank"
@@ -415,7 +415,7 @@ export function ProviderPage({
                     'Saved encrypted in your account.'
                   )
                 ) : (
-                  'No key saved yet.'
+                  noKey(c)
                 )
               }
               action={c.hasKey ? 'Replace' : 'Add key'}
@@ -882,4 +882,11 @@ function bifrostVirtualKeysURL(raw?: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** What the key row says when no key can be used: none saved, or one the system keychain can't unlock here. */
+function noKey(c: CredentialSummary): string {
+  return c.keyLocked
+    ? "A key is saved, but this copy of n8n Werk can't unlock it with the system keychain. Add it again."
+    : 'No key saved yet.';
 }
