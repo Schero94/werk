@@ -82,6 +82,8 @@ interface Connection {
   catalog: CatalogModelSummary[];
   modelId: string;
   connectedModel: string | null;
+  /** The settings id of the enabled model, to make it the default again. */
+  defaultModelId: string | null;
   connectedAccount: ClaudeSessionInfo | null;
 }
 
@@ -124,6 +126,8 @@ export function useModelConnect({
   const [connectedModel, setConnectedModel] = useState<string | null>(null);
   const [connectedAccount, setConnectedAccount] =
     useState<ClaudeSessionInfo | null>(null);
+
+  const [defaultModelId, setDefaultModelId] = useState<string | null>(null);
 
   const [detectedClaudeSession, setDetectedClaudeSession] =
     useState<ClaudeSessionInfo | null>(null);
@@ -260,6 +264,7 @@ export function useModelConnect({
     setErrorInfo(undefined);
     setConnectedModel(null);
     setConnectedAccount(null);
+    setDefaultModelId(null);
     if (!credentialId) return;
     const stale = credentialId;
     setCredentialId(null);
@@ -279,10 +284,10 @@ export function useModelConnect({
 
   /**
    * Moves to another provider or sign-in method. A working connection is kept, and shown again on coming back;
-   * one that never got as far as working is dropped.
+   * one that never got as far as working is dropped. Without `restore` the target starts empty.
    */
   const switchConnection = useCallback(
-    (id: ProviderId, mode: 'subscription' | 'api-key') => {
+    (id: ProviderId, mode: 'subscription' | 'api-key', restore = true) => {
       const works =
         connectedModel !== null || (credentialId !== null && needsModel);
 
@@ -292,13 +297,17 @@ export function useModelConnect({
           catalog,
           modelId,
           connectedModel,
+          defaultModelId,
           connectedAccount,
         });
       } else {
         resetConnection();
       }
 
-      const next = connectionsRef.current.get(connectionKey(id, mode));
+      const key = connectionKey(id, mode);
+      const next = restore ? connectionsRef.current.get(key) : undefined;
+      // The one showing lives in state only, so an edit can't leave a deleted credential behind here.
+      if (next) connectionsRef.current.delete(key);
       attemptRef.current += 1;
       setError(null);
       setErrorInfo(undefined);
@@ -306,6 +315,7 @@ export function useModelConnect({
       setCatalog(next?.catalog ?? []);
       setModelId(next?.modelId ?? '');
       setConnectedModel(next?.connectedModel ?? null);
+      setDefaultModelId(next?.defaultModelId ?? null);
       setConnectedAccount(next?.connectedAccount ?? null);
     },
     [
@@ -316,15 +326,16 @@ export function useModelConnect({
       catalog,
       modelId,
       connectedModel,
+      defaultModelId,
       connectedAccount,
       resetConnection,
     ],
   );
 
   const pickProvider = useCallback(
-    (id: ProviderId, clearKey = true, mode = authMode) => {
+    (id: ProviderId, clearKey = true, mode = authMode, restore = true) => {
       if (id === provider) return;
-      switchConnection(id, mode);
+      switchConnection(id, mode, restore);
       setProvider(id);
       if (clearKey) setApiKey('');
       if (!PINNED.some(p => p.id === id)) setExtra(id);
@@ -344,7 +355,8 @@ export function useModelConnect({
         (detected !== 'openrouter' ||
           catalogProviders.some(c => c.id === 'openrouter'))
       ) {
-        pickProvider(detected, false, 'api-key');
+        // A pasted key is a new connection, to be checked even if this provider already has one.
+        pickProvider(detected, false, 'api-key', false);
         setAuthMode('api-key');
       } else {
         resetConnection();
@@ -409,7 +421,11 @@ export function useModelConnect({
       );
 
       if (added) s = await host.updateSettings({defaultModelId: added.id});
-      if (mountedRef.current) onSettings(s);
+
+      if (mountedRef.current) {
+        setDefaultModelId(added?.id ?? null);
+        onSettings(s);
+      }
 
       return added?.name ?? input.modelId;
     },
@@ -727,6 +743,13 @@ export function useModelConnect({
     return ok;
   }, [run, credentialId, modelId, enableModel, provider]);
 
+  /** Continuing on a connection brought back from earlier makes its model the default again. */
+  const makeConnectionDefault = useCallback(async () => {
+    if (!defaultModelId) return;
+    const s = await host.updateSettings({defaultModelId});
+    if (mountedRef.current) onSettings(s);
+  }, [defaultModelId, onSettings]);
+
   const connected =
     connectedModel !== null || (credentialId !== null && needsModel);
 
@@ -784,5 +807,6 @@ export function useModelConnect({
     run,
     connect,
     chooseModel,
+    makeConnectionDefault,
   };
 }
