@@ -71,6 +71,7 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       () => h.todosCreate({title: 'x'} as never),
       /Tasks is turned off/,
     );
+
     assert.equal(captured.length, 0);
 
     enabled = true;
@@ -245,6 +246,7 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       {projectId: 'p1'} as never,
       {id: 's1', kind: 'script'} as never,
     );
+
     h.stopScript({projectId: 'p1'} as never, {id: 's1', kind: 'script'});
     h.runScript({projectId: 'p1'} as never, {id: 'h1', kind: 'hook'} as never);
     h.stopScript({projectId: 'p1'} as never, {id: 'h1', kind: 'hook'});
@@ -276,6 +278,9 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       getProjectIssues: async () => ({issues: {}, status: 'ok'}) as never,
       setThreadIssue: () => ({}) as never,
       listRecentIssues: async () => ({issues: []}) as never,
+      groupLinearIssues: async () => {
+        throw new Error('Unexpected group lookup');
+      },
     });
 
     await h.getProjectIssues('p1', 'local', []);
@@ -338,6 +343,7 @@ describe('End-to-end telemetry emission & scrubbing', () => {
       key: 'k1',
       content: 'hi',
     } as never);
+
     await h.appendScratchpadEntry({padId: 'custom', content: 'log'} as never);
     await h.deleteScratchpadEntry('custom', 'k1');
     await h.deleteScratchpadPad('custom');

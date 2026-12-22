@@ -6,7 +6,7 @@
   <p>An open-source agent workspace for work.</p>
 
   <p>
-    <a href="https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg">
+    <a href="https://github.com/n8n-io/werk/releases/latest/download/n8n-Werk-mac.dmg">
       <img src="docs/assets/readme-download.svg" alt="Download for Mac" height="40">
     </a>
   </p>
@@ -16,7 +16,7 @@
   </p>
 </div>
 
-<img width="1428" height="872" alt="hero-n8n-werk" src="https://github.com/user-attachments/assets/3e42fd6f-0200-4c3c-b637-ac8b9db866f8" />
+<img width="1428" height="872" alt="hero-n8n-werk" src="docs/assets/readme-hero.jpg" />
 
 > **Research preview.** n8n Werk is an early release from n8n Labs. Expect rough edges, and tell us what breaks.
 
@@ -24,13 +24,13 @@
 
 n8n Werk is an agent workspace with its own harness where you run agents, hand recurring work to bots and work in a visual way. It started as one engineer's tool at n8n and spread on its own. Today 60+ people here use it every day, across engineering, design, product and support.
 
-It beats Claude Code, Codex, and Antigravity on pass rate, cost, and speed. It also holds the top position on Hugging Face Harness Bench for open-weight models (GLM-5.3-Flash, DeepSeek-V4.1-Flash, and Inkling-2-Mini).
+**It beats Claude Code, Codex, and Antigravity on pass rate, cost, and speed.** It also holds the top position on Hugging Face Harness Bench for open-weight models (GLM-5.3-Flash, DeepSeek-V4.1-Flash, and Inkling-2-Mini).
 
 ## Why n8n Werk?
 
-Honest answer is, we don't know yet. We are still experimenting with it and figuring it out as we go. One thing we know is that n8n Werk is clicking for a lot of people within n8n and we built it because we didn't think existing ADEs were solving what we needed. We wanted an experience that helped us make decisions faster, reduce our cognitive load, package our work better and have more visual and collaborative ways of building products.
+We want to build an enjoyable ADE experience with a SoTA harness that encapsulates where we think product development is going - **a collaborative surface where you and your teammates work together along with all of your agents and bots... a place you'll really like working in.**
 
-We want to build an enjoyable ADE experience with a SoTA harness that encapsulates where we think product development is going - a collaborative surface where you and your teammates work together along with all of your agents and bots. We want software factories to be an extension of our teams, built by us, evolving with our needs, trusted by us, and based on our workflows.
+We want software factories to be an extension of our teams, built by us, evolving with our needs, trusted by us, and based on our workflows.
 
 Step one of that journey is building n8n Werk and that's where we are.
 
@@ -51,7 +51,7 @@ Step one of that journey is building n8n Werk and that's where we are.
 
 ### macOS (Apple Silicon)
 
-1. Download the [latest Mac installer](https://github.com/n8n-io/werk-releases/releases/latest/download/n8n-Werk-mac.dmg).
+1. Download the [latest Mac installer](https://github.com/n8n-io/werk/releases/latest/download/n8n-Werk-mac.dmg).
 2. Open it and drag **n8n Werk** into Applications.
 3. Open it from Applications. n8n Werk keeps itself up to date from then on.
 
@@ -72,11 +72,20 @@ It's very easy to get started with n8n Werk:
 
 ## Reviews
 
-<img width="2320" height="3358" alt="n8n-werk-reviews" src="docs/assets/readme-reviews.png" />
+<img width="2320" height="3205" alt="n8n-werk-reviews" src="docs/assets/readme-reviews.png" />
 
 ## Feedback and contributing
 
-Try it and tell us what you think. Open an issue for bugs, ideas and anything that gets in your way.
+Try it and tell us what you think. Our community lives on Discord, where you can share feedback, ask questions and talk with the team. Open an issue for bugs, ideas and anything that gets in your way.
+
+**Join us on Discord in two steps:**
+
+1. **Join the n8n Discord server** at [discord.gg/n8n](https://discord.gg/n8n). Skip this if you're already a member.
+2. **Open the #n8n-labs channel**, where we talk about everything Werk, at [this link](https://discord.com/channels/832547762716278804/1562811265355743234). It only works once you've joined the server.
+
+|                                                                 Step 1: join the server                                                                  |                                                                                              Step 2: open #n8n-labs                                                                                               |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
+| <a href="https://discord.gg/n8n"><img width="160" height="160" alt="QR code to join the n8n Discord server" src="docs/assets/discord-join-qr.png" /></a> | <a href="https://discord.com/channels/832547762716278804/1562811265355743234"><img width="160" height="160" alt="QR code to open the n8n-labs channel on Discord" src="docs/assets/discord-channel-qr.png" /></a> |
 
 ## License
 

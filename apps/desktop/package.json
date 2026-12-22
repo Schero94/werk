@@ -1,9 +1,9 @@
 {
   "name": "@n8n-werk/desktop",
-  "version": "0.1.91",
+  "version": "0.1.96",
   "private": true,
   "description": "n8n Werk, a coding agent for your repositories",
-  "author": "Riqwan",
+  "author": "n8n-labs",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "node scripts/dev.mjs",

@@ -12,7 +12,7 @@ import {ProjectIssuesContext} from '@/features/issues/use-project-issues';
 import {cn} from '@/lib/utils';
 
 import {DraftItem} from './draft-item';
-import {usePlaceFolds} from './place-folds';
+import {folderFoldScope, usePlaceFolds} from './place-folds';
 import {PlaceTree} from './place-tree';
 import {SidebarFold, SidebarFoldRow} from './sidebar-parts';
 import {ThreadGroupItems} from './thread-group-items';
@@ -33,8 +33,8 @@ export function StatusGroupedTree(
   const [folds, setFolded] = usePlaceFolds(project.id);
 
   const placementWorktrees = useMemo(
-    () => project.worktrees.filter(w => (w.placement ?? 'local') === pl),
-    [project.worktrees, pl],
+    () => shared.visibleWorktrees.filter(w => (w.placement ?? 'local') === pl),
+    [shared.visibleWorktrees, pl],
   );
 
   const isGit = props.status?.git === true || placementWorktrees.length > 0;
@@ -51,6 +51,12 @@ export function StatusGroupedTree(
         .filter(t => t.worktreeId === null && t.placement === pl)
         .map(t => ({id: t.id, issueId: t.issue?.id ?? null})),
       issues: issues?.[pl] ?? null,
+      // Outside Default there is no main checkout to list, so an empty fallback group only stays for a worktree being made.
+      emptyFallback:
+        shared.groupId === 'default' ||
+        shared.creating.some(
+          c => c.groupId === shared.groupId && c.placement === pl,
+        ),
     }).map(g => {
       const ids = new Set(g.worktreeIds);
       const main = new Set(g.mainThreadIds);
@@ -63,13 +69,20 @@ export function StatusGroupedTree(
         ),
       };
     });
-  }, [placementWorktrees, threads, issues, pl]);
+  }, [
+    placementWorktrees,
+    threads,
+    issues,
+    pl,
+    shared.groupId,
+    shared.creating,
+  ]);
 
   return (
     <>
       {groups.map((g, i) => {
         // Folds are kept by place; a group's key can't be taken for one. Done and Canceled remember being opened.
-        const foldKey = `${pl}:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
+        const foldKey = `${folderFoldScope(pl, shared.groupId)}:${g.defaultFolded ? 'open' : 'folded'}:${g.key}`;
         const open = g.defaultFolded ? folds.has(foldKey) : !folds.has(foldKey);
         // Folded, it still shows the place being worked in, so the open thread or draft is never hidden: No issue's
         // main checkout too, while a thread is drafted there.

@@ -675,6 +675,8 @@ export async function memoryTools(
     schema: Input,
     propose,
     autoApprove: () => !opts.askFirst?.(),
+    // "Ask me first" is a choice about memory itself, so Full access keeps it.
+    needsUser: () => Boolean(opts.askFirst?.()),
     revise(proposed, revised) {
       // The user may reword the entry or move it between their own memory, the project's and the system's it named.
       const allowed = [

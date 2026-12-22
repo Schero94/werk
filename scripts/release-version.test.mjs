@@ -53,10 +53,12 @@ function prepare(t, target, env = {}) {
     join(cwd, 'gh'),
     `#!/bin/sh
 case "$2" in
+  repos/n8n-io/werk/releases?*) echo "$PRIMARY_RELEASES"; exit "$STATUS" ;;
+  repos/n8n-io/werk/tags?*) echo "$PRIMARY_TAGS" ;;
   repos/n8n-io/werk-releases) echo "$PUSH" ;;
   repos/n8n-io/loop-releases) echo "$REDIRECT" ;;
-  */releases?*) echo "$RELEASES"; exit "$STATUS" ;;
-  */tags?*) echo "$TAGS" ;;
+  repos/n8n-io/werk-releases/releases?*) echo "$RELEASES"; exit "$STATUS" ;;
+  repos/n8n-io/werk-releases/tags?*) echo "$TAGS" ;;
   *) exit 2 ;;
 esac
 `,
@@ -122,6 +124,8 @@ test('resolves workflow bumps and rejects invalid or older versions before GitHu
 
 test('drafts, existing tags and newer versions block the release before writing outputs', t => {
   for (const env of [
+    {PRIMARY_RELEASES: 'v0.1.83'},
+    {PRIMARY_TAGS: 'v0.1.82\nv0.1.83'},
     {RELEASES: 'v0.1.83'},
     {TAGS: 'v0.1.82\nv0.1.83'},
     {RELEASES: 'v0.1.84'},

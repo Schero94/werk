@@ -4,7 +4,7 @@ productName: n8n Werk
 protocols:
   - name: Open in n8n Werk
     schemes: [werk, loop]
-copyright: Copyright © 2026 Riqwan
+copyright: Copyright © 2026 n8n GmbH
 directories:
   output: dist
   buildResources: resources
@@ -89,10 +89,9 @@ linux:
       to: AppRun
 appImage:
   artifactName: n8n-Werk-${version}-linux-${arch}.AppImage
-# Installed apps check this repo's latest release for updates (src/main/updater.ts). It's public and holds only
-# release files; the Release workflow uploads them.
+# Installed apps check this repo's latest release for updates (src/main/updater.ts); the Release workflow uploads them.
 publish:
   provider: github
   owner: n8n-io
-  repo: werk-releases
+  repo: werk
   releaseType: release

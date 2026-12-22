@@ -204,11 +204,6 @@ export type McpServerState = z.infer<typeof McpServerState>;
 export const McpSignInClient = z.enum(['google', 'slack', 'github']);
 export type McpSignInClient = z.infer<typeof McpSignInClient>;
 
-/** Who colleagues ask for the n8n sign-in file; `url`, when set, opens a chat with them. */
-export const MCP_SIGN_IN_FILE_CONTACT: {label: string; url?: string} = {
-  label: 'Ask @riqwan on Slack',
-};
-
 export const McpServerStatus = z.object({
   name: McpServerName,
   /** The config as written, before `${NAME}` values are filled in. */

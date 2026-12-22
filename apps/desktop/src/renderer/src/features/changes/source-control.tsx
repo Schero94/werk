@@ -58,6 +58,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/components/ui/tooltip';
 import {VirtualRows} from '@/components/virtual-rows';
 import {useArtifacts} from '@/features/artifacts/context';
 import {useChecks} from '@/features/checks/use-checks';
+import {ModMenuItems, useModUiContext} from '@/features/mods';
 import {type Edge, SplitContextSubmenu, WithSplitMenu} from '@/features/panes';
 import {
   BranchPicker,
@@ -519,6 +520,26 @@ export const SourceControl = memo(function SourceControl({
         main: mainAction.kind,
       })
     : [];
+
+  // Beside the app's own actions, never in place of one: a mod can't hold up a commit.
+  const modMenus = useModUiContext().snapshot.sourceControlMenus;
+  const hasMenu = menuItems.length > 0 || modMenus.length > 0;
+  const modMenuItems = modMenus.length > 0 && (
+    <>
+      {menuItems.length > 0 && <DropdownMenuSeparator />}
+      <ModMenuItems
+        items={modMenus}
+        kind="source-control-menu"
+        context={{
+          threadId: threadId ?? undefined,
+          projectId: place?.projectId,
+          branch: log?.branch ?? undefined,
+        }}
+        icons={false}
+        Item={DropdownMenuItem}
+      />
+    </>
+  );
 
   const runMainAction = async () => {
     switch (mainAction?.kind) {
@@ -1139,16 +1160,18 @@ export const SourceControl = memo(function SourceControl({
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <span
-                          className="inline-flex items-center gap-2 py-0.5 font-mono tabular-nums"
-                          aria-label={aheadBehind.summary}
-                        />
+                        <span className="inline-flex items-center gap-2 py-0.5 font-mono tabular-nums" />
                       }
                     >
                       {log.ahead > 0 && (
-                        <span className="text-ink">↑{log.ahead}</span>
+                        <span aria-hidden="true" className="text-ink">
+                          ↑{log.ahead}
+                        </span>
                       )}
-                      {log.behind > 0 && <span>↓{log.behind}</span>}
+                      {log.behind > 0 && (
+                        <span aria-hidden="true">↓{log.behind}</span>
+                      )}
+                      <span className="sr-only">{aheadBehind.summary}</span>
                     </TooltipTrigger>
                     <TooltipContent
                       align="end"
@@ -1229,7 +1252,7 @@ export const SourceControl = memo(function SourceControl({
                 <TooltipTrigger render={<span className="inline-flex" />}>
                   <button
                     type="button"
-                    aria-label="Write commit message"
+                    aria-label="Suggest commit message"
                     disabled={!threadId || staged.length === 0 || writing}
                     onClick={() => void writeMessage()}
                     className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-(--radius-xs) px-1.5 text-[11px] text-muted-soft transition-colors hover:bg-floor-hover hover:text-ink disabled:pointer-events-none disabled:opacity-40"
@@ -1266,7 +1289,7 @@ export const SourceControl = memo(function SourceControl({
                     onClick={() => void runMainAction()}
                     className={cn(
                       'inline-flex h-6 cursor-pointer items-center px-2.5 text-[11.5px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-40',
-                      menuItems.length > 0
+                      hasMenu
                         ? 'rounded-l-(--radius-xs)'
                         : 'rounded-(--radius-xs)',
                       canCommit
@@ -1276,7 +1299,7 @@ export const SourceControl = memo(function SourceControl({
                   >
                     {mainLabel}
                   </button>
-                  {menuItems.length > 0 && (
+                  {hasMenu && (
                     <DropdownMenu>
                       <Tooltip>
                         <TooltipTrigger
@@ -1311,6 +1334,7 @@ export const SourceControl = memo(function SourceControl({
                             {MENU_LABEL[item]}
                           </DropdownMenuItem>
                         ))}
+                        {modMenuItems}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
@@ -1327,7 +1351,7 @@ export const SourceControl = memo(function SourceControl({
               size="sm"
               className={cn(
                 'h-8 flex-1 text-[12px] font-medium',
-                menuItems.length > 0 && 'rounded-r-none',
+                hasMenu && 'rounded-r-none',
               )}
               disabled={mainAction.disabled || git.busy !== null}
               title={mainAction.label}
@@ -1335,7 +1359,7 @@ export const SourceControl = memo(function SourceControl({
             >
               {mainLabel}
             </Button>
-            {menuItems.length > 0 && (
+            {hasMenu && (
               <DropdownMenu>
                 <Tooltip>
                   <TooltipTrigger
@@ -1365,6 +1389,7 @@ export const SourceControl = memo(function SourceControl({
                       {MENU_LABEL[item]}
                     </DropdownMenuItem>
                   ))}
+                  {modMenuItems}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}

@@ -813,7 +813,7 @@ export class Session {
       /** Consecutive steps where every tool call was rejected by the SDK (e.g. unrepairable JSON). */
       let invalidSteps = 0;
       let retryHint: string | undefined;
-      /** One-shot in-turn recovery when the provider reports context overflow despite our budget estimate. */
+      /** Whether this step already recovered from a context overflow the provider reported despite our estimate. */
       let overflowRecovered = false;
       let rerouteNotified = false;
       const readLoop =
@@ -906,6 +906,7 @@ export class Session {
           this.writing = false;
         }
 
+        overflowRecovered = false;
         this.checkpoint();
 
         const requestedModelId =
@@ -1503,7 +1504,11 @@ export class Session {
    * The request for a model call: the system prompt (in a message, so the harness can give it its own cache point), the
    * conversation as the model sees it, and the tools.
    */
-  private async request(step: number, retryHint?: string) {
+  private async request(
+    step: number,
+    retryHint?: string,
+    partialAssistant?: string,
+  ) {
     const harness = this.harness;
     const workspaceKey = workspaceKeyOf(this.messages);
     const call: CallInfo = {
@@ -1535,6 +1540,13 @@ export class Session {
 
       messages = fitted.messages;
       this.lastSent = fitted.sent;
+    }
+
+    if (partialAssistant) {
+      messages = [
+        ...messages,
+        {role: ROLE.assistant, content: partialAssistant},
+      ];
     }
 
     if (retryHint) {
@@ -1686,7 +1698,7 @@ export class Session {
         budget: this.budget,
         promptSizes: this.promptSizes,
         emit: event => this.emit(event),
-        request: (s, hint) => this.request(s, hint),
+        request: (s, hint, partial) => this.request(s, hint, partial),
         currentDeferred: () => this.currentDeferred(),
         dropThinking: from => this.dropThinking(from),
         lowerImageLimits: err => this.lowerImageLimits(err),

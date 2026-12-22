@@ -4,6 +4,7 @@ import {
   Attachment,
   ClientMsg,
   type CoreEvent,
+  MAX_ANSWER_CHARS,
   type McpCatalog,
   McpCatalogQuery,
   McpRequest,
@@ -82,7 +83,11 @@ import {
 } from './checks.ts';
 import type {CodeGuideSnapshot} from './code-guide.ts';
 import {CommentOp, type CommentThread} from './comments.ts';
-import {type FeedbackReceipt, FeedbackSubmitInput} from './feedback.ts';
+import {
+  type FeedbackDiagnosticReport,
+  type FeedbackReceipt,
+  FeedbackSubmitInput,
+} from './feedback.ts';
 import {
   type ImportResult,
   type ImportScan,
@@ -90,6 +95,7 @@ import {
 } from './imports.ts';
 import {
   AddModelInput,
+  BranchName,
   Checkout,
   CreateWorktreeInput,
   CredentialInput,
@@ -201,6 +207,10 @@ import type {
   PullRequestChoice,
   PlaceTabs,
   LinearIssue,
+  ProjectActivity,
+  ProjectLinearView,
+  GroupLinearIssues,
+  ProjectLaunchResult,
   ProjectIssues,
   ProviderSummary,
   QueuedMessage,
@@ -297,6 +307,29 @@ export interface VoiceRealtimeConnectResult {
   sdp: string;
   model: string;
 }
+
+const GroupId = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[\w.-]+$/);
+
+const TaskId = z.string().trim().min(1).max(300);
+
+const GroupLinks = {
+  issueIds: z
+    .array(
+      z
+        .string()
+        .trim()
+        .max(100)
+        .regex(/^[a-z][a-z0-9]*-\d+$/i)
+        .toUpperCase(),
+    )
+    .max(100),
+  linearProjectIds: z.array(GroupId).max(20),
+};
 
 export const VoiceRealtimeSessionInput = z.object({
   provider: z.enum(['google', 'xai']),
@@ -406,6 +439,44 @@ export const invokes = {
   /** Opens the Personal project on ~/n8n Werk/Personal, creating the folder and the project when they don't exist. */
   createPersonalProject: returns()(none),
   updateProject: returns()(z.tuple([Id, ProjectInput])),
+  moveWorktreesToGroup: returns()(
+    z.tuple([Id, GroupId, z.array(Id).min(1).max(1000)]),
+  ),
+  workspaceGroupImpact: returns<{
+    name: string;
+    worktrees: number;
+    threads: number;
+    hasOrchestrator: boolean;
+    links: number;
+    revision: string;
+  }>()(z.tuple([Id, GroupId])),
+  deleteWorkspaceGroup: returns()(
+    z.tuple([Id, GroupId, z.string().length(64)]),
+  ),
+  openProjectOrchestrator: returns<string>()(z.tuple([Id, GroupId])),
+  setProjectOrchestration: returns()(
+    z.tuple([
+      Id,
+      GroupId,
+      z.object({autoReplies: z.boolean(), askBeforeStart: z.boolean()}),
+    ]),
+  ),
+  saveWorkspaceGroup: returns()(
+    z.tuple([
+      Id,
+      z.object({
+        id: GroupId,
+        name: z.string().trim().min(1).max(200),
+        description: z.string().max(10_000),
+        worktreeIds: z.array(Id).max(1000),
+        ...GroupLinks,
+        taskIds: z.array(TaskId).max(1000).optional(),
+        notes: z.string().max(100_000),
+        autoLinearStatus: z.boolean().optional(),
+      }),
+      z.enum(['create', 'edit']).optional(),
+    ]),
+  ),
   deleteProject: returns()(z.tuple([Id])),
   /** Moves a project to this position in the sidebar's list. */
   moveProject: returns()(z.tuple([Id, z.number().int().min(0)])),
@@ -793,6 +864,52 @@ export const invokes = {
    */
   setThreadIssue: returns()(
     z.tuple([Id, z.string().trim().min(1).max(2000).nullable()]),
+  ),
+  /** Read ticket status and dependencies without a model call. */
+  projectTicketPlan: returns<ProjectLinearView>()(
+    z.tuple([Id, GroupId, z.enum(['refresh', 'cached']).optional()]),
+  ),
+  validateProjectTicket: returns<LinearIssue>()(z.tuple([Id, GroupId, Id])),
+  /** Return cached results and waiting cards. Backfill recent unread turns and the optional resume thread. */
+  projectCatchUp: returns<ProjectActivity[]>()(
+    z.tuple([Id, GroupId, Id.optional()]),
+  ),
+  replyProjectQuestions: returns<{threadId: string; error?: string}[]>()(
+    z.tuple([
+      Id,
+      GroupId,
+      z
+        .array(z.strictObject({threadId: Id, requestId: Id}))
+        .min(1)
+        .max(1000),
+      z.string().trim().min(1).max(MAX_ANSWER_CHARS),
+    ]),
+  ),
+  startProjectTask: returns<string>()(
+    z.tuple([Id, GroupId, TaskId, BranchName, z.string().min(1).max(1000)]),
+  ),
+  launchProjectTickets: returns<ProjectLaunchResult[]>()(
+    z.tuple([
+      Id,
+      GroupId,
+      z
+        .array(
+          z.strictObject({
+            issueId: Id,
+            branch: z.string().min(1).max(200),
+            revision: z.string().min(1).max(200),
+          }),
+        )
+        .min(1)
+        .max(5),
+    ]),
+  ),
+  /** With a query (even empty), search Linear. Otherwise resolve linked issues and projects. */
+  groupLinearIssues: returns<GroupLinearIssues>()(
+    z.tuple([
+      Id,
+      z.object({query: z.string().trim().max(200), ...GroupLinks}).partial(),
+    ]),
   ),
   /** Assigned and recent Linear issues for the link picker, optionally filtered by a search query. */
   listRecentIssues: returns<LinearIssue[]>()(
@@ -1293,6 +1410,12 @@ export const invokes = {
   fullDiskAccessStatus: returns<boolean>()(none),
   /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
   openFullDiskAccessSettings: returns()(none),
+  /** The worktrees with work that a factory reset would delete. */
+  factoryResetWorktrees: returns<FactoryResetWorktree[]>()(none),
+  /** Deletes all of the app's data on this computer and restarts it. */
+  factoryReset: returns()(none),
+  /** Whether this launch follows a factory reset, so setup shows even with an API key in the environment; true once. */
+  takeFactoryReset: returns<boolean>()(none),
   /** When this computer is kept from sleeping, and whether it is right now. */
   keepAwake: returns<KeepAwakeState>()(none),
   /** Chooses when this computer is kept from sleeping (and whether to keep the screen on); saved on this computer only. */
@@ -1505,6 +1628,8 @@ export const invokes = {
   modsList: returns<ModsView>()(none),
   /** Rescans mod folders on disk and returns the updated mods view. */
   modsRefresh: returns<ModsView>()(none),
+  /** Re-reads a broken mod from disk and starts it again. */
+  modsRetry: returns<ModsView>()(z.tuple([ModId])),
   /** Turns a mod on or off. */
   modsSetEnabled: returns<ModsView>()(z.tuple([ModSetEnabledInput])),
   /** Approves a workspace mod (and optionally enables it). */
@@ -1537,7 +1662,9 @@ export const invokes = {
   modsUiAction: returns<unknown>()(z.tuple([ModUiActionInput])),
   /** Runs an action chosen from the renderer's fallback right-click context menu. */
   contextMenuAction: returns()(z.tuple([ContextMenuActionInput])),
-  /** Sends a bug report or feature idea to the configured n8n feedback webhook. */
+  /** Returns the anonymized diagnostic snapshot that will be attached to feedback if opted in. */
+  previewFeedbackReport: returns<FeedbackDiagnosticReport>()(none),
+  /** Sends a bug report, feature idea, or other feedback to the configured n8n feedback webhook. */
   submitFeedback: returns<FeedbackReceipt>()(z.tuple([FeedbackSubmitInput])),
 } satisfies Record<keyof typeof invokeChannels, InvokeDef<z.ZodTuple, unknown>>;
 
@@ -1555,6 +1682,9 @@ export interface Pushes {
   sessionChanged: SessionInfo;
   /** A change since the last push, or the whole workspace (see workspace-delta.ts); transports apply it. */
   workspaceChanged: WorkspaceUpdate;
+  /** The latest turn has a cached outcome. Refresh an open project drawer. */
+  projectCatchUpChanged: {threadId: string};
+  projectLinearChanged: {projectId: string; groupId: string};
   /** A thread's queued messages changed. */
   queueChanged: {
     threadId: string;
@@ -1714,6 +1844,13 @@ export interface UpdateState {
 }
 
 /** When the desktop app keeps this computer from sleeping (`KeepAwakeMode`), and whether it's doing so now. */
+export interface FactoryResetWorktree {
+  /** Its repository and branch, e.g. "relay/retry-webhooks". */
+  name: string;
+  /** Files with uncommitted changes; null when git couldn't say. */
+  files: number | null;
+}
+
 export interface KeepAwakeState {
   mode: KeepAwakeMode;
   /** Also keep the screen from turning off and locking while awake. */
