@@ -487,6 +487,27 @@ test('only the schedule and an explicit dispatch can run the release workflow', 
   assert(!workflow.jobs.cloud.if.includes('autopublish'));
 });
 
+test('a skipped drafts job does not skip the rest of the release workflow', () => {
+  const {jobs} = parse(
+    readFileSync(
+      new URL('../.github/workflows/release.yml', import.meta.url),
+      'utf8',
+    ),
+  );
+
+  // GitHub adds success() to a condition without a status check, and that
+  // counts every earlier job, not only the ones in needs.
+  for (const [name, job] of Object.entries(jobs))
+    if (job.needs)
+      assert.match(job.if ?? '', /always\(\)|!cancelled\(\)/, name);
+
+  for (const name of ['mac', 'linux'])
+    assert.match(jobs[name].if, /needs\.plan\.result == 'success'/);
+
+  for (const name of ['plan', 'mac', 'linux'])
+    assert(jobs.verify.if.includes(`needs.${name}.result == 'success'`));
+});
+
 function nativeRepo(t) {
   const project = repo(t);
   project.run('tag', 'v0.1.93', project.base);

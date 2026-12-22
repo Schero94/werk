@@ -112,9 +112,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Rehearsals skip drafts. Without a status check, GitHub also skips every later job.
   mac:
     needs: plan
-    if: needs.plan.outputs.operation == 'build' || needs.plan.outputs.operation == 'rehearse'
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.operation == 'build' || needs.plan.outputs.operation == 'rehearse')
     runs-on: blacksmith-6vcpu-macos-26
     environment: release-signing
     timeout-minutes: 60
@@ -168,7 +171,9 @@ jobs:
 
   linux:
     needs: plan
-    if: needs.plan.outputs.operation == 'build' || needs.plan.outputs.operation == 'rehearse'
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.operation == 'build' || needs.plan.outputs.operation == 'rehearse')
     runs-on: ubuntu-24.04
     steps:
       - *checkout
@@ -180,6 +185,9 @@ jobs:
 
   verify:
     needs: [plan, mac, linux]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      needs.mac.result == 'success' && needs.linux.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - *checkout
