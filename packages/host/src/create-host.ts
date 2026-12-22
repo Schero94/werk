@@ -422,6 +422,8 @@ export async function createHost({
             context.cloud.stopAll(),
             context.mcp.close(),
             context.memoryWatch.stop(),
+            // Startup work still reading memory, e.g. when a shell stops right after booting.
+            context.memoryStartup,
           ]),
           snapshotMs,
         );
