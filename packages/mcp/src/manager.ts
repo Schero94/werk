@@ -830,7 +830,9 @@ function mcpTool(
             server: conn.server,
             tool: info.name,
             input,
-            ...(conn.url ? {serverUrl: conn.url} : {}),
+            ...(conn.url && signInClientFor(conn.url)
+              ? {client: signInClientFor(conn.url)}
+              : {}),
           },
         };
       },

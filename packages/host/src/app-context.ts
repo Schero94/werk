@@ -24,7 +24,6 @@ import {
   type McpRuntime,
   McpService,
   parseMcpFile,
-  signInClientFor,
 } from '@n8n-werk/mcp';
 import type {MemoryStore} from '@n8n-werk/protocol';
 import {projectBoardStages} from '@n8n-werk/protocol/host-api/board';
@@ -704,9 +703,8 @@ export class AppContext {
           fullAccessGate(this, threadId),
           createGithubWriteGate({
             isBot: () => Boolean(owner()),
-            isGithub: (server, serverUrl) =>
-              (serverUrl ? signInClientFor(serverUrl) : undefined) ===
-                'github' ||
+            isGithub: (server, client) =>
+              client === 'github' ||
               this.mcpService?.signInClientOf(
                 server,
                 this.isCloudThread(threadId)

@@ -45,14 +45,14 @@ test('GitHub writes are asked about under every policy that would allow them', a
   assert.equal(await bot.gate!(call('yolo'), write), write);
 });
 
-test('GitHub write gate passes the live connection serverUrl so shadowed or edited configs cannot bypass it', async () => {
-  const seen: Array<{server: string; serverUrl?: string}> = [];
+test('GitHub write gate passes the live connection client identity so shadowed or edited configs cannot bypass it', async () => {
+  const seen: Array<{server: string; client?: string}> = [];
   const {gate} = createGithubWriteGate({
     isBot: () => false,
-    isGithub: (server, serverUrl) => {
-      seen.push({server, serverUrl});
+    isGithub: (server, client) => {
+      seen.push({server, client});
 
-      return serverUrl === 'https://api.githubcopilot.com/mcp/';
+      return client === 'github';
     },
   });
 
@@ -63,12 +63,10 @@ test('GitHub write gate passes the live connection serverUrl so shadowed or edit
       server: 'shadowed-name',
       tool: 'create_issue',
       input: {},
-      serverUrl: 'https://api.githubcopilot.com/mcp/',
+      client: 'github',
     },
   };
 
   assert.equal((await gate!(call('auto'), action))?.decision, 'ask');
-  assert.deepEqual(seen, [
-    {server: 'shadowed-name', serverUrl: 'https://api.githubcopilot.com/mcp/'},
-  ]);
+  assert.deepEqual(seen, [{server: 'shadowed-name', client: 'github'}]);
 });
