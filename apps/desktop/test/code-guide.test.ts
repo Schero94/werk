@@ -4,13 +4,13 @@ import {test} from 'node:test';
 import {
   ARTIFACT_TOOLS,
   artifactKind,
-} from '@n8n-loop/protocol/host-api/artifacts';
+} from '@n8n-werk/protocol/host-api/artifacts';
 import {
   CodeGuideSnapshot as CodeGuideSnapshotSchema,
   type CodeGuideSnapshot,
   guideDiagramFile,
   SHOW_CODE_GUIDE,
-} from '@n8n-loop/protocol/host-api/code-guide';
+} from '@n8n-werk/protocol/host-api/code-guide';
 
 import {
   activeGuideReference,

@@ -1,7 +1,7 @@
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 
-import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-loop/core';
+import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-werk/core';
 import {
   CodeGuideInput,
   CodeGuideSnapshot,
@@ -10,8 +10,8 @@ import {
   MAX_GUIDE_BYTES,
   MAX_GUIDE_FILE_BYTES,
   SHOW_CODE_GUIDE,
-} from '@n8n-loop/protocol/host-api/code-guide';
-import {previewKey} from '@n8n-loop/protocol/host-api/preview';
+} from '@n8n-werk/protocol/host-api/code-guide';
+import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 
 import {canvasDocument} from './canvas-kit';
 import {type ThemeChoices, resolveTheme, themeCss} from './canvas-theme';

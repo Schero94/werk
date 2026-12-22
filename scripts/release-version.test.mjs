@@ -53,9 +53,12 @@ function prepare(t, target, env = {}) {
     join(cwd, 'gh'),
     `#!/bin/sh
 case "$2" in
-  repos/n8n-io/loop-releases) echo "$PUSH" ;;
-  */releases?*) echo "$RELEASES"; exit "$STATUS" ;;
-  */tags?*) echo "$TAGS" ;;
+  repos/n8n-io/werk/releases?*) echo "$PRIMARY_RELEASES"; exit "$STATUS" ;;
+  repos/n8n-io/werk/tags?*) echo "$PRIMARY_TAGS" ;;
+  repos/n8n-io/werk-releases) echo "$PUSH" ;;
+  repos/n8n-io/loop-releases) echo "$REDIRECT" ;;
+  repos/n8n-io/werk-releases/releases?*) echo "$RELEASES"; exit "$STATUS" ;;
+  repos/n8n-io/werk-releases/tags?*) echo "$TAGS" ;;
   *) exit 2 ;;
 esac
 `,
@@ -72,6 +75,7 @@ esac
       TARGET: target,
       GITHUB_OUTPUT: output,
       PUSH: 'true',
+      REDIRECT: 'n8n-io/werk-releases',
       STATUS: '0',
       ...env,
     },
@@ -85,7 +89,7 @@ esac
 }
 
 test('writes both Actions outputs and skips GitHub for cloud-only runs', t => {
-  for (const target of ['cloud', 'mac', 'all']) {
+  for (const target of ['cloud', 'mac', 'desktop', 'all']) {
     const result = prepare(t, target, {
       RELEASES: 'v0.1.82\nv0.1.9',
       STATUS: target === 'cloud' ? '1' : '0',
@@ -96,8 +100,32 @@ test('writes both Actions outputs and skips GitHub for cloud-only runs', t => {
   }
 });
 
+test('resolves workflow bumps and rejects invalid or older versions before GitHub access', t => {
+  for (const [input, expected] of [
+    ['minor', '0.2.0'],
+    ['major', '1.0.0'],
+    ['0.1.100', '0.1.100'],
+  ]) {
+    const result = prepare(t, 'desktop', {RELEASE_VERSION: input});
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.output,
+      'previous_version=0.1.82\nversion=' + expected + '\n',
+    );
+  }
+
+  for (const input of ['0.1.81', '1.0.0\nversion=0.0.1', '$(echo 1.0.0)']) {
+    const result = prepare(t, 'all', {RELEASE_VERSION: input, PUSH: 'false'});
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /older|x\.y\.z/);
+    assert.equal(result.output, '');
+  }
+});
+
 test('drafts, existing tags and newer versions block the release before writing outputs', t => {
   for (const env of [
+    {PRIMARY_RELEASES: 'v0.1.83'},
+    {PRIMARY_TAGS: 'v0.1.82\nv0.1.83'},
     {RELEASES: 'v0.1.83'},
     {TAGS: 'v0.1.82\nv0.1.83'},
     {RELEASES: 'v0.1.84'},
@@ -109,11 +137,19 @@ test('drafts, existing tags and newer versions block the release before writing 
   }
 });
 
-test('access and API errors cannot be mistaken for an unused version', t => {
-  for (const env of [{PUSH: 'false'}, {STATUS: '1'}]) {
+test('access, redirect and API errors cannot be mistaken for an unused version', t => {
+  for (const env of [
+    {PUSH: 'false'},
+    {REDIRECT: 'n8n-io/loop-releases'},
+    {STATUS: '1'},
+  ]) {
     const result = prepare(t, 'mac', env);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /Write access|Command failed: gh api/);
+    assert.match(
+      result.stderr,
+      /Write access|Expected n8n-io\/loop-releases to redirect|Command failed: gh api/,
+    );
+
     assert.equal(result.output, '');
   }
 });
