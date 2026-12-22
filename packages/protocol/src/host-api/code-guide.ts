@@ -97,7 +97,13 @@ export const GuideDiagram = z
     };
 
     if (d.type === 'sequence') {
-      const actor = unknown(new Set(d.actors), 'the actor');
+      const actors = new Set(d.actors);
+      if (actors.size !== d.actors.length)
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Each actor name must be unique.',
+        });
+      const actor = unknown(actors, 'the actor');
       d.messages.forEach(m => [m.from, m.to].forEach(actor));
 
       return;

@@ -87,6 +87,7 @@ export function CodeGuideView(props: Props) {
       <CodeGuideContent
         key={`${threadId}/${callId}`}
         {...props}
+        threadId={threadId}
         guide={loaded.guide}
       />
     );
@@ -231,6 +232,7 @@ function CodeGuideContent({
   artifact,
   at,
   version,
+  threadId,
   guide,
   active,
   focused,
@@ -238,8 +240,7 @@ function CodeGuideContent({
   onMove,
   onBack,
   onClose,
-}: Props & {guide: CodeGuideSnapshot}) {
-  const {threadId} = useArtifacts();
+}: Props & {threadId: string; guide: CodeGuideSnapshot}) {
   const [index, setIndex] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const scrollRoot = useRef<HTMLDivElement>(null);
@@ -442,14 +443,12 @@ function CodeGuideContent({
                   Reference {i + 1} of {guide.references.length}
                 </span>
               </div>
-              {threadId && (
-                <GuideReference
-                  guide={guide}
-                  index={i}
-                  threadId={threadId}
-                  callId={version.callId}
-                />
-              )}
+              <GuideReference
+                guide={guide}
+                index={i}
+                threadId={threadId}
+                callId={version.callId}
+              />
             </section>
           ))}
         </div>

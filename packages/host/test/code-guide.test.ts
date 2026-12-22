@@ -151,6 +151,11 @@ test('a step diagram must only use the nodes or actors it declares', () => {
       actors: ['UI', 'Host'],
       messages: [{from: 'UI', to: 'DB', label: 'x'}],
     },
+    {
+      type: 'sequence',
+      actors: ['UI', 'UI'],
+      messages: [{from: 'UI', to: 'UI', label: 'x'}],
+    },
     {type: 'mermaid', code: 'graph TD'},
   ]) {
     const parsed = GuideDiagram.safeParse(bad);

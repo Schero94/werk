@@ -1,4 +1,4 @@
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, readFile, rm, unlink, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 
 import {type ExtraTools, fail, ok, toolFromDef} from '@n8n-werk/core';
@@ -12,10 +12,12 @@ import {
   SHOW_CODE_GUIDE,
 } from '@n8n-werk/protocol/host-api/code-guide';
 import {previewKey} from '@n8n-werk/protocol/host-api/preview';
+import {CloudSandbox} from '@n8n-werk/sandbox';
 
+import type {BlobStore} from '../data/blob-store';
 import {canvasDocument} from './canvas-kit';
 import {type ThemeChoices, resolveTheme, themeCss} from './canvas-theme';
-import {deduplicatePreviewDir} from './preview-cas';
+import {deduplicatePreviewDir, uploadPreviewToBlobs} from './preview-cas';
 
 const snapshotPath = (threadDir: string, callId: string) =>
   join(threadDir, 'code-guides', `${previewKey(callId)}.json`);
@@ -53,18 +55,23 @@ export function diagramPage(
 }
 
 export function codeGuideTools({
+  threadId,
   threadDir,
   designDir,
   projectKey,
   choices,
+  blobs,
   deferred = false,
   onShown,
 }: {
+  threadId?: string;
   threadDir: string;
   /** Where to find the project's design for step diagrams, as for show_page. */
   designDir?: string;
   projectKey?: string;
   choices?: ThemeChoices;
+  /** Optional cloud blob store: used when the sandbox runs in the cloud so step diagrams are persisted there. */
+  blobs?: BlobStore;
   deferred?: boolean;
   onShown?: () => void;
 }): ExtraTools {
@@ -160,33 +167,54 @@ export function codeGuideTools({
 
             ctx.signal.throwIfAborted();
 
+            const snapshot = snapshotPath(threadDir, ctx.callId);
+            await mkdir(join(threadDir, 'code-guides'), {recursive: true});
+            await writeFile(snapshot, JSON.stringify(guide), {flag: 'wx'});
+
             if (references.some(r => r.diagram)) {
-              const dir = join(threadDir, 'previews', previewKey(ctx.callId));
-              const theme = await resolveTheme({
-                choices,
-                projectDir: designDir,
-                projectKey,
-              });
+              const key = previewKey(ctx.callId);
+              const dir = join(threadDir, 'previews', key);
+              const dataDir = dirname(dirname(threadDir));
 
-              await mkdir(dir, {recursive: true});
+              try {
+                const theme = await resolveTheme({
+                  choices,
+                  projectDir: designDir,
+                  projectKey,
+                });
 
-              for (const [i, r] of references.entries()) {
-                if (!r.diagram) continue;
-                await writeFile(
-                  join(dir, guideDiagramFile(i)),
-                  diagramPage(r.title, r.diagram, themeCss(theme.tokens)),
-                );
+                await mkdir(dir, {recursive: true});
+
+                for (const [i, r] of references.entries()) {
+                  if (!r.diagram) continue;
+                  await writeFile(
+                    join(dir, guideDiagramFile(i)),
+                    diagramPage(r.title, r.diagram, themeCss(theme.tokens)),
+                  );
+                }
+
+                await deduplicatePreviewDir(dir, dataDir);
+              } catch (err) {
+                await unlink(snapshot).catch(() => {});
+                await rm(dir, {recursive: true, force: true}).catch(() => {});
+                throw err;
               }
 
-              await deduplicatePreviewDir(dir, dirname(dirname(threadDir)));
+              if (ctx.sandbox instanceof CloudSandbox && threadId && blobs) {
+                await uploadPreviewToBlobs(
+                  dir,
+                  threadId,
+                  key,
+                  blobs,
+                  dataDir,
+                ).catch(err => {
+                  console.error(
+                    `[code-guide] failed to upload cloud step diagrams ${threadId}/${key}:`,
+                    err,
+                  );
+                });
+              }
             }
-
-            await mkdir(join(threadDir, 'code-guides'), {recursive: true});
-            await writeFile(
-              snapshotPath(threadDir, ctx.callId),
-              JSON.stringify(guide),
-              {flag: 'wx'},
-            );
 
             onShown?.();
 
