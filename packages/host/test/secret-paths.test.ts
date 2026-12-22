@@ -40,6 +40,7 @@ test('secret paths name the secret files of every data folder and the user-wide 
     for (const entry of [
       'auth.json',
       'mod-secrets.json',
+      'mcp/servers.json',
       'account-session.json',
       'cli-session.json',
       'database',

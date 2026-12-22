@@ -27,11 +27,13 @@ export const APP_STATE_MARKERS = [
 
 /**
  * What in a host's data folder holds secrets: every API key and OAuth token (`auth.json`, or the database once the data
- * moved there), mod secrets, and the account sessions. Agent commands and file tools may never read or write these.
+ * moved there), mod secrets, the account sessions, and the MCP server configs, whose headers and env keep pasted tokens
+ * as they are (`~/.n8n-werk/mcp.json` is imported there). Agent commands and file tools may never read or write these.
  */
 export const SECRET_DATA_ENTRIES = [
   'auth.json',
   'mod-secrets.json',
+  'mcp/servers.json',
   'account-session.json',
   'cli-session.json',
   'database',
