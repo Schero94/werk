@@ -150,10 +150,10 @@ export const ReviewAsk = z.object({
   /** The step it was asked from, when asked about a step. */
   stepId: z.string().max(100).optional(),
   /**
-   * The comparison it was asked in: the branch against `base`, at `head`; unset for uncommitted changes. A comment
-   * made from its answer stays on that comparison, whichever is open by then.
+   * The comparison it was asked in: the branch against `base`, at `head`, or uncommitted changes. A comment made from
+   * its answer stays on that comparison, whichever is open by then. Unset on questions saved before it was recorded.
    */
-  stage: z.literal('branch').optional(),
+  stage: z.enum(['branch', 'uncommitted']).optional(),
   base: z.string().max(4096).optional(),
   head: z.string().max(64).optional(),
   /** The lines it was asked on, when asked on lines. */

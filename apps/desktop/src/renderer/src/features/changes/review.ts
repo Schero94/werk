@@ -29,13 +29,46 @@ export interface ReviewComment {
 /** Where a new comment goes and what it says; the review gives it its id, time and comparison. */
 export type NewComment = Omit<ReviewComment, 'id' | 'at'>;
 
-/** The comparison on screen, as recorded on a question or comment: the branch at its head, or nothing for uncommitted. */
-export function viewOf(
-  scope: DiffScope | undefined,
-): Pick<ReviewAsk, 'stage' | 'base' | 'head'> {
+/** The comparison on screen, as recorded on a comment: the branch at its head, or nothing for uncommitted. */
+export function viewOf(scope: DiffScope | undefined): {
+  stage?: 'branch';
+  base?: string;
+  head?: string;
+} {
   return scope
     ? {stage: 'branch', base: scope.base, ...(scope.head && {head: scope.head})}
     : {};
+}
+
+/**
+ * The comparison on screen, as recorded on a question. Uncommitted is recorded too, so a question saved before views
+ * were recorded (no `stage`) can be told apart from one asked on uncommitted lines.
+ */
+export function askedIn(
+  scope: DiffScope | undefined,
+): Pick<ReviewAsk, 'stage' | 'base' | 'head'> {
+  return scope ? viewOf(scope) : {stage: 'uncommitted'};
+}
+
+/** Whether a question shows under these lines of a file in this view: only in the view it was asked in. */
+export function askOnLines(
+  ask: ReviewAsk,
+  path: string,
+  branchView: boolean,
+): boolean {
+  return (
+    ask.path === path &&
+    ask.startLine !== undefined &&
+    ask.stage === (branchView ? 'branch' : 'uncommitted')
+  );
+}
+
+/**
+ * Questions on lines saved before the view they were asked in was recorded. Their lines may be the branch's or
+ * uncommitted ones, so they show in a list of their own in either view, never on a file's lines.
+ */
+export function unrecordedAsks(asks: ReviewAsk[]): ReviewAsk[] {
+  return asks.filter(a => a.path !== undefined && a.stage === undefined);
 }
 
 /**
@@ -98,6 +131,7 @@ export function askAsComment(ask: ReviewAsk): string {
 /**
  * A question on lines of a file, made into a comment on those lines, in the comparison it was asked in rather than the
  * one open now: a question on uncommitted lines stays uncommitted, so it can't land on the PR's same-numbered lines.
+ * So does one saved before its view was recorded, as its lines may not be the PR's.
  */
 export function askToComment(ask: ReviewAsk, path: string): ReviewComment {
   return {

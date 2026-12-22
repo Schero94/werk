@@ -1,5 +1,6 @@
 import type {MessageIntent} from '@n8n-werk/protocol';
 import type {PostPrReviewInput} from '@n8n-werk/protocol/host-api/inputs';
+import type {ReviewAsk} from '@n8n-werk/protocol/host-api/review';
 import type {
   BranchPr,
   PostPrReviewResult,
@@ -64,10 +65,12 @@ import {GitErrorCard} from './git-error';
 import {GuideBody, ModeTabs, type ReviewMode} from './guide-view';
 import {DiffViewer} from './lazy-viewers';
 import {
+  askOnLines,
   askToComment,
   githubBlocked,
   lineLabel,
   type ReviewComment,
+  unrecordedAsks,
 } from './review';
 import {
   getReviewSummary,
@@ -178,6 +181,8 @@ export function ChangesPage({
     if (next === 'guide' && !review.guide && own.length > 0)
       review.generateGuide();
   };
+
+  const earlierAsks = unrecordedAsks(review.asks);
 
   const drafts = review.drafts.filter(d =>
     isBranchScope ? !d.stage || d.stage === 'branch' : !d.stage,
@@ -475,6 +480,23 @@ export function ChangesPage({
           ) : (
             treeOrder(tree).map(change => fileCard(change, false))
           )}
+          {mode === 'guide' && earlierAsks.length > 0 && (
+            <section className="flex flex-col gap-3">
+              <h2 className="type-caption font-medium text-muted-soft">
+                Earlier questions
+              </h2>
+              <p className="max-w-[72ch] text-[12px] text-muted-ink">
+                Asked before questions kept which changes they were on, so they
+                aren't shown on lines. A comment made from one stays off the PR.
+              </p>
+              {earlierAsks.map(a => (
+                <div key={a.id} className="flex flex-col gap-1.5 px-1">
+                  <FilePath path={a.path ?? ''} />
+                  {askCard(a)}
+                </div>
+              ))}
+            </section>
+          )}
           {changes.length > 0 && allViewed && (
             <AllReviewed
               files={changes.length}
@@ -495,12 +517,7 @@ export function ChangesPage({
   function fileCard(change: FileChange, asking: boolean) {
     const path = change.path;
     const asks = asking
-      ? review.asks.filter(
-          a =>
-            a.path === path &&
-            a.startLine !== undefined &&
-            (a.stage === 'branch') === isBranchScope,
-        )
+      ? review.asks.filter(a => askOnLines(a, path, isBranchScope))
       : [];
 
     return (
@@ -542,21 +559,26 @@ export function ChangesPage({
             key: a.id,
             side: a.side ?? 'new',
             line: (a.side === 'old' ? a.endLine : a.anchor) ?? a.endLine ?? 1,
-            node: (
-              <AskCard
-                ask={a}
-                answering={review.asking.has(a.id)}
-                onDismiss={() => review.dismissAsk(a.id)}
-                onReply={text => review.reply(a.id, text)}
-                onMakeComment={() => {
-                  review.dismissAsk(a.id);
-                  review.makeComment(askToComment(a, path));
-                }}
-              />
-            ),
+            node: askCard(a),
           })),
         ]}
         onDeleteComment={id => onComments(comments.filter(c => c.id !== id))}
+      />
+    );
+  }
+
+  /** A question on lines and its answers; made a comment, it stays in the view it was asked in. */
+  function askCard(a: ReviewAsk) {
+    return (
+      <AskCard
+        ask={a}
+        answering={review.asking.has(a.id)}
+        onDismiss={() => review.dismissAsk(a.id)}
+        onReply={text => review.reply(a.id, text)}
+        onMakeComment={() => {
+          review.dismissAsk(a.id);
+          review.makeComment(askToComment(a, a.path ?? ''));
+        }}
       />
     );
   }

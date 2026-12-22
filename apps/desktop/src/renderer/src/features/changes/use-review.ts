@@ -26,8 +26,8 @@ import {telemetry} from '@/lib/telemetry';
 import {
   type NewComment,
   type ReviewComment,
+  askedIn,
   newComment,
-  viewOf,
 } from './review';
 import {
   type Draft,
@@ -411,7 +411,7 @@ export function useReview(
   const ask: ReviewApi['ask'] = q => {
     if (!threadId) return;
     const id = crypto.randomUUID();
-    update(r => ({...r, asks: [...r.asks, {id, ...q, ...viewOf(scope)}]}));
+    update(r => ({...r, asks: [...r.asks, {id, ...q, ...askedIn(scope)}]}));
     const {anchor: _, ...question} = q;
     send(id, question, (a, result) => ({...a, ...result}));
   };

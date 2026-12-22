@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
+import {ReviewAsk} from '@n8n-werk/protocol/host-api/review';
+
 import {
+  askedIn,
+  askOnLines,
   askToComment,
   githubBlocked,
   newComment,
   type ReviewComment,
-  viewOf,
+  unrecordedAsks,
 } from '../src/renderer/src/features/changes/review.ts';
 
 const head = 'a'.repeat(40);
@@ -46,9 +50,10 @@ test('a GitHub review is posted only from the branch view, on branch comments, a
   );
 });
 
-const askedOn = (view: ReturnType<typeof viewOf>) => ({
+const askedOn = (view: ReturnType<typeof askedIn>): ReviewAsk => ({
   id: 'q1',
   question: 'Why this?',
+  path: 'src/a.ts',
   side: 'new' as const,
   startLine: 4,
   endLine: 5,
@@ -59,7 +64,7 @@ const askedOn = (view: ReturnType<typeof viewOf>) => ({
 });
 
 test('a comment made from a question in the branch view can go to the PR', () => {
-  const ask = askedOn(viewOf({stage: 'branch', base: 'origin/main', head}));
+  const ask = askedOn(askedIn({stage: 'branch', base: 'origin/main', head}));
   const onBranch = askToComment(ask, 'src/a.ts');
 
   assert.equal(onBranch.stage, 'branch');
@@ -72,8 +77,10 @@ test('a comment made from a question in the branch view can go to the PR', () =>
 test('a question asked on uncommitted lines stays uncommitted when made a comment from the branch view', () => {
   // Asked in the uncommitted view, on lines 4-5 of a file the PR changes too; the branch view is open by the time
   // the answer becomes a comment. The PR's lines 4-5 are other code, so the comment must not be able to go there.
-  const ask = askedOn(viewOf(undefined));
-  assert.equal(ask.stage, undefined);
+  const ask = askedOn(askedIn(undefined));
+  assert.equal(ask.stage, 'uncommitted');
+  assert.ok(askOnLines(ask, 'src/a.ts', false));
+  assert.ok(!askOnLines(ask, 'src/a.ts', true));
 
   const made = askToComment(ask, 'src/a.ts');
   assert.equal(made.stage, undefined);
@@ -87,7 +94,7 @@ test('a question asked on uncommitted lines stays uncommitted when made a commen
 test('a comment made on an earlier commit of the branch is kept off the PR', () => {
   const earlier = 'b'.repeat(40);
   const fromAsk = askToComment(
-    askedOn(viewOf({stage: 'branch', base: 'origin/main', head: earlier})),
+    askedOn(askedIn({stage: 'branch', base: 'origin/main', head: earlier})),
     'src/a.ts',
   );
 
@@ -118,4 +125,42 @@ test('a comment made on an earlier commit of the branch is kept off the PR', () 
   assert.equal(githubBlocked(7, true, earlier, [fromAsk, drafted]), null);
   // Comments saved before heads were recorded still go.
   assert.equal(githubBlocked(7, true, head, [comment('branch')]), null);
+});
+
+test('a question saved before views were recorded stays readable in its own list and off the PR', () => {
+  // Saved by an earlier version: on lines, answered, with no stage, base or head.
+  const saved = ReviewAsk.parse({
+    id: 'old',
+    question: 'Why this?',
+    path: 'src/a.ts',
+    side: 'new',
+    startLine: 4,
+    endLine: 5,
+    anchor: 5,
+    code: 'x',
+    answer: 'Because.',
+    replies: [{question: 'And then?', answer: 'It returns.'}],
+  });
+
+  const branchAsk = askedOn(
+    askedIn({stage: 'branch', base: 'origin/main', head}),
+  );
+
+  const stepAsk = {id: 's', question: 'What is this step?', stepId: 'core'};
+  const asks = [saved, branchAsk, stepAsk];
+
+  // Not under any file's lines in either view, as they may be the branch's or uncommitted ones...
+  assert.ok(!askOnLines(saved, 'src/a.ts', true));
+  assert.ok(!askOnLines(saved, 'src/a.ts', false));
+  // ...but listed on their own, answers and all, whichever view is open.
+  assert.deepEqual(unrecordedAsks(asks), [saved]);
+  assert.equal(unrecordedAsks(asks)[0]?.replies?.[0]?.answer, 'It returns.');
+
+  const made = askToComment(saved, 'src/a.ts');
+  assert.equal(made.stage, undefined);
+  assert.match(made.text, /Because\.[\s\S]*It returns\./);
+  assert.match(
+    githubBlocked(7, true, head, [made]) ?? '',
+    /^1 comment is on uncommitted changes/,
+  );
 });
