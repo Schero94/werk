@@ -665,6 +665,32 @@ test('getBranchLog goes back to the default branch once a stacked branch is reba
   await host.dispose(0);
 });
 
+test('fetching drops a parent branch deleted on the remote, so the default branch is the base again', async () => {
+  const {host, app, origin, id} = await setup();
+  git(app, 'checkout', '-qb', 'release');
+  writeFileSync(join(app, 'release.txt'), 'release\n');
+  git(app, 'add', '.');
+  git(app, 'commit', '-qm', 'release work');
+  git(app, 'push', '-q', 'origin', 'release');
+  git(app, 'checkout', '-qb', 'stacked');
+
+  const before = await host.handlers.getBranchLog(id, undefined);
+  assert.equal(before?.base, 'origin/release');
+
+  // As GitHub does once the parent's pull request is merged.
+  git(origin, 'branch', '-D', 'release');
+  const projectId = host.context.store.activeProjectId!;
+  assert.equal(await host.handlers.fetchBranches(projectId), true);
+
+  const after = await host.handlers.getBranchLog(id, undefined);
+  assert.equal(after?.base, 'origin/main');
+  assert.equal(git(app, 'branch', '-r', '--list', 'origin/release'), '');
+  // Only the remote's copy goes: the local branch stays.
+  assert.match(git(app, 'branch', '--list', 'release'), /release/);
+
+  host.dispose();
+});
+
 test('getBranchLog keeps the parent when it has no commits of its own beyond the default branch', async () => {
   const {host, app, id} = await setup();
   git(app, 'checkout', '-qb', 'release');
