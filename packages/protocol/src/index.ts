@@ -647,7 +647,7 @@ export const CoreEvent = z.discriminatedUnion('type', [
     ...base,
     type: z.literal('tool.finished'),
     callId: z.string(),
-    /** Actual execution in epoch ms, excluding streamed input and approval. Absent if the tool never ran. */
+    /** Execution span of `run` in epoch ms (excludes streamed input and pre-run approval, includes approvals requested during `run`). Absent if the tool never ran. */
     startedAt: z.number().int().nonnegative().optional(),
     finishedAt: z.number().int().nonnegative().optional(),
     ok: z.boolean(),
