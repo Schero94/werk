@@ -134,6 +134,7 @@ import {
   McpIconsContext,
   OpenMcpSettingsContext,
   useMcpIcons,
+  useMcpInstallListener,
 } from '@/features/mcp';
 import {MemoryNav, type MemoryView, useMemory} from '@/features/memory';
 import {
@@ -1860,6 +1861,7 @@ export function App() {
 
   // A server's name on its sign-in card opens it here.
   const openMcpSettings = () => openSettings('mcp');
+  useMcpInstallListener(local, openMcpSettings);
 
   // Starting a thread from anywhere leaves the page covering the thread view (Bots, Usage, Settings),
   // brings the conversation in front of any open tab, and moves focus into the prompt box.

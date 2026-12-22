@@ -20,7 +20,9 @@
         "@posthog/cli",
         "@vscode/ripgrep",
         "elkjs",
-        "mermaid"
+        "mermaid",
+        "playwright-core",
+        "sharp"
       ]
     },
     "packages/core": {

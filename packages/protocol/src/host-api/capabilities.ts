@@ -58,6 +58,9 @@ const LOCAL_ONLY_INVOKES = [
   'updateInstall',
   'fullDiskAccessStatus',
   'openFullDiskAccessSettings',
+  'cliInstallStatus',
+  'installCli',
+  'uninstallCli',
   'factoryResetWorktrees',
   'factoryReset',
   'takeFactoryReset',
@@ -102,6 +105,7 @@ const LOCAL_ONLY_INVOKES = [
   'voiceMicStatus',
   'voiceRequestMicPermission',
   'contextMenuAction',
+  'takePendingMcpInstall',
 ] as const satisfies readonly InvokeName[];
 
 /**
@@ -130,6 +134,7 @@ const LOCAL_ONLY_PUSHES = [
   'accountChanged',
   'scriptsChanged',
   'threadImportRequested',
+  'mcpInstallRequested',
   'voiceToggle',
   'contextMenu',
 ] as const satisfies readonly PushName[];

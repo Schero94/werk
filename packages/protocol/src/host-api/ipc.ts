@@ -1044,6 +1044,8 @@ export const invokes = {
   mcp: returns<McpView>()(z.tuple([McpRequest])),
   /** Known servers to add; answers at once, and `mcpChanged` follows when registry results or logos arrive. */
   mcpCatalog: returns<McpCatalog>()(z.tuple([McpCatalogQuery])),
+  /** Claims a pending `werk://mcp/install` deep-link prefill held by main, if any. */
+  takePendingMcpInstall: returns<McpInstallRequest | null>()(none),
   /** The skills found on disk for a project, or the global ones without `projectId`. Read-only. */
   skills: returns<SkillsView>()(z.tuple([SkillsQuery])),
   openSkill: returns()(z.tuple([SkillOpen])),
@@ -1417,6 +1419,12 @@ export const invokes = {
   fullDiskAccessStatus: returns<boolean>()(none),
   /** macOS only: opens System Settings to Privacy & Security > Full Disk Access. */
   openFullDiskAccessSettings: returns()(none),
+  /** macOS only: whether `werk` is on PATH as a link to this app's agent CLI (`CliInstallStatus`). */
+  cliInstallStatus: returns<CliInstallStatus>()(none),
+  /** macOS only: links `werk` on PATH to this app's agent CLI, asking for an admin password when needed. Replaces another `werk` there only with `true`. */
+  installCli: returns<CliInstallStatus>()(z.tuple([z.boolean()])),
+  /** macOS only: removes `werk` from PATH when it's this app's link; anything else there stays. */
+  uninstallCli: returns<CliInstallStatus>()(none),
   /** The worktrees with work that a factory reset would delete. */
   factoryResetWorktrees: returns<FactoryResetWorktree[]>()(none),
   /** Deletes all of the app's data on this computer and restarts it. */
@@ -1796,6 +1804,8 @@ export interface Pushes {
   todosChanged: null;
   /** Main has an Open in Loop link waiting. The signed URL never reaches the page. */
   threadImportRequested: null;
+  /** Main has a `werk://mcp/install` deep link waiting for the MCP settings dialog. */
+  mcpInstallRequested: null;
   /** The global voice-control shortcut was pressed; the page toggles or starts voice control. */
   voiceToggle: null;
   /** Electron's fallback context-menu event, rendered in the app's own menu style. */
@@ -1818,6 +1828,12 @@ export interface UserKeymap {
   ops: KeymapOp[];
   /** Why the file couldn't be read, with where in it when that's known. */
   error?: string;
+}
+
+/** Prefill payload from a `werk://mcp/install` (or legacy `loop://mcp/install`) deep link. */
+export interface McpInstallRequest {
+  name: string;
+  url: string;
 }
 
 /** A theme the user added: its folder's name and its `theme.css`, applied over the n8n theme's tokens. */
@@ -1885,6 +1901,20 @@ export interface KeepAwakeState {
   /** Kept awake right now: the mode is `always`, or it's `agents` and an agent is working. */
   active: boolean;
 }
+
+/**
+ * Whether `werk` is on PATH as this app's agent CLI: `installed` is a link at `path` to this app's launcher,
+ * `other` is anything else there (`target` when it's a link), and `unavailable` says why this app can't install it.
+ */
+export type CliInstallStatus =
+  | {
+      state: 'unavailable';
+      reason: 'not-mac' | 'not-packaged' | 'not-in-applications';
+    }
+  | {state: 'missing'; path: string}
+  /** `shadowedBy`: another `werk` earlier on the login shell's PATH, which a new terminal runs instead. */
+  | {state: 'installed'; path: string; shadowedBy?: string}
+  | {state: 'other'; path: string; target?: string};
 
 /** A published release of the app and its notes (Markdown). */
 export interface ReleaseInfo {
