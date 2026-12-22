@@ -398,7 +398,11 @@ export function ServerDialog({
               ) : step === 'catalog' ? (
                 `Connect a service to give the agent its tools ${where}.`
               ) : prefill ? (
-                `Review the server details from this link before adding. Its tools become available to the agent ${where}.`
+                allowCommand ? (
+                  `Review the server details from this link before adding. Its tools become available to the agent ${where}. Servers started with a command run on this computer as you, outside the sandbox.`
+                ) : (
+                  `Review the server details from this link before adding. Its tools become available to the agent ${where}. Remote servers connect over HTTPS.`
+                )
               ) : allowCommand ? (
                 `Its tools become available to the agent ${where}. Servers started with a command run on this computer as you, outside the sandbox.`
               ) : (

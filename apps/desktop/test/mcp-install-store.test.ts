@@ -260,8 +260,8 @@ test('listenForMcpInstalls recovers from a rejected cold-start promise and seria
   clearPendingMcpInstall();
 });
 
-test('resolveMcpServerDialog gives deep-link prefills Add-mode precedence over open dialogs', () => {
-  const existing = {name: 'existing-server'};
+test('resolveMcpServerDialog keeps open dialogs until closed and uses disjoint dialog keys', () => {
+  const existing = {name: 'install-7'};
   const pending = {
     id: 7,
     name: 'n8n',
@@ -270,19 +270,19 @@ test('resolveMcpServerDialog gives deep-link prefills Add-mode precedence over o
 
   assert.equal(resolveMcpServerDialog(null, null), null);
 
-  // Edit dialog without a pending install preserves server and previousName.
+  // Edit dialog without a pending install preserves server and previousName with an edit: key prefix.
   assert.deepEqual(resolveMcpServerDialog(null, {server: existing}), {
-    key: 'existing-server',
+    key: 'edit:install-7',
     server: existing,
     prefill: undefined,
     initialStep: undefined,
-    previousName: 'existing-server',
+    previousName: 'install-7',
     closePendingInstallId: undefined,
   });
 
   // Manual custom add dialog opens on the form step with no previousName.
   assert.deepEqual(resolveMcpServerDialog(null, {custom: true}), {
-    key: 'custom',
+    key: 'add:manual',
     server: undefined,
     prefill: undefined,
     initialStep: 'form',
@@ -290,9 +290,19 @@ test('resolveMcpServerDialog gives deep-link prefills Add-mode precedence over o
     closePendingInstallId: undefined,
   });
 
-  // Incoming deep link overrides an open edit dialog and stays in Add mode (previousName undefined).
+  // Incoming deep link waits while an edit dialog is open so unsaved form state is preserved.
   assert.deepEqual(resolveMcpServerDialog(pending, {server: existing}), {
-    key: 'install-7',
+    key: 'edit:install-7',
+    server: existing,
+    prefill: undefined,
+    initialStep: undefined,
+    previousName: 'install-7',
+    closePendingInstallId: undefined,
+  });
+
+  // Once the manual dialog closes, the pending deep link opens in Add mode with an install: key prefix.
+  assert.deepEqual(resolveMcpServerDialog(pending, null), {
+    key: 'install:7',
     server: undefined,
     prefill: pending,
     initialStep: 'form',

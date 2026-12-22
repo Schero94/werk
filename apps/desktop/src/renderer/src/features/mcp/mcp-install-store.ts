@@ -67,31 +67,31 @@ export function usePendingMcpInstall(): PendingMcpInstall | null {
   );
 }
 
-/** Precedence between an incoming deep-link prefill and a manually opened Add/Edit dialog. */
+/** Precedence between a manually opened Add/Edit dialog and an incoming deep-link prefill. */
 export function resolveMcpServerDialog<TServer extends {name: string}>(
   pendingInstall: PendingMcpInstall | null,
   dialog: McpPanelDialogState<TServer> | null,
 ): ResolvedMcpServerDialog<TServer> | null {
-  if (pendingInstall) {
+  if (dialog) {
     return {
-      key: `install-${pendingInstall.id}`,
-      server: undefined,
-      prefill: pendingInstall,
-      initialStep: 'form',
-      previousName: undefined,
-      closePendingInstallId: pendingInstall.id,
+      key: dialog.server ? `edit:${dialog.server.name}` : 'add:manual',
+      server: dialog.server,
+      prefill: undefined,
+      initialStep: dialog.custom ? 'form' : undefined,
+      previousName: dialog.server?.name,
+      closePendingInstallId: undefined,
     };
   }
 
-  if (!dialog) return null;
+  if (!pendingInstall) return null;
 
   return {
-    key: dialog.server?.name ?? 'custom',
-    server: dialog.server,
-    prefill: undefined,
-    initialStep: dialog.custom ? 'form' : undefined,
-    previousName: dialog.server?.name,
-    closePendingInstallId: undefined,
+    key: `install:${pendingInstall.id}`,
+    server: undefined,
+    prefill: pendingInstall,
+    initialStep: 'form',
+    previousName: undefined,
+    closePendingInstallId: pendingInstall.id,
   };
 }
 
