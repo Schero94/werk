@@ -48,8 +48,8 @@ test('a mod opens a local tool, then focuses its exact URL without reloading it'
   await openModTab(url, browser);
   assert.deepEqual(browser.actions, [
     'open',
-    'select new',
     'new ' + url,
+    'select new',
     'select new',
   ]);
 });
@@ -89,7 +89,7 @@ test('concurrent opens share one navigation per thread and normalized URL', asyn
     openModTab(url.replace('/devtools', '/./devtools'), {...browser}),
   ]);
 
-  assert.deepEqual(browser.actions, ['open', 'select new', 'new ' + url]);
+  assert.deepEqual(browser.actions, ['open', 'new ' + url, 'select new']);
 });
 
 test('different threads and different URLs do not share pending requests', async () => {
@@ -113,9 +113,13 @@ test('all waiters see a failed navigation and the next request can retry', async
     ),
   );
 
-  assert.deepEqual(browser.actions, ['open', 'select new', 'close new']);
+  assert.deepEqual(browser.actions, ['open', 'close new']);
   await openModTab(url, browser);
-  assert.equal(browser.actions.at(-1), 'new ' + url);
+  assert.deepEqual(browser.actions.slice(-3), [
+    'open',
+    'new ' + url,
+    'select new',
+  ]);
 });
 
 test('switching threads during the tab lookup prevents focus and creation', async () => {
@@ -139,7 +143,33 @@ test('a failed load does not close a tab now showing a different page', async ()
   });
 
   await assert.rejects(openModTab(url, browser), /Could not load/);
+  assert.deepEqual(browser.actions, ['open']);
+});
+
+test('a navigation still loading at the wait limit can be selected', async () => {
+  const browser = fixture();
+
+  browser.navigate = async () => {
+    assert.deepEqual(browser.actions, ['open']);
+
+    return {url: '', loading: true};
+  };
+
+  await openModTab(url, browser);
   assert.deepEqual(browser.actions, ['open', 'select new']);
+});
+
+test('switching threads during navigation leaves the loaded tab in its original thread', async () => {
+  const browser = fixture();
+
+  browser.navigate = async () => {
+    browser.current = () => false;
+
+    return {url};
+  };
+
+  await assert.rejects(openModTab(url, browser), /thread changed/);
+  assert.deepEqual(browser.actions, ['open']);
 });
 
 function panel() {
@@ -150,7 +180,7 @@ function panel() {
 
   const browser = fixture();
   const bridge = {
-    frame: () => frame,
+    frame: (): Window | null => frame,
     nonce: 'test',
     modId: 'tools',
     ready: () => {},
@@ -177,6 +207,23 @@ function panel() {
 
 const reply = {__loopModNonce: 'test', type: 'rpc-res', reqId: 7};
 
+test('a failed navigation reaches the rail frame before it is unmounted', async () => {
+  const {send, browser, replies, bridge} = panel();
+
+  browser.select = () => {
+    bridge.frame = () => null;
+  };
+
+  browser.navigate = async () => ({url, loadFailed: true});
+
+  await send();
+  assert.deepEqual(replies, [
+    {...reply, ok: false, error: 'Could not load the local tool.'},
+  ]);
+
+  assert.deepEqual(browser.actions, ['open', 'close new']);
+});
+
 test('the bridge authenticates the frame and rechecks the host grant for every message', async () => {
   const {send, browser, replies, bridge} = panel();
   await send({__loopModNonce: 'stale'});
@@ -193,7 +240,7 @@ test('the bridge authenticates the frame and rechecks the host grant for every m
     error: 'This mod requires the "browser.open" permission.',
   });
 
-  assert.deepEqual(browser.actions, ['open', 'select new', 'new ' + url]);
+  assert.deepEqual(browser.actions, ['open', 'new ' + url, 'select new']);
 });
 
 test('browser rejection returns to its request and does not interfere with RPC', async () => {

@@ -62,7 +62,7 @@ async function focusOrOpen(href: string, browser: ModBrowser) {
     throw new Error('The active thread changed.');
   }
 
-  browser.select(id);
+  // Selecting leaves the rail page and unmounts the frame waiting for errors.
   const result = await browser.navigate(id, href);
 
   if (result.loadFailed) {
@@ -70,4 +70,7 @@ async function focusOrOpen(href: string, browser: ModBrowser) {
     if (!result.url || result.url === href) browser.close(id);
     throw new Error('Could not load the local tool.');
   }
+
+  if (!browser.current()) throw new Error('The active thread changed.');
+  browser.select(id);
 }
