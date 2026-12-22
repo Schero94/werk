@@ -129,17 +129,21 @@ function StepDiagram({
   callId,
   index,
   title,
+  onEscape,
 }: {
   threadId: string;
   callId: string;
   index: number;
   title: string;
+  onEscape: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const mode = useColorMode();
   const [height, setHeight] = useState(DIAGRAM_HEIGHT);
-  usePageMessages(frame, h =>
-    setHeight(Math.min(DIAGRAM_MAX_HEIGHT, Math.max(24, h))),
+  usePageMessages(
+    frame,
+    h => setHeight(Math.min(DIAGRAM_MAX_HEIGHT, Math.max(24, h))),
+    onEscape,
   );
 
   return (
@@ -168,11 +172,13 @@ function GuideReference({
   index,
   threadId,
   callId,
+  onBack,
 }: {
   guide: CodeGuideSnapshot;
   index: number;
   threadId: string;
   callId: string;
+  onBack: () => void;
 }) {
   const excerpt = guideExcerpt(guide, index);
   if (!excerpt) return null;
@@ -197,6 +203,7 @@ function GuideReference({
             callId={callId}
             index={index}
             title={reference.title}
+            onEscape={onBack}
           />
         )}
       </aside>
@@ -448,6 +455,7 @@ function CodeGuideContent({
                 index={i}
                 threadId={threadId}
                 callId={version.callId}
+                onBack={onBack}
               />
             </section>
           ))}
