@@ -46,6 +46,7 @@ export class LocalSandbox implements Sandbox {
   private readonly readOnly: readonly string[];
   /** Host-created outputs for this sandbox only, never the shared temp directory. */
   readonly toolOutputFiles?: Set<string>;
+  readonly hidden: readonly string[];
   /** Folders a retarget moved away from, each with the folder that took its place. */
   private moved: {from: string; to: string}[] = [];
 
@@ -75,6 +76,13 @@ export class LocalSandbox implements Sandbox {
     else this.backend = seatbeltAvailable() ? 'seatbelt' : 'none';
     this.canEscalate = this.backend !== 'none';
     this.readOnly = (opts.readOnly ?? []).map(resolveRealPath);
+    // Both spellings: a legacy folder can be a symlink to the current one, and the real path is what Seatbelt checks.
+    this.hidden = [
+      ...new Set(
+        (opts.hidden ?? []).flatMap(p => [path.resolve(p), resolveRealPath(p)]),
+      ),
+    ];
+
     this.platform = {
       os: process.platform,
       release: os.release(),
@@ -293,6 +301,11 @@ export class LocalSandbox implements Sandbox {
       path.relative(existing, abs),
     );
 
+    if (this.hidden.some(h => hides(h, real)))
+      throw new Error(
+        `This path holds n8n Werk's own secrets and can't be opened: ${workspacePath}`,
+      );
+
     const left = this.moved.find(
       m => inside(m.from, real) && !this.mounts.some(n => inside(n.path, real)),
     );
@@ -434,6 +447,7 @@ export class LocalSandbox implements Sandbox {
         command,
         [...this.mounts, ...[...this.allowed].map(d => ({name: d, path: d}))],
         this.network,
+        this.hidden,
       ),
     ];
   }
@@ -481,6 +495,22 @@ function resolveRealPath(p: string): string {
 
 const inside = (dir: string, p: string) =>
   p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
+/** Folders on macOS and Windows ignore case by default, so another spelling of a hidden path is still that path. */
+const foldCase = process.platform === 'darwin' || process.platform === 'win32';
+
+/** Whether `real` is a hidden path, inside one, or a sibling sharing its name up to `.` or `-` (as the Seatbelt rule). */
+function hides(hidden: string, real: string): boolean {
+  const [h, p] = foldCase
+    ? [hidden.toLowerCase(), real.toLowerCase()]
+    : [hidden, real];
+
+  return (
+    inside(h, p) ||
+    (path.dirname(p) === path.dirname(h) &&
+      (p.startsWith(h + '.') || p.startsWith(h + '-')))
+  );
+}
 
 function expandHome(p: string): string {
   const home = os.homedir();

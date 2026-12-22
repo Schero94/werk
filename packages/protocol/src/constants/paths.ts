@@ -24,3 +24,19 @@ export const APP_STATE_MARKERS = [
   'skills',
   'bots',
 ] as const;
+
+/**
+ * What in a host's data folder holds secrets: every API key and OAuth token (`auth.json`, or the database once the data
+ * moved there), mod secrets, and the account sessions. Agent commands and file tools may never read or write these.
+ */
+export const SECRET_DATA_ENTRIES = [
+  'auth.json',
+  'mod-secrets.json',
+  'account-session.json',
+  'cli-session.json',
+  'database',
+  'database.sqlite',
+] as const;
+
+/** What in the user-wide folder (`~/.n8n-werk`) holds secrets: MCP OAuth tokens and MCP config with headers and env. */
+export const SECRET_HOME_ENTRIES = ['mcp-auth.json', 'mcp.json'] as const;
