@@ -112,6 +112,7 @@ export function Onboarding({
               onBaseURLChange={ob.handleBaseURLChange}
               connected={ob.connected}
               connectedModel={ob.connectedModel}
+              connectedProviders={ob.connectedProviders}
               connectedAccount={ob.connectedAccount}
               detectedClaudeSession={ob.detectedClaudeSession}
               busy={ob.busy}

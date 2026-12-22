@@ -102,6 +102,7 @@ export function InlineModelConnect({
               onBaseURLChange={mc.handleBaseURLChange}
               connected={mc.connected}
               connectedModel={mc.connectedModel}
+              connectedProviders={mc.connectedProviders}
               connectedAccount={mc.connectedAccount}
               detectedClaudeSession={mc.detectedClaudeSession}
               busy={mc.busy}

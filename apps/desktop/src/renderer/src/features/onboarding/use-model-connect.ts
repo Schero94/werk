@@ -70,6 +70,21 @@ const LOCAL_CONTEXT = 32_768;
 const isMajor = (id: ProviderId) =>
   (MAJOR_PROVIDERS as readonly string[]).includes(id);
 
+/** One connection per provider and sign-in method, so a subscription and an API key can sit side by side. */
+const connectionKey = (id: ProviderId, mode: 'subscription' | 'api-key') =>
+  local() && (id === 'anthropic' || id === 'openai') && mode === 'subscription'
+    ? `${id}:subscription`
+    : id;
+
+/** What the connect step shows for a provider that already connected, to bring back on returning to it. */
+interface Connection {
+  credentialId: string;
+  catalog: CatalogModelSummary[];
+  modelId: string;
+  connectedModel: string | null;
+  connectedAccount: ClaudeSessionInfo | null;
+}
+
 const providerRow = (p: ProviderSummary): ProviderRow => ({
   id: p.id,
   name: p.name,
@@ -126,6 +141,8 @@ export function useModelConnect({
   const attemptRef = useRef(0);
   const activeSignInRef = useRef<SubscriptionProvider | null>(null);
   const signInCanceledRef = useRef(false);
+  /** Connections made on this screen that aren't the one showing. */
+  const connectionsRef = useRef(new Map<string, Connection>());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -236,7 +253,7 @@ export function useModelConnect({
     return [...pinnedRows, ...others.map(providerRow), CUSTOM_ROW];
   }, [pinnedRows, catalogProviders]);
 
-  /** Changing the provider, URL or key after connecting drops the saved credential so Connect starts over. */
+  /** Changing the URL or key after connecting drops the saved credential so Connect starts over. */
   const resetConnection = useCallback(() => {
     attemptRef.current += 1;
     setError(null);
@@ -260,21 +277,64 @@ export function useModelConnect({
       .catch(() => {});
   }, [credentialId, onSettings]);
 
+  /**
+   * Moves to another provider or sign-in method. A working connection is kept, and shown again on coming back;
+   * one that never got as far as working is dropped.
+   */
+  const switchConnection = useCallback(
+    (id: ProviderId, mode: 'subscription' | 'api-key') => {
+      const works =
+        connectedModel !== null || (credentialId !== null && needsModel);
+
+      if (credentialId && works) {
+        connectionsRef.current.set(connectionKey(provider, authMode), {
+          credentialId,
+          catalog,
+          modelId,
+          connectedModel,
+          connectedAccount,
+        });
+      } else {
+        resetConnection();
+      }
+
+      const next = connectionsRef.current.get(connectionKey(id, mode));
+      attemptRef.current += 1;
+      setError(null);
+      setErrorInfo(undefined);
+      setCredentialId(next?.credentialId ?? null);
+      setCatalog(next?.catalog ?? []);
+      setModelId(next?.modelId ?? '');
+      setConnectedModel(next?.connectedModel ?? null);
+      setConnectedAccount(next?.connectedAccount ?? null);
+    },
+    [
+      provider,
+      authMode,
+      needsModel,
+      credentialId,
+      catalog,
+      modelId,
+      connectedModel,
+      connectedAccount,
+      resetConnection,
+    ],
+  );
+
   const pickProvider = useCallback(
-    (id: ProviderId, clearKey = true) => {
+    (id: ProviderId, clearKey = true, mode = authMode) => {
       if (id === provider) return;
-      resetConnection();
+      switchConnection(id, mode);
       setProvider(id);
       if (clearKey) setApiKey('');
       if (!PINNED.some(p => p.id === id)) setExtra(id);
       else if (id === 'openrouter' || id === BIFROST) setExtra(null);
     },
-    [provider, resetConnection],
+    [provider, authMode, switchConnection],
   );
 
   const handleKeyChange = useCallback(
     (v: string) => {
-      resetConnection();
       setApiKey(v);
       const detected = providerForKey(v);
 
@@ -284,8 +344,10 @@ export function useModelConnect({
         (detected !== 'openrouter' ||
           catalogProviders.some(c => c.id === 'openrouter'))
       ) {
-        pickProvider(detected, false);
+        pickProvider(detected, false, 'api-key');
         setAuthMode('api-key');
+      } else {
+        resetConnection();
       }
     },
     [resetConnection, provider, catalogProviders, pickProvider],
@@ -294,10 +356,10 @@ export function useModelConnect({
   const handleAuthModeChange = useCallback(
     (next: 'subscription' | 'api-key') => {
       if (next === authMode) return;
-      resetConnection();
+      switchConnection(provider, next);
       setAuthMode(next);
     },
-    [authMode, resetConnection],
+    [authMode, provider, switchConnection],
   );
 
   const cancelSignIn = useCallback(() => {
@@ -643,7 +705,7 @@ export function useModelConnect({
 
     await run(async () => {
       if (!credentialId || !modelId.trim()) return;
-      await enableModel(
+      const name = await enableModel(
         provider === LOCAL
           ? {
               kind: 'custom',
@@ -657,6 +719,8 @@ export function useModelConnect({
         credentialId,
       );
 
+      // Finished: the URL and key lock, so typing there can't drop the provider just set up.
+      if (mountedRef.current) setConnectedModel(name);
       ok = true;
     });
 
@@ -666,7 +730,18 @@ export function useModelConnect({
   const connected =
     connectedModel !== null || (credentialId !== null && needsModel);
 
+  /** The URL and key of a finished connection can't be edited; picking another provider is still open. */
   const locked = busy || connectedModel !== null;
+
+  const connectedProviders = useMemo(
+    () =>
+      new Set<ProviderId>(
+        settings.credentials
+          .filter(c => c.status !== 'error' && c.status !== 'checking')
+          .map(c => (c.providerId === 'custom' ? LOCAL : c.providerId)),
+      ),
+    [settings.credentials],
+  );
 
   /** Drops any connection still in flight, e.g. when leaving the screen. */
   const abandon = useCallback(() => {
@@ -698,6 +773,7 @@ export function useModelConnect({
     credentialId,
     connected,
     connectedModel,
+    connectedProviders,
     connectedAccount,
     detectedClaudeSession,
     needsModel,
