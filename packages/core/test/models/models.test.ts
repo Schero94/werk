@@ -248,7 +248,7 @@ test('resolveModel maps effort to provider options and explains missing keys', (
   );
 });
 
-test('Anthropic is asked to drop stale thinking only on its own API, and only with thinking on', () => {
+test('Anthropic is asked to drop stale thinking only on its own API, and only with adaptive thinking', () => {
   const claude = configFromCatalog(
     snapshotCatalog(),
     'anthropic',
@@ -269,13 +269,14 @@ test('Anthropic is asked to drop stale thinking only on its own API, and only wi
 
   const drop = {prefixMismatchBehavior: 'drop_block'};
   assert.deepEqual(binding(claude), drop);
-  assert.deepEqual(
+  // The SDK strips the option from budget thinking.
+  assert.equal(
     binding({
       ...claude,
       reasoning: {via: 'budget', levels: ['low'], budgets: [2000]},
       effort: 'low',
     }),
-    drop,
+    undefined,
   );
 
   assert.equal(

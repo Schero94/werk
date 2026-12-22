@@ -301,13 +301,13 @@ function thinking({reasoning, effort, maxOutput}: ModelConfig): JSONObject {
 
 /**
  * Has Anthropic leave out thinking signed against a prompt that has since changed (an app update, other tools, an edited
- * message) instead of refusing the request; newer thinking stays. Only its own API is known to take the option, and
- * only with thinking on; elsewhere a refused call is made again without thinking (see `staleThinking`).
+ * message) instead of refusing the request; newer thinking stays. Only its own API is known to take the option, and the
+ * SDK only sends it with adaptive thinking; elsewhere a refused call is made again without thinking (see
+ * `staleThinking`).
  */
 function droppingStale(options: JSONObject): JSONObject {
   const thinking = options.thinking as JSONObject | undefined;
-  if (thinking?.type !== 'adaptive' && thinking?.type !== 'enabled')
-    return options;
+  if (thinking?.type !== 'adaptive') return options;
 
   return {
     ...options,
