@@ -37,13 +37,33 @@ export async function readCodeGuide(
   return guide;
 }
 
+const escapeHtml = (text: string) =>
+  text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+
 /** A step's diagram as a page on the canvas kit, so it looks and behaves as a diagram in the chat does. */
 export function diagramPage(
   title: string,
   diagram: GuideDiagram,
   theme = '',
 ): string {
-  const {type, ...spec} = diagram;
+  const {type, ...rest} = diagram;
+  // kit.js writes steps[].text via innerHTML, while the guide schema treats it as plain text.
+  const spec =
+    diagram.type === 'diagram' && diagram.steps
+      ? {
+          ...rest,
+          steps: diagram.steps.map(step => ({
+            ...step,
+            text: escapeHtml(step.text),
+          })),
+        }
+      : rest;
+
   // Escaped so that no text in the spec can close the script.
   const json = JSON.stringify(spec).replaceAll('<', '\\u003c');
 

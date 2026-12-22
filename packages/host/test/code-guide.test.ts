@@ -21,7 +21,11 @@ import {
 import {previewKey} from '@n8n-werk/protocol/host-api/preview';
 import {LocalSandbox} from '@n8n-werk/sandbox';
 
-import {codeGuideTools, readCodeGuide} from '../src/canvas/code-guide.ts';
+import {
+  codeGuideTools,
+  diagramPage,
+  readCodeGuide,
+} from '../src/canvas/code-guide.ts';
 import {readPreviewFileBytes} from '../src/canvas/preview-cas.ts';
 import {connectInMemory, createHost} from '../src/index.ts';
 import {artifactsIn} from '../src/threads/artifacts.ts';
@@ -193,6 +197,57 @@ test('a step diagram is saved in the snapshot and as a kit page for that step on
   // The note's text can't end the page's script early.
   assert.doesNotMatch(page, /Saves <\/script>/);
   assert.match(page, /Saves \\u003c\/script>/);
+});
+
+test('diagramPage escapes HTML tags in step captions', () => {
+  const page = diagramPage('Caption escaping', {
+    type: 'diagram',
+    nodes: [{id: 'a', label: 'A'}],
+    steps: [{text: 'Renders <UserCard> & <Badge>', nodes: ['a']}],
+  });
+
+  assert.match(page, /Renders &lt;UserCard&gt; &amp; &lt;Badge&gt;/);
+  assert.doesNotMatch(page, /<UserCard>/);
+});
+
+test('a duplicate call with different diagrams leaves existing previews intact', async t => {
+  const {threadDir, run} = await setup(t);
+  const firstDiagram: GuideDiagram = {
+    type: 'diagram',
+    nodes: [{id: 'a', label: 'Original Node'}],
+  };
+
+  const secondDiagram: GuideDiagram = {
+    type: 'diagram',
+    nodes: [{id: 'b', label: 'Replacement Node'}],
+  };
+
+  assert.equal(
+    (
+      await run({
+        ...input,
+        references: [{...reference(), diagram: firstDiagram}],
+      })
+    ).ok,
+    true,
+  );
+
+  assert.equal(
+    (
+      await run({
+        ...input,
+        references: [{...reference(), diagram: secondDiagram}],
+      })
+    ).ok,
+    false,
+  );
+
+  const dir = join(threadDir, 'previews', previewKey('call_1'));
+  const previewBytes = await readPreviewFileBytes(dir, 'step-1.html');
+  assert.ok(previewBytes);
+  const previewHtml = previewBytes.toString();
+  assert.match(previewHtml, /Original Node/);
+  assert.doesNotMatch(previewHtml, /Replacement Node/);
 });
 
 test('a guide without diagrams writes no preview folder', async t => {
