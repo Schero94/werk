@@ -1,4 +1,5 @@
 export {API_ROUTES} from './api-routes.ts';
+export {WERK_PRIVACY_URL, WERK_TERMS_URL} from './legal.ts';
 export {
   CLOUD_OAUTH_ORIGINS,
   DEFAULT_OAUTH_BROKER_URL,

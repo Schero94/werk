@@ -24,6 +24,7 @@ import type {OtherThread} from '../git/thread-commit';
 import {CloudThreadGit} from '../git/thread-git/cloud';
 import {LocalThreadGit} from '../git/thread-git/local';
 import type {ThreadGit} from '../git/thread-git/thread-git';
+import {requireProjects} from '../issues/projects-flag';
 import type {ThreadMeta} from '../stores/workspace-store';
 import {smallThreadModel} from '../thread-model';
 import {destroyThread} from '../threads/archive-purge';
@@ -163,9 +164,10 @@ export function threadHandlers(
       changed = true;
     }
 
+    requireOrchestratorProject(thread);
     if (store.claimThreadOwnership(threadId)) changed = true;
 
-    if (ctx.env.cloudOnly) {
+    if (ctx.env.cloudOnly && !thread.orchestratorGroupId) {
       const worktree = thread.worktreeId
         ? store.projectRepo.worktree(thread.projectId, thread.worktreeId)
         : undefined;
@@ -241,6 +243,10 @@ export function threadHandlers(
           throw new Error('Thread not found.');
         if (parent.archivedAt)
           throw new Error('Restore the thread to start a sub-thread of it.');
+        if (parent.orchestratorGroupId)
+          throw new Error(
+            'Ask the project orchestrator to start a thread in a worktree.',
+          );
         if (parent.startedBy) throw new Error('Sub-threads go one level deep.');
         if (ctx.cloudHidden(parent)) throw new CloudOffError();
         if (ctx.bots.ofProject(projectId))
@@ -331,6 +337,7 @@ export function threadHandlers(
     openThread(id) {
       const meta = store.thread(id);
       if (!meta) throw new Error('Thread not found.');
+      requireOrchestratorProject(meta);
       if (ctx.cloudHidden(meta)) throw new CloudOffError();
       ctx.activate(meta.projectId, id);
       scheduleTopicBackfill(id);
@@ -454,8 +461,10 @@ export function threadHandlers(
       for (const id of targets) {
         const meta = store.thread(id);
         if (!meta) continue;
-        // A bot's conversation stays: it's the bot's one thread. One archived before is let back.
-        if (archived && ctx.bots.ofThread(id)) continue;
+        // A bot's conversation and a project's orchestrator stay; ones archived before are let back.
+        if (archived && (ctx.bots.ofThread(id) || meta.orchestratorGroupId))
+          continue;
+        if (!archived) requireOrchestratorProject(meta);
 
         if (archived) {
           if (ctx.threads.status(id) !== 'idle') {
@@ -1061,9 +1070,13 @@ export function threadHandlers(
     },
 
     async getBranchPr(threadId) {
-      return shareGitRead(`branchPr:${threadId}`, () =>
+      const pr = await shareGitRead(`branchPr:${threadId}`, () =>
         threadGit(threadId).branchPr(),
       );
+
+      if (pr) void ctx.linearTriggers.threadPr(threadId, pr);
+
+      return pr;
     },
 
     async postPrReview(threadId, input) {
@@ -1199,11 +1212,24 @@ export function threadHandlers(
     return prepared.map(a => writeAttachment(dir, a));
   }
 
+  function requireOrchestratorProject(meta: ThreadMeta) {
+    if (!meta.orchestratorGroupId) return;
+    requireProjects(ctx);
+    if (
+      !store
+        .project(meta.projectId)
+        ?.groups?.some(g => g.id === meta.orchestratorGroupId)
+    )
+      throw new Error('The orchestrator’s project no longer exists.');
+  }
+
   /** The threads working in the checkout, archived ones aside; with a thread, the others there. */
   async function otherThreads(at: Checkout): Promise<OtherThread[]> {
     const here = typeof at === 'string' ? store.thread(at) : at;
     if (!here) throw new Error('Thread not found.');
+    if ('orchestratorGroupId' in here && here.orchestratorGroupId) return [];
     const sameCheckout = (t: ThreadMeta) =>
+      !t.orchestratorGroupId &&
       t.id !== at &&
       !t.archivedAt &&
       t.projectId === here.projectId &&
@@ -1246,6 +1272,8 @@ export function threadHandlers(
     const meta = store.thread(threadId);
     if (!meta || !store.project(meta.projectId))
       throw new Error('Thread not found.');
+    if (meta.orchestratorGroupId)
+      throw new Error('A project orchestrator has no checkout.');
     if (ctx.isCloudThread(threadId))
       return new CloudThreadGit(
         ctx.cloud.sandbox(meta.projectId, threadId),

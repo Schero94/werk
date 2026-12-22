@@ -21,11 +21,12 @@ import {local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 
 import {CatalogAuth} from './catalog-auth';
+import {N8nOnlyBadge, N8nOnlyNotice} from './n8n-only';
 import {saveSecrets} from './secrets';
 import {ServerDialog, type ServerEntry} from './server-dialog';
 import {ServerRow, ServerTile} from './server-row';
 import {serverRowActions} from './server-status';
-import {signInFileOf} from './sign-in-clients';
+import {isN8nOnlyClient, signInFileOf} from './sign-in-clients';
 import {SignInFileField} from './sign-in-file';
 import {useMcpCatalog} from './use-mcp-catalog';
 import {useMcpView} from './use-mcp-view';
@@ -142,7 +143,7 @@ export function McpPanel() {
 
   const connect = async (
     entry: McpCatalogEntry,
-    opts?: {skipClientCheck?: boolean},
+    opts?: {skipClientCheck?: boolean; acknowledgedNotice?: boolean},
   ) => {
     setConnectError(null);
     const missingClient =
@@ -150,6 +151,16 @@ export function McpPanel() {
       Boolean(entry.client && !signInFile.imported.includes(entry.client));
 
     if (missingClient) {
+      expand(entry.id);
+
+      return;
+    }
+
+    if (
+      !opts?.acknowledgedNotice &&
+      isN8nOnlyClient(entry.client) &&
+      expandedId !== entry.id
+    ) {
       expand(entry.id);
 
       return;
@@ -293,9 +304,14 @@ export function McpPanel() {
                   <div className="flex items-center gap-3">
                     <ServerTile server={entry} className="size-8" />
                     <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="truncate type-small font-medium text-ink">
-                        {entry.name}
-                      </span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate type-small font-medium text-ink">
+                          {entry.name}
+                        </span>
+                        {isN8nOnlyClient(entry.client) && (
+                          <N8nOnlyBadge client={entry.client} />
+                        )}
+                      </div>
                       <span className="truncate type-caption text-muted-ink [--text-caption-size:11px]">
                         {entry.description}
                       </span>
@@ -327,6 +343,21 @@ export function McpPanel() {
                       />
                     </div>
                   )}
+
+                  {isExpanded &&
+                    !missingClient &&
+                    isN8nOnlyClient(entry.client) && (
+                      <div className="ml-11">
+                        <N8nOnlyNotice
+                          client={entry.client}
+                          actionLabel="Continue to sign in"
+                          disabled={Boolean(pendingId)}
+                          onAction={() =>
+                            void connect(entry, {acknowledgedNotice: true})
+                          }
+                        />
+                      </div>
+                    )}
 
                   {isExpanded &&
                     !missingClient &&

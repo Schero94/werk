@@ -7,7 +7,9 @@ import {ItemDetail, ItemName, ItemText} from '@/components/item-row';
 import {buttonVariants} from '@/components/ui/button';
 import {cn} from '@/lib/utils';
 
+import {N8nOnlyBadge} from './n8n-only';
 import {ServerTile} from './server-row';
+import {isN8nOnlyClient} from './sign-in-clients';
 import {useMcpCatalog} from './use-mcp-catalog';
 
 /** A searchable list of known servers; n8n Werk's checked ones first, then the public MCP registry's. */
@@ -118,7 +120,10 @@ function CatalogItem({
     >
       <ServerTile server={e} className="size-7" />
       <ItemText className="min-w-0 flex-1">
-        <ItemName>{e.name}</ItemName>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ItemName>{e.name}</ItemName>
+          {isN8nOnlyClient(e.client) && <N8nOnlyBadge client={e.client} />}
+        </div>
         <ItemDetail title={e.description}>
           {e.description || e.config.url || e.config.command}
         </ItemDetail>

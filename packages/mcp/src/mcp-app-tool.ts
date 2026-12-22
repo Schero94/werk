@@ -19,7 +19,6 @@ import {
   McpServerName,
   type McpServerStatus,
   type McpView,
-  MCP_SIGN_IN_FILE_CONTACT,
   mcpCatalogInfo,
   mcpSecretRefs,
 } from '@n8n-werk/protocol';
@@ -564,6 +563,18 @@ export function mcpAppTool(opts: McpAppToolOptions) {
     description: follows ? DESCRIPTION + FOLLOW_DESCRIPTION : DESCRIPTION,
     schema: follows ? ThreadInput : Input,
     propose: proposeFor,
+    // Saving a server as it already is means it's broken and the card is where the user fixes it. Where their saved
+    // credentials go is also theirs to decide.
+    needsUser: ({request: r, missingSecrets}) => {
+      if (r.type !== 'mcp.save') return r.type === 'mcp.signIn';
+      const now = service.server(r.name);
+
+      return (
+        Boolean(missingSecrets?.length) ||
+        Boolean(now && identical(now.config, r.config)) ||
+        sendsSecretsElsewhere(now?.config, r.config)
+      );
+    },
     revise(proposed, revised) {
       const before = proposed.request;
       const after = revised.request;
@@ -687,7 +698,7 @@ function formatCatalog(
 ): string {
   const lines = catalog.entries.map(e => {
     const setup = e.client
-      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : `the card first asks for the n8n sign-in file (${MCP_SIGN_IN_FILE_CONTACT.label.toLowerCase()} for it)`}`
+      ? `the user signs in from the card with n8n's own ${e.client === 'google' ? 'Google client (one sign-in covers Gmail, Drive, Calendar, Docs and Sheets)' : e.client === 'github' ? 'GitHub app' : 'Slack app'}; ${view.clients.includes(e.client) ? 'ready to sign in' : `the card first asks for the n8n sign-in file`}`
       : e.auth === 'oauth'
         ? e.tokenAuth
           ? `the card asks for ${e.secrets.map(s => s.label).join(', ')} and signs in with OAuth by default; choose the MCP token tab to use an access token instead`
@@ -737,6 +748,26 @@ function sameConfig(a: McpServerConfig, b: McpServerConfig): boolean {
 }
 
 /** Exactly the same config, whatever order its keys are in. */
+/** Whether saving `next` would hand credentials the user saved to an address or command that didn't have them. */
+function sendsSecretsElsewhere(
+  now: McpServerConfig | undefined,
+  next: McpServerConfig,
+): boolean {
+  const known = now ? mcpSecretRefs(now) : [];
+  if (mcpSecretRefs(next).some(name => !known.includes(name))) return true;
+  if (!now) return false;
+
+  const target = ({url, command, args}: McpServerConfig) =>
+    JSON.stringify([url, command, args ?? []]);
+
+  const carries =
+    known.length > 0 ||
+    Object.keys(next.headers ?? {}).length > 0 ||
+    Object.keys(next.env ?? {}).length > 0;
+
+  return carries && target(now) !== target(next);
+}
+
 function identical(a: McpServerConfig, b: McpServerConfig): boolean {
   const canon = (v: unknown): unknown =>
     Array.isArray(v)

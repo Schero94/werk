@@ -13,6 +13,13 @@ export interface Place {
   placement?: Placement;
 }
 
+/** Project chats have no checkout even when synced with local placement. */
+export function usesLocalCheckout(thread: ThreadSummary | undefined): boolean {
+  return (
+    !!thread && !thread.orchestratorGroupId && thread.placement !== 'cloud'
+  );
+}
+
 /** A checkout's key, e.g. for the conflicts page: its worktree, or the main checkout. */
 export const placeKey = (projectId: string, worktreeId: string | null) =>
   `${projectId}:${worktreeId ?? ''}`;
@@ -60,7 +67,14 @@ export function latestThreadIn(
   let latest: ThreadSummary | null = null;
 
   for (const t of threads) {
-    if (t.archivedAt || t.automationId || t.reviewOf || t.privateTo) continue;
+    if (
+      t.orchestratorGroupId ||
+      t.archivedAt ||
+      t.automationId ||
+      t.reviewOf ||
+      t.privateTo
+    )
+      continue;
     if (
       !samePlace(
         {
@@ -230,6 +244,7 @@ export async function returnToPlace(
 
   if (
     thread &&
+    !thread.orchestratorGroupId &&
     !thread.archivedAt &&
     samePlace(
       {

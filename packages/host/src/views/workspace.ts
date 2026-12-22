@@ -87,7 +87,7 @@ function toThreadSummary(ctx: ThreadViewCtx, t: ThreadMeta): ThreadSummaryItem {
 
   const waitingFrom = queued.length > 0 ? threadsWaiting(queued) : [];
   const queuedBots = queued.length > 0 ? botsQueued(queued) : [];
-  const {topicsCheckedTurns: _checked, topics, ...pub} = t;
+  const {topicsCheckedTurns: _checked, catchUp: _catchUp, topics, ...pub} = t;
   const view: ThreadSummaryItem = {
     ...pub,
     status,

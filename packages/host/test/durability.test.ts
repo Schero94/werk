@@ -346,6 +346,132 @@ test('a thread stays waiting while its card is open, whatever else the turn emit
   registry.shutdown();
 });
 
+test('group deletion drains an orchestrator waiting for approval before discarding it', async t => {
+  t.mock.timers.enable({apis: ['setInterval']});
+  const {WorkspaceStore, SettingsStore, ThreadRegistry} = await load();
+  const {askUserTools} = await import('@n8n-werk/core');
+  const {AppContext} = await import('../src/app-context.ts');
+  const {projectHandlers} = await import('../src/handlers/project-handlers.ts');
+  const {fileStorage} = await import('../src/data/file-storage.ts');
+  const store = await WorkspaceStore.open(work, dir);
+  const project = store.projects[0];
+  assert.ok(project);
+  store.saveWorkspaceGroup(project.id, {
+    id: 'g',
+    name: 'Group',
+    description: '',
+    notes: '',
+    issueIds: [],
+    linearProjectIds: [],
+    worktreeIds: [],
+  });
+
+  const {id} = store.createThread(
+    project.id,
+    'orchestrator',
+    undefined,
+    undefined,
+    'local',
+    {orchestratorGroupId: 'g'},
+  );
+
+  const question = {type: 'confirm', prompt: 'Go on?'};
+  const model = fakeModel([
+    [call('ask_user', {questions: [question]}, 'q1'), finish('tool-calls')],
+    [finish('stop')],
+  ]);
+
+  let asked!: () => void;
+  const request = new Promise<void>(r => {
+    asked = r;
+  });
+
+  let cleared = false;
+  const threads = new ThreadRegistry({
+    settings: await SettingsStore.open(env),
+    store,
+    runtime: () =>
+      ({
+        model,
+        sandbox: new LocalSandbox({root: work, isolation: 'none'}),
+        inputs: {image: true, pdf: false},
+      }) as never,
+    extraTools: async () => ({tools: askUserTools().tools}),
+    onEvent: e => {
+      if (e.type === 'approval.request') asked();
+      if (e.type === 'turn.finished') assert.ok(cleared);
+    },
+    onTurnFinished() {},
+    onStatusChanged() {},
+    onThreadChanged() {},
+    onTurnWithdrawn() {},
+  });
+
+  const ctx = Object.assign(Object.create(AppContext.prototype), {
+    settings: {featureFlag: (id: string) => id === 'projects'},
+    store,
+    threads,
+    storage: fileStorage(dir),
+    queue: {
+      clear() {
+        cleared = true;
+      },
+    },
+    orchestratorTurns: new Map(),
+    startingTurns: new Set<string>(),
+    turnLeases: new Map(),
+    pendingTurnTokens: new Map(),
+    activeTurns: new Map(),
+    activeToolCalls: new Map(),
+    nextTurnToken: 0,
+    async ensureCatalogForModel() {},
+    broadcastWorkspace() {},
+    activate() {},
+    telemetry: {captureError() {}},
+  });
+
+  const api = projectHandlers(ctx);
+  const message = {text: 'ask me', attachments: []};
+  await ctx.startTurn(id, message);
+  await request;
+  const {revision} = await api.workspaceGroupImpact(project.id, 'g');
+  let release!: () => void;
+  const gate = new Promise<void>(r => {
+    release = r;
+  });
+
+  let releasing!: () => void;
+  const started = new Promise<void>(r => {
+    releasing = r;
+  });
+
+  store.releaseThreadLease = async () => {
+    releasing();
+    await gate;
+  };
+
+  let renewals = 0;
+
+  store.acquireThreadLease = async () => {
+    renewals++;
+
+    return true;
+  };
+
+  const deleting = api.deleteWorkspaceGroup(project.id, 'g', revision);
+  await started;
+  assert.ok(threads.liveSession(id));
+  await assert.rejects(ctx.startTurn(id, message), /no longer active/);
+  release();
+  await deleting;
+  assert.equal(threads.liveSession(id), null);
+  t.mock.timers.tick(60_000);
+  assert.equal(renewals, 0);
+  const last = (await store.loadThread(id)).events.at(-1);
+  assert.equal(last?.type === 'turn.finished' && last.status, 'cancelled');
+  assert.ok(store.thread(id)?.archivedAt);
+});
+
 test('a call still waiting for approval is recorded as not run, and a torn last line is dropped', async () => {
   const {WorkspaceStore} = await load();
   const store = await WorkspaceStore.open(null, dir);
