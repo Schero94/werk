@@ -28,6 +28,11 @@ export function useBranchLog(
   active = true,
   /** The open pull request's target branch, used while `base` is automatic. */
   prTarget: string | null = null,
+  /**
+   * Told the branch of each answer the host gives, never of a cached one: the one source of "which branch is this
+   * checkout on" that doesn't depend on the comparison base, so learning the pull request's target can't change it.
+   */
+  onAnswered?: (checkoutKey: string, branch: string | null) => void,
 ) {
   const target = base === null ? prTarget : null;
   const cacheKey =
@@ -63,7 +68,11 @@ export function useBranchLog(
         .then(
           l => {
             branchLogCache.set(cacheKey, l);
-            if (live) setEntry({key: cacheKey, log: l});
+
+            if (live) {
+              setEntry({key: cacheKey, log: l});
+              if (checkoutKey) onAnswered?.(checkoutKey, l?.branch ?? null);
+            }
           },
           () => {
             if (live) setEntry({key: cacheKey, log: null});
@@ -85,6 +94,8 @@ export function useBranchLog(
   }, [
     at,
     cacheKey,
+    checkoutKey,
+    onAnswered,
     git.version,
     git.indexVersion,
     unpushed,

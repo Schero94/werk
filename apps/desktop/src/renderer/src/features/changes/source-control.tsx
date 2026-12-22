@@ -342,6 +342,21 @@ export const SourceControl = memo(function SourceControl({
 
   // Another checkout's target isn't this one's.
   const prTarget = learned.key === checkoutKey ? learned.target : null;
+  // The branch as the host last answered it for this checkout (null: detached). It never comes from a cached log and
+  // doesn't move when the comparison base does, so the pull request lookup below can't feed back into it.
+  const [answered, setAnswered] = useState<{
+    key: string;
+    branch: string | null;
+  } | null>(null);
+
+  const onAnswered = useCallback(
+    (key: string, branch: string | null) =>
+      setAnswered(prev =>
+        prev?.key === key && prev.branch === branch ? prev : {key, branch},
+      ),
+    [],
+  );
+
   const log = useBranchLog(
     at,
     git,
@@ -350,6 +365,7 @@ export const SourceControl = memo(function SourceControl({
     checkoutKey,
     active,
     prTarget,
+    onAnswered,
   );
 
   const {staged, working} = useIndex(
@@ -370,30 +386,9 @@ export const SourceControl = memo(function SourceControl({
   const dirty = placeStatus?.current.dirty ?? 0;
   // Writing a message reads the thread's own changes.
   const threadId = typeof at === 'string' ? at : null;
-  // While the log loads for a new target there is no log yet, but the branch is the same: without it the lookup would
-  // lose its branch, clear the target, and bring the old log (and target) straight back.
-  const [seenBranch, setSeenBranch] = useState<{
-    key: string | null;
-    branch: string;
-  } | null>(null);
 
-  // A loaded log is the truth about the branch, including "none" (detached HEAD). Only while no log is there yet is
-  // the last branch seen kept, and a loaded log without a branch forgets it so it can't come back.
-  const logLoaded = log !== null;
-  const loggedBranch = log?.branch ?? null;
-
-  useEffect(() => {
-    if (!logLoaded) return;
-    setSeenBranch(
-      loggedBranch ? {key: checkoutKey, branch: loggedBranch} : null,
-    );
-  }, [logLoaded, loggedBranch, checkoutKey]);
-
-  const prBranch = logLoaded
-    ? loggedBranch
-    : seenBranch && seenBranch.key === checkoutKey
-      ? seenBranch.branch
-      : null;
+  // Only a branch the host answered for this checkout counts; another checkout's answer is not this one's.
+  const prBranch = answered?.key === checkoutKey ? answered.branch : null;
 
   const branchPr = useBranchPr(
     at,
