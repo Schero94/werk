@@ -3,6 +3,8 @@
 // that only touches apps/desktop/package.json, walks to its parent commit so follow-up releases (e.g. cloud
 // right after desktop) are not blocked.
 import {execFileSync} from 'node:child_process';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 
 const RELEASE_BOT_EMAIL =
   '41898282+github-actions[bot]@users.noreply.github.com';
@@ -124,7 +126,7 @@ export function fetchCiRuns(repo, sha) {
 
 const isDirectRun =
   process.argv[1] &&
-  import.meta.url === new URL(`file://${process.argv[1]}`).href;
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
 if (isDirectRun) {
   if (process.argv.length > 2) {

@@ -10,10 +10,11 @@ This document describes how changes move from a bug report or feature branch to 
    - `target`: `all` (default), `desktop` (macOS + Linux + CLI), or `cloud`.
    - `version`: `patch` (default), `minor`, `major`, or an explicit `x.y.z`.
    - `prerelease`: set to `true` to publish a GitHub pre-release that does **not** trigger auto-updates (recommended for risky changes so the team can soak the build first).
-   - The workflow verifies `main`, checks that `CI` passed on `GITHUB_SHA` (`scripts/release-ci-gate.mjs`), checks required secrets, builds/signs/notarizes, publishes to `n8n-io/werk-releases`, and commits the version bump back to `main`.
+   - The workflow verifies `main`, checks that `CI` passed on `GITHUB_SHA` (`scripts/release-ci-gate.mjs`), checks required secrets, builds/signs/notarizes, publishes to `n8n-io/werk` (and mirrors to `n8n-io/werk-releases` during the updater migration), and commits the version bump back to `main`.
 4. **Verify after release:**
-   - **Desktop:** Download and launch the DMG/AppImage from `n8n-io/werk-releases`. If published with `prerelease: true`, promote it to Latest once verified:
+   - **Desktop:** Download and launch the DMG/AppImage from `n8n-io/werk`. If published with `prerelease: true`, promote both the primary release and the `n8n-io/werk-releases` bridge mirror to Latest once verified:
      ```bash
+     gh release edit v<version> --repo n8n-io/werk --prerelease=false --latest
      gh release edit v<version> --repo n8n-io/werk-releases --prerelease=false --latest
      ```
    - **Cloud:** Confirm `https://n8n-loop-804240560056.europe-west1.run.app/api/health` returns `200 {"ok":true}` and check recent logs/errors.
@@ -28,12 +29,14 @@ Avoid running `pnpm release` from a developer laptop except in break-glass situa
 
 ## Containment & Rollback
 
-### Desktop (`n8n-io/werk-releases`)
+### Desktop (`n8n-io/werk` and `n8n-io/werk-releases` mirror)
 
 Installed desktop apps check for updates every 30 minutes and **do not automatically downgrade**. If a bad release ships:
 
-1. **Stop the rollout immediately** by pointing `Latest` back to the previous known-good release and marking the bad release as a pre-release:
+1. **Stop the rollout immediately** by pointing `Latest` back to the previous known-good release and marking the bad release as a pre-release on **both** `n8n-io/werk` and the `n8n-io/werk-releases` bridge mirror:
    ```bash
+   gh release edit v<bad-version> --repo n8n-io/werk --prerelease
+   gh release edit v<prev-good-version> --repo n8n-io/werk --latest
    gh release edit v<bad-version> --repo n8n-io/werk-releases --prerelease
    gh release edit v<prev-good-version> --repo n8n-io/werk-releases --latest
    ```
