@@ -415,7 +415,7 @@ function told(
 }
 
 /** A branch name from the first words of a message, e.g. `fix-the-login-redirect`; null when nothing usable is left. */
-export function branchFromMessage(text: string): string | null {
+function branchFromMessage(text: string): string | null {
   const words = text
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, ' ')
@@ -1263,6 +1263,7 @@ export function worktreeService(ctx: AppContext) {
           const slug =
             (suggestedSlug ? branchFromMessage(suggestedSlug) : null) ??
             branchFromMessage(text);
+
           let branch = slug ? `werk/${slug}` : `werk/${id.slice(0, 8)}`;
 
           if (slug) {

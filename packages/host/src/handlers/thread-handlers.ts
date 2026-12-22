@@ -584,7 +584,7 @@ export function threadHandlers(
 
         // A sub-thread works where its parent does, so it never moves to a worktree of its own.
         if (!worktreeId && freshWorktree && !intent && !draftParentId) {
-          ({title: modelTitle, slug} = await suggestNames(text));
+          ({title: modelTitle, slug} = await suggestNames(text, projectId));
           worktreeId =
             (await worktrees.createForNewThread(
               projectId,
@@ -1166,12 +1166,13 @@ export function threadHandlers(
    */
   async function suggestNames(
     message: string,
+    projectId: string,
   ): Promise<{title: string | null; slug: string | null}> {
     const none = {title: null, slug: null};
     if (!message.trim()) return none;
 
     try {
-      const small = smallThreadModel(ctx);
+      const small = smallThreadModel(ctx, undefined, projectId);
       if (!small) return none;
 
       return await generateThreadNames({
