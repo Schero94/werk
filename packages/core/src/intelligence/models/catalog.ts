@@ -474,6 +474,18 @@ export function parseCatalog(raw: unknown): Catalog {
   return catalog;
 }
 
+/** The context window a newly added model is capped at; the user can raise it up to the model's full window. */
+const DEFAULT_CONTEXT_LIMIT = 1_000_000;
+
+/** The cap a newly added model starts with: `DEFAULT_CONTEXT_LIMIT`, or none when the model's window is no larger. */
+export function defaultContextLimit(contextWindow: number): {
+  contextLimit?: number;
+} {
+  return contextWindow > DEFAULT_CONTEXT_LIMIT
+    ? {contextLimit: DEFAULT_CONTEXT_LIMIT}
+    : {};
+}
+
 /** The catalog bundled with the app: the providers shown in the UI by default, always available offline. */
 export function snapshotCatalog(): Catalog {
   return parseCatalog(snapshot);

@@ -162,7 +162,7 @@ test('the bundled snapshot has the preset providers with sane defaults', () => {
   assert.equal(sonnet.effort, 'medium');
   assert.equal(
     sonnet.contextLimit,
-    sonnet.contextWindow > 200_000 ? 200_000 : undefined,
+    sonnet.contextWindow > 1_000_000 ? 1_000_000 : undefined,
   );
 
   assert.equal(sonnet.adapter, 'anthropic');
