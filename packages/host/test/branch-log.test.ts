@@ -613,3 +613,19 @@ test('getBranchLog: an open pull request wins over the branch it was cut from, a
 
   await host.dispose(0);
 });
+
+test('getBranchLog ignores the parent of an older branch of the same name that was deleted', async () => {
+  const {host, app, id} = await setup();
+  pushRelease(app);
+  git(app, 'checkout', '-qb', 'stacked');
+  git(app, 'checkout', '-q', 'main');
+  git(app, 'branch', '-qD', 'stacked');
+  git(app, 'checkout', '-qb', 'stacked');
+
+  assert.equal(
+    (await host.handlers.getBranchLog(id, undefined))?.base,
+    'origin/main',
+  );
+
+  await host.dispose(0);
+});

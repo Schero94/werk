@@ -609,27 +609,48 @@ async function reflogBase(
     const out = await git(root, [
       'reflog',
       'show',
-      '--format=%gs',
+      '--date=unix',
+      '--format=%cd%x09%gs',
       `refs/heads/${branch}`,
     ]);
 
-    const first = out.split('\n').filter(Boolean).pop();
-    let from = first?.match(/^branch: Created from (.+)$/)?.[1]?.trim();
+    const lines = out.split('\n').filter(Boolean);
+    const first = lines.pop();
+    let from = first
+      ?.split('\t')[1]
+      ?.match(/^branch: Created from (.+)$/)?.[1]
+      ?.trim();
 
     // `git checkout -b` and `git switch -c` record "Created from HEAD": the branch checked out then is in HEAD's reflog.
     if (from === 'HEAD') {
-      const moves = await git(root, ['reflog', 'show', '--format=%gs', 'HEAD']);
+      // HEAD's reflog outlives a deleted branch, so an older branch of the same name may have moves in it too. Only a
+      // move made in the same second as this branch's creation entry (and only if it is the only one) is its own.
+      const created = Number(first?.split('\t')[0]);
+      const moves = await git(root, [
+        'reflog',
+        'show',
+        '--date=unix',
+        '--format=%cd%x09%gs',
+        'HEAD',
+      ]);
 
       const prefix = 'checkout: moving from ';
       const suffix = ` to ${branch}`;
 
-      // Newest first: the oldest move *to* the branch is the one that created it.
-      const move = moves
+      const matches = moves
         .split('\n')
-        .filter(l => l.startsWith(prefix) && l.endsWith(suffix))
-        .pop();
+        .map(l => l.split('\t'))
+        .filter(
+          ([t, subject]) =>
+            subject?.startsWith(prefix) &&
+            subject.endsWith(suffix) &&
+            Math.abs(Number(t) - created) <= 1,
+        )
+        .map(([, subject = '']) =>
+          subject.slice(prefix.length, subject.length - suffix.length),
+        );
 
-      from = move?.slice(prefix.length, move.length - suffix.length);
+      from = matches.length === 1 ? matches[0] : undefined;
     }
 
     if (!from || from === 'HEAD' || from === branch) return undefined;
