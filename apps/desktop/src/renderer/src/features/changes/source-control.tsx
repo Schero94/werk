@@ -377,15 +377,23 @@ export const SourceControl = memo(function SourceControl({
     branch: string;
   } | null>(null);
 
+  // A loaded log is the truth about the branch, including "none" (detached HEAD). Only while no log is there yet is
+  // the last branch seen kept, and a loaded log without a branch forgets it so it can't come back.
+  const logLoaded = log !== null;
   const loggedBranch = log?.branch ?? null;
 
   useEffect(() => {
-    if (loggedBranch) setSeenBranch({key: checkoutKey, branch: loggedBranch});
-  }, [loggedBranch, checkoutKey]);
+    if (!logLoaded) return;
+    setSeenBranch(
+      loggedBranch ? {key: checkoutKey, branch: loggedBranch} : null,
+    );
+  }, [logLoaded, loggedBranch, checkoutKey]);
 
-  const prBranch =
-    loggedBranch ??
-    (seenBranch && seenBranch.key === checkoutKey ? seenBranch.branch : null);
+  const prBranch = logLoaded
+    ? loggedBranch
+    : seenBranch && seenBranch.key === checkoutKey
+      ? seenBranch.branch
+      : null;
 
   const branchPr = useBranchPr(
     at,
