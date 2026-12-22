@@ -52,15 +52,23 @@ export function useBranchLog(
     let live = true;
 
     const load = () =>
-      host.getBranchLog(at, base ?? undefined, target ?? undefined).then(
-        l => {
-          branchLogCache.set(cacheKey, l);
-          if (live) setEntry({key: cacheKey, log: l});
-        },
-        () => {
-          if (live) setEntry({key: cacheKey, log: null});
-        },
-      );
+      host
+        .getBranchLog(at, base ?? undefined, target ?? undefined)
+        // A host older than the `target` argument rejects the call: the log without it is the old behaviour.
+        .catch(err =>
+          target
+            ? host.getBranchLog(at, base ?? undefined)
+            : Promise.reject(err),
+        )
+        .then(
+          l => {
+            branchLogCache.set(cacheKey, l);
+            if (live) setEntry({key: cacheKey, log: l});
+          },
+          () => {
+            if (live) setEntry({key: cacheKey, log: null});
+          },
+        );
 
     // Switching checkouts or base refreshes right away; edits during a turn wait for a pause.
     const switched = shownKey.current !== cacheKey;

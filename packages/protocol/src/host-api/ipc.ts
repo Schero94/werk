@@ -824,8 +824,9 @@ export const invokes = {
   getBranchLog: returns<BranchLog | null>()(
     z.tuple([
       Checkout,
-      z.string().max(300).optional(),
-      z.string().max(300).optional(),
+      // A remote host receives an absent `base` before a `prTarget` as null: JSON has no undefined.
+      z.string().max(300).nullish(),
+      z.string().max(300).nullish(),
     ]),
   ),
   /**

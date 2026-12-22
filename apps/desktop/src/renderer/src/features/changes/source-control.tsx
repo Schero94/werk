@@ -335,7 +335,13 @@ export const SourceControl = memo(function SourceControl({
 
   // The open pull request's target, learned from the lookup below (which needs the log's branch): the log asks again
   // with it, so the comparison follows the pull request without the host ever asking GitHub.
-  const [prTarget, setPrTarget] = useState<string | null>(null);
+  const [learned, setLearned] = useState<{
+    key: string | null;
+    target: string | null;
+  }>({key: null, target: null});
+
+  // Another checkout's target isn't this one's.
+  const prTarget = learned.key === checkoutKey ? learned.target : null;
   const log = useBranchLog(
     at,
     git,
@@ -364,9 +370,26 @@ export const SourceControl = memo(function SourceControl({
   const dirty = placeStatus?.current.dirty ?? 0;
   // Writing a message reads the thread's own changes.
   const threadId = typeof at === 'string' ? at : null;
+  // While the log loads for a new target there is no log yet, but the branch is the same: without it the lookup would
+  // lose its branch, clear the target, and bring the old log (and target) straight back.
+  const [seenBranch, setSeenBranch] = useState<{
+    key: string | null;
+    branch: string;
+  } | null>(null);
+
+  const loggedBranch = log?.branch ?? null;
+
+  useEffect(() => {
+    if (loggedBranch) setSeenBranch({key: checkoutKey, branch: loggedBranch});
+  }, [loggedBranch, checkoutKey]);
+
+  const prBranch =
+    loggedBranch ??
+    (seenBranch && seenBranch.key === checkoutKey ? seenBranch.branch : null);
+
   const branchPr = useBranchPr(
     at,
-    log?.branch ?? null,
+    prBranch,
     git.version,
     checkoutKey,
     active,
@@ -377,7 +400,10 @@ export const SourceControl = memo(function SourceControl({
       ? (branchPr.baseRefName ?? null)
       : null;
 
-  useEffect(() => setPrTarget(branchPrTarget), [branchPrTarget, checkoutKey]);
+  useEffect(
+    () => setLearned({key: checkoutKey, target: branchPrTarget}),
+    [branchPrTarget, checkoutKey],
+  );
 
   // Reuse the real Checks API for the PR tab and its inline status badge.
   // Poll actively while the PR tab is open; otherwise use cached / initial load when place is available.

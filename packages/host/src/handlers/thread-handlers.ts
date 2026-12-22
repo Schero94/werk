@@ -1053,7 +1053,7 @@ export function threadHandlers(
     async getBranchLog(at, base, prTarget) {
       return shareGitRead(
         `branchLog:${atKey(at)}:${base ?? ''}:${prTarget ?? ''}`,
-        () => threadGit(at).branchLog(base, prTarget),
+        () => threadGit(at).branchLog(base ?? undefined, prTarget ?? undefined),
       );
     },
 
