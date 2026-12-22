@@ -157,7 +157,13 @@ export function usePlaceStatus(
 /** Last loaded PR per checkout+branch so switching threads doesn't hide and re-show the PR glance strip. */
 const branchPrCache = new LruMap<string, BranchPr | null>(30);
 
-/** The branch's pull request, asked for again when the branch changes or after a commit or push. */
+/** Asks again in every view that shows a pull request, so refreshing one doesn't leave another on the old target. */
+const prLookups = new Set<() => void>();
+
+/**
+ * The branch's pull request, asked for again when the branch changes, after a commit, on a refresh, and when the window
+ * regains focus: it may have been opened or retargeted on GitHub meanwhile. The host asks GitHub at most once a minute.
+ */
 function useBranchPr(
   at: Checkout | null,
   branch: string | null,
@@ -176,19 +182,32 @@ function useBranchPr(
 
   useEffect(() => {
     if (!at || !branch || !cacheKey || !active) return;
-    let live = true;
-    host.getBranchPr(at).then(
-      p => {
-        branchPrCache.set(cacheKey, p);
-        if (live) setEntry({key: cacheKey, pr: p});
-      },
-      () => {
-        if (live) setEntry({key: cacheKey, pr: null});
-      },
-    );
+    // Only the newest lookup's answer counts; 0 once this effect is over.
+    let latest = 1;
+
+    const load = () => {
+      const mine = ++latest;
+      host.getBranchPr(at).then(
+        p => {
+          if (mine !== latest) return;
+          branchPrCache.set(cacheKey, p);
+          setEntry({key: cacheKey, pr: p});
+        },
+        () => {
+          if (mine === latest)
+            setEntry({key: cacheKey, pr: branchPrCache.get(cacheKey) ?? null});
+        },
+      );
+    };
+
+    load();
+    prLookups.add(load);
+    window.addEventListener('focus', load);
 
     return () => {
-      live = false;
+      latest = 0;
+      prLookups.delete(load);
+      window.removeEventListener('focus', load);
     };
   }, [at, branch, version, cacheKey, active]);
 
@@ -264,5 +283,14 @@ export function useBranchComparison(
     onAnswered,
   );
 
-  return {log, pr};
+  return {
+    log: log && {
+      ...log,
+      reload: () => {
+        log.reload();
+        for (const ask of prLookups) ask();
+      },
+    },
+    pr,
+  };
 }
