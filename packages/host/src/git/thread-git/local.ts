@@ -23,12 +23,7 @@ import type {
 
 import {locateFile} from '../../locate-file';
 import {mapLimit} from '../../map-limit';
-import {
-  branchPr,
-  lookUpBranchPr,
-  postPullRequestReview,
-  prMatchesCheckout,
-} from '../branch-pr';
+import {branchPr, postPullRequestReview, prMatchesCheckout} from '../branch-pr';
 import {
   currentBranch,
   defaultBranch as rawDefaultBranch,
@@ -305,7 +300,7 @@ export class LocalThreadGit implements ThreadGit {
     return skipped;
   }
 
-  async branchLog(base?: string): Promise<BranchLog | null> {
+  async branchLog(base?: string, prTarget?: string): Promise<BranchLog | null> {
     // shortcut: only the first repository's branch; a thread over several repositories shows one.
     for (const f of this.folders)
       if (await isRepo(f.path))
@@ -313,6 +308,7 @@ export class LocalThreadGit implements ThreadGit {
           f.path,
           base,
           this.folders.length > 1 ? `${f.name}/` : '',
+          prTarget,
         );
 
     return null;
@@ -569,33 +565,6 @@ const defaultBranch = (root: string) =>
 /** How many commits the log shows. */
 const LOG_LIMIT = 50;
 
-/** The log never waits longer than this for GitHub: past it, the default branch is the base until the answer is cached. */
-const PR_BASE_WAIT_MS = 1_500;
-
-/**
- * The branch an open pull request from the checked-out branch targets, as `gh` last told (asked at most once a minute
- * per branch, see `lookUpBranchPr`). Undefined when there is none or it can't be told: no `gh`, offline, slow, no PR.
- */
-async function prBaseName(root: string): Promise<string | undefined> {
-  try {
-    const branch = await currentBranch(root);
-    if (!branch) return undefined;
-
-    const pr = await Promise.race([
-      lookUpBranchPr(root, branch),
-      new Promise<undefined>(done =>
-        setTimeout(done, PR_BASE_WAIT_MS, undefined).unref(),
-      ),
-    ]);
-
-    return pr && (pr.state === 'open' || pr.state === 'draft')
-      ? pr.baseRefName
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * The branch `branch` was created from, as its reflog first recorded it ("branch: Created from <ref>"), as the remote
  * has it: `origin/<ref>` when that exists, else the ref itself when it's already a remote one. Undefined when the reflog
@@ -677,7 +646,7 @@ async function reflogBase(
 
 /**
  * The branch checked out in `root`, against a base, and its latest commits. The base is, in order: `baseOverride`, the
- * branch the checked-out branch's open pull request targets, the branch it was created from (its reflog), then the
+ * branch the caller says the checked-out branch's open pull request targets (`prTarget`; the host never asks GitHub), the branch it was created from (its reflog), then the
  * default branch, in each case as the remote has it when it can.
  */
 async function branchLog(
@@ -685,10 +654,10 @@ async function branchLog(
   baseOverride: string | undefined,
   /** Put before each file's path, naming the folder when the thread has several. */
   prefix: string,
+  prTarget?: string,
 ): Promise<BranchLog> {
   // Not a git ref, so it's not part of the ref stamp below: it is in the cache key instead.
-  const prBase =
-    baseOverride === undefined ? await prBaseName(root) : undefined;
+  const prBase = baseOverride === undefined ? prTarget : undefined;
 
   // Everything except `branchLines` depends only on git refs, not working-tree edits. Caching it by ref stamp skips
   // ~11 git spawns whenever a build or edit touches files without moving HEAD or any branch.

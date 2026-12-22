@@ -333,7 +333,19 @@ export const SourceControl = memo(function SourceControl({
         : `${at.projectId}:${at.worktreeId ?? ''}`
       : null;
 
-  const log = useBranchLog(at, git, base, changes, checkoutKey, active);
+  // The open pull request's target, learned from the lookup below (which needs the log's branch): the log asks again
+  // with it, so the comparison follows the pull request without the host ever asking GitHub.
+  const [prTarget, setPrTarget] = useState<string | null>(null);
+  const log = useBranchLog(
+    at,
+    git,
+    base,
+    changes,
+    checkoutKey,
+    active,
+    prTarget,
+  );
+
   const {staged, working} = useIndex(
     at,
     changes,
@@ -359,6 +371,13 @@ export const SourceControl = memo(function SourceControl({
     checkoutKey,
     active,
   );
+
+  const branchPrTarget =
+    branchPr && (branchPr.state === 'open' || branchPr.state === 'draft')
+      ? (branchPr.baseRefName ?? null)
+      : null;
+
+  useEffect(() => setPrTarget(branchPrTarget), [branchPrTarget, checkoutKey]);
 
   // Reuse the real Checks API for the PR tab and its inline status badge.
   // Poll actively while the PR tab is open; otherwise use cached / initial load when place is available.

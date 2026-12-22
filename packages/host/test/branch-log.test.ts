@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
-import {chmodSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -14,26 +13,6 @@ const git = (cwd: string, ...args: string[]) =>
     cwd,
     encoding: 'utf8',
   }).trim();
-
-// `gh` is asked which pull request the branch has; a fake one answers from the JSON in $GH_FAKE_PR, or says there is none.
-const fakeBin = mkdtempSync(join(tmpdir(), 'loop-fake-gh-'));
-writeFileSync(
-  join(fakeBin, 'gh'),
-  '#!/bin/sh\nif [ -n "$GH_FAKE_PR" ]; then echo "$GH_FAKE_PR"; exit 0; fi\necho "no pull requests found for branch" >&2\nexit 1\n',
-);
-
-chmodSync(join(fakeBin, 'gh'), 0o755);
-process.env.PATH = `${fakeBin}:${process.env.PATH}`;
-
-const prJson = (baseRefName: string) =>
-  JSON.stringify({
-    number: 7,
-    title: 'Fix',
-    url: 'https://github.com/o/r/pull/7',
-    state: 'OPEN',
-    isDraft: false,
-    baseRefName,
-  });
 
 /** A checkout with a bare `origin` remote (so push/pull have somewhere to go), one project, one thread. */
 async function setup() {
@@ -469,20 +448,11 @@ function stackedBranches(app: string) {
 test('getBranchLog compares with the branch its open pull request targets', async () => {
   const {host, app, id} = await setup();
   stackedBranches(app);
-  process.env.GH_FAKE_PR = prJson('stacked/base');
-
-  try {
-    const log = await host.handlers.getBranchLog(id, undefined);
-    assert.equal(log?.base, 'origin/stacked/base');
-    assert.equal(log?.defaultBranch, 'main');
-    assert.equal(log?.ahead, 2);
-    assert.deepEqual(log?.files.map(f => f.path).sort(), [
-      'one.txt',
-      'two.txt',
-    ]);
-  } finally {
-    delete process.env.GH_FAKE_PR;
-  }
+  const log = await host.handlers.getBranchLog(id, undefined, 'stacked/base');
+  assert.equal(log?.base, 'origin/stacked/base');
+  assert.equal(log?.defaultBranch, 'main');
+  assert.equal(log?.ahead, 2);
+  assert.deepEqual(log?.files.map(f => f.path).sort(), ['one.txt', 'two.txt']);
 
   await host.dispose(0);
 });
@@ -490,15 +460,9 @@ test('getBranchLog compares with the branch its open pull request targets', asyn
 test('getBranchLog uses the branch it was cut from when the pull request targets a branch the checkout lacks', async () => {
   const {host, app, id} = await setup();
   stackedBranches(app);
-  process.env.GH_FAKE_PR = prJson('release/9');
-
-  try {
-    const log = await host.handlers.getBranchLog(id, undefined);
-    assert.equal(log?.base, 'origin/stacked/base');
-    assert.equal(log?.ahead, 2);
-  } finally {
-    delete process.env.GH_FAKE_PR;
-  }
+  const log = await host.handlers.getBranchLog(id, undefined, 'release/9');
+  assert.equal(log?.base, 'origin/stacked/base');
+  assert.equal(log?.ahead, 2);
 
   await host.dispose(0);
 });
@@ -506,15 +470,9 @@ test('getBranchLog uses the branch it was cut from when the pull request targets
 test('getBranchLog prefers an explicit base over the pull request target', async () => {
   const {host, app, id} = await setup();
   stackedBranches(app);
-  process.env.GH_FAKE_PR = prJson('stacked/base');
-
-  try {
-    const log = await host.handlers.getBranchLog(id, 'main');
-    assert.equal(log?.base, 'main');
-    assert.equal(log?.ahead, 42);
-  } finally {
-    delete process.env.GH_FAKE_PR;
-  }
+  const log = await host.handlers.getBranchLog(id, 'main', 'stacked/base');
+  assert.equal(log?.base, 'main');
+  assert.equal(log?.ahead, 42);
 
   await host.dispose(0);
 });
@@ -595,21 +553,15 @@ test('getBranchLog: an open pull request wins over the branch it was cut from, a
   pushRelease(app);
   git(app, 'checkout', '-qb', 'stacked');
   git(app, 'push', '-q', 'origin', 'stacked');
-  process.env.GH_FAKE_PR = prJson('main');
+  assert.equal(
+    (await host.handlers.getBranchLog(id, undefined, 'main'))?.base,
+    'origin/main',
+  );
 
-  try {
-    assert.equal(
-      (await host.handlers.getBranchLog(id, undefined))?.base,
-      'origin/main',
-    );
-
-    assert.equal(
-      (await host.handlers.getBranchLog(id, 'release'))?.base,
-      'release',
-    );
-  } finally {
-    delete process.env.GH_FAKE_PR;
-  }
+  assert.equal(
+    (await host.handlers.getBranchLog(id, 'release', 'main'))?.base,
+    'release',
+  );
 
   await host.dispose(0);
 });
@@ -654,6 +606,31 @@ test('getBranchLog keeps the parent after switching away from the branch and bac
   assert.equal(
     (await host.handlers.getBranchLog(id, undefined))?.base,
     'origin/release',
+  );
+
+  await host.dispose(0);
+});
+
+test('getBranchLog follows the pull request target the caller learns later', async () => {
+  const {host, app, id} = await setup();
+  pushRelease(app);
+  git(app, 'checkout', '-qb', 'stacked');
+  git(app, 'push', '-q', 'origin', 'stacked');
+
+  // First without the target (the pull request isn't known yet), then with it, then with it unchanged.
+  assert.equal(
+    (await host.handlers.getBranchLog(id, undefined))?.base,
+    'origin/release',
+  );
+
+  assert.equal(
+    (await host.handlers.getBranchLog(id, undefined, 'main'))?.base,
+    'origin/main',
+  );
+
+  assert.equal(
+    (await host.handlers.getBranchLog(id, undefined, 'main'))?.base,
+    'origin/main',
   );
 
   await host.dispose(0);

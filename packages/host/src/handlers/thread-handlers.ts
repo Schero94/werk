@@ -1050,9 +1050,10 @@ export function threadHandlers(
       return threadGit(at).discard(paths, stage);
     },
 
-    async getBranchLog(at, base) {
-      return shareGitRead(`branchLog:${atKey(at)}:${base ?? ''}`, () =>
-        threadGit(at).branchLog(base),
+    async getBranchLog(at, base, prTarget) {
+      return shareGitRead(
+        `branchLog:${atKey(at)}:${base ?? ''}:${prTarget ?? ''}`,
+        () => threadGit(at).branchLog(base, prTarget),
       );
     },
 

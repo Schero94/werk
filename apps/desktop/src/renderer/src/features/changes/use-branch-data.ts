@@ -26,8 +26,13 @@ export function useBranchLog(
   changes: FileChange[],
   checkoutKey: string | null,
   active = true,
+  /** The open pull request's target branch, used while `base` is automatic. */
+  prTarget: string | null = null,
 ) {
-  const cacheKey = at && checkoutKey ? `${checkoutKey}\n${base ?? ''}` : null;
+  const target = base === null ? prTarget : null;
+  const cacheKey =
+    at && checkoutKey ? `${checkoutKey}\n${base ?? ''}\n${target ?? ''}` : null;
+
   const [entry, setEntry] = useState<{
     key: string | null;
     log: BranchLog | null;
@@ -47,7 +52,7 @@ export function useBranchLog(
     let live = true;
 
     const load = () =>
-      host.getBranchLog(at, base ?? undefined).then(
+      host.getBranchLog(at, base ?? undefined, target ?? undefined).then(
         l => {
           branchLogCache.set(cacheKey, l);
           if (live) setEntry({key: cacheKey, log: l});
@@ -77,6 +82,7 @@ export function useBranchLog(
     unpushed,
     reloads,
     base,
+    target,
     edits,
     active,
   ]);

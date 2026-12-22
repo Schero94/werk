@@ -817,10 +817,16 @@ export const invokes = {
   ),
   /**
    * The thread's branch in its first repository, with its latest commits; null outside git and for cloud threads. With
-   * `base`, the ahead/behind counts and commit refs compare against it instead of the repository's default branch.
+   * `base`, the ahead/behind counts and commit refs compare against it instead of the repository's default branch. Without
+   * `base`, `prTarget` (the branch the open pull request goes into, which the caller already knows) is used when the
+   * checkout has it, ahead of the branch it was cut from.
    */
   getBranchLog: returns<BranchLog | null>()(
-    z.tuple([Checkout, z.string().max(300).optional()]),
+    z.tuple([
+      Checkout,
+      z.string().max(300).optional(),
+      z.string().max(300).optional(),
+    ]),
   ),
   /**
    * The pull request opened from the thread's branch, found with the GitHub CLI; null when there is none, on the default
