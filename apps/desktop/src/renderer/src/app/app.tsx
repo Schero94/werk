@@ -3173,6 +3173,10 @@ export function App() {
         dictation={
           dictationOn
             ? {
+                model:
+                  settings?.dictationModels?.find(
+                    m => m.id === settings.dictationModelId,
+                  ) ?? settings?.dictationModels?.[0],
                 onOpenSettings: () => openSettings('models'),
                 blockedBy: voice.active
                   ? 'Voice control is listening. Stop it to dictate.'

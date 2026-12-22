@@ -4,9 +4,11 @@ import {
   bytesToBase64,
   PcmAudioBridge,
 } from '@/features/voice/ws-realtime-clients';
+import {useLatest} from '@/lib/hooks';
 import {host, local} from '@/lib/host';
 import {ipcErrorMessage} from '@/lib/ipc-error';
 import {dismissNotice, notify, showNotice} from '@/lib/notify';
+import {IS_MAC} from '@/lib/platform';
 
 export type DictationState = 'idle' | 'connecting' | 'listening' | 'finishing';
 
@@ -15,6 +17,59 @@ const SAMPLE_RATE = 24_000;
 /** How many recent mic levels the waveform shows: one second at the meter's 20 a second. */
 const WAVE_BARS = 20;
 const SILENT_WAVE: number[] = Array<number>(WAVE_BARS).fill(0);
+
+const MIC_NOTICE = 'dictation-mic';
+
+type Desktop = NonNullable<ReturnType<typeof local>>;
+
+/** Whether macOS blocks the mic. A failed check falls through to `getUserMedia`, as voice control does. */
+async function micBlocked(desktop: Desktop): Promise<boolean> {
+  try {
+    let mic = await desktop.voiceMicStatus();
+    if (mic === 'not-determined')
+      mic = await desktop.voiceRequestMicPermission();
+
+    return mic === 'denied' || mic === 'restricted';
+  } catch {
+    return false;
+  }
+}
+
+/** A mic problem: picks another mic when `onChooseMic` is given, and opens macOS's mic settings on a Mac. */
+function showMicNotice(
+  title: string,
+  line: string,
+  onChooseMic: (() => void) | null,
+) {
+  const desktop = IS_MAC ? local() : null;
+  const action = (label: string, run: () => void, primary: boolean) => ({
+    label,
+    primary,
+    onClick: () => {
+      dismissNotice(MIC_NOTICE);
+      run();
+    },
+  });
+
+  showNotice({
+    id: MIC_NOTICE,
+    tone: 'warning',
+    title,
+    lines: [line],
+    actions: [
+      ...(onChooseMic ? [action('Choose microphone', onChooseMic, true)] : []),
+      ...(desktop
+        ? [
+            action(
+              'Mac settings',
+              () => void desktop.voiceOpenMicSettings(),
+              !onChooseMic,
+            ),
+          ]
+        : []),
+    ],
+  });
+}
 
 interface Session {
   id: string | null;
@@ -35,12 +90,8 @@ export function useDictation(
 ) {
   const [state, setState] = useState<DictationState>('idle');
   const [levels, setLevels] = useState(SILENT_WAVE);
-  const callbacks = useRef({onText, onOpenSettings});
+  const callbacks = useLatest({onText, onOpenSettings});
   const session = useRef<Session | null>(null);
-
-  useEffect(() => {
-    callbacks.current = {onText, onOpenSettings};
-  }, [onText, onOpenSettings]);
 
   /** Ends the session here; `cancel` also tells the host to drop what it has not sent back yet. */
   const end = useCallback((cancel: boolean) => {
@@ -62,7 +113,7 @@ export function useDictation(
         else if (event.type === 'error') notify(event.message, 'error');
         else end(false);
       }),
-    [end],
+    [end, callbacks],
   );
 
   const start = useCallback(async () => {
@@ -73,20 +124,23 @@ export function useDictation(
     try {
       const desktop = local();
 
-      if (desktop) {
-        let mic = await desktop.voiceMicStatus();
-        if (mic === 'not-determined')
-          mic = await desktop.voiceRequestMicPermission();
-        if (mic === 'denied' || mic === 'restricted')
-          throw new Error(
-            'Microphone access is off. Turn it on in Privacy & Security.',
-          );
+      if (desktop && (await micBlocked(desktop))) {
+        showMicNotice(
+          'Microphone access is off',
+          'Turn it on in Privacy & Security.',
+          null,
+        );
+
+        end(false);
+
+        return;
       }
 
       const {id} = await host.dictationStart(modelId);
       s.id = id;
       // Cancelled while the host was connecting.
-      if (session.current !== s) return void host.dictationStop(id, true);
+      if (session.current !== s)
+        return void host.dictationStop(id, true).catch(() => {});
 
       await s.mic.start({
         targetSampleRate: SAMPLE_RATE,
@@ -112,41 +166,17 @@ export function useDictation(
     if (!s?.id) return;
     s.mic.stop();
 
-    if (!s.heard) {
-      const desktop = local();
-      showNotice({
-        id: 'dictation-silent-mic',
-        tone: 'warning',
-        title: 'No sound from your microphone',
-        lines: ['Try another microphone.'],
-        actions: [
-          {
-            label: 'Choose microphone',
-            primary: true,
-            onClick: () => {
-              dismissNotice('dictation-silent-mic');
-              callbacks.current.onOpenSettings();
-            },
-          },
-          ...(desktop
-            ? [
-                {
-                  label: 'Mac settings',
-                  onClick: () => {
-                    dismissNotice('dictation-silent-mic');
-                    void desktop.voiceOpenMicSettings();
-                  },
-                },
-              ]
-            : []),
-        ],
-      });
-    }
+    if (!s.heard)
+      showMicNotice(
+        'No sound from your microphone',
+        'Try another microphone.',
+        () => callbacks.current.onOpenSettings(),
+      );
 
     setLevels(SILENT_WAVE);
     setState('finishing');
     void host.dictationStop(s.id, false).catch(() => end(false));
-  }, [end]);
+  }, [end, callbacks]);
 
   const toggle = useCallback(() => {
     if (state === 'idle') void start();

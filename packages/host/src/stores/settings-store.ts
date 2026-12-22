@@ -4,7 +4,6 @@ import {join} from 'node:path';
 
 import {
   baseURLProblem,
-  modelTakesAudio,
   BIFROST_PROVIDER_ID,
   bifrostAdapterForModel,
   bifrostEndpointForAdapter,
@@ -26,6 +25,7 @@ import {
   type ModelSubscription,
   modelFastMode,
   modelFromSpec,
+  modelTakesAudio,
   normalizeBifrostGatewayURL,
   parseChatGptOAuth,
   snapshotCatalog,
@@ -2265,35 +2265,36 @@ export class SettingsStore {
   }
 
   /**
-   * An OpenAI endpoint for dictation: OpenAI itself, else a Bifrost gateway that routes to OpenAI, which wants models as
-   * `openai/<model>`. A gateway counts when its last check listed OpenAI models, or when it hasn't been checked yet.
+   * An endpoint that speaks OpenAI's API for OpenAI's models, for dictation: any usable model on the `openai` adapter
+   * with a key, OpenAI's own first, else one a gateway routes. `modelPrefix` is how that endpoint names OpenAI's models
+   * (e.g. `openai/`), taken from the model's own id.
    */
   openaiDictationConnection(): {
+    providerId: string;
     apiKey: string;
     baseURL?: string;
     modelPrefix: string;
   } | null {
-    const direct = this.openaiConnection();
-    if (direct) return {...direct, modelPrefix: ''};
+    const candidates = this.usableModels
+      .filter(m => m.adapter === 'openai')
+      .sort(
+        (a, b) =>
+          Number(b.providerId === 'openai') - Number(a.providerId === 'openai'),
+      );
 
-    for (const credential of this.data.credentials) {
-      if (credential.providerId !== BIFROST_PROVIDER_ID || !credential.baseURL)
-        continue;
-      if (
-        credential.gatewayModelIds?.length &&
-        !credential.gatewayModelIds.some(id => id.startsWith('openai/'))
-      )
-        continue;
-      const apiKey = this.decrypt(
-        this.auth.credentials?.[credential.id],
-      )?.trim();
+    for (const m of candidates) {
+      const conn = this.connection(m.id);
+      const apiKey =
+        conn && findApiKey(conn.config, conn.keys, conn.env)?.key?.trim();
 
-      if (apiKey)
-        return {
-          apiKey,
-          baseURL: `${normalizeBifrostGatewayURL(credential.baseURL)}/v1`,
-          modelPrefix: 'openai/',
-        };
+      if (!conn || !apiKey) continue;
+
+      return {
+        providerId: m.providerId,
+        apiKey,
+        baseURL: conn.config.baseURL,
+        modelPrefix: m.modelId.slice(0, m.modelId.lastIndexOf('/') + 1),
+      };
     }
 
     return null;
@@ -2302,7 +2303,7 @@ export class SettingsStore {
   /**
    * What can dictate, best first: OpenAI's live transcription model, itself or through a gateway, then the usable models
    * that take audio in, cheapest first.
-   * ponytail: cheapest is a stand-in for "good at transcription"; rank by a benchmark if a cheap model transcribes badly.
+   * Cheapest is a stand-in for "good at transcription"; rank by a benchmark if a cheap model transcribes badly.
    */
   dictationModels(): DictationModel[] {
     const openai = this.openaiDictationConnection();

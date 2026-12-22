@@ -1,3 +1,4 @@
+import type {DictationModel} from '@n8n-werk/protocol';
 import {CheckIcon, MicIcon} from 'lucide-react';
 import {useEffect} from 'react';
 
@@ -11,14 +12,13 @@ import {
   ContextMenuLabel,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
-import {useSettings} from '@/features/settings/use-settings';
-import {useMicChoice, useMics} from '@/features/voice/use-mic';
+import {setMicId, useMicId, useMics} from '@/features/voice/use-mic';
 import {dismissNotice, showNotice} from '@/lib/notify';
 import {cn} from '@/lib/utils';
 
 import {type DictationState, useDictation} from './use-dictation';
 
-const NEEDS_MODEL_NOTICE = 'dictation-needs-key';
+const NEEDS_MODEL_NOTICE = 'dictation-needs-model';
 
 const STATUS: Record<DictationState, string> = {
   idle: '',
@@ -32,11 +32,14 @@ const STATUS: Record<DictationState, string> = {
  * waveform shows what the app hears, so a silent mic is plain to see.
  */
 export function DictationButton({
+  model,
   onText,
   onOpenSettings,
   blockedBy,
   disabled,
 }: {
+  /** The model dictation uses; none when no connection can hear audio. */
+  model?: DictationModel;
   onText: (text: string, segmentStart: boolean) => void;
   /** Opens Settings → Models, where the user connects a model that can hear audio. */
   onOpenSettings: () => void;
@@ -45,13 +48,8 @@ export function DictationButton({
   /** The composer takes no text: a recording in progress is dropped. */
   disabled?: boolean;
 }) {
-  const settings = useSettings();
-  const models = settings?.dictationModels ?? [];
-  const model =
-    models.find(m => m.id === settings?.dictationModelId) ?? models[0];
-
   const dictation = useDictation(model?.id ?? null, onText, onOpenSettings);
-  const [mic, setMic] = useMicChoice();
+  const mic = useMicId();
   const mics = useMics();
 
   const {state, toggle, cancel} = dictation;
@@ -82,16 +80,12 @@ export function DictationButton({
       ],
     });
 
+  const blocked = idle && (disabled || Boolean(blockedBy));
   const title = !idle
     ? dictation.state === 'listening'
       ? 'Stop dictating'
-      : 'Cancel dictation'
-    : (blockedBy ??
-      (!model
-        ? 'Dictation needs a model that can hear audio. Connect one in Settings → Models.'
-        : model.live
-          ? `Dictate with ${model.name}`
-          : `Dictate with ${model.name}: the text comes when you stop`));
+      : 'Cancel'
+    : (blockedBy ?? (model ? 'Dictate' : 'Dictate (no model)'));
 
   return (
     <>
@@ -127,10 +121,17 @@ export function DictationButton({
                 dictation.state === 'listening' &&
                   'bg-danger/15 text-danger hover:bg-danger/25',
                 busy && 'bg-floor-hover text-ink',
-                idle && !model && 'opacity-50',
+                idle && (!model || blocked) && 'opacity-50',
+                blocked && 'cursor-not-allowed',
               )}
-              onClick={!idle || model ? dictation.toggle : explainMissingModel}
-              disabled={idle && (disabled || Boolean(blockedBy))}
+              onClick={
+                blocked
+                  ? undefined
+                  : !idle || model
+                    ? dictation.toggle
+                    : explainMissingModel
+              }
+              aria-disabled={blocked || undefined}
               aria-pressed={!idle}
               title={title}
             >
@@ -144,7 +145,7 @@ export function DictationButton({
             {[{deviceId: null, label: 'System default'}, ...mics].map(m => (
               <ContextMenuItem
                 key={m.deviceId ?? 'default'}
-                onClick={() => setMic(m.deviceId)}
+                onClick={() => setMicId(m.deviceId)}
               >
                 <span className="min-w-0 flex-1 truncate">
                   {m.label || 'Microphone'}

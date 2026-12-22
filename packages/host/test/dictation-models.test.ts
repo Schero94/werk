@@ -70,9 +70,9 @@ test('dictation offers live OpenAI first, then models that hear audio, cheapest 
   });
 });
 
-test('dictation goes live through a Bifrost gateway, with models named openai/<model>', async t => {
+test('dictation goes live through a gateway that routes OpenAI models', async t => {
   const {settings, providers} = await openStore(t);
-  settings.addCredential(
+  const id = settings.addCredential(
     {
       name: '',
       providerId: 'bifrost',
@@ -82,9 +82,19 @@ test('dictation goes live through a Bifrost gateway, with models named openai/<m
     providers,
   );
 
+  const fingerprint = settings.credentialDiscoveryTarget(id)?.fingerprint;
+  const sample = snapshot.openai?.models[0];
+  assert.ok(fingerprint && sample);
+  settings.setCredentialCheck(id, {
+    ok: true,
+    fingerprint,
+    models: [{...sample, id: 'openai/gpt-test'}],
+  });
+
   assert.deepEqual(settings.openaiDictationConnection(), {
+    providerId: 'bifrost',
     apiKey: 'key',
-    baseURL: 'https://gateway.test/v1',
+    baseURL: 'https://gateway.test/openai/v1',
     modelPrefix: 'openai/',
   });
 

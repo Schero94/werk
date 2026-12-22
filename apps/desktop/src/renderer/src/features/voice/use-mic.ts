@@ -1,16 +1,48 @@
-import {useEffect, useState} from 'react';
-
-import {readMigratedStorage, useStoredState} from '../../app/use-stored-state';
+import {useEffect, useState, useSyncExternalStore} from 'react';
 
 /** The mic that dictation and voice control record from. Kept per device: input ids differ between Macs. */
 const MIC_KEY = 'n8n-werk:mic';
+const listeners = new Set<() => void>();
 
-const isMicId = (v: unknown): v is string | null =>
-  v === null || typeof v === 'string';
+/** The saved mic id, or null for the system default. */
+export function getMicId(): string | null {
+  try {
+    return localStorage.getItem(MIC_KEY);
+  } catch {
+    return null;
+  }
+}
 
-/** The saved mic (null = system default), for Settings and the mic button's right-click menu. */
-export const useMicChoice = () =>
-  useStoredState<string | null>(MIC_KEY, null, isMicId);
+export function setMicId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(MIC_KEY, id);
+    else localStorage.removeItem(MIC_KEY);
+  } catch {
+    // Storage unavailable: the system default stays in use.
+  }
+
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+
+  // Another window changing it.
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === MIC_KEY || !event.key) listener();
+  };
+
+  window.addEventListener('storage', onStorage);
+
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+export function useMicId(): string | null {
+  return useSyncExternalStore(subscribe, getMicId);
+}
 
 /** The audio inputs, kept current as devices come and go. Labels are empty until the app has mic permission. */
 export function useMics(): MediaDeviceInfo[] {
@@ -52,7 +84,7 @@ const VOICE_AUDIO: MediaTrackConstraints = {
  * (`exact`): as a mere preference, Chromium can open the default instead.
  */
 export async function openMic(): Promise<MediaStream> {
-  const id = savedMicId();
+  const id = getMicId();
 
   if (id) {
     try {
@@ -69,14 +101,4 @@ export async function openMic(): Promise<MediaStream> {
   }
 
   return navigator.mediaDevices.getUserMedia({audio: VOICE_AUDIO});
-}
-
-function savedMicId(): string | undefined {
-  try {
-    const id: unknown = JSON.parse(readMigratedStorage(MIC_KEY) ?? 'null');
-
-    return typeof id === 'string' ? id : undefined;
-  } catch {
-    return undefined;
-  }
 }

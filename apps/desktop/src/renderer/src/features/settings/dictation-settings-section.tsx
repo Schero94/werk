@@ -6,15 +6,14 @@ import {
   SettingsSection,
 } from '@/components/settings-group';
 import {SettingsSelect} from '@/components/settings-select';
-import {useFeatureFlag} from '@/features/feature-flags';
-import {useMicChoice, useMics} from '@/features/voice/use-mic';
+import {setMicId, useMicId, useMics} from '@/features/voice/use-mic';
 
 import type {Save} from './agent-tab';
 
 const AUTO = 'auto';
 
 /**
- * Dictation's model and microphone. The host lists the models the user's connections offer, best first; the microphone
+ * Dictation's model and microphone, shown while the Dictation flag is on. The host lists the models the user's connections offer, best first; the microphone
  * is kept on this device and is also the one voice control records from.
  */
 export function DictationSettingsSection({
@@ -24,8 +23,7 @@ export function DictationSettingsSection({
   settings: AppSettings;
   onSave: Save;
 }) {
-  const on = useFeatureFlag('dictation');
-  const [mic, setMic] = useMicChoice();
+  const mic = useMicId();
   const mics = useMics();
   const models = settings.dictationModels ?? [];
   const saved = models.find(m => m.id === settings.dictationModelId);
@@ -42,8 +40,6 @@ export function DictationSettingsSection({
 
   const option = (m: (typeof models)[number]) => ({value: m.id, label: m.name});
   const chosenMic = mics.find(m => m.deviceId === mic);
-
-  if (!on) return null;
 
   return (
     <SettingsSection
@@ -99,7 +95,7 @@ export function DictationSettingsSection({
               chosenMic ? chosenMic.label || 'Microphone' : 'System default'
             }
             value={chosenMic?.deviceId ?? AUTO}
-            onValueChange={next => setMic(next === AUTO ? null : next)}
+            onValueChange={next => setMicId(next === AUTO ? null : next)}
             options={[
               {value: AUTO, label: 'System default'},
               ...mics.map(m => ({

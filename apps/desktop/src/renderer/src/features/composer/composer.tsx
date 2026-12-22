@@ -1,4 +1,5 @@
 import type {MessageWhileRunning, SkillInfo} from '@n8n-werk/protocol';
+import type {DictationModel} from '@n8n-werk/protocol';
 import {fileView} from '@n8n-werk/protocol/host-api/preview';
 import {Maximize2Icon, Minimize2Icon} from 'lucide-react';
 import {
@@ -225,7 +226,11 @@ export function Composer({
   onBtw?: (question: string) => void;
   onStop: () => void;
   /** Shows the mic button for dictation. */
-  dictation?: {onOpenSettings: () => void; blockedBy?: string};
+  dictation?: {
+    model?: DictationModel;
+    onOpenSettings: () => void;
+    blockedBy?: string;
+  };
   /** Controls in the bottom-left of the composer, e.g. model and policy. */
   left?: React.ReactNode;
   /** Shown directly above the text box, e.g. context usage. */

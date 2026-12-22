@@ -815,10 +815,12 @@ export function ModelsTab({
         }}
       />
 
-      <DictationSettingsSection
-        settings={settings}
-        onSave={update => run(() => onSave(update))}
-      />
+      {settings.featureFlags.dictation && (
+        <DictationSettingsSection
+          settings={settings}
+          onSave={update => run(() => onSave(update))}
+        />
+      )}
 
       {alert}
 

@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
 
 import {
-  BIFROST_PROVIDER_ID,
   minimalReasoning,
   priceCall,
+  providerHeadersFor,
   resolveModel,
+  transcribeAudio,
 } from '@n8n-werk/core';
 import {
   type CallUsage,
@@ -12,13 +13,13 @@ import {
   OPENAI_DICTATION_ID,
 } from '@n8n-werk/protocol';
 import type {DictationEvent} from '@n8n-werk/protocol/host-api/types';
-import {generateText} from 'ai';
 
 import type {AppContext} from '../app-context';
+import type {Handlers} from '../dispatcher';
 import {extractApiError, toWebSocketBase} from './voice-handlers';
 
 const OPENAI_MODEL = 'gpt-4o-mini-transcribe';
-/** ponytail: OpenAI's published rates (USD per million tokens), typed in by hand: models.dev doesn't list it. */
+/** OpenAI's published rates (USD per million tokens), typed in by hand: models.dev doesn't list it. */
 const OPENAI_PRICE: ModelPrice = {input: 3, output: 5};
 const SAMPLE_RATE = 24_000;
 const OPEN_TIMEOUT_MS = 15_000;
@@ -27,23 +28,25 @@ const FINISH_TIMEOUT_MS = 5_000;
 const IDLE_TIMEOUT_MS = 10_000;
 /** Eight minutes of speech (23 MB), under the 25 MB that OpenAI's transcription endpoint takes in one request. */
 const MAX_RECORDING_BYTES = SAMPLE_RATE * 2 * 480;
-const TRANSCRIBE_PROMPT =
-  'Transcribe the speech in this audio exactly as spoken, in its language. Reply with the transcript only. If nobody speaks, reply with nothing.';
 
 interface Session {
   audio(pcm: Buffer): void;
   stop(cancel: boolean): void;
 }
 
-type Without<E> = E extends unknown ? Omit<E, 'id'> : never;
-type Emit = (event: Without<DictationEvent>) => void;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+type Emit = (event: DistributiveOmit<DictationEvent, 'id'>) => void;
 
 /**
  * Dictation runs here, not in the window: the host holds the keys, and reaches providers without the page's network
  * rules. Live transcription goes over OpenAI Realtime; any other model that takes audio in gets the whole recording once
  * the user stops.
  */
-export function dictationHandlers(ctx: AppContext) {
+export function dictationHandlers(
+  ctx: AppContext,
+): Pick<Handlers, 'dictationStart' | 'dictationAudio' | 'dictationStop'> {
   const sessions = new Map<string, Session>();
   /** Per session: drops it when the window stops sending audio without a stop, e.g. on a reload. */
   const watchdogs = new Map<string, NodeJS.Timeout>();
@@ -109,6 +112,8 @@ export function dictationHandlers(ctx: AppContext) {
           })
         : batch();
 
+      // The live socket closed while it opened: the window already got `end`.
+      if (ended) return {id};
       sessions.set(id, session);
       watch(id);
 
@@ -160,7 +165,7 @@ async function openLive(
   // this file against the DOM's WebSocket type.
   const ws = new WebSocket(url, {
     protocols: ['realtime'],
-    headers: {Authorization: `Bearer ${conn.apiKey}`},
+    headers: openaiHeaders(conn),
   } as unknown as string[]);
 
   await new Promise<void>((resolve, reject) => {
@@ -186,7 +191,6 @@ async function openLive(
 
   ws.send(JSON.stringify({type: 'session.update', session}));
 
-  const via = conn.modelPrefix ? 'gateway' : 'openai';
   const seen = new Set<string>();
   /** Speech the server took in and has not transcribed yet, by item id. */
   const pending = new Set<string>();
@@ -204,7 +208,7 @@ async function openLive(
     finished = true;
     clearTimeout(finishTimer);
     ws.close();
-    recordUsage(ctx, used, via);
+    recordUsage(ctx, used, conn);
     // The fallback ends the session: dropping its recording when live text came, else transcribing it.
     fallback.stop(cancelled || seen.size > 0);
   };
@@ -302,11 +306,23 @@ async function openLive(
   };
 }
 
+type OpenAIConnection = NonNullable<
+  ReturnType<AppContext['settings']['openaiDictationConnection']>
+>;
+
+/** The key, plus whatever the provider (e.g. a gateway) also wants on each request. */
+function openaiHeaders(conn: OpenAIConnection): Record<string, string> {
+  return {
+    Authorization: `Bearer ${conn.apiKey}`,
+    ...providerHeadersFor(conn.providerId, {apiKey: conn.apiKey}),
+  };
+}
+
 /** One ledger line per OpenAI session or request, so dictation counts toward spend like any model call. */
 function recordUsage(
   ctx: AppContext,
   used: {input: number; output: number},
-  via: 'openai' | 'gateway',
+  conn: OpenAIConnection,
 ) {
   if (!used.input && !used.output) return;
   const usage: CallUsage = {
@@ -317,24 +333,31 @@ function recordUsage(
     output: used.output,
   };
 
-  ctx.usage.record({
-    v: 1,
-    at: Date.now(),
-    feature: 'dictation',
-    modelId: `openai/${OPENAI_MODEL}`,
-    modelName: 'GPT-4o mini Transcribe',
-    providerId: via === 'gateway' ? BIFROST_PROVIDER_ID : 'openai',
-    apiModel: OPENAI_MODEL,
-    status: 'ok',
-    usage,
-    price: OPENAI_PRICE,
-    cost: priceCall(usage, OPENAI_PRICE),
-  });
+  const apiModel = conn.modelPrefix + OPENAI_MODEL;
+
+  try {
+    ctx.usage.record({
+      v: 1,
+      at: Date.now(),
+      feature: 'dictation',
+      modelId: `${conn.providerId}/${apiModel}`,
+      modelName: 'GPT-4o mini Transcribe',
+      providerId: conn.providerId,
+      apiModel,
+      status: 'ok',
+      usage,
+      price: OPENAI_PRICE,
+      cost: priceCall(usage, OPENAI_PRICE),
+    });
+  } catch (err) {
+    // Spend tracking must never break dictation.
+    console.warn('[dictation] failed to record usage.', err);
+  }
 }
 
 /**
- * Not live: keeps the speech, then transcribes the whole recording once the user stops.
- * ponytail: one request for the whole recording; send each utterance on a pause if waiting until the end feels slow.
+ * Not live: keeps the speech, then transcribes the whole recording once the user stops. One request for the whole
+ * recording; send each utterance on a pause if waiting until the end feels slow.
  */
 function record(
   transcribe: (wav: Buffer) => Promise<string>,
@@ -382,7 +405,7 @@ function record(
   };
 }
 
-/** OpenAI's transcription endpoint, itself or through a gateway (Bifrost passes it on as `openai/<model>`). */
+/** OpenAI's transcription endpoint, itself or through a gateway that routes to it. */
 async function transcribeWithOpenAI(
   ctx: AppContext,
   audio: Buffer,
@@ -404,7 +427,7 @@ async function transcribeWithOpenAI(
 
   const res = await fetch(`${base}/audio/transcriptions`, {
     method: 'POST',
-    headers: {Authorization: `Bearer ${conn.apiKey}`},
+    headers: openaiHeaders(conn),
     body: form,
     signal: AbortSignal.timeout(120_000),
   });
@@ -412,14 +435,21 @@ async function transcribeWithOpenAI(
   const body = await res.text();
   if (!res.ok)
     throw new Error(extractApiError('Transcription', res.status, body));
-  const parsed = JSON.parse(body) as RealtimeEvent & {text?: string};
+  let parsed: RealtimeEvent & {text?: string};
+
+  try {
+    parsed = JSON.parse(body) as RealtimeEvent & {text?: string};
+  } catch {
+    throw new Error('Transcription returned an unreadable response.');
+  }
+
   recordUsage(
     ctx,
     {
       input: parsed.usage?.input_tokens ?? 0,
       output: parsed.usage?.output_tokens ?? 0,
     },
-    conn.modelPrefix ? 'gateway' : 'openai',
+    conn,
   );
 
   return parsed.text?.trim() ?? '';
@@ -441,23 +471,11 @@ async function transcribeWithModel(
     {feature: 'dictation'},
   );
 
-  const {text} = await generateText({
+  return transcribeAudio({
     model: resolved.model,
     providerOptions: resolved.providerOptions,
-    messages: [
-      {
-        role: 'user',
-        content: [
-          {type: 'text', text: TRANSCRIBE_PROMPT},
-          {type: 'file', data: audio, mediaType: 'audio/wav'},
-        ],
-      },
-    ],
-    maxRetries: 1,
-    abortSignal: AbortSignal.timeout(120_000),
+    wav: audio,
   });
-
-  return text.trim();
 }
 
 /** 16-bit mono PCM in a WAV container, the audio format models take most widely. */

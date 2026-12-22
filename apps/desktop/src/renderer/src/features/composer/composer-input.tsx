@@ -737,7 +737,10 @@ export const ComposerInput = forwardRef<
         ? (before && !/\s$/.test(before) ? ' ' : '') + text.trimStart()
         : text;
 
+      // Each spoken phrase is its own undo step.
+      if (segmentStart) history.breakRun();
       document.execCommand('insertText', false, typed);
+      history.breakRun();
     },
   }));
 
