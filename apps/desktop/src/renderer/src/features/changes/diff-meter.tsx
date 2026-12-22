@@ -92,9 +92,16 @@ export function LineStat({
   additions,
   deletions,
   className = 'text-[12px]',
-}: LineCount & {className?: string}): ReactNode {
+  'aria-hidden': ariaHidden,
+}: LineCount & {
+  className?: string;
+  'aria-hidden'?: boolean;
+}): ReactNode {
   return (
-    <span className={cn('shrink-0 font-mono tabular-nums', className)}>
+    <span
+      className={cn('shrink-0 font-mono tabular-nums', className)}
+      aria-hidden={ariaHidden}
+    >
       {additions > 0 && (
         <span className="text-diff-insert-ink">+{additions}</span>
       )}
@@ -144,6 +151,8 @@ export function DiffMeter({
         additions={additions}
         deletions={deletions}
         className={cn('text-[11px]', countsClassName)}
+        // The meter's own label already reads these out.
+        aria-hidden
       />
       {meter}
     </span>

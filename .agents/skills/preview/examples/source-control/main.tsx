@@ -5,9 +5,12 @@ import {createRoot} from 'react-dom/client';
 
 import {TooltipProvider} from '@/components/ui/tooltip';
 import {SourceControl} from '@/features/changes/source-control';
+import {setAccessibility} from '@/lib/accessibility';
 import {applyTheme} from '@/lib/theme';
 
 applyTheme();
+// Off by default; without it "before" and "after" look the same.
+setAccessibility({showLineCounts: true});
 const noop = async () => true;
 const git: any = {
   state: {
